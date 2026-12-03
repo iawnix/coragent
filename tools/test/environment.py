@@ -15,10 +15,31 @@ TEST_IMPORTS = "import ase,cclib,jsonschema,packaging,numpy,pytest,rdkit,scipy; 
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def _allowed_local_roots() -> tuple[Path, ...]:
+    roots = [(ROOT / 'local_debug').resolve()]
+    try:
+        common = subprocess.run(
+            ['git', '-C', str(ROOT), 'rev-parse', '--git-common-dir'],
+            capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        if common:
+            common_path = Path(common)
+            if not common_path.is_absolute():
+                common_path = (ROOT / common_path).resolve()
+            else:
+                common_path = common_path.resolve()
+            repo_local = (common_path.parent / 'local_debug').resolve()
+            if repo_local not in roots:
+                roots.append(repo_local)
+    except (OSError, subprocess.CalledProcessError):
+        pass
+    return tuple(roots)
+
+
 def configure_paths(env_root: Path) -> None:
     import tempfile
     root = env_root.expanduser().resolve()
-    if not root.is_relative_to(Path('/home/iaw/project/TSPi/local_debug')) and os.environ.get('GITHUB_ACTIONS') != 'true':
+    if not any(root.is_relative_to(allowed) for allowed in _allowed_local_roots()) and os.environ.get('GITHUB_ACTIONS') != 'true':
         raise ValueError('Local testing must use repository local_debug')
     os.umask(0o077)
     root.mkdir(mode=0o700, parents=True, exist_ok=True)

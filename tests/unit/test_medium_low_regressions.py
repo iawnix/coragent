@@ -162,21 +162,34 @@ def test_coragent_web_host_header_and_token_validation(tmp_path: Path):
         sys.path.remove(str(ROOT / "apps/web"))
 
 
-def test_coragent_web_ipv6_server_selects_af_inet6(tmp_path: Path):
+def test_coragent_web_ipv6_server_selects_af_inet6(tmp_path: Path, monkeypatch):
     sys.path.insert(0, str(ROOT / "apps/web"))
     try:
         from coragent_web.provider import ProviderClient
-        from coragent_web.server import create_server
+        from coragent_web import server as web_server
 
         provider = ProviderClient("/bin/true", tmp_path)
+        assert web_server._IPv6ThreadingHTTPServer.address_family == socket.AF_INET6
+        assert web_server._IPv6ThreadingHTTPServer.daemon_threads is True
         try:
-            srv = create_server("::1", 0, tmp_path, provider=provider)
+            srv = web_server.create_server("::1", 0, tmp_path, provider=provider)
         except OSError:
-            pytest.skip("IPv6 loopback unavailable in this environment")
-        try:
+            chosen = {}
+            class _FakeV6:
+                address_family = socket.AF_INET6
+                def __init__(self, addr, handler):
+                    chosen["addr"] = addr
+                    chosen["handler"] = handler
+            monkeypatch.setattr(web_server, "_IPv6ThreadingHTTPServer", _FakeV6)
+            srv = web_server.create_server("::1", 0, tmp_path, provider=provider)
             assert srv.address_family == socket.AF_INET6
-        finally:
-            srv.server_close()
+            assert chosen["addr"] == ("::1", 0)
+        else:
+            try:
+                assert srv.address_family == socket.AF_INET6
+                assert srv.daemon_threads is True
+            finally:
+                srv.server_close()
     finally:
         sys.path.remove(str(ROOT / "apps/web"))
 
@@ -460,3 +473,154 @@ def test_configuration_redacts_tri_node_token(tmp_path: Path):
     saved = layout.configuration.read()["execution"]["platforms"]["cluster"]["schedulers"]["main"]["handler_environment"]
     assert saved["TRI_NODE_TOKEN"].startswith("credential:")
     assert layout.configuration.resolve_credentials(saved)["TRI_NODE_TOKEN"] == "fake-node-token-secret"
+
+
+def test_coragent_web_http_endpoints_auth_host_and_error_status(tmp_path: Path):
+    import http.client
+    import threading
+
+    sys.path.insert(0, str(ROOT / "apps/web"))
+    try:
+        from coragent_web.provider import ProviderClient, ProviderClientError
+        from coragent_web.server import create_server
+
+        class FakeProvider:
+            def __init__(self):
+                self.calls = []
+
+            def request(self, operation, *, workspace_id=None, route=None, query=None):
+                self.calls.append((operation, workspace_id, route, query))
+                if operation == "catalog":
+                    return {"workspaces": [{"workspace_id": "ws-1", "name": "Demo"}]}
+                if workspace_id == "retryable":
+                    raise ProviderClientError("provider timeout", retryable=True)
+                if workspace_id == "bad":
+                    raise ProviderClientError("invalid route", retryable=False)
+                return {"snapshot": {"nodes": [], "tasks": [], "running_jobs": [], "uncollected_jobs": [], "bounds": {"omitted": {"nodes": 0}}}}
+
+        # Test real HTTP server with auth_token=None (loopback Host check)
+        provider = FakeProvider()
+        srv = create_server("127.0.0.1", 0, tmp_path, provider=provider, auth_token=None)
+        port = srv.server_address[1]
+        thread = threading.Thread(target=srv.serve_forever, daemon=True)
+        thread.start()
+        try:
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            conn.request("GET", "/", headers={"Host": f"127.0.0.1:{port}"})
+            resp = conn.getresponse()
+            assert resp.status == 200
+            resp.read()
+
+            conn.request("GET", "/api/health", headers={"Host": f"127.0.0.1:{port}"})
+            resp = conn.getresponse()
+            assert resp.status == 200
+            assert json.loads(resp.read())["ok"] is True
+
+            conn.request("GET", "/api/workspaces", headers={"Host": "evil.example:8080"})
+            resp = conn.getresponse()
+            assert resp.status == 403
+            resp.read()
+
+            conn.request("GET", "/api/workspaces", headers={"Host": f"127.0.0.1:{port}"})
+            resp = conn.getresponse()
+            assert resp.status == 200
+            assert json.loads(resp.read())["workspaces"][0]["workspace_id"] == "ws-1"
+
+            conn.request("GET", "/api/workspace/retryable/snapshot", headers={"Host": f"127.0.0.1:{port}"})
+            resp = conn.getresponse()
+            assert resp.status == 502
+            assert json.loads(resp.read())["retryable"] is True
+
+            conn.request("GET", "/api/workspace/bad/snapshot", headers={"Host": f"127.0.0.1:{port}"})
+            resp = conn.getresponse()
+            assert resp.status == 400
+            resp.read()
+
+            conn.request("GET", "/api/unknown", headers={"Host": f"127.0.0.1:{port}"})
+            resp = conn.getresponse()
+            assert resp.status == 404
+            resp.read()
+            conn.close()
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            thread.join(timeout=5)
+
+        # Test Bearer auth enforcement
+        srv_auth = create_server("127.0.0.1", 0, tmp_path, provider=provider, auth_token="secret-token")
+        port_auth = srv_auth.server_address[1]
+        thread_auth = threading.Thread(target=srv_auth.serve_forever, daemon=True)
+        thread_auth.start()
+        try:
+            conn = http.client.HTTPConnection("127.0.0.1", port_auth, timeout=5)
+            conn.request("GET", "/api/health")
+            resp = conn.getresponse()
+            assert resp.status == 401
+            resp.read()
+
+            conn.request("GET", "/api/health", headers={"Authorization": "Bearer secret-token"})
+            resp = conn.getresponse()
+            assert resp.status == 200
+            resp.read()
+            conn.close()
+        finally:
+            srv_auth.shutdown()
+            srv_auth.server_close()
+            thread_auth.join(timeout=5)
+
+        # Test ProviderClient error handling
+        bad_json = tmp_path / "bad_json.py"
+        bad_json.write_text("import sys; sys.stdin.read(); print('not-json')\n", encoding="utf-8")
+        client = ProviderClient(bad_json, tmp_path, timeout=5)
+        with pytest.raises(ProviderClientError, match="invalid JSON") as exc_info:
+            client.request("catalog")
+        assert exc_info.value.retryable is True
+
+        wrong_id = tmp_path / "wrong_id.py"
+        wrong_id.write_text(
+            'import json, sys; sys.stdin.read(); print(json.dumps({"schema_version": "research-memory-provider/1", "request_id": "wrong", "ok": True, "payload": {}}))\n',
+            encoding="utf-8",
+        )
+        with pytest.raises(ProviderClientError, match="identity is invalid"):
+            ProviderClient(wrong_id, tmp_path, timeout=5).request("catalog")
+
+        app_js = (ROOT / "apps/web/static/app.js").read_text(encoding="utf-8")
+        assert "Object.values(view.bounds.omitted" in app_js
+    finally:
+        sys.path.remove(str(ROOT / "apps/web"))
+
+
+def test_engineering_p0_regressions_contracts_runner_bridge_and_qrun(tmp_path: Path, monkeypatch):
+    import importlib
+    from research_agent.jobs import qrun
+    from coragent_packaging.build import build_release
+
+    # 1. Nullable object in generate_contracts emits "| null" and includes "job" domain
+    dts = (ROOT / "apps/agent/tools/commands.d.mts").read_text(encoding="utf-8")
+    assert 'readonly domain: "job" | "research" | "runtime";' in dts
+    assert "} | null;" in dts
+
+    # 2. RC version normalization in build_release wheel matching
+    assert "0.1.0-rc.1".replace("-rc.", "rc") == "0.1.0rc1"
+    build_src = (ROOT / "packaging/coragent_packaging/build/build_release.py").read_text(encoding="utf-8")
+    assert '.replace("-rc.", "rc")' in build_src
+
+    # 3. tools/ edits expand to full DETERMINISTIC suite in runner.select()
+    import argparse
+    import tools.test.runner as test_runner
+    monkeypatch.setattr(test_runner, "changes", lambda _base: ["tools/generate_contracts.py"])
+    selected, _reasons = test_runner.select(argparse.Namespace(command="check", files=None, scope=None, changed=True, base=None))
+    assert selected == test_runner.DETERMINISTIC
+
+    # 4. environment.py has no hardcoded developer home path
+    env_src = (ROOT / "tools/test/environment.py").read_text(encoding="utf-8")
+    assert "/home/iaw/" not in env_src
+
+    # 5. bridge_worker can be imported cleanly without hanging on stdin
+    mod = importlib.import_module("research_agent.application.bridge_worker")
+    assert callable(mod.main)
+
+    # 6. qrun.query() does NOT silently fall back to SQLite on response-too-large ValueError
+    monkeypatch.setattr(qrun, "client", lambda *_a, **_kw: (_ for _ in ()).throw(ValueError("Qrun response too large")))
+    with pytest.raises(ValueError, match="Qrun response too large"):
+        qrun.query(tmp_path, {"action": "jobs"})

@@ -62,22 +62,33 @@ def select(args) -> tuple[list[str],list[dict]]:
             if any(path in owned or any(value.startswith(path.rstrip('/')+'/') for value in owned) for path in args.files): chosen.append(name)
         if not chosen: raise ValueError('No suite owns the requested files')
         return ['static',*chosen],[{'reason':'explicit files','files':args.files}]
-    scopes = args.scope.split(',') if args.scope else []
+    scopes = [item.strip() for item in args.scope.split(',') if item.strip()] if args.scope else []
     paths = changes(args.base) if args.changed else []
     selected={'static','fast','node-fast'}
     reasons=[]
-    rules=[
+    path_rules=[
         (('docs/','README','LICENSE'),[], 'documentation'),
-        (('backend/src/research_agent/research/','research'),['integration','native-pi'],'research behavior'),
-        (('backend/src/research_agent/jobs/','backend/src/research_agent/artifacts/','jobs','artifacts'),['integration','native-pi'],'scientific lifecycle'),
-        (('apps/agent/runtime/','apps/agent/tools/','pi','tools'),['integration','native-pi','source'],'Pi and tool boundary'),
-        (('apps/agent/','packages/link/','apps/relay/','host','transport','terminal'),['integration','native-pi','source'],'product integration'),
-        (('skills/','apps/agent/prompts/','skills'),['integration','native-pi'],'resources and execution declarations'),
+        (('backend/src/research_agent/research/',),['integration','native-pi'],'research behavior'),
+        (('backend/src/research_agent/jobs/','backend/src/research_agent/artifacts/'),['integration','native-pi'],'scientific lifecycle'),
+        (('apps/agent/runtime/','apps/agent/tools/'),['integration','native-pi','source'],'Pi and tool boundary'),
+        (('apps/agent/','packages/link/','apps/relay/'),['integration','native-pi','source'],'product integration'),
+        (('skills/','apps/agent/prompts/'),['integration','native-pi'],'resources and execution declarations'),
     ]
+    scope_rules={
+        'research': (['integration','native-pi'], 'research behavior'),
+        'jobs': (['integration','native-pi'], 'scientific lifecycle'),
+        'artifacts': (['integration','native-pi'], 'scientific lifecycle'),
+        'pi': (['integration','native-pi','source'], 'Pi and tool boundary'),
+        'tools': (['integration','native-pi','source'], 'Pi and tool boundary'),
+        'host': (['integration','native-pi','source'], 'product integration'),
+        'transport': (['integration','native-pi','source'], 'product integration'),
+        'terminal': (['integration','native-pi','source'], 'product integration'),
+        'skills': (['integration','native-pi'], 'resources and execution declarations'),
+    }
     if not paths and not scopes:
         return DETERMINISTIC.copy(),[{'reason':'no bounded change scope; full validation'}]
-    for path in paths+scopes:
-        matches=[(suites,reason) for prefixes,suites,reason in rules if path.startswith(prefixes)]
+    for path in paths:
+        matches=[(suites,reason) for prefixes,suites,reason in path_rules if path.startswith(prefixes)]
         if matches:
             suites,reason=matches[0]
             selected.update(suites)
@@ -85,6 +96,14 @@ def select(args) -> tuple[list[str],list[dict]]:
             selected.update(DETERMINISTIC)
             reason='unknown/shared/build/test infrastructure change expands to all deterministic suites'
         reasons.append({'path':path,'reason':reason})
+    for scope in scopes:
+        if scope in scope_rules:
+            suites,reason=scope_rules[scope]
+            selected.update(suites)
+        else:
+            selected.update(DETERMINISTIC)
+            reason='unknown/shared/build/test infrastructure scope expands to all deterministic suites'
+        reasons.append({'path':scope,'reason':reason})
     return [name for name in DETERMINISTIC if name in selected],reasons
 
 
@@ -328,7 +347,8 @@ def execute(args, root: Path, replay: Path | None = None) -> int:
         evidence=root/'evidence'/run.name
         evidence.mkdir()
         shutil.copy2(run/'report/result.json',evidence/'result.json')
-        (root/'registry'/f'lease-{run.name}.json').unlink()
+        if record['cleanup']['status']=='passed':
+            (root/'registry'/f'lease-{run.name}.json').unlink(missing_ok=True)
     print(json.dumps({'run':run.name,'status':record['status'],'cleanup':record['cleanup']['status']}))
     return 0 if record['status']=='passed' else 1
 
@@ -535,7 +555,7 @@ def main(argv=None):
             payload['returncode']=error.returncode
             command=error.cmd if isinstance(error.cmd,list) else [str(error.cmd)]
             payload['command']=Path(str(command[0])).name if command else None
-        candidates=sorted((root/'registry').glob('prepare-*.log'), key=lambda path: path.stat().st_mtime, reverse=True)
+        candidates=sorted((root/'registry').glob('prepare-*.log'), key=lambda path: path.stat().st_mtime, reverse=True) if args.command=='prepare' else []
         if candidates:
             log_path=candidates[0]
             try:

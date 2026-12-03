@@ -70,6 +70,7 @@ def check_ownership() -> list[str]:
         "research": {"research", "artifacts", "foundation"},
         "jobs": {"jobs", "foundation"},
         "integrations": {"integrations", "configuration", "foundation"},
+        "application": {"application", "foundation", "configuration", "artifacts", "jobs", "research", "integrations"},
     }
     for path in _python_files(backend):
         owner = path.relative_to(backend).parts[0]

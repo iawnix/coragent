@@ -71,7 +71,7 @@ def main(argv: list[str] | None = None) -> int:
             wheel_descriptor = build_wheel(source_root, wheel_dir)
             if wheel_descriptor["name"] != PYTHON_DISTRIBUTION:
                 raise RuntimeError(f"Python wheel name must be {PYTHON_DISTRIBUTION}")
-            if wheel_descriptor["version"] != package_version:
+            if wheel_descriptor["version"] != package_version.replace("-rc.", "rc"):
                 raise RuntimeError("Python wheel version does not match package.json")
             source_digest = source_payload_sha256(source_root)
             if wheel_descriptor["payload_sha256"] != source_digest:

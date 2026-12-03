@@ -45,7 +45,7 @@ def test_geometry_identity_is_explicit_inference_and_rejects_wrong_isomer(tmp_pa
     assert result['status'] == 'mismatch' and result['inference']['charge'] == 0
 
 
-@pytest.mark.parametrize('marker', ['CoRAgentSpec', 'CoRAgentSpec'])
+@pytest.mark.parametrize('marker', ['CoRAgentSpec', 'ResearchAgentSpec', 'TSPiSpec'])
 def test_wrapped_title_digest_is_bounded(marker):
     digest = '1234567890abcdef' * 4
     cut = 70 - len(marker) - 1

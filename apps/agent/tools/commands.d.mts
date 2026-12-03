@@ -954,24 +954,15 @@ export interface CommandResults {
     "capacity": {
       "cpus": number;
       "memory_mb": number;
-    } | {
-      "cpus": number;
-      "memory_mb": number;
-    };
+    } | null;
     "reserved": {
       "cpus": number;
       "memory_mb": number;
-    } | {
-      "cpus": number;
-      "memory_mb": number;
-    };
+    } | null;
     "free": {
       "cpus": number;
       "memory_mb": number;
-    } | {
-      "cpus": number;
-      "memory_mb": number;
-    };
+    } | null;
     "usage": Record<string, unknown> | null;
     "memory_enforcement": string | null;
     "scheduler_observation": Record<string, unknown> | null;
@@ -1029,7 +1020,7 @@ export interface CommandTransportInvocation extends CommandInvocation {
 }
 export const COMMAND_DEFINITIONS: Readonly<Record<CommandId, {
   readonly id: CommandId;
-  readonly domain: "research" | "runtime";
+  readonly domain: "job" | "research" | "runtime";
   readonly effect?: "read" | "write";
   readonly required: readonly string[];
   readonly allowed: readonly string[];

@@ -1821,7 +1821,9 @@ def restore_active_release(root: Path, snapshot: dict[str, object] | None) -> No
         os.replace(temporary, current)
     state = snapshot.get("state")
     if isinstance(state, bytes):
-        descriptor, temporary_name = tempfile.mkstemp(prefix=".install-state.rollback.", dir=package_home)
+        install_state = app_paths(root).install_state
+        install_state.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        descriptor, temporary_name = tempfile.mkstemp(prefix=".install-state.rollback.", dir=install_state.parent)
         temporary = Path(temporary_name)
         try:
             os.fchmod(descriptor, 0o600)
@@ -1830,7 +1832,7 @@ def restore_active_release(root: Path, snapshot: dict[str, object] | None) -> No
                 handle.write(state)
                 handle.flush()
                 os.fsync(handle.fileno())
-            os.replace(temporary, app_paths(root).install_state)
+            os.replace(temporary, install_state)
         finally:
             if descriptor != -1:
                 os.close(descriptor)
@@ -3117,7 +3119,10 @@ def main(argv: list[str] | None = None) -> int:
             success("Installation complete")
             show_installed_summary(args, installed, components, credentials)
         return 0
-    except (OSError, RuntimeError, ValueError, subprocess.CalledProcessError, json.JSONDecodeError) as error:
+    except (KeyboardInterrupt, OSError, RuntimeError, ValueError, subprocess.CalledProcessError, json.JSONDecodeError) as error:
+        interrupted = isinstance(error, KeyboardInterrupt)
+        if interrupted:
+            error = RuntimeError("Installation interrupted by user")
         if qrun_transaction is not None and (maintenance is None or maintenance.rollback_allowed):
             try:
                 _qrun_install.rollback(qrun_transaction)

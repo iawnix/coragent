@@ -17,7 +17,7 @@ test("tool identity stays visible while output remains collapsible", () => {
   const renderer = createCoRAgentToolRenderers(tui, ["research_read"]).research_read;
   const raw = JSON.stringify({ nodes: Array.from({ length: 100 }, (_, i) => ({ id: i, summary: "x".repeat(100) })) }, null, 2);
   const state = {};
-  const args = { path: "/home/iaw/pi-jcim/ci-557d872664c1-d94b834f/text/page-041.txt", payload: raw };
+  const args = { path: "/workspace/project/ci-557d872664c1-d94b834f/text/page-041.txt", payload: raw };
   const call = renderer.renderCall(args, theme, { expanded: false, isPartial: true, state });
   assert.ok(call.render(60).length <= 4);
   assert.match(call.render(120).join("\n"), /· research_read .*page-041\.txt/);

@@ -269,3 +269,107 @@ test("terminal session monitor/resume abort cleanly on callSignal and compaction
   );
   assert.deepEqual(blocked, { status: "failed", error: "restart_limit" });
 });
+
+test("backupBeforeMigration is idempotent and preserves the original pre-migration backup", async () => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const { backupBeforeMigration } = await import("../../../apps/agent/runtime/storage.mjs");
+  const dir = mkdtempSync(join(tmpdir(), "coragent-backup-idem-"));
+  try {
+    const dbPath = join(dir, "session.sqlite");
+    const db = new DatabaseSync(dbPath);
+    db.exec("PRAGMA journal_mode = WAL; CREATE TABLE durable_schema (version INTEGER); INSERT INTO durable_schema VALUES (1);");
+    db.exec("CREATE TABLE kv(k TEXT PRIMARY KEY, v TEXT); INSERT INTO kv VALUES ('a', 'v1');");
+    db.close();
+    await backupBeforeMigration(dbPath);
+    const db2 = new DatabaseSync(dbPath);
+    db2.exec("UPDATE kv SET v = 'v2' WHERE k = 'a';");
+    db2.close();
+    await backupBeforeMigration(dbPath);
+    const backup = new DatabaseSync(`${dbPath}.pre-pi-1.4`, { readOnly: true });
+    try {
+      assert.equal(backup.prepare("SELECT v FROM kv WHERE k = 'a'").get().v, "v1");
+    } finally {
+      backup.close();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("RelayStore rolls back safely on invalid/expired enrollment and pairing codes", async () => {
+  const { randomUUID } = await import("node:crypto");
+  const { RelayStore } = await import("../../../apps/relay/store.mjs");
+  const dir = mkdtempSync(join(tmpdir(), "coragent-relay-store-"));
+  try {
+    const store = new RelayStore(join(dir, "relay.sqlite"));
+    try {
+      const hostId = randomUUID();
+      assert.throws(() => store.redeemEnrollment({ code: "XXXX-YYYY-ZZZZ", hostId, name: "h1" }), /invalid or expired/);
+      assert.equal(store.database.isTransaction, false);
+      const enrollment = store.createEnrollment({ ttlSeconds: 60 });
+      const host = store.redeemEnrollment({ code: enrollment.code, hostId, name: "h1" });
+      const expired = store.createPairing(host.hostId, { ttlSeconds: 60 });
+      store.database.exec("UPDATE pairings SET expires_at = 1");
+      assert.throws(() => store.redeemPairing({ code: expired.code, deviceName: "phone" }), /invalid or expired/);
+      assert.equal(store.database.isTransaction, false);
+      const valid = store.createPairing(host.hostId, { ttlSeconds: 60 });
+      const device = store.redeemPairing({ code: valid.code, deviceName: "phone" });
+      assert.equal(device.hostId, host.hostId);
+      assert.throws(() => store.redeemPairing({ code: valid.code, deviceName: "phone2" }), /invalid or expired/);
+      assert.equal(store.database.isTransaction, false);
+    } finally {
+      store.close();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("host session routes validate workspace_id and session_id on read/attach/detach", async () => {
+  const { createHostSessions } = await import("../../../apps/agent/host/sessions.mjs");
+  let workspaceChecked = 0;
+  const sessions = createHostSessions({
+    sessionBackend: { readSession: async () => ({}), setEventHandler() {} },
+    workspace: async (id) => {
+      workspaceChecked += 1;
+      if (id !== "ws-ok") throw new Error("unknown_workspace");
+      return { workspace_id: id, path: "/tmp/ws-ok", name: id };
+    },
+    deduplicate: async (_k, fn) => fn(),
+    clients: new Set(),
+    epoch: "epoch-1",
+    jobToken: "tok",
+  });
+  const client = { attachments: new Map(), send() {} };
+  await assert.rejects(() => sessions.handle(client, "session/read", { workspace_id: "ws-ok", session_id: "../evil" }), /session_id/);
+  await assert.rejects(() => sessions.handle(client, "session/attach", { workspace_id: "ws-ok", session_id: "../evil" }), /session_id/);
+  await assert.rejects(() => sessions.handle(client, "session/detach", { workspace_id: "ws-ok", session_id: "../evil" }), /session_id/);
+  assert.equal(workspaceChecked, 3);
+});
+
+test("worker-process diagnostic tee writes bounded regular files and rejects symlinks", async () => {
+  const { readFileSync, symlinkSync, writeFileSync } = await import("node:fs");
+  const { appendWorkerDiagnostic } = await import("../../../apps/agent/runtime/worker-process.mjs");
+  const dir = mkdtempSync(join(tmpdir(), "coragent-diag-"));
+  try {
+    const diagFile = join(dir, "worker-diagnostics.log");
+    appendWorkerDiagnostic(diagFile, Buffer.from("diag-marker-123\n"));
+    assert.match(readFileSync(diagFile, "utf8"), /diag-marker-123/);
+
+    const target = join(dir, "real.txt");
+    const link = join(dir, "link.log");
+    writeFileSync(target, "untouched");
+    symlinkSync(target, link);
+    appendWorkerDiagnostic(link, Buffer.from("must-not-write"));
+    assert.equal(readFileSync(target, "utf8"), "untouched");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("link transport does not hold the shared relay socket for a single slow local stream", async () => {
+  const { readFileSync } = await import("node:fs");
+  const source = readFileSync(new URL("../../../apps/agent/transport/link.mjs", import.meta.url), "utf8");
+  const writeSection = source.slice(source.indexOf("function writeLocalData"), source.indexOf("function closeStream"));
+  assert.doesNotMatch(writeSection, /holdSocket|releaseSocket/);
+});

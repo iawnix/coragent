@@ -9,7 +9,10 @@ audit(ROOT)
 for command in (
     [sys.executable,'tools/version.py','check'],
     [sys.executable,'tools/layout.py','--check'],
+    [sys.executable,'tools/generate_contracts.py','--check'],
     [sys.executable,'tools/update_resources.py','--check'],
+    [sys.executable,'tools/check_operation_backend_map.py'],
+    [sys.executable,'tools/check_execution_closure.py'],
     ['npm','run','typecheck'],
     [sys.executable,'tools/lint_architecture.py'],
     [sys.executable,'tools/lint_public_surface.py'],

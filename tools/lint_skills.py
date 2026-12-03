@@ -110,7 +110,12 @@ def _check_script_routing(root: Path, skill_roots: list[Path]) -> list[str]:
     """Keep the progressive-disclosure entrypoints tied to the execution registry."""
     errors: list[str] = []
     package = json.loads((root / "package.json").read_text())
-    by_name = {_frontmatter(path / "SKILL.md")["name"]: path for path in skill_roots}
+    by_name: dict[str, Path] = {}
+    for path in skill_roots:
+        try:
+            by_name[_frontmatter(path / "SKILL.md")["name"]] = path
+        except ValueError:
+            continue
     for declaration in package.get("coragent", {}).get("execution", []):
         catalog = root / declaration
         for item in json.loads(catalog.read_text()).get("executors", []):
