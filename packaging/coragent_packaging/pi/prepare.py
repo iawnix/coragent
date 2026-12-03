@@ -142,6 +142,7 @@ def install(root):
 
 
 def _install_locked(destination, commit):
+    patches_reset = False
     if destination.exists():
         if not (destination/"packages/durable/src/index.ts").is_file(): raise PiSourceError(f"invalid managed Pi source: {destination}")
         try:
@@ -156,13 +157,14 @@ def _install_locked(destination, commit):
             subprocess.run(["git", "-C", str(destination), "clean", "-fd"], check=True,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             apply_patch(destination)
+            patches_reset = True
         verify(destination)
     else:
         with tempfile.TemporaryDirectory(prefix=".pi-source-",dir=destination.parent) as temp:
             staged=Path(temp)/commit; clone(staged); install_deps(staged); hydrate_model_data(staged); prepare_build(staged); os.replace(staged,destination)
     if not (destination/"node_modules").is_dir(): install_deps(destination)
     hydrate_model_data(destination)
-    prepare_build(destination); verify(destination); return destination
+    prepare_build(destination, force=patches_reset); verify(destination); return destination
 
 def install_deps(source):
     npm=shutil.which("npm")
@@ -184,10 +186,10 @@ def hydrate_model_data(source):
     subprocess.run([npm,"run","hydrate:model-data"],cwd=source,check=True,stdout=sys.stderr)
 
 
-def prepare_build(source):
+def prepare_build(source, *, force=False):
     npm=shutil.which("npm")
     if not npm: raise PiSourceError("npm is required")
-    if not (source/"packages/chord/dist/index.js").exists() or not (source/"packages/coding-agent/dist/bundle").exists():
+    if force or not (source/"packages/chord/dist/index.js").exists() or not (source/"packages/coding-agent/dist/bundle").exists():
         subprocess.run([npm,"run","build:offline"],cwd=source,check=True,stdout=sys.stderr)
 
 def main():

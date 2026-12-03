@@ -1,5 +1,7 @@
 /local_debug/
 /data/
+/config/config.toml
+/config/credentials.json
 /config/models.json
 /config/auth.json
 /config/job.toml
@@ -7,3 +9,11 @@
 /config/email.toml
 /config/smtp-password
 /config/secrets/
+.pi/remote.toml
+.git/
+node_modules/
+/dist/
+/build/
+/backend/build/
+/python-dist/
+AGENTS.md

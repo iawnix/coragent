@@ -150,12 +150,24 @@ def install_release(args: argparse.Namespace) -> tuple[Path, str]:
     if not release.exists():
         staging = Path(tempfile.mkdtemp(prefix=".install-", dir=releases))
         try:
-            shutil.copytree(source, staging / "apps/relay")
+            ignore_untracked = shutil.ignore_patterns("node_modules", ".env*", "*.tmp", "__pycache__", ".pytest_cache")
+            def _assert_no_symlinks(directory: Path) -> None:
+                for current, dirs, files in os.walk(directory, followlinks=False):
+                    dirs[:] = [name for name in dirs if name not in {"node_modules", "__pycache__", ".pytest_cache"}]
+                    current_path = Path(current)
+                    for name in (*dirs, *files):
+                        if name.startswith(".env") or name.endswith(".tmp"):
+                            continue
+                        if (current_path / name).is_symlink():
+                            raise ValueError(f"Relay source contains a symbolic link: {current_path / name}")
+            _assert_no_symlinks(source)
+            shutil.copytree(source, staging / "apps/relay", ignore=ignore_untracked)
             # Preserve repository-relative imports inside this immutable release.
             shared_link = Path(args.source_root) / "packages/link"
             if not shared_link.is_dir():
                 raise ValueError("source root does not contain packages/link")
-            shutil.copytree(shared_link, staging / "packages/link")
+            _assert_no_symlinks(shared_link)
+            shutil.copytree(shared_link, staging / "packages/link", ignore=ignore_untracked)
             dependencies = subprocess.run(
                 ["npm", "ci", "--omit=dev", "--ignore-scripts"],
                 cwd=staging / "apps/relay",
@@ -208,19 +220,32 @@ def git_revision(source_root: Path, *, allow_dirty: bool) -> str:
 
 def prepare_state(args: argparse.Namespace, account: pwd.struct_passwd | None) -> Path:
     state = Path(args.state_dir)
+    if state.is_symlink():
+        raise ValueError(f"Link Relay state directory cannot be a symbolic link: {state}")
     ensure_directory(state)
     if account is not None and os.geteuid() == 0:
-        os.chown(state, account.pw_uid, account.pw_gid)
+        os.chown(state, account.pw_uid, account.pw_gid, follow_symlinks=False)
     return state
 
 
 def create_enrollment(service_root: Path, state: Path, account: pwd.struct_passwd | None) -> dict[str, object]:
+    if state.is_symlink() or not state.is_dir():
+        raise ValueError(f"Link Relay state directory must be a physical directory: {state}")
+    for entry in (state / "relay.db", state / "relay.db-wal", state / "relay.db-shm"):
+        if entry.is_symlink():
+            raise ValueError(f"Link Relay state file cannot be a symbolic link: {entry}")
+    run_kwargs: dict[str, object] = {
+        "text": True,
+        "stdout": subprocess.PIPE,
+        "stderr": subprocess.PIPE,
+        "check": True,
+    }
+    if account is not None and os.geteuid() == 0:
+        run_kwargs["user"] = account.pw_uid
+        run_kwargs["group"] = account.pw_gid
     completed = subprocess.run(
         ["node", str(service_root / "cli.mjs"), "enrollment", "create", "--state", str(state / "relay.db")],
-        text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        check=True,
+        **run_kwargs,
     )
     try:
         value = json.loads(completed.stdout)
@@ -229,8 +254,11 @@ def create_enrollment(service_root: Path, state: Path, account: pwd.struct_passw
     if not isinstance(value, dict) or not isinstance(value.get("code"), str):
         raise RuntimeError("Link Relay enrollment command returned an invalid code")
     if account is not None and os.geteuid() == 0:
-        for path in (state, *state.iterdir()):
-            os.chown(path, account.pw_uid, account.pw_gid)
+        os.chown(state, account.pw_uid, account.pw_gid, follow_symlinks=False)
+        for path in state.iterdir():
+            if path.is_symlink():
+                raise ValueError(f"Link Relay state directory cannot contain a symbolic link: {path}")
+            os.chown(path, account.pw_uid, account.pw_gid, follow_symlinks=False)
     return value
 
 

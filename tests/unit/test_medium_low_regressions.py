@@ -1,0 +1,325 @@
+"""Regression tests for Medium and Low audit fixes across backend, web, packaging and skills."""
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import socket
+import sys
+import tomllib
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def _load_module(name: str, relative: str):
+    spec = importlib.util.spec_from_file_location(name, ROOT / relative)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
+# ---------------------------------------------------------------------------
+# Backend fixes
+# ---------------------------------------------------------------------------
+
+def test_toml_text_handles_non_bmp_unicode_and_inline_none():
+    from research_agent.configuration.configuration import toml_text
+
+    doc = {
+        "schema_version": 1,
+        "display": "Reaction 🚀 𠀀",
+        "items": [{"name": "ok", "optional": None}],
+    }
+    encoded = toml_text(doc)
+    parsed = tomllib.loads(encoded)
+    assert parsed["display"] == "Reaction 🚀 𠀀"
+    assert parsed["items"] == [{"name": "ok"}]
+
+
+def test_artifact_read_preserves_media_type_and_detects_tampering(tmp_path: Path):
+    from research_agent.application import evidence
+    from research_agent.research.workspace import admit_research_workspace, initialize_workspace
+
+    ws = tmp_path / "ws"
+    initialize_workspace(ws, "ws-art-mt", "research")
+    admit_research_workspace(ws)
+    created = evidence.dispatch("create", {
+        "root": str(ws),
+        "name": "notes.md",
+        "content": "# hello\n",
+        "media_type": "text/markdown",
+    })
+    read_back = evidence.dispatch("read", {"root": str(ws), "artifact_id": created["artifact_id"]})
+    assert read_back["media_type"] == "text/markdown"
+    assert read_back["content"] == "# hello\n"
+
+    # Tamper payload on disk -> artifact_read must fail integrity verification.
+    payload_path = ws / "artifacts" / created["artifact_id"] / "payload"
+    payload_path.write_bytes(b"tampered")
+    with pytest.raises(ValueError, match="artifact_integrity_mismatch"):
+        evidence.dispatch("read", {"root": str(ws), "artifact_id": created["artifact_id"]})
+
+
+def test_job_probe_with_command_does_not_mutate_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from research_agent.application import execution
+    from research_agent.research.workspace import admit_research_workspace, initialize_workspace
+
+    ws = tmp_path / "ws"
+    initialize_workspace(ws, "ws-probe", "research")
+    admit_research_workspace(ws)
+    job_cfg = tmp_path / "job.toml"
+    job_cfg.write_text(
+        '[execution]\nschema_version = 2\ndefault_platform = "local"\n'
+        '[execution.platforms.local]\ndefault_scheduler = "main"\n'
+        'schedulers.main.executor = "qrun"\ntransport = "local"\n'
+        f'storage.work_root = "{tmp_path / "work"}"\n'
+    )
+    monkeypatch.setenv("CORAGENT_JOB_CONFIG", str(job_cfg))
+
+    class FakeRuntime:
+        default = "local/main"
+        platforms = {"local/main": object()}
+
+        def job_probe(self, spec, platform=None):
+            return {"platform": platform, "available": True, "cwd_exists": spec.cwd.is_dir()}
+
+    monkeypatch.setattr(execution, "_job_manager", lambda _root: FakeRuntime())
+    result = execution.dispatch("probe", {
+        "root": str(ws),
+        "job_id": "job_1",
+        "command": ["true"],
+    })
+    assert result["available"] is True
+    assert not (ws / "runs/jobs/job_1").exists()
+
+
+def test_empty_xdg_runtime_dir_falls_back_to_absolute_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from research_agent.bootstrap.layout import paths
+
+    monkeypatch.setenv("XDG_RUNTIME_DIR", "")
+    guards = paths(tmp_path / "install").guards
+    assert guards.is_absolute()
+    assert str(guards).startswith(f"/run/user/{os.getuid()}/coragent/")
+
+
+def test_type_guards_in_config_contract_and_execution_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from research_agent.application.execution_environment import check_binding
+    from research_agent.jobs.config_contract import resolve_target
+
+    settings = {
+        "execution": {
+            "default_platform": "local",
+            "platforms": {"local": {"default_scheduler": "main", "schedulers": {"main": {"executor": "qrun"}}}},
+        }
+    }
+    with pytest.raises(ValueError, match="execution_platform_unavailable"):
+        resolve_target(settings, {"platform": None})
+
+    from research_agent.application import execution_environment
+
+    monkeypatch.setattr(
+        execution_environment,
+        "check_configuration",
+        lambda _params: (None, {"environment": "local/main", "backend": "gaussian", "runtime": "python", "python": {}}),
+    )
+    with pytest.raises(ValueError, match="executor_binding_invalid"):
+        check_binding({
+            "command": ["python3"],
+            "metadata": {
+                "execution_argv": ["run.py"],
+                "executor": "not-a-dict",
+            },
+        }, probe=False)
+
+
+# ---------------------------------------------------------------------------
+# Web, CLI & Packaging fixes
+# ---------------------------------------------------------------------------
+
+def test_coragent_web_host_header_and_token_validation(tmp_path: Path):
+    sys.path.insert(0, str(ROOT / "apps/web"))
+    try:
+        from coragent_web import cli, server
+
+        assert server._host_allowed_for_loopback("127.0.0.1:8766", "127.0.0.1") is True
+        assert server._host_allowed_for_loopback("localhost:8766", "127.0.0.1") is True
+        assert server._host_allowed_for_loopback("[::1]:8766", "::1") is True
+        assert server._host_allowed_for_loopback("evil.example:8766", "127.0.0.1") is False
+
+        with pytest.raises(SystemExit):
+            cli.main([
+                "--provider", "/bin/true",
+                "serve", "--state-dir", str(tmp_path),
+                "--host", "0.0.0.0", "--allow-remote",
+                "--auth-token", "   ",
+            ])
+    finally:
+        sys.path.remove(str(ROOT / "apps/web"))
+
+
+def test_coragent_web_ipv6_server_selects_af_inet6(tmp_path: Path):
+    sys.path.insert(0, str(ROOT / "apps/web"))
+    try:
+        from coragent_web.provider import ProviderClient
+        from coragent_web.server import create_server
+
+        provider = ProviderClient("/bin/true", tmp_path)
+        try:
+            srv = create_server("::1", 0, tmp_path, provider=provider)
+        except OSError:
+            pytest.skip("IPv6 loopback unavailable in this environment")
+        try:
+            assert srv.address_family == socket.AF_INET6
+        finally:
+            srv.server_close()
+    finally:
+        sys.path.remove(str(ROOT / "apps/web"))
+
+
+def test_research_web_bridge_sanitize_handles_corrupt_state_dir(tmp_path: Path):
+    import subprocess
+
+    link_state = tmp_path / "symlink-state"
+    real_state = tmp_path / "real-state"
+    real_state.mkdir()
+    link_state.symlink_to(real_state)
+    completed = subprocess.run(
+        [sys.executable, str(ROOT / "apps/cli/research_web_bridge.py"), "--state-dir", str(link_state), "--workspace-root", str(tmp_path / "ws")],
+        input=json.dumps({"schema_version": "research-memory-provider-request/1", "request_id": "req-1", "operation": "catalog"}) + "\n",
+        env={**os.environ, "CORAGENT_PYTHON": sys.executable},
+        text=True,
+        capture_output=True,
+        check=True,
+    )
+    reply = json.loads(completed.stdout.strip())
+    assert reply["ok"] is False
+    assert "Traceback" not in completed.stderr
+
+
+def test_link_relay_discovery_has_no_hardcoded_developer_paths():
+    from coragent_packaging.installer.link_relay_discovery import DEFAULT_RELAY_ROOTS
+
+    assert len(DEFAULT_RELAY_ROOTS) == 2
+    assert DEFAULT_RELAY_ROOTS[0] == Path("/opt/coragent-relay")
+    assert DEFAULT_RELAY_ROOTS[1].parts[-3:] == (".local", "share", "coragent-relay")
+    source = (ROOT / "packaging/coragent_packaging/installer/link_relay_discovery.py").read_text()
+    assert "/home/iaw/" not in source
+    assert "/home/soft/" not in source
+
+
+def test_uninstall_link_relay_unquote_systemd_handles_unquoted_escapes():
+    from coragent_packaging.installer.uninstall_link_relay import _unquote_systemd
+
+    assert _unquote_systemd(r"/opt/my\x20relay/100%%/apps/relay") == "/opt/my relay/100%/apps/relay"
+    assert _unquote_systemd(r'"/opt/my relay/100%%/apps/relay"') == "/opt/my relay/100%/apps/relay"
+
+
+def test_uninstall_honors_xdg_config_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from coragent_packaging.installer import uninstall
+
+    custom_xdg = tmp_path / "xdg-cfg"
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(custom_xdg))
+    assert uninstall._user_systemd_dir() == custom_xdg / "systemd/user"
+
+
+# ---------------------------------------------------------------------------
+# Skills fixes
+# ---------------------------------------------------------------------------
+
+def test_gaussian_relaxed_scan_distinguishes_scan_points_from_opt_cycles(tmp_path: Path):
+    gaussian_io = _load_module("test_gaussian_io_scan", "skills/chemical/gaussian/scripts/gaussian_io.py")
+    log = tmp_path / "relaxed_scan.log"
+    lines = ["#p HF/STO-3G Opt=ModRedundant\n ----\n"]
+    # 3 scan points, 2 optimization cycles each, MaxCycles = 50
+    for pt in range(1, 4):
+        for cyc in range(1, 3):
+            lines.append(f" Step number {cyc} out of a maximum of 50 on scan point {pt} out of 3\n")
+            lines.append(f" SCF Done:  E(RHF) =  {-75.0 - pt * 0.1 - cyc * 0.01:.6f} A.U. after 5 cycles\n")
+    lines.append(" Normal termination of Gaussian\n")
+    log.write_text("".join(lines))
+    parsed = gaussian_io.parse_scan_log(log)
+    assert parsed["summary"]["scan_complete"] is True
+    assert len(parsed["profile"]["points"]) == 3
+    assert [p["point_number"] for p in parsed["profile"]["points"]] == [1, 2, 3]
+    assert parsed["profile"]["points"][0]["energy_hartree"] == pytest.approx(-75.12)
+
+
+def test_gaussian_bidirectional_irc_parses_both_paths():
+    gaussian_io = _load_module("test_gaussian_io_bi_irc", "skills/chemical/gaussian/scripts/gaussian_io.py")
+    lines = [
+        " #p HF/STO-3G IRC=(CalcFC,MaxPoints=2)",
+        " Beginning calculation of the FORWARD path.",
+        " SCF Done:  E(RHF) =  -75.1 A.U. after 5 cycles",
+        " Point Number:   1          Path Number:   1",
+        " CURRENT STRUCTURE",
+        " 1 6 0.0 0.0 0.0",
+        " NET REACTION COORDINATE UP TO THIS POINT = 0.10",
+        " SCF Done:  E(RHF) =  -75.2 A.U. after 5 cycles",
+        " Point Number:   2          Path Number:   1",
+        " CURRENT STRUCTURE",
+        " 1 6 0.1 0.0 0.0",
+        " NET REACTION COORDINATE UP TO THIS POINT = 0.20",
+        " Beginning calculation of the REVERSE path.",
+        " SCF Done:  E(RHF) =  -75.15 A.U. after 5 cycles",
+        " Point Number:   1          Path Number:   2",
+        " CURRENT STRUCTURE",
+        " 1 6 -0.1 0.0 0.0",
+        " NET REACTION COORDINATE UP TO THIS POINT = 0.10",
+    ]
+    parsed = gaussian_io.parse_irc_path(lines, route="#p HF/STO-3G IRC=(CalcFC,MaxPoints=2)")
+    assert parsed["point_count"] == 3
+
+
+def test_xtb_vibrational_spectrum_omits_translational_rotational_zero_modes(tmp_path: Path):
+    xtb_parser = _load_module("test_xtb_parser_vib", "skills/chemical/xtb/scripts/parser.py")
+    vib = tmp_path / "vibspectrum"
+    vib.write_text(
+        "$vibrational spectrum\n"
+        "     1                 0.00           0.00000    NO    NO\n"
+        "     2                 0.00           0.00000    NO    NO\n"
+        "     3                 0.00           0.00000    NO    NO\n"
+        "     4                 0.00           0.00000    NO    NO\n"
+        "     5                 0.00           0.00000    NO    NO\n"
+        "     6                 0.00           0.00000    NO    NO\n"
+        "     7     a         350.12          12.34567   YES    NO\n"
+        "     8     a        1620.45          45.00000   YES    NO\n"
+    )
+    freqs = xtb_parser.parse_vibrational_spectrum(vib)
+    assert freqs == [350.12, 1620.45]
+
+
+def test_email_rejects_crlf_in_subject_and_attachment_path(tmp_path: Path):
+    sys.path.insert(0, str(ROOT / "skills/core/email/scripts"))
+    try:
+        from notify_lib.artifacts import workspace_path
+        from notify_lib.delivery import _validate_message
+
+        with pytest.raises(ValueError, match="line breaks"):
+            workspace_path(tmp_path, "reports/a\r\nb.txt", must_exist=False)
+        with pytest.raises(ValueError, match="line breaks"):
+            _validate_message({
+                "schema_version": "ts-email-message/1",
+                "message_id": "msg-1",
+                "subject": "hello\r\nBcc: evil@example.com",
+                "body": "ok",
+            })
+    finally:
+        sys.path.remove(str(ROOT / "skills/core/email/scripts"))
+
+
+def test_cf22d_rejects_zero_temperature_and_batch_rejects_zero_timeout():
+    cf22d_settings = _load_module("test_cf22d_settings", "skills/chemical/cf22d/scripts/settings.py")
+    with pytest.raises(ValueError, match="temperature"):
+        cf22d_settings.normalize_pyscf_settings({"temperature": "0.0"}, "thermo")
+
+    batch = _load_module("test_batch_timeout", "skills/core/batch-schedulers/scripts/batch.py")
+    base_req = {"request_id": "coragent-" + "a" * 64, "job_id": "job_1", "cwd": "/tmp", "script": "run.sh"}
+    with pytest.raises(ValueError, match="positive"):
+        batch.submit_arguments("slurm", {**base_req, "timeout_seconds": 0})
+    with pytest.raises(ValueError, match="positive"):
+        batch.submit_arguments("slurm", {**base_req, "resources": {"walltime": "00:00:00"}})

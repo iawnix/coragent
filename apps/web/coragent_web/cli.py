@@ -76,7 +76,14 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("non-loopback --host requires --allow-remote")
     if args.auth_token_file and os.environ.get("CORAGENT_WEB_AUTH_TOKEN"):
         parser.error("--auth-token-file cannot be combined with CORAGENT_WEB_AUTH_TOKEN")
-    auth_token = _read_auth_token_file(args.auth_token_file) if args.auth_token_file else args.auth_token
+    if args.auth_token_file:
+        auth_token = _read_auth_token_file(args.auth_token_file)
+    elif args.auth_token is not None:
+        auth_token = args.auth_token.strip()
+        if not auth_token or TOKEN_PATTERN.fullmatch(auth_token) is None:
+            parser.error("--auth-token / CORAGENT_WEB_AUTH_TOKEN must match ^[A-Za-z0-9_-]{8,100}$")
+    else:
+        auth_token = None
     if not _is_loopback(args.host) and not auth_token:
         parser.error("non-loopback --host requires --auth-token-file, --auth-token, or CORAGENT_WEB_AUTH_TOKEN")
     if args.source_root:

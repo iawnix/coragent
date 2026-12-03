@@ -75,6 +75,23 @@ def validate_install_root(path: Path) -> None:
         raise ValueError(f"installation releases path is not a directory: {releases}")
 
 
+def validate_state_dir(path: Path) -> None:
+    forbidden = {Path("/var"), Path("/var/lib"), Path("/etc"), Path("/opt"), Path("/usr"), Path("/tmp"), Path("/home"), Path("/root")}
+    if path in forbidden:
+        raise ValueError(f"refusing to remove broad state directory: {path}")
+    if not path.exists():
+        return
+    if path.is_symlink() or not path.is_dir():
+        raise ValueError(f"Relay state directory must be a physical directory: {path}")
+    allowed = {"relay.db", "relay.db-wal", "relay.db-shm"}
+    unexpected = []
+    for child in sorted(path.iterdir()):
+        if child.name not in allowed or child.is_symlink() or not child.is_file():
+            unexpected.append(child.name)
+    if unexpected:
+        raise ValueError(f"Relay state directory contains unmanaged entries: {', '.join(unexpected)}")
+
+
 def service_directory(scope: str) -> Path:
     if scope == "system":
         return Path("/etc/systemd/system")
@@ -105,8 +122,8 @@ def unit_belongs_to_root(unit: Path, root: Path) -> bool:
 def _unquote_systemd(value: str) -> str:
     value = value.strip()
     if len(value) >= 2 and value[0] == value[-1] == '"':
-        value = value[1:-1].replace("\\\"", '"').replace("\\\\", "\\").replace("%%", "%")
-    return value
+        value = value[1:-1].replace('\\"', '"')
+    return value.replace("\\x20", " ").replace("\\x09", "\t").replace("%%", "%").replace("\\\\", "\\")
 
 
 def systemctl_args(scope: str) -> list[str]:
@@ -155,6 +172,8 @@ def main(argv: list[str] | None = None) -> int:
         if state == root or root in state.parents or state in root.parents:
             raise ValueError("--state-dir must be independent from --install-root")
         validate_install_root(root)
+        if args.purge_state:
+            validate_state_dir(state)
         if args.service_scope == "system" and os.geteuid() != 0:
             raise ValueError("system Relay service removal requires root; choose --service-scope user")
         if not args.non_interactive:

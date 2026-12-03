@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import secrets
+import socket
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -55,6 +57,45 @@ def serve(
     return bool(watcher and watcher.restart_requested)
 
 
+class _IPv6ThreadingHTTPServer(ThreadingHTTPServer):
+    address_family = socket.AF_INET6
+
+
+def _is_loopback_host(host: str) -> bool:
+    if host.lower() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _host_allowed_for_loopback(header: str, bound_host: str) -> bool:
+    value = header.strip().lower()
+    if not value:
+        return False
+    if value.startswith("["):
+        end = value.find("]")
+        if end == -1:
+            return False
+        hostname = value[1:end]
+        rest = value[end + 1:]
+        if rest and not (rest.startswith(":") and rest[1:].isdigit()):
+            return False
+    else:
+        hostname, sep, port = value.rpartition(":")
+        if sep and port.isdigit():
+            pass
+        else:
+            hostname = value
+    if hostname == "localhost" or hostname == bound_host.lower():
+        return True
+    try:
+        return ipaddress.ip_address(hostname).is_loopback
+    except ValueError:
+        return False
+
+
 def create_server(
     host: str,
     port: int,
@@ -65,16 +106,27 @@ def create_server(
 ) -> ThreadingHTTPServer:
     # The provider owns state directory validation and all workspace locations.
     client = provider
-    return ThreadingHTTPServer((host, port), _make_handler(client, auth_token=auth_token))
+    server_cls = ThreadingHTTPServer
+    try:
+        if ipaddress.ip_address(host).version == 6:
+            server_cls = _IPv6ThreadingHTTPServer
+    except ValueError:
+        pass
+    return server_cls((host, port), _make_handler(client, auth_token=auth_token, bound_host=host))
 
 
-def _make_handler(provider: ProviderClient, *, auth_token: str | None = None):
+def _make_handler(provider: ProviderClient, *, auth_token: str | None = None, bound_host: str = "127.0.0.1"):
     class ExplorerHandler(BaseHTTPRequestHandler):
         server_version = "coragent-web/1.0"
 
         def do_GET(self) -> None:  # noqa: N802
             parsed = urlparse(self.path)
             try:
+                if not auth_token and _is_loopback_host(bound_host):
+                    host_header = self.headers.get("Host", "")
+                    if not _host_allowed_for_loopback(host_header, bound_host):
+                        self._send_error("Host header is not allowed", status=HTTPStatus.FORBIDDEN)
+                        return
                 if auth_token and parsed.path.startswith("/api/"):
                     authorization = self.headers.get("Authorization", "")
                     expected = f"Bearer {auth_token}"
@@ -113,8 +165,8 @@ def _make_handler(provider: ProviderClient, *, auth_token: str | None = None):
                 self._send_error(str(error), status=HTTPStatus.BAD_REQUEST, retryable=error.retryable)
             except (OSError, ValueError) as error:
                 self._send_error(str(error), status=HTTPStatus.BAD_REQUEST)
-            except Exception as error:  # noqa: BLE001 - the HTTP boundary always emits a bounded record
-                self._send_error(str(error), status=HTTPStatus.INTERNAL_SERVER_ERROR, retryable=True)
+            except Exception:  # noqa: BLE001 - the HTTP boundary always emits a bounded record
+                self._send_error("Research memory request failed", status=HTTPStatus.INTERNAL_SERVER_ERROR, retryable=True)
 
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
             return

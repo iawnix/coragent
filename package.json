@@ -31,8 +31,6 @@
     "test:native-pi": "python3 tools/test/runner.py native-pi",
     "test:framework": "node --test tests/node/research-memory.test.mjs",
     "test:coragent": "python3 tools/test/runner.py native-pi",
-    "test:remote-smoke": "python3 tools/test/runner.py remote-smoke --",
-    "test:live-eval": "python3 tools/test/runner.py live-eval --",
     "release:agent": "python3 packaging/coragent_packaging/build/build_release.py --output-dir dist/agent --json",
     "release:build": "python3 packaging/coragent_packaging/build/build_package.py --output-dir dist/package --json",
     "typecheck": "python3 tools/generate_contracts.py --check && tsc --noEmit",

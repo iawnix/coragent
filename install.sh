@@ -7,17 +7,19 @@ SCRIPT_ROOT=""
 if [[ -n "${BASH_SOURCE[0]:-}" ]]; then
   SCRIPT_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 fi
-for candidate in \
-  "${SCRIPT_ROOT}/packaging/coragent_packaging/installer/installer.py" \
-  "${SCRIPT_ROOT}/libexec/maintenance/packaging/coragent_packaging/installer/installer.py" \
-  "${SCRIPT_ROOT}/runtimes/maintenance/packaging/coragent_packaging/installer/installer.py"; do
-  if [[ -f "${candidate}" ]]; then
-    if [[ ! -t 0 ]] && { true </dev/tty; } 2>/dev/null; then
-      exec python3 -B "${candidate}" install "$@" </dev/tty
+if [[ -n "${SCRIPT_ROOT}" ]]; then
+  for candidate in \
+    "${SCRIPT_ROOT}/packaging/coragent_packaging/installer/installer.py" \
+    "${SCRIPT_ROOT}/libexec/maintenance/packaging/coragent_packaging/installer/installer.py" \
+    "${SCRIPT_ROOT}/runtimes/maintenance/packaging/coragent_packaging/installer/installer.py"; do
+    if [[ -f "${candidate}" ]]; then
+      if [[ ! -t 0 ]] && { true </dev/tty; } 2>/dev/null; then
+        exec python3 -B "${candidate}" install "$@" </dev/tty
+      fi
+      exec python3 -B "${candidate}" install "$@"
     fi
-    exec python3 -B "${candidate}" install "$@"
-  fi
-done
+  done
+fi
 
 # Standalone recovery: obtain the dispatcher when the local installation is missing.
 command -v git >/dev/null 2>&1 || { printf 'Git is required for recovery.\n' >&2; exit 127; }
@@ -28,4 +30,8 @@ trap 'exit 143' TERM
 git clone --quiet --depth 1 --no-checkout -- "${CORAGENT_INSTALL_REPO:-https://github.com/iawnix/coragent.git}" "${bootstrap_root}/source"
 git -C "${bootstrap_root}/source" fetch --quiet --depth 1 origin "${CORAGENT_INSTALL_REF:-main}"
 git -C "${bootstrap_root}/source" checkout --quiet --detach FETCH_HEAD
-python3 -B "${bootstrap_root}/source/packaging/coragent_packaging/installer/installer.py" install "$@"
+if [[ ! -t 0 ]] && { true </dev/tty; } 2>/dev/null; then
+  python3 -B "${bootstrap_root}/source/packaging/coragent_packaging/installer/installer.py" install "$@" </dev/tty
+else
+  python3 -B "${bootstrap_root}/source/packaging/coragent_packaging/installer/installer.py" install "$@"
+fi

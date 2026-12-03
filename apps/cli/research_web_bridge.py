@@ -93,10 +93,17 @@ def _request_id(value: object) -> str:
 
 
 def _sanitize(message: str, state_dir: str, workspace_roots: list[str] | None) -> str:
-    for row in catalog_for_web(state_dir, workspace_roots).list(discover=False):
+    try:
+        rows = catalog_for_web(state_dir, workspace_roots).list(discover=False)
+    except (OSError, ValueError):
+        rows = []
+    for row in rows:
         source_root = row.get("source_root")
         if isinstance(source_root, str) and source_root:
             message = message.replace(source_root, "<workspace>")
+    for root in workspace_roots or ():
+        if isinstance(root, str) and root:
+            message = message.replace(root, "<workspace>")
     return message.replace(state_dir, "<state>").replace("source_root", "workspace location")[:4000]
 
 

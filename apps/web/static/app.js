@@ -1,6 +1,6 @@
 "use strict";
 const $ = id => document.getElementById(id);
-const state = {token:"", workspace:null, next:null, generation:0, detail:null};
+const state = {token:"", workspace:null, next:null, generation:0, detail:null, detailGeneration:0, detailLoading:false};
 const source = {user:"用户任务", runtime:"执行记录", agent:"研究笔记"};
 const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 let authenticate;
@@ -10,9 +10,13 @@ async function api(path) {
   const result = await fetch(target, {cache:"no-store", headers: state.token ? {Authorization:`Bearer ${state.token}`} : {}});
   if (result.status === 401) {
     state.token = "";
-    if (!authenticate) authenticate = new Promise(resolve => {
-      $("auth").showModal();
-      $("auth-form").onsubmit = event => {event.preventDefault(); state.token = $("token").value; $("token").value=""; $("auth").close(); authenticate=null; resolve();};
+    if (!authenticate) authenticate = new Promise((resolve, reject) => {
+      const dialog = $("auth");
+      const cleanup = () => { $("auth-form").onsubmit = null; dialog.oncancel = null; dialog.onclose = null; authenticate = null; };
+      $("auth-form").onsubmit = event => {event.preventDefault(); state.token = $("token").value; $("token").value=""; cleanup(); dialog.close(); resolve();};
+      dialog.oncancel = () => { $("token").value=""; cleanup(); reject(Error("需要访问令牌")); };
+      dialog.onclose = () => { if (authenticate) { $("token").value=""; cleanup(); reject(Error("需要访问令牌")); } };
+      if (!dialog.open) dialog.showModal();
     });
     await authenticate; return api(path);
   }
@@ -45,9 +49,17 @@ async function search(append=false,generation=state.generation) {
   state.next=data.next_offset; $("more").hidden=state.next===null;
 }
 async function detail(ref,offset=0) {
+  if (offset > 0 && state.detailLoading) return;
   const workspace=state.workspace;
-  const result=await api(route(`record/${encodeURIComponent(ref)}?offset=${offset}`));
-  if(workspace!==state.workspace)return;
+  const generation=offset === 0 ? ++state.detailGeneration : state.detailGeneration;
+  state.detailLoading=true;
+  let result;
+  try {
+    result=await api(route(`record/${encodeURIComponent(ref)}?offset=${offset}`));
+  } finally {
+    if (generation === state.detailGeneration) state.detailLoading=false;
+  }
+  if(workspace!==state.workspace || generation!==state.detailGeneration)return;
   if(!offset) {
     $("detail-content").textContent="";
     $("detail-links")?.remove();

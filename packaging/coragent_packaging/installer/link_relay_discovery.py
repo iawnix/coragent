@@ -16,8 +16,6 @@ from typing import Any
 
 
 DEFAULT_RELAY_ROOTS = (
-    Path("/home/iaw/soft/coragent-link"),
-    Path("/home/soft/coragent-link"),
     Path("/opt/coragent-relay"),
     Path.home() / ".local/share/coragent-relay",
 )

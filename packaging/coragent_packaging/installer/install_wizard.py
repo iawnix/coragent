@@ -2269,7 +2269,6 @@ ReadWritePaths={_systemd_quote(app_paths(root).log)}
 ReadWritePaths={_systemd_quote(Path('/run/coragent') if args.service_scope == 'system' else Path(runtime_dir) / 'coragent')}
 ReadWritePaths={_systemd_quote(app_paths(root).pi_config)}
 ReadWritePaths={_systemd_quote(app_paths(root).config)}
-ReadWritePaths={_systemd_quote(Path(runtime_dir) / 'coragent')}
 ReadWritePaths={_systemd_quote(workspace_root)}
 
 [Install]
@@ -2358,7 +2357,10 @@ def _selected_service_names(args: argparse.Namespace) -> list[str]:
 
 
 def _service_unit_directory(scope: str) -> Path:
-    return Path("/etc/systemd/system") if scope == "system" else Path.home() / ".config/systemd/user"
+    if scope == "system":
+        return Path("/etc/systemd/system")
+    config_home = (os.environ.get("XDG_CONFIG_HOME") or "").strip()
+    return Path(config_home or (Path.home() / ".config")) / "systemd/user"
 
 
 def _service_working_directory(content: str) -> str | None:
@@ -2543,29 +2545,37 @@ def align_service_ownership(args: argparse.Namespace) -> None:
     if root.is_symlink() or not root.is_dir():
         raise ValueError(f"installation root must be a physical directory: {root}")
     for owned_root in (root, app_paths(root).config, app_paths(root).state):
+        if owned_root.is_symlink():
+            raise ValueError(f"installation directory cannot be a symbolic link: {owned_root}")
+        if not owned_root.exists():
+            continue
+        if not owned_root.is_dir():
+            raise ValueError(f"installation directory must be a physical directory: {owned_root}")
         for current, directories, files in os.walk(owned_root, followlinks=False):
             current_path = Path(current)
-            os.chown(current_path, account.pw_uid, account.pw_gid)
+            if current_path.is_symlink():
+                continue
+            os.chown(current_path, account.pw_uid, account.pw_gid, follow_symlinks=False)
             for name in [*directories, *files]:
                 child = current_path / name
                 if not child.is_symlink():
-                    os.chown(child, account.pw_uid, account.pw_gid)
+                    os.chown(child, account.pw_uid, account.pw_gid, follow_symlinks=False)
     workspace_root = Path(args.workspace_root)
     if workspace_root.is_symlink() or not workspace_root.is_dir():
         raise ValueError(f"workspace root must be a physical directory: {workspace_root}")
-    current = workspace_root.stat()
+    current = workspace_root.lstat()
     if current.st_uid not in {account.pw_uid, os.getuid()}:
         raise ValueError(
             f"workspace root is owned by another account: {workspace_root}; "
             f"make it accessible to {args.service_user} before installing the system service"
         )
-    os.chown(workspace_root, account.pw_uid, account.pw_gid)
+    os.chown(workspace_root, account.pw_uid, account.pw_gid, follow_symlinks=False)
     catalog = workspace_root / ".coragent-catalog"
     if catalog.is_dir() and not catalog.is_symlink():
-        os.chown(catalog, account.pw_uid, account.pw_gid)
+        os.chown(catalog, account.pw_uid, account.pw_gid, follow_symlinks=False)
         for entry in catalog.iterdir():
             if entry.is_file() and not entry.is_symlink():
-                os.chown(entry, account.pw_uid, account.pw_gid)
+                os.chown(entry, account.pw_uid, account.pw_gid, follow_symlinks=False)
 
 
 def app_server_service_instances(scope: list[str]) -> list[str]:

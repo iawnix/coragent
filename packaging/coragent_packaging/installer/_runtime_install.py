@@ -317,7 +317,7 @@ def _prepare_base(
     if effective_action != "reuse":
         if conda is None:
             raise RuntimeInstallError("Conda is required to create or update the control base")
-        local_lock = _offline_conda_lock(lock_path)
+        local_lock = _offline_conda_lock(lock_path, work_dir=prefix.parent)
         try:
             completed = subprocess.run(
                 _conda_env_command(conda, effective_action, prefix, local_lock or lock_path),
@@ -595,7 +595,7 @@ def _conda_env_command(conda: str, action: str, prefix: Path, lock_path: Path) -
             "--prefix", str(prefix), "--file", str(lock_path)]
 
 
-def _offline_conda_lock(lock: Path) -> Path | None:
+def _offline_conda_lock(lock: Path, *, work_dir: Path | None = None) -> Path | None:
     """Use package-cache archives for explicit locks when they are available."""
     values = os.environ.get("CONDA_PKGS_DIRS", "")
     caches = [Path(value) for value in values.split(os.pathsep) if value]
@@ -620,6 +620,15 @@ def _offline_conda_lock(lock: Path) -> Path | None:
         changed = True
     if not changed:
         return None
-    path = lock.with_name("." + lock.name + ".offline")
-    path.write_text("\n".join(rewritten) + "\n")
-    return path
+    target_dir = work_dir if work_dir is not None else Path(tempfile.gettempdir())
+    target_dir.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(
+        "w",
+        encoding="utf-8",
+        dir=target_dir,
+        prefix=f".{lock.name}.",
+        suffix=".offline",
+        delete=False,
+    ) as stream:
+        stream.write("\n".join(rewritten) + "\n")
+        return Path(stream.name)

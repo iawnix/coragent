@@ -100,6 +100,10 @@ def choose_options(args: argparse.Namespace, root: Path) -> None:
     purge_relay_state = getattr(args, "purge_relay_state", False)
     if keep_relay and (getattr(args, "purge_all", False) or purge_relay_state):
         raise ValueError("--keep-link-relay cannot be combined with --purge-relay-state or --purge-all")
+    if keep_relay and getattr(args, "remove_root", False) and (
+        _owned_relay(root) is not None or (root / "runtimes/link-relay").exists()
+    ):
+        raise ValueError("--keep-link-relay cannot be combined with --remove-root while Link Relay resides under the installation root")
     if getattr(args, "purge_all", False):
         args.purge_workspaces = args.purge_config = args.purge_runtime = args.remove_root = True
         args.purge_relay_state = True
@@ -176,8 +180,13 @@ def systemctl_args(scope: str) -> list[str]:
     return ["systemctl"]
 
 
+def _user_systemd_dir() -> Path:
+    config_home = (os.environ.get("XDG_CONFIG_HOME") or "").strip()
+    return Path(config_home or (Path.home() / ".config")) / "systemd/user"
+
+
 def service_belongs_to_root(name: str, root: Path, scope: str) -> bool:
-    directory = Path.home() / ".config/systemd/user" if scope == "user" else Path("/etc/systemd/system")
+    directory = _user_systemd_dir() if scope == "user" else Path("/etc/systemd/system")
     path = directory / name
     try:
         content = path.read_text(encoding="utf-8")
@@ -295,23 +304,25 @@ def app_server_instances(command: list[str]) -> list[str]:
 
 
 def remove_service_units(args: argparse.Namespace, root: Path) -> list[str]:
+    user_dir = _user_systemd_dir()
     locations: list[Path] = []
     if args.service_scope in {"auto", "user"}:
-        locations.append(Path.home() / ".config/systemd/user")
+        locations.append(user_dir)
     if args.service_scope in {"auto", "system"}:
         locations.append(Path("/etc/systemd/system"))
     removed: list[str] = []
     for directory in locations:
         changed = False
+        scope = "user" if directory == user_dir else "system"
         for name in SERVICE_NAMES:
+            if name == "coragent-relay.service" and getattr(args, "keep_link_relay", False):
+                continue
             path = directory / name
-            scope = "user" if directory == Path.home() / ".config/systemd/user" else "system"
             if path.is_file() and not path.is_symlink() and service_belongs_to_root(name, root, scope):
                 path.unlink()
                 removed.append(str(path))
                 changed = True
         if changed and shutil.which("systemctl"):
-            scope = "user" if directory == Path.home() / ".config/systemd/user" else "system"
             subprocess.run([*systemctl_args(scope), "daemon-reload"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
     return removed
 
@@ -407,11 +418,23 @@ def uninstall(args: argparse.Namespace, *, show_progress: bool = False) -> dict[
         if args.purge_runtime:
             # Cluster software and scientific environments have independent ownership.
             # External environments require a matching installation ownership receipt.
-            config = json.loads((app_paths(root).marker).read_text())
-            env_root = Path(config["env_root"])
-            receipt = env_root / "installation-owner.json"
-            if receipt.is_file() and json.loads(receipt.read_text()).get("install_root") == str(root):
-                managed.append(env_root)
+            marker = app_paths(root).marker
+            if marker.is_file() and not marker.is_symlink():
+                try:
+                    config = json.loads(marker.read_text(encoding="utf-8"))
+                except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+                    config = {}
+                raw_env_root = config.get("env_root") if isinstance(config, dict) else None
+                if isinstance(raw_env_root, str) and raw_env_root:
+                    env_root = Path(raw_env_root)
+                    if env_root.is_absolute() and not env_root.is_symlink() and env_root.resolve() not in {Path("/"), Path.home(), Path.home().parent, root}:
+                        receipt = env_root / "installation-owner.json"
+                        if receipt.is_file() and not receipt.is_symlink():
+                            try:
+                                if json.loads(receipt.read_text(encoding="utf-8")).get("install_root") == str(root):
+                                    managed.append(env_root)
+                            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+                                pass
             managed.append(app_paths(root).state / 'installation/python')
         if args.purge_config:
             managed.extend([app_paths(root).pi_config, app_paths(root).marker, app_paths(root).locator, app_paths(root).config_file, app_paths(root).credentials, app_paths(root).generated, root / "libexec/maintenance", root / "runtimes/maintenance", root / "uninstall.sh", app_paths(root).state / 'host/link.json', app_paths(root).state / 'host/host.token'])
