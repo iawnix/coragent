@@ -4,7 +4,8 @@ import { SESSION_ADMISSION_SERVICE_ID } from "./admission/session.mjs";
 import { CLIENT_QUERIES_SERVICE_ID } from "./services/queries.mjs";
 import { createSessionCatalog } from "./session-catalog.mjs";
 import { startSessionWorker } from "./worker-process.mjs";
-import { realpath, mkdir, open, lstat } from "node:fs/promises";
+import { realpath, mkdir, open, lstat, link, unlink } from "node:fs/promises";
+import { isDeepStrictEqual } from "node:util";
 import { createWorkspaceCatalog } from "../host/workspaces.mjs";
 import { randomBytes } from "node:crypto";
 import { join, resolve } from "node:path";
@@ -28,7 +29,7 @@ export async function createCoRAgentHarnessBackend(options = {}) {
   const timers = new Set();
   const serverId = options.serverId || "local";
   let socketPath = options.socketPath || join(serverDirectory, `${serverId}.sock`);
-  let eventHandler = () => {}, closed = false;
+  let eventHandler = () => {}, closed = false, closePromise;
   const recoveryHealth = { state: "recovering", recovered: 0, failures: [] };
   const workspace = async (id, extra = {}) => (await workspaceCatalog.resolve(id, extra)).source_root;
   const clientDescriptor = sessionId => ({ transport: "unix", server_id: serverId,
@@ -52,16 +53,19 @@ export async function createCoRAgentHarnessBackend(options = {}) {
     eventHandler({ workspace_id: binding.summary.workspaceId, session_id: binding.summary.id,
       session: summaryFor(binding.summary, binding), snapshot: hostSnapshot(binding.snapshot), view: binding.view, event: null });
   }
-  async function serviceCall(binding, service, method, args) {
-    return binding.worker.request("service", { service, method, ...(args === undefined ? {} : { args }) });
+  async function serviceCall(binding, service, method, ...args) {
+    return binding.worker.request("service", { service, method, hasArgs: args.length > 0, ...(args.length > 0 ? { args: args[0] } : {}) });
   }
   async function refreshOutcome(binding) {
     const sequence = binding.sequence;
     const response = await serviceCall(binding, INPUT_SERVICE, "latest");
     if (response.error) throw error(response.error.code, response.error.message);
-    if (!binding.closed && sequence === binding.sequence) binding.snapshot = { ...binding.snapshot,
-      lastResult: submissionOutcome(response.result),
-      faulted: response.result?.status === "unanswered" && response.result?.reason === "faulted" };
+    if (binding.closed || sequence !== binding.sequence) return false;
+    const nextResult = submissionOutcome(response.result);
+    const nextFaulted = response.result?.status === "unanswered" && response.result?.reason === "faulted";
+    if (isDeepStrictEqual(binding.snapshot.lastResult, nextResult) && binding.snapshot.faulted === nextFaulted) return false;
+    binding.snapshot = { ...binding.snapshot, lastResult: nextResult, faulted: nextFaulted };
+    return true;
   }
   function restart(binding) {
     if (closed || binding.closed) return;
@@ -100,8 +104,10 @@ export async function createCoRAgentHarnessBackend(options = {}) {
         if (binding.closed || closed) return;
         binding.snapshot = normalizeLane(view, binding.view, binding.snapshot); binding.view = view; binding.sequence++;
         publish(binding);
-        if (!view.docs["pi.live"]?.run) void refreshOutcome(binding).then(() => publish(binding)).catch(() => {});
+        if (!view.docs["pi.live"]?.run) void refreshOutcome(binding).then(changed => { if (changed) publish(binding); }).catch(() => {});
       };
+      if (closed) throw error("backend_closed", "Harness backend is closed");
+      if (removals.has(key)) throw error("session_removing", "Session is being removed");
       binding.worker = startSessionWorker({ sourceRoot, packageRoot, metadata: summary, producerToken,
         model: model || options.model, onView: update, onExit: () => restart(binding) });
       try {
@@ -153,13 +159,21 @@ export async function createCoRAgentHarnessBackend(options = {}) {
     async readSession(workspaceId, sessionId) { return resultFor(await openBinding(workspaceId, sessionId)); },
     async readView(workspaceId, sessionId) {
       const binding = await openBinding(workspaceId, sessionId);
+      if (!binding.snapshot.operation) await refreshOutcome(binding);
       return { ...binding.view, failure: hostSnapshot(binding.snapshot).runtime_error };
     },
     async createSession({ workspace_id: workspaceId, session_id: sessionId, model }) {
       const cwd = await workspace(workspaceId);
       const summary = await catalog.create({ workspaceId, sessionId, cwd });
-      summaries.set(`${workspaceId}/${summary.id}`, summary);
-      return resultFor(await openBinding(workspaceId, summary.id, model));
+      const key = `${workspaceId}/${summary.id}`;
+      summaries.set(key, summary);
+      try {
+        return await resultFor(await openBinding(workspaceId, summary.id, model));
+      } catch (cause) {
+        summaries.delete(key);
+        await catalog.remove(workspaceId, summary.id).catch(() => {});
+        throw cause;
+      }
     },
     async resumeSession({ workspace_id: workspaceId, session_id: sessionId, model }) {
       restarts.delete(`${workspaceId}/${sessionId}`);
@@ -186,8 +200,8 @@ export async function createCoRAgentHarnessBackend(options = {}) {
       if (params.source === "job_manager") {
         const response = await serviceCall(binding, JOB_ADMISSION_SERVICE_ID, "admit", {
           requestId, eventIds: params.event_ids, mode: params.mode, token: producerToken });
-        if (!response.accepted || response.skipped) return { ...response, client_message_id: requestId,
-          state: response.skipped ? "completed" : "rejected" };
+        if (!response.accepted || response.skipped || response.deferred) return { ...response, client_message_id: requestId,
+          state: response.deferred ? "deferred" : response.skipped ? "completed" : "rejected" };
         return { ...await inputStatus(binding, requestId), pending: response.pending === true, consumed: response.consumed === true };
       }
       const whenBusy = { auto: "followUp", follow_up: "followUp", steer: "steer" }[params.mode || "auto"];
@@ -215,13 +229,31 @@ export async function createCoRAgentHarnessBackend(options = {}) {
     async query(params) {
       const binding = await openBinding(params.workspace_id, params.session_id);
       if (params.query === "view") {
+        if (params.args !== undefined) throw error("invalid_query", "View query does not accept arguments");
         const result = await resultFor(binding);
         return { ...binding.view, failure: result.snapshot.runtime_error };
       }
-      if (params.query === "compaction") return binding.worker.request("compaction/status", { task_id: params.args });
-      if (params.query === "runtime") return binding.worker.request("runtime/status");
-      if (!["telemetry", "research", "systemPrompt"].includes(params.query)) throw error("invalid_query", "Unsupported session query");
-      return serviceCall(binding, CLIENT_QUERIES_SERVICE_ID, params.query, params.args);
+      if (params.query === "compaction") {
+        if (typeof params.args !== "string" || !/^[1-9]\d*$/u.test(params.args) || !Number.isSafeInteger(Number(params.args))) {
+          throw error("invalid_query", "Compaction query requires a task ID");
+        }
+        return binding.worker.request("compaction/status", { task_id: params.args });
+      }
+      if (params.query === "runtime") {
+        if (params.args !== undefined) throw error("invalid_query", "Runtime query does not accept arguments");
+        return binding.worker.request("runtime/status");
+      }
+      if (params.query === "research") {
+        if (params.args !== undefined && (typeof params.args !== "string" || params.args.length > 16_384)) {
+          throw error("invalid_query", "Research query arguments must be text");
+        }
+        return serviceCall(binding, CLIENT_QUERIES_SERVICE_ID, "research", params.args ?? "");
+      }
+      if (params.query === "telemetry" || params.query === "systemPrompt") {
+        if (params.args !== undefined) throw error("invalid_query", `${params.query} query does not accept arguments`);
+        return serviceCall(binding, CLIENT_QUERIES_SERVICE_ID, params.query);
+      }
+      throw error("invalid_query", "Unsupported session query");
     },
     async compact(params) { return (await openBinding(params.workspace_id, params.session_id)).worker.request("compact", { instructions: params.instructions }); },
     async configure(params) { return (await openBinding(params.workspace_id, params.session_id)).worker.request("configure", { thinkingLevel: params.thinking_level }); },
@@ -229,14 +261,18 @@ export async function createCoRAgentHarnessBackend(options = {}) {
     async pause(params) { return (await openBinding(params.workspace_id, params.session_id)).worker.request("abort"); },
     async retry(params) { return (await openBinding(params.workspace_id, params.session_id)).worker.request("runtime/retry", { task_id: params.task_id }); },
     async close() {
-      if (closed) return;
+      if (closePromise) return closePromise;
       closed = true;
-      for (const timer of timers) clearTimeout(timer);
-      await Promise.allSettled([...pending.values()]);
-      await Promise.allSettled([...removals.values()]);
-      await Promise.allSettled([...bindings.values()].map(async binding => { binding.closed = true; await binding.worker.close(); }));
-      bindings.clear();
-      if (!options.workspaceCatalog) await workspaceCatalog.close();
+      closePromise = (async () => {
+        for (const timer of timers) clearTimeout(timer);
+        timers.clear();
+        await Promise.allSettled([...pending.values()]);
+        await Promise.allSettled([...removals.values()]);
+        await Promise.allSettled([...bindings.values()].map(async binding => { binding.closed = true; await binding.worker.close(); }));
+        bindings.clear();
+        if (!options.workspaceCatalog) await workspaceCatalog.close();
+      })();
+      return closePromise;
     },
   };
 }
@@ -453,11 +489,14 @@ function absolute(value, label) {
 async function internalProducerToken(stateRoot) {
   await mkdir(stateRoot, { recursive: true, mode: 0o700 });
   const path = join(stateRoot, "internal-producer.key");
+  const temporary = join(stateRoot, `.internal-producer.${process.pid}.${randomBytes(8).toString("hex")}.tmp`);
   let handle;
   try {
-    handle = await open(path, "wx", 0o600);
+    handle = await open(temporary, "wx", 0o600);
     const token = randomBytes(32).toString("hex");
     await handle.writeFile(token); await handle.sync();
+    await handle.close(); handle = undefined;
+    await link(temporary, path);
     return token;
   } catch (cause) {
     if (cause.code !== "EEXIST") throw cause;
@@ -469,7 +508,10 @@ async function internalProducerToken(stateRoot) {
       if (!/^[a-f0-9]{64}$/u.test(token)) throw error("invalid_producer_identity", "Invalid internal producer identity");
       return token;
     } finally { await existing.close(); }
-  } finally { await handle?.close(); }
+  } finally {
+    await handle?.close().catch(() => {});
+    await unlink(temporary).catch(() => {});
+  }
 }
 
 function error(code, message, retryable = false, cause) {

@@ -25,7 +25,7 @@ index b7376a88..044f8973 100644
  };
  
  export type CompactionCheckpoint =
-@@ -140,7 +143,21 @@ export const CompactionTask = defineTask<CompactionInput, CompactionCheckpoint,
+@@ -140,7 +143,32 @@ export const CompactionTask = defineTask<CompactionInput, CompactionCheckpoint,
  			});
  			if (decision !== undefined && "decline" in decision) return complete(runtime, context);
  			if (decision !== undefined) return place(runtime, firstKept, decision.summary, context);
@@ -41,13 +41,24 @@ index b7376a88..044f8973 100644
 +					supplementError = `summary_prepare_failed: ${String(error)}`;
 +				}
 +			});
-+			if (supplementError !== undefined) throw new Error(supplementError);
++			if (supplementError !== undefined) {
++				await runtime.commit(async (tx) => {
++					const live = await tx.doc(LiveDoc, runtime.conversationId);
++					if (live.compactions !== undefined) {
++						const index = live.compactions.findIndex((status) => status.taskId === runtime.taskId);
++						if (index >= 0) live.compactions.splice(index, 1);
++						if (live.compactions.length === 0) delete live.compactions;
++					}
++					return { status: "terminal", outcome: { status: "failed", error: { message: supplementError, detail: { reason: "summary_prepare_failed" } } } };
++				}, context);
++				return;
++			}
  			const request: SummaryRequest = {
 +				supplements,
  				attempt: 1,
  				model: ref,
  				thinkingLevel: agent.thinkingLevel,
-@@ -167,7 +184,7 @@ export const CompactionTask = defineTask<CompactionInput, CompactionCheckpoint,
+@@ -167,7 +195,7 @@ export const CompactionTask = defineTask<CompactionInput, CompactionCheckpoint,
  				{ role: "system", content: SUMMARIZATION_SYSTEM_PROMPT, timestamp: now },
  				{
  					role: "user",
@@ -56,7 +67,7 @@ index b7376a88..044f8973 100644
  					timestamp: now,
  				},
  			];
-@@ -240,8 +257,10 @@ export const CompactionTask = defineTask<CompactionInput, CompactionCheckpoint,
+@@ -240,8 +268,10 @@ export const CompactionTask = defineTask<CompactionInput, CompactionCheckpoint,
  });
  
  /**
@@ -69,7 +80,7 @@ index b7376a88..044f8973 100644
   */
  export async function createCompaction(
  	tx: Tx,
-@@ -249,12 +268,30 @@ export async function createCompaction(
+@@ -249,12 +279,30 @@ export async function createCompaction(
  	input: CompactionInput,
  	owner?: TaskId,
  ): Promise<TaskId<CompactionResult>> {
@@ -101,7 +112,7 @@ index b7376a88..044f8973 100644
  	return taskId;
  }
  
-@@ -267,6 +304,7 @@ export function compactionPolicy(settings: Settings, model: ModelRef): Compactio
+@@ -267,6 +315,7 @@ export function compactionPolicy(settings: Settings, model: ModelRef): Compactio
  		reserveTokens: override?.reserveTokens ?? policy.reserveTokens,
  		keepRecentTokens: override?.keepRecentTokens ?? policy.keepRecentTokens,
  		backgroundTokens: override?.backgroundTokens ?? policy.backgroundTokens,
@@ -109,7 +120,7 @@ index b7376a88..044f8973 100644
  	};
  }
  
-@@ -345,6 +383,12 @@ export function estimateContext(view: ContextView, extra: readonly Message[]): n
+@@ -345,6 +394,12 @@ export function estimateContext(view: ContextView, extra: readonly Message[]): n
  	return tokens;
  }
  
@@ -122,7 +133,7 @@ index b7376a88..044f8973 100644
  /** The summary of a clean `stop` with text and no tool call; anything else is not a summary. */
  function summaryText(message: AssistantMessage): string | undefined {
  	if (message.stopReason !== "stop" || message.content.some((content) => content.type === "toolCall"))
-@@ -446,7 +490,10 @@ async function placeSummary(
+@@ -446,7 +501,10 @@ async function placeSummary(
  		kind: CompactionEntry.kind,
  		head: firstKept,
  		model: [{ role: "user", content: [{ type: "text", text }], timestamp: runtime.now() }],

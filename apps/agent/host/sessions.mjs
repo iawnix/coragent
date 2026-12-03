@@ -86,6 +86,7 @@ export function createHostSessions({ sessionBackend, workspace, deduplicate, cli
       record.session = { ...record.session, ...(value.session || {}), workspace_id: workspaceId, session_id: sessionId, online: true };
     }
     if (value.view) record.view = { ...value.view, failure: record.snapshot.runtime_error ?? null };
+    else if (record.view) record.view = { ...record.view, failure: record.snapshot.runtime_error ?? null };
     emitSession(record, value.event ?? null, value.event === null ? "snapshot" : "event");
   }
 
@@ -96,8 +97,13 @@ export function createHostSessions({ sessionBackend, workspace, deduplicate, cli
       await workspace(params.workspace_id);
       validateId(params.session_id, "session_id");
       if (method === "session/query") {
-        if (!["view", "telemetry", "research", "systemPrompt", "compaction", "runtime"].includes(params.query)
-          || (params.args !== undefined && (typeof params.args !== "string" || params.args.length > 16_384))) {
+        const query = params.query;
+        const noArgsQuery = ["view", "telemetry", "systemPrompt", "runtime"].includes(query);
+        const validResearch = query === "research"
+          && (params.args === undefined || (typeof params.args === "string" && params.args.length <= 16_384));
+        const validCompaction = query === "compaction"
+          && typeof params.args === "string" && /^[1-9]\d*$/u.test(params.args) && Number.isSafeInteger(Number(params.args));
+        if (!(noArgsQuery && params.args === undefined) && !validResearch && !validCompaction) {
           throw protocolError("invalid_query", "Invalid session query");
         }
         return sessionBackend.query(params);
@@ -122,8 +128,10 @@ export function createHostSessions({ sessionBackend, workspace, deduplicate, cli
         validateId(params.session_id, "session_id");
         const initial = await sessionBackend.readView(params.workspace_id, params.session_id);
         const key = keyFor(params.workspace_id, params.session_id);
+        const liveRecord = live.get(key);
+        if (liveRecord && !liveRecord.view) liveRecord.view = initial;
         const stream = createViewStream();
-        const frame = stream.next(live.get(key)?.view ?? initial);
+        const frame = stream.next(liveRecord?.view ?? initial);
         client.subscriptions.delete(key);
         (client.viewSubscriptions ??= new Map()).set(key, stream);
         return { frame };

@@ -67,7 +67,7 @@ def verify_patches(source):
     changed = set(filter(None, git(source, "diff", "--name-only", "-z", "HEAD", "--").split("\0")))
     if changed - touched:
         return False
-    with tempfile.TemporaryDirectory(prefix=".pi-verify-", dir=source.parent) as temporary:
+    with tempfile.TemporaryDirectory(prefix=".pi-verify-") as temporary:
         checkout = Path(temporary)
         # The repository root is nested in the product checkout, so create a
         # private Git boundary before applying paths from Pi's patch root.
@@ -109,10 +109,11 @@ def apply_patch(source):
     # verified complete stack is already applied even when that earlier group
     # no longer reverses independently against the final tree.
     if verify_patches(source):
-        return
+        return False
     # Apply patches in order. Later patches can build
     # on earlier managed patches, so checking every patch against the pristine
     # checkout would reject a valid ordered patch group.
+    applied = False
     for patch in patches():
         if patch_check(source, patch, reverse=True):
             continue
@@ -120,10 +121,12 @@ def apply_patch(source):
             raise PiSourceError(f"Pi patch is partially applied or incompatible: {patch.name}")
         try:
             subprocess.run(["git", "-C", str(source), "apply", str(patch)], check=True, text=True)
+            applied = True
         except subprocess.CalledProcessError as exc:
             raise PiSourceError(f"failed to apply {patch.name}: {exc}") from exc
     if not verify_patches(source):
         raise PiSourceError("Pi checkout differs from the managed patch stack")
+    return applied
 
 def clone(destination):
     p=pin(); destination.parent.mkdir(parents=True,exist_ok=True)
@@ -142,11 +145,11 @@ def install(root):
 
 
 def _install_locked(destination, commit):
-    patches_reset = False
+    patches_changed = False
     if destination.exists():
         if not (destination/"packages/durable/src/index.ts").is_file(): raise PiSourceError(f"invalid managed Pi source: {destination}")
         try:
-            apply_patch(destination)
+            patches_changed = bool(apply_patch(destination))
         except PiSourceError:
             # A prior interrupted or older managed installation may contain a
             # patch stack from a different patch revision. The checkout is
@@ -157,14 +160,14 @@ def _install_locked(destination, commit):
             subprocess.run(["git", "-C", str(destination), "clean", "-fd"], check=True,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             apply_patch(destination)
-            patches_reset = True
+            patches_changed = True
         verify(destination)
     else:
         with tempfile.TemporaryDirectory(prefix=".pi-source-",dir=destination.parent) as temp:
             staged=Path(temp)/commit; clone(staged); install_deps(staged); hydrate_model_data(staged); prepare_build(staged); os.replace(staged,destination)
     if not (destination/"node_modules").is_dir(): install_deps(destination)
     hydrate_model_data(destination)
-    prepare_build(destination, force=patches_reset); verify(destination); return destination
+    prepare_build(destination, force=patches_changed); verify(destination); return destination
 
 def install_deps(source):
     npm=shutil.which("npm")

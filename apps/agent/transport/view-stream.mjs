@@ -1,18 +1,23 @@
 import { isDeepStrictEqual } from "node:util";
 
+const isPlainObject = value => Boolean(value && typeof value === "object" && !Array.isArray(value));
+const definedKeys = value => Object.keys(value).filter(key => value[key] !== undefined);
+
 function changedDocument(previous, value) {
   if (isDeepStrictEqual(previous, value)) return undefined;
-  if (!previous || !value || typeof previous !== "object" || typeof value !== "object"
-    || Array.isArray(previous) || Array.isArray(value)) return value;
-  const previousKeys = Object.keys(previous), valueKeys = Object.keys(value);
-  // The replica merges document fields. A changed key set therefore needs a
-  // replacement document so fields removed at the Worker do not linger.
-  if (previousKeys.length !== valueKeys.length || previousKeys.some(key => !Object.hasOwn(value, key))) return value;
-  const changed = {};
-  for (const [key, item] of Object.entries(value)) {
-    if (!isDeepStrictEqual(previous[key], item)) changed[key] = item;
+  if (!isPlainObject(previous) || !isPlainObject(value)) return { value, replaced: true };
+  const previousKeys = definedKeys(previous), valueKeys = definedKeys(value);
+  // The replica merges document fields. A changed key set (including fields
+  // cleared via undefined) therefore needs a replacement document so removed
+  // fields at the Worker do not linger.
+  if (previousKeys.length !== valueKeys.length || previousKeys.some(key => value[key] === undefined)) {
+    return { value, replaced: true };
   }
-  return Object.keys(changed).length ? changed : undefined;
+  const changed = {};
+  for (const key of valueKeys) {
+    if (!isDeepStrictEqual(previous[key], value[key])) changed[key] = value[key];
+  }
+  return Object.keys(changed).length ? { value: changed, replaced: false } : undefined;
 }
 
 function sameEntry(previous, value) {
@@ -47,12 +52,10 @@ export function createViewStream() {
       const replaced = [];
       const docs = Object.fromEntries(Object.entries(view.docs)
         .map(([key, value]) => {
-          const next = changedDocument(previous.docs[key], value);
-          if (next && next === value && previous.docs[key] && typeof previous.docs[key] === "object"
-            && typeof value === "object" && !Array.isArray(value) && !Array.isArray(previous.docs[key])
-            && (Object.keys(previous.docs[key]).length !== Object.keys(value).length
-              || Object.keys(previous.docs[key]).some(field => !Object.hasOwn(value, field)))) replaced.push(key);
-          return [key, next];
+          const change = changedDocument(previous.docs[key], value);
+          if (!change) return [key, undefined];
+          if (change.replaced) replaced.push(key);
+          return [key, change.value];
         })
         .filter(([, value]) => value !== undefined));
       const removed = Object.keys(previous.docs).filter(key => !Object.hasOwn(view.docs, key));
@@ -90,7 +93,7 @@ export function createViewReplica() {
         // Live documents bundle generation, tools and compaction. A token update
         // must not invalidate otherwise unchanged tool cards or status panels.
         for (const [key, value] of Object.entries(frame.docs || {})) {
-          if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+          if (!isPlainObject(value) || !isPlainObject(view.docs[key])) continue;
           if ((frame.replaced || []).includes(key)) continue;
           docs[key] = { ...view.docs[key], ...Object.fromEntries(Object.entries(value).map(([field, item]) =>
             [field, isDeepStrictEqual(view.docs[key]?.[field], item) ? view.docs[key]?.[field] : item])) };

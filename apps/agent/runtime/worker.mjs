@@ -38,7 +38,7 @@ async function open({ metadata, model }) {
       if (!viewTimer && !closing) viewTimer = setTimeout(() => {
         viewTimer = undefined;
         const frame = viewStream.next(latestView);
-        if (frame) void send({ type: "view", frame }).catch(() => close());
+        if (frame) void send({ type: "view", frame }).catch(() => shutdown());
       }, 16);
     });
     void watch.closed.then(end => { if (!closing && end.reason !== "stopped") shutdown(); });
@@ -80,7 +80,8 @@ async function handle(method, params) {
   if (method === "service") {
     const service = runtime.services[params.service];
     if (!service || !Object.hasOwn(service, params.method) || typeof service[params.method] !== "function") throw new Error("Unknown worker service method");
-    return params.args === undefined ? service[params.method](context) : service[params.method](params.args, context);
+    const hasArgs = params.hasArgs === true || (params.hasArgs === undefined && params.args !== undefined);
+    return hasArgs ? service[params.method](params.args, context) : service[params.method](context);
   }
   if (method === "models/list") {
     const agent = await runtime.conversation.agent(context);

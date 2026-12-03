@@ -44,15 +44,21 @@ async function printClient(command, request, workspaceId) {
     if (!receipt.accepted) throw error;
   }
   if (!receipt.accepted) throw new Error(receipt.error?.message || "Input rejected");
-  while (!["completed", "failed"].includes(receipt.state)) {
+  while (receipt.accepted && ["queued", "running"].includes(receipt.state)) {
     await delay(100);
     receipt = await request("input/status", { ...scope, client_message_id: id });
   }
+  if (!receipt.accepted) throw new Error(receipt.error?.message || `Input status unavailable (${receipt.state || "unknown"})`);
+  if (!["completed", "failed"].includes(receipt.state)) throw new Error(receipt.error?.message || `Unexpected input state: ${receipt.state}`);
   const view = await request("session/query", { ...scope, query: "view" });
-  const text = view.entries.filter(entry => entry.id > (receipt.submission?.entry || 0)
-      && entry.id <= (receipt.submission?.answer ?? Number.POSITIVE_INFINITY))
-    .flatMap(entry => entry.model || []).filter(message => message.role === "assistant")
-    .map(message => messageText(message.content)).filter(Boolean).join("\n");
+  const startEntry = receipt.submission?.entry;
+  const answerEntry = receipt.submission?.answer;
+  const text = Number.isSafeInteger(startEntry) && (receipt.state === "completed" || Number.isSafeInteger(answerEntry))
+    ? view.entries.filter(entry => entry.id > startEntry
+        && entry.id <= (answerEntry ?? Number.POSITIVE_INFINITY))
+      .flatMap(entry => entry.model || []).filter(message => message.role === "assistant")
+      .map(message => messageText(message.content)).filter(Boolean).join("\n")
+    : "";
   console.log(command.json ? JSON.stringify({ ...receipt, text }) : text);
   if (receipt.state === "failed") throw new Error(receipt.error?.message || "Input failed");
 }

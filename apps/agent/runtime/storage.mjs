@@ -7,7 +7,9 @@ export async function backupBeforeMigration(path) {
     const info = await lstat(path);
     if (!info.isFile() || info.isSymbolicLink()) throw new Error("Session database must be a regular file");
   } catch (error) { if (error.code === "ENOENT") return; throw error; }
-  const db = new DatabaseSync(path, { readOnly: true });
+  // Open read-write (worker holds the session lockfile) so SQLite can recover
+  // an uncheckpointed WAL/SHM journal without failing with SQLITE_READONLY_RECOVERY.
+  const db = new DatabaseSync(path);
   try {
     const table = db.prepare("SELECT name FROM sqlite_master WHERE name = 'durable_schema'").get();
     if (!table || Number(db.prepare("SELECT MAX(version) AS version FROM durable_schema").get().version) >= 2) return;

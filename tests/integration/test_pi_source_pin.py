@@ -170,7 +170,7 @@ def test_managed_install_removes_retired_patch_changes(tmp_path, monkeypatch, re
     # Keep dependency preparation local and deterministic; exercise real Git
     # restoration, patch application and source verification during reinstall.
     for step in ("install_deps", "hydrate_model_data", "prepare_build"):
-        monkeypatch.setattr(prepare, step, lambda _source: None)
+        monkeypatch.setattr(prepare, step, lambda _source, **_kwargs: None)
     prepare._install_locked(source, commit)
     assert retired.read_bytes() == expected
     assert worker.read_text().startswith("current patch\n")
