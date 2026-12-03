@@ -62,6 +62,11 @@ export function create_jsonl_subprocess_transport({
 
   child.stdout.setEncoding("utf8");
   child.stderr.setEncoding("utf8");
+  child.stdin.on("error", (error) => {
+    if (!closed) {
+      fail_all(new KernelBridgeError(`Python runtime stdin failed: ${error.message}`, { code: "kernel_stdin_error", cause: error }));
+    }
+  });
   child.stdout.on("data", (chunk) => {
     buffer += chunk;
     let newline;
@@ -152,5 +157,5 @@ export function create_jsonl_subprocess_transport({
     return closePromise;
   }
 
-  return Object.freeze({ request, close });
+  return Object.freeze({ request, close, isClosed: () => closed });
 }

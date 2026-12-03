@@ -134,7 +134,11 @@ export async function createCoRAgentHarnessBackend(options = {}) {
   }
   const recovery = recoverSessionCatalog({ sessions: [...summaries.values()], workspaceCatalog,
     openSession: summary => openBinding(summary.workspaceId, summary.id), isClosed: () => closed,
-  }).then(result => Object.assign(recoveryHealth, result));
+  }).then(result => Object.assign(recoveryHealth, result), cause => Object.assign(recoveryHealth, {
+    state: closed ? "stopped" : "degraded",
+    failures: [...recoveryHealth.failures, { workspace_id: null, session_id: null,
+      code: cause?.code || "session_recovery_failed", message: cause?.message || String(cause) }],
+  }));
   return {
     workspaceCatalog, serverId,
     get socketPath() { return socketPath; },
@@ -239,9 +243,17 @@ export async function createCoRAgentHarnessBackend(options = {}) {
 
 /** Recover only sessions owned by the current workspace catalog. */
 export async function recoverSessionCatalog({ sessions, workspaceCatalog, openSession, isClosed }) {
-  const workspaces = new Set((await workspaceCatalog.list()).map(row => row.workspace_id));
-  const selected = sessions.filter(summary => workspaces.has(summary.workspaceId));
   const result = { state: "recovering", recovered: 0, failures: [] };
+  let workspaces;
+  try {
+    workspaces = new Set((await workspaceCatalog.list()).map(row => row.workspace_id));
+  } catch (cause) {
+    result.failures.push({ workspace_id: null, session_id: null,
+      code: cause?.code || "workspace_catalog_unavailable", message: cause?.message || String(cause) });
+    result.state = isClosed() ? "stopped" : "degraded";
+    return result;
+  }
+  const selected = sessions.filter(summary => workspaces.has(summary.workspaceId));
   let next = 0;
   await Promise.all(Array.from({ length: Math.min(4, selected.length) }, async () => {
     while (!isClosed() && next < selected.length) {
@@ -250,7 +262,7 @@ export async function recoverSessionCatalog({ sessions, workspaceCatalog, openSe
         await openSession(summary);
         result.recovered += 1;
       } catch (cause) {
-        result.failures.push({ workspace_id: summary.workspaceId, session_id: summary.sessionId,
+        result.failures.push({ workspace_id: summary.workspaceId, session_id: summary.id,
           code: cause.code || "session_recovery_failed", message: cause.message });
       }
     }

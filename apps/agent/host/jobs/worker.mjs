@@ -39,7 +39,7 @@ export async function deliverJobEvent({ workspace, delivery, deliveries = [deliv
     result = ["--delivered"];
   } catch (error) {
     errors.push(`wake: ${errorMessage(error)}`);
-    result = ["--error", errorMessage(error)];
+    result = [`--error=${errorMessage(error)}`];
   } finally {
     if (claim?.claimed) {
       await runJson("complete", workspace,
@@ -223,7 +223,7 @@ export async function runJobWorkerLoops(options, signal, { listWorkspaces, runJs
           const errors = [...observationErrors.values(), ...deliveryErrors.values()]
             .filter(row => row.workspace === workspace).map(row => row.message);
           try {
-            await runJson("health", workspace, errors.length ? ["--error", errors.join("; ")] : []);
+            await runJson("health", workspace, errors.length ? [`--error=${errors.join("; ")}`] : []);
             recordErrors(deliveryErrors, workspace, "health", []);
           } catch (error) { recordErrors(deliveryErrors, workspace, "health", [monitorCommandError(error)]); }
         });
@@ -257,14 +257,24 @@ async function writeHealth(stateRoot, value) {
 }
 
 async function runJobManagerJson(command, workspace, extra = [], signal) {
+  if (signal?.aborted) throw signal.reason ?? new Error("aborted");
   const operation = executeFile(python, [join(packageRoot, "apps/cli/job_manager.py"), command, "--root", workspace, ...extra], {
     cwd: workspace, env: { ...process.env, PYTHONNOUSERSITE: "1" }, maxBuffer: 8 * 1024 * 1024,
     timeout: command === "tick" ? (OBSERVATION_TIMEOUT_SECONDS + 5) * 1000 : 10_000, killSignal: "SIGTERM", signal });
   // AbortSignal rejects execFile before Python's SIGTERM cleanup has completed.
-  const closed = new Promise(resolvePromise => operation.child.once("close", resolvePromise));
+  const closed = new Promise(resolvePromise => {
+    if (operation.child.exitCode !== null || operation.child.signalCode !== null) resolvePromise();
+    else operation.child.once("close", resolvePromise);
+  });
   let completed;
   try { completed = await operation; }
-  finally { await closed; }
+  finally {
+    const forceKill = setTimeout(() => {
+      if (operation.child.exitCode === null && operation.child.signalCode === null) operation.child.kill("SIGKILL");
+    }, 5000);
+    forceKill.unref?.();
+    try { await closed; } finally { clearTimeout(forceKill); }
+  }
   const value = JSON.parse(completed.stdout.trim());
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(`invalid monitor JSON for ${command}`);
   return value;

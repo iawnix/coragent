@@ -14,13 +14,16 @@ export function createHostFiles({ workspace, python }) {
       const allowed = new Set(['workspace_id', 'path', ...(method === 'files/list' ? ['limit', 'cursor'] : method === 'files/read' ? ['offset', 'length', 'expected_version'] : method === 'files/pin' ? ['expected_version'] : [])]);
       if (Object.keys(params).some(key => !allowed.has(key))) throw protocolError('invalid_params', 'Unsupported file parameter');
       const root = await workspace(params.workspace_id);
-      bridge ||= create_jsonl_subprocess_transport({ command: python });
+      if (!bridge || bridge.isClosed?.()) {
+        bridge = create_jsonl_subprocess_transport({ command: python });
+      }
       try {
         return await bridge.request('workspace_files', { ...params, workspace_root: root, operation: method.slice(6) });
       } catch (error) {
+        if (bridge?.isClosed?.()) bridge = undefined;
         throw protocolError(error.code || 'file_unavailable', error.message);
       }
     },
-    async close() { await bridge?.close(); },
+    async close() { await bridge?.close(); bridge = undefined; },
   };
 }

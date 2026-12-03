@@ -14,11 +14,16 @@ export function protocolError(code, message, retryable = false) {
   return Object.assign(new Error(message), { code, retryable });
 }
 
+const MAX_IN_FLIGHT_RPC = 64;
+
 /** Bidirectional, transport-independent NDJSON RPC. IDs correlate replies only. */
 export function createRpcPeer(socket, { requestTimeoutMs = 30_000, onRequest } = {}) {
   const peer = new EventEmitter();
   const pending = new Map();
-  let buffer = Buffer.alloc(0);
+  let chunks = [];
+  let bufferedBytes = 0;
+  let inFlight = 0;
+  let paused = false;
   let closed = false;
   const fail = (error) => {
     if (closed) return;
@@ -73,25 +78,66 @@ export function createRpcPeer(socket, { requestTimeoutMs = 30_000, onRequest } =
     else if (Object.hasOwn(message, "result")) waiting.resolve(message.result);
     else waiting.reject(protocolError("invalid_response", "RPC response has no result or error"));
   };
+  const dispatchFrame = (frame) => {
+    let parsed;
+    try {
+      parsed = JSON.parse(frame.toString("utf8"));
+    } catch {
+      closeTransport();
+      return false;
+    }
+    inFlight += 1;
+    if (inFlight >= MAX_IN_FLIGHT_RPC && !paused) {
+      paused = true;
+      readable.pause?.();
+    }
+    void receive(parsed).catch(() => closeTransport()).finally(() => {
+      inFlight -= 1;
+      if (paused && inFlight < MAX_IN_FLIGHT_RPC && !closed) {
+        paused = false;
+        readable.resume?.();
+      }
+    });
+    return true;
+  };
   readable.on("data", (chunk) => {
-    buffer = Buffer.concat([buffer, chunk]);
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    if (!buf.includes(10)) {
+      bufferedBytes += buf.length;
+      if (bufferedBytes > MAX_FRAME_BYTES) {
+        chunks = [];
+        bufferedBytes = 0;
+        closeTransport();
+        return;
+      }
+      chunks.push(buf);
+      return;
+    }
+    chunks.push(buf);
+    let buffer = chunks.length === 1 ? chunks[0] : Buffer.concat(chunks);
+    chunks = [];
+    bufferedBytes = 0;
+    let start = 0;
     let end;
-    while ((end = buffer.indexOf(10)) !== -1) {
-      const frame = buffer.subarray(0, end);
-      buffer = buffer.subarray(end + 1);
+    while ((end = buffer.indexOf(10, start)) !== -1) {
+      const frame = buffer.subarray(start, end);
+      start = end + 1;
       if (frame.length === 0) continue;
       if (frame.length > MAX_FRAME_BYTES) {
         closeTransport();
         return;
       }
-      try {
-        void receive(JSON.parse(frame.toString("utf8"))).catch(() => closeTransport());
-      } catch (error) {
+      if (!dispatchFrame(frame)) return;
+    }
+    if (start < buffer.length) {
+      const remainder = buffer.subarray(start);
+      if (remainder.length > MAX_FRAME_BYTES) {
         closeTransport();
         return;
       }
+      chunks.push(remainder);
+      bufferedBytes = remainder.length;
     }
-    if (buffer.length > MAX_FRAME_BYTES) closeTransport();
   });
   readable.on("error", fail);
   writable.on?.("error", fail);

@@ -78,7 +78,7 @@ const jobIdentities = (job, observed) => {
 /** Policy only: Pi owns all execution, submissions, transactions and recovery. */
 export function createTaskController({ harness, conversation, admission, LiveDoc, InboxDoc,
   kernel, queryKernel, workspaceId, sessionId, context, intervalMs = 30000, enabled = true, recoveryPolicy = taskRecoveryPolicy(), now = Date.now }) {
-  let stopped = false, started = false, timer, recoveryTimer, unsubscribe, scheduled = false, running = false, lastError = null, lastCheckedAt = null;
+  let stopped = false, started = false, timer, recoveryTimer, unsubscribe, scheduled = false, running = false, dirty = false, lastError = null, lastCheckedAt = null;
   const currentTx = async tx => {
     const index = await tx.doc(UserTasks, conversation.id);
     return { index, task: taskRecord(index.current ? await tx.doc(UserTask, conversation.id, index.current, null) : null) };
@@ -1040,15 +1040,22 @@ export function createTaskController({ harness, conversation, admission, LiveDoc
     { ...classifyExecutionFailure(record), submission_id: record.id });
   }
   function schedule() {
-    if (!started || stopped || scheduled || running) return;
+    if (!started || stopped) return;
+    if (running) { dirty = true; return; }
+    if (scheduled) return;
     scheduled = true;
     setImmediate(async () => {
       scheduled = false;
       if (stopped || running) return;
       running = true;
+      dirty = false;
       try { lastError = null; await controller.reconcile(); }
       catch (error) { lastError = { code: error.code || "task_reconcile_failed", message: error.message }; }
-      finally { running = false; lastCheckedAt = stamp(); }
+      finally {
+        running = false;
+        lastCheckedAt = stamp();
+        if (dirty && !stopped) { dirty = false; schedule(); }
+      }
     });
   }
   return controller;

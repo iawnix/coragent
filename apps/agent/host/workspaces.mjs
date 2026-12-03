@@ -9,8 +9,15 @@ import { create_jsonl_subprocess_transport } from "../bridge/transport.mjs";
 export function createWorkspaceCatalog(workspaceRoot, { python } = {}) {
   let bridge;
   const request = async (operation, params = {}) => {
-    bridge ||= create_jsonl_subprocess_transport({ ...(python ? { command: python } : {}) });
-    return bridge.request("workspace_catalog", { ...params, workspace_root: workspaceRoot, operation });
+    if (!bridge || bridge.isClosed?.()) {
+      bridge = create_jsonl_subprocess_transport({ ...(python ? { command: python } : {}) });
+    }
+    try {
+      return await bridge.request("workspace_catalog", { ...params, workspace_root: workspaceRoot, operation });
+    } catch (error) {
+      if (bridge?.isClosed?.()) bridge = undefined;
+      throw error;
+    }
   };
   return {
     list: async () => (await request("list")).workspaces,

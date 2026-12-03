@@ -79,10 +79,12 @@ function validateControl(message) {
     return;
   }
   if (message.type === "close") {
+    const validCloseCode = (code) =>
+      Number.isInteger(code) &&
+      ((code >= 1000 && code <= 1003) || (code >= 1007 && code <= 1014) || (code >= 3000 && code <= 4999));
     if (
       !isUuidV4(message.connectionId) ||
-      (message.code !== undefined &&
-        (!Number.isInteger(message.code) || message.code < 1000 || message.code > 4999)) ||
+      (message.code !== undefined && !validCloseCode(message.code)) ||
       Object.keys(message).some((key) => !["v", "type", "connectionId", "code"].includes(key))
     ) {
       throw new Error("invalid Link close message");

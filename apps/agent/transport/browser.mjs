@@ -20,6 +20,10 @@ export function createBrowserGateway({ peer, identity, authToken, host = "127.0.
   const expected = Buffer.from(`Bearer ${authToken}`);
   const server = createServer(async (request, response) => {
     const send = (status, value) => {
+      if (response.headersSent || response.writableEnded) {
+        response.destroy();
+        return;
+      }
       response.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
       response.end(JSON.stringify(value));
     };
@@ -36,10 +40,13 @@ export function createBrowserGateway({ peer, identity, authToken, host = "127.0.
       const prefix = `/v1/session/${encodeURIComponent(identity.session_id)}`;
       if (request.method === "GET" && url.pathname === `${prefix}/snapshot`) return send(200, await peer.request("session/read", identity));
       if (request.method === "GET" && url.pathname === `${prefix}/events`) {
+        let clientClosed = false;
+        request.once("close", () => { clientClosed = true; });
         const snapshot = await peer.request("session/read", identity);
+        if (clientClosed || request.destroyed || response.destroyed || response.writableEnded) return;
         response.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store", Connection: "keep-alive" });
         streams.add(response);
-        response.on("close", () => streams.delete(response));
+        response.once("close", () => streams.delete(response));
         response.write(`data: ${JSON.stringify({ method: "session/snapshot", params: snapshot })}\n\n`);
         return;
       }
@@ -82,11 +89,14 @@ async function main(args) {
   const options = { host: "127.0.0.1", port: "8767" };
   for (let index = 0; index < args.length; index++) {
     const key = args[index].replace(/^--/u, "");
-    if (!["connect", "workspace", "session-id", "host", "port", "auth-token"].includes(key) || !args[index + 1]) throw new Error(`Unknown gateway option: ${args[index]}`);
+    if (!["connect", "workspace", "session-id", "host", "port", "auth-token", "auth-token-file"].includes(key) || !args[index + 1]) throw new Error(`Unknown gateway option: ${args[index]}`);
     options[key] = args[++index];
   }
-  if (!options.connect?.startsWith("unix://") || !options.workspace || !options["session-id"] || !options["auth-token"]) {
-    throw new Error("Gateway requires --connect unix://SOCKET, --workspace, --session-id and --auth-token");
+  const authToken = options["auth-token-file"]
+    ? readFileSync(resolve(options["auth-token-file"]), "utf8").trim()
+    : (options["auth-token"] || (process.env.CORAGENT_GATEWAY_AUTH_TOKEN || "").trim());
+  if (!options.connect?.startsWith("unix://") || !options.workspace || !options["session-id"] || !authToken) {
+    throw new Error("Gateway requires --connect unix://SOCKET, --workspace, --session-id and --auth-token-file (or CORAGENT_GATEWAY_AUTH_TOKEN)");
   }
   const root = resolve(options.workspace);
   const manifest = JSON.parse(readFileSync(join(root, "workspace_manifest.json"), "utf8"));
@@ -95,7 +105,7 @@ async function main(args) {
   const peer = await connectHost({ socketPath: options.connect.slice(7) });
   try {
     await peer.request("session/attach", identity);
-    const server = createBrowserGateway({ peer, identity, authToken: options["auth-token"], host: options.host });
+    const server = createBrowserGateway({ peer, identity, authToken, host: options.host });
     await new Promise((done, fail) => { server.once("error", fail); server.listen(Number(options.port), options.host, done); });
     server.once("close", () => peer.close());
     const stop = () => { server.close(); server.closeAllConnections(); };

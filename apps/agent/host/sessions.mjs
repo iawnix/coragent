@@ -166,7 +166,17 @@ export function createHostSessions({ sessionBackend, workspace, deduplicate, cli
     }
     if (method === "session/remove") {
       await workspace(params.workspace_id);
-      return deduplicate(method, params.request_id, cleanRequest(params), () => sessionBackend.removeSession(params.workspace_id, params.session_id));
+      const key = keyFor(params.workspace_id, params.session_id);
+      return deduplicate(method, params.request_id, cleanRequest(params), async () => {
+        const removed = await sessionBackend.removeSession(params.workspace_id, params.session_id);
+        live.delete(key);
+        sessionSequences.delete(key);
+        for (const peerClient of clients) {
+          peerClient.subscriptions.delete(key);
+          peerClient.viewSubscriptions?.delete(key);
+        }
+        return removed;
+      });
     }
     if (method === "input/send" || method === "internal/job-event") {
       const internal = method === "internal/job-event";

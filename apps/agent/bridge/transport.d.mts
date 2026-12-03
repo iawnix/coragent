@@ -1,6 +1,7 @@
 export interface KernelBridgeTransport {
   request(method: string, payload: Record<string, unknown>): Promise<Record<string, unknown>>;
   close?(): Promise<void> | void;
+  isClosed?(): boolean;
 }
 
 export interface JsonlSubprocessTransportOptions {

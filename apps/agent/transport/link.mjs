@@ -57,9 +57,14 @@ async function connectOnce() {
   await new Promise((resolvePromise, rejectPromise) => {
     let opened = false;
     let finished = false;
+    const onAbort = () => {
+      socket.close(1000, "CoRAgent Host stopping");
+      finish();
+    };
     const finish = (error) => {
       if (finished) return;
       finished = true;
+      abortController.signal.removeEventListener("abort", onAbort);
       activeSocket = undefined;
       for (const connection of connections.values()) connection.local.destroy();
       connections.clear();
@@ -100,14 +105,7 @@ async function connectOnce() {
     socket.addEventListener("error", (event) => {
       finish(new Error(event.message?.trim() || (opened ? "Relay WebSocket failed" : "could not connect to Relay")));
     });
-    abortController.signal.addEventListener(
-      "abort",
-      () => {
-        socket.close(1000, "CoRAgent Host stopping");
-        finish();
-      },
-      { once: true },
-    );
+    abortController.signal.addEventListener("abort", onAbort, { once: true });
   });
 }
 
@@ -218,16 +216,16 @@ async function resolveWebSocketFactory() {
 function delay(milliseconds, signal) {
   signal.throwIfAborted();
   return new Promise((resolvePromise, rejectPromise) => {
-    const timer = setTimeout(resolvePromise, milliseconds);
+    const onAbort = () => {
+      clearTimeout(timer);
+      rejectPromise(new Error("CoRAgent Link stopped"));
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolvePromise();
+    }, milliseconds);
     timer.unref();
-    signal.addEventListener(
-      "abort",
-      () => {
-        clearTimeout(timer);
-        rejectPromise(new Error("CoRAgent Link stopped"));
-      },
-      { once: true },
-    );
+    signal.addEventListener("abort", onAbort, { once: true });
   });
 }
 

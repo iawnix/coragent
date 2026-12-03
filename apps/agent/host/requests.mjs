@@ -1,11 +1,36 @@
 import { createHash, randomUUID } from "node:crypto";
-import { readFile, unlink, writeFile, rename, mkdir, lstat, chmod } from "node:fs/promises";
+import { readFile, readdir, stat, unlink, writeFile, rename, mkdir, lstat, chmod } from "node:fs/promises";
 import { join, dirname } from "node:path";
 import { protocolError } from "../transport/host-client.mjs";
 import { validateId } from "./validation.mjs";
 
+const MAX_RETAINED_REQUESTS = 256;
+const REQUEST_TTL_MS = 24 * 60 * 60 * 1000;
+
 export function createRequestStore(stateRoot) {
   const inFlight = new Map();
+  let writeCount = 0;
+  async function pruneOldReceipts() {
+    const dir = join(stateRoot, "requests");
+    let entries;
+    try { entries = await readdir(dir); } catch { return; }
+    const jsonFiles = entries.filter((name) => name.endsWith(".json"));
+    if (jsonFiles.length <= MAX_RETAINED_REQUESTS) return;
+    const now = Date.now();
+    const dated = [];
+    for (const name of jsonFiles) {
+      const full = join(dir, name);
+      try {
+        const info = await stat(full);
+        dated.push({ full, mtimeMs: info.mtimeMs });
+      } catch { /* ignore concurrent unlink */ }
+    }
+    dated.sort((a, b) => b.mtimeMs - a.mtimeMs);
+    for (let index = 0; index < dated.length; index++) {
+      if (index < MAX_RETAINED_REQUESTS && now - dated[index].mtimeMs < REQUEST_TTL_MS) continue;
+      await unlink(dated[index].full).catch(() => {});
+    }
+  }
   async function deduplicate(scope, id, payload, perform) {
     validateId(id, "request_id");
     const digest = hash(stableJson(payload));
@@ -29,6 +54,7 @@ export function createRequestStore(stateRoot) {
         const result = await perform();
         const state = result?.retryable === true ? "retryable" : "completed";
         await writeAtomic(path, { digest, state, result });
+        if (++writeCount % 32 === 0) void pruneOldReceipts().catch(() => {});
         return result;
       } catch (error) {
         // Preserve unknown transport outcomes for explicit reconciliation.

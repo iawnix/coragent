@@ -38,8 +38,15 @@ export function createRelayServer({ statePath, listenHost = "127.0.0.1", port = 
     });
   });
   const webSockets = new WebSocketServer({ noServer: true, maxPayload: MAX_LINK_FRAME_BYTES, perMessageDeflate: false });
+  webSockets.on("error", (error) => {
+    logger.warn?.(`CoRAgent Link Relay WebSocket server error: ${safeMessage(error)}`);
+  });
 
   server.on("upgrade", (request, socket, head) => {
+    socket.on("error", (error) => {
+      logger.warn?.(`CoRAgent Link Relay upgrade socket error: ${safeMessage(error)}`);
+      socket.destroy();
+    });
     void handleUpgrade(request, socket, head).catch((error) => {
       logger.warn?.(`CoRAgent Link Relay WebSocket rejected: ${safeMessage(error)}`);
       rejectUpgrade(socket, error instanceof HttpError ? error.status : 401, "WebSocket connection rejected");
@@ -110,6 +117,12 @@ export function createRelayServer({ statePath, listenHost = "127.0.0.1", port = 
     }
     webSockets.handleUpgrade(request, socket, head, (webSocket) => {
       webSocket.linkAlive = true;
+      webSocket.on("error", (error) => {
+        logger.warn?.(`CoRAgent Link Relay WebSocket error (${identity.role}): ${safeMessage(error)}`);
+        if (webSocket.readyState === webSocket.OPEN || webSocket.readyState === webSocket.CONNECTING) {
+          webSocket.terminate();
+        }
+      });
       webSocket.on("pong", () => {
         webSocket.linkAlive = true;
       });
@@ -165,7 +178,9 @@ export function createRelayServer({ statePath, listenHost = "127.0.0.1", port = 
     const connectionId = createConnectionId();
     const active = { socket, identity, host, connectionId };
     active.hostToDevice = createWebSocketForwarder({
-      source: host.socket,
+      // Do not pause the shared multiplexed Host socket for one slow device;
+      // let per-device queueing overflow and disconnect only the slow device.
+      source: null,
       target: socket,
       send: (value) => socket.send(value, { binary: true }),
       onOverflow: () => socket.close(4002, "Link backpressure limit exceeded"),
@@ -220,9 +235,21 @@ export function createRelayServer({ statePath, listenHost = "127.0.0.1", port = 
     async close() {
       clearInterval(heartbeat);
       for (const socket of webSockets.clients) socket.close(1001, "CoRAgent Link Relay stopping");
-      await new Promise((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
-      webSockets.close();
-      store.close();
+      const forceTerminate = setTimeout(() => {
+        for (const socket of webSockets.clients) socket.terminate();
+        server.closeAllConnections?.();
+      }, 500);
+      forceTerminate.unref?.();
+      try {
+        webSockets.close();
+        server.closeIdleConnections?.();
+        await new Promise((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+      } finally {
+        clearTimeout(forceTerminate);
+        for (const socket of webSockets.clients) socket.terminate();
+        server.closeAllConnections?.();
+        store.close();
+      }
     },
   };
 }
