@@ -141,7 +141,7 @@ class AppLayout:
             self.configuration.update(service={**service, **fields['service']})
         if 'workspace_root' in fields:
             doc = self.configuration.read()
-            doc['paths']['workspace_root'] = fields['workspace_root']
+            doc.setdefault('paths', {})['workspace_root'] = fields['workspace_root']
             self.configuration.write(doc)
         value.update(fields)
         atomic_write(self.marker, json.dumps(value, indent=2)+'\n')

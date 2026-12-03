@@ -99,7 +99,14 @@ class ProviderClient:
         for label in labels:
             command.extend(("--label", label))
         try:
-            completed = subprocess.run(command, capture_output=True, text=True, timeout=self.timeout, check=False)
+            completed = subprocess.run(
+                command,
+                capture_output=True,
+                text=True,
+                timeout=self.timeout,
+                check=False,
+                env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
+            )
         except (OSError, subprocess.TimeoutExpired) as error:
             raise ProviderClientError("Research memory provider registration is unavailable", retryable=True) from error
         if completed.returncode != 0:

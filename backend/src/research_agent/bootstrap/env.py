@@ -8,6 +8,12 @@ modules.
 from __future__ import annotations
 
 from .layout import paths as app_paths
+from research_agent.foundation.path_safety import (
+    PACKAGE_ROOT_OVERRIDE,
+    RuntimeEnvironmentError,
+    package_root_from_file,
+    resolve_package_root,
+)
 
 import hashlib
 import json
@@ -23,7 +29,6 @@ DISABLE_REEXEC = "CORAGENT_DISABLE_RUNTIME_REEXEC"
 ENV_ROOT_OVERRIDE = "CORAGENT_ENV_ROOT"
 RUNTIME_HOME_OVERRIDE = "CORAGENT_RUNTIME_HOME"
 RUNTIME_MANIFEST_OVERRIDE = "CORAGENT_RUNTIME_MANIFEST"
-PACKAGE_ROOT_OVERRIDE = "CORAGENT_PACKAGE_ROOT"
 WORKSPACE_ROOT_OVERRIDE = "CORAGENT_WORKSPACE_ROOT"
 MANIFEST_VERSION = "agent-runtime/3"
 RUNTIME_PROBE_VERSION = "coragent-runtime-probe/4"
@@ -39,26 +44,6 @@ PYTHON_PAYLOAD_SUFFIXES = frozenset({".css", ".html", ".js", ".json", ".py", ".s
 def source_python_paths(package_root: str | Path) -> tuple[Path, ...]:
     """Return the single explicit search root used by source-only entrypoints."""
     return (Path(package_root).expanduser().resolve() / "backend/src",)
-
-
-class RuntimeEnvironmentError(RuntimeError):
-    """The installation-owned Python runtime cannot be used safely."""
-
-
-def package_root_from_file(path: str | Path) -> Path:
-    """Return the package root for a file shipped by this Pi package."""
-
-    current = Path(path).resolve()
-    if current.is_file():
-        current = current.parent
-    for parent in [current, *current.parents]:
-        if (
-            (parent / "package.json").is_file()
-            and (parent / "apps/cli").is_dir()
-            and (parent / "packaging/coragent_packaging/manifests/identity.json").is_file()
-        ):
-            return parent
-    raise RuntimeEnvironmentError(f"cannot locate CoRAgent package root from: {path}")
 
 
 def seed_installation_runtime(
@@ -190,13 +175,6 @@ def _is_python_payload_path(path: PurePosixPath) -> bool:
         and not any(part.endswith(".egg-info") for part in path.parts)
         and path.suffix in PYTHON_PAYLOAD_SUFFIXES
     )
-
-
-def resolve_package_root(package_root: str | Path | None = None) -> Path:
-    """Resolve an explicit or process-bound Pi Package root."""
-
-    root = package_root or os.environ.get(PACKAGE_ROOT_OVERRIDE)
-    return Path(root).expanduser().resolve() if root else package_root_from_file(__file__)
 
 
 def _workspace_root(workspace_root: str | Path | None = None) -> Path | None:

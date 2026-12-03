@@ -83,19 +83,24 @@ def dispatch(method, payload):
     raise ValueError("unsupported bridge method: " + str(method))
 
 
-for line in sys.stdin:
-    if not line.strip():
-        continue
-    request_id = None
-    try:
-        request = _object(json.loads(line), "bridge request")
-        request_id = request.get("id")
-        method = request.get("method")
-        if not isinstance(request_id, str) or not request_id:
-            raise ValueError("bridge request id is required")
-        if method not in {"workspace_files", "workspace_catalog", "workspace_initialize", "workspace_attach", "workspace_admit", "execute_command", "transaction_get", "transaction_recover", "transaction_begin", "transaction_prepare", "transaction_commit", "transaction_abort", "transaction_commit_files"}:
-            raise ValueError("unsupported kernel bridge method: " + str(method))
-        result = dispatch(method, _object(request.get("payload", {}), "bridge payload"))
-        print(json.dumps({"id": request_id, "ok": True, "result": result}, ensure_ascii=False, separators=(",", ":")), flush=True)
-    except Exception as error:
-        print(json.dumps({"id": request_id, "ok": False, "error": {"code": getattr(error, "code", type(error).__name__), "message": str(error), "details": getattr(error, "details", {})}}, ensure_ascii=False, separators=(",", ":")), flush=True)
+def main() -> None:
+    for line in sys.stdin:
+        if not line.strip():
+            continue
+        request_id = None
+        try:
+            request = _object(json.loads(line), "bridge request")
+            request_id = request.get("id")
+            method = request.get("method")
+            if not isinstance(request_id, str) or not request_id:
+                raise ValueError("bridge request id is required")
+            if method not in {"workspace_files", "workspace_catalog", "workspace_initialize", "workspace_attach", "workspace_admit", "execute_command", "transaction_get", "transaction_recover", "transaction_begin", "transaction_prepare", "transaction_commit", "transaction_abort", "transaction_commit_files"}:
+                raise ValueError("unsupported kernel bridge method: " + str(method))
+            result = dispatch(method, _object(request.get("payload", {}), "bridge payload"))
+            print(json.dumps({"id": request_id, "ok": True, "result": result}, ensure_ascii=False, separators=(",", ":")), flush=True)
+        except Exception as error:
+            print(json.dumps({"id": request_id, "ok": False, "error": {"code": getattr(error, "code", type(error).__name__), "message": str(error), "details": getattr(error, "details", {})}}, ensure_ascii=False, separators=(",", ":")), flush=True)
+
+
+if __name__ == "__main__":
+    main()

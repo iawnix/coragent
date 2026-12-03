@@ -100,10 +100,44 @@ def has_symlink_component(root: Path, path: Path) -> bool:
     return False
 
 
+PACKAGE_ROOT_OVERRIDE = "CORAGENT_PACKAGE_ROOT"
+
+
+class RuntimeEnvironmentError(RuntimeError):
+    """The installation-owned Python runtime cannot be used safely."""
+
+
+def package_root_from_file(path: str | Path) -> Path:
+    """Return the package root for a file shipped by this Pi package."""
+
+    current = Path(path).resolve()
+    if current.is_file():
+        current = current.parent
+    for parent in [current, *current.parents]:
+        if (
+            (parent / "package.json").is_file()
+            and (parent / "apps/cli").is_dir()
+            and (parent / "packaging/coragent_packaging/manifests/identity.json").is_file()
+        ):
+            return parent
+    raise RuntimeEnvironmentError(f"cannot locate CoRAgent package root from: {path}")
+
+
+def resolve_package_root(package_root: str | Path | None = None) -> Path:
+    """Resolve an explicit or process-bound Pi Package root."""
+
+    root = package_root or os.environ.get(PACKAGE_ROOT_OVERRIDE)
+    return Path(root).expanduser().resolve() if root else package_root_from_file(__file__)
+
+
 __all__ = [
+    "PACKAGE_ROOT_OVERRIDE",
     "PathSafetyError",
+    "RuntimeEnvironmentError",
     "has_symlink_component",
     "lexical_path",
+    "package_root_from_file",
     "path_has_symlink",
     "physical_path",
+    "resolve_package_root",
 ]

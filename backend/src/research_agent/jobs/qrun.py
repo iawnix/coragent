@@ -30,6 +30,7 @@ import stat
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 
 PROTOCOL = "coragent-external-job/1"
@@ -60,19 +61,20 @@ def clean_environment():
 
 def atomic_json(path, value):
     path = Path(path)
-    temporary = path.with_name('.' + path.name + '.' + str(os.getpid()))
+    fd, tmp_name = tempfile.mkstemp(prefix='.' + path.name + '.', dir=path.parent)
+    temporary = Path(tmp_name)
     try:
-        with temporary.open('x', encoding='utf-8') as stream:
-            os.chmod(temporary, 0o600)
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, 'w', encoding='utf-8') as stream:
             json.dump(value, stream, sort_keys=True)
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temporary, path)
-        fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+        dir_fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
         try:
-            os.fsync(fd)
+            os.fsync(dir_fd)
         finally:
-            os.close(fd)
+            os.close(dir_fd)
     finally:
         temporary.unlink(missing_ok=True)
 
@@ -513,7 +515,7 @@ def query(root, request):
     """Only reads may fall back to the ledger when the daemon is unavailable."""
     try:
         answer = client(root, {'schema_version': PROTOCOL, **request}, timeout=5)
-    except (OSError, ValueError):
+    except (ConnectionError, FileNotFoundError, TimeoutError, json.JSONDecodeError):
         if request['action'] not in READ_ACTIONS:
             raise QueryError({'code': 'qrun_unavailable',
                 'message': 'Qrun daemon unavailable or response lost; operation outcome is unknown',
@@ -521,6 +523,7 @@ def query(root, request):
         config = json.loads((root / 'config.json').read_text())
         connection = sqlite3.connect((root / 'queue.sqlite3').as_uri() + '?mode=ro', uri=True)
         connection.row_factory = sqlite3.Row
+        connection.execute('PRAGMA busy_timeout=5000')
         try:
             rows = [dict(row) for row in connection.execute('SELECT * FROM jobs ORDER BY seq')]
             answer = QueueView(root, config, rows, online=False).query(request)
@@ -667,6 +670,8 @@ def portable_run(root, identifier):
             # Kill only our unreaped direct children: their PIDs cannot be reused.
             # Detached/double-forked descendants become direct children as their
             # parents exit because this worker is a Linux child subreaper.
+            reap_deadline = time.monotonic() + 15.0
+            reaped = False
             while True:
                 for row in descendants(os.getpid()):
                     if row['ppid'] != os.getpid():
@@ -682,15 +687,19 @@ def portable_run(root, identifier):
                 try:
                     observed = os.waitid(os.P_ALL, 0, os.WEXITED | os.WNOHANG | os.WNOWAIT)
                 except ChildProcessError:
+                    reaped = True
                     break
                 if observed:
                     os.waitpid(observed.si_pid, 0)
+                if time.monotonic() >= reap_deadline:
+                    error = (error + '; ' if error else '') + 'descendant reaping timed out (uninterruptible process?)'
+                    break
                 time.sleep(.02)
             if process is not None:
                 process.returncode = code if code is not None else -signal.SIGKILL
             sampler.sample(force=True, final=True)
             atomic_json(directory / 'result.json', {'state': state, 'exit_code': code, 'error': error,
-                        'finished_at': now(), 'descendants_reaped': True})
+                        'finished_at': now(), 'descendants_reaped': reaped})
         return 0 if state == 'succeeded' else 1
 
 
@@ -704,6 +713,7 @@ class Queue:
         self.heartbeat_time = 0
         self.connection = sqlite3.connect(self.root / 'queue.sqlite3')
         self.connection.row_factory = sqlite3.Row
+        self.connection.execute('PRAGMA busy_timeout=5000')
         self.connection.execute('PRAGMA journal_mode=WAL')
         self.connection.execute('PRAGMA synchronous=FULL')
         self.connection.execute('''CREATE TABLE IF NOT EXISTS jobs (
@@ -1502,11 +1512,20 @@ def maintain(root, request):
                             pass
                 _restore_files(root, snapshot)
                 if registered or activation_attempted:
-                    service_command(root, 'daemon-reload')
+                    try:
+                        service_command(root, 'daemon-reload')
+                    except (OSError, RuntimeError, subprocess.SubprocessError):
+                        pass
             if enabled:
-                service_command(root, 'enable', old['unit'])
+                try:
+                    service_command(root, 'enable', old['unit'])
+                except (OSError, RuntimeError, subprocess.SubprocessError):
+                    pass
             if active:
-                service_command(root, 'start', old['unit'])
+                try:
+                    service_command(root, 'start', old['unit'])
+                except (OSError, RuntimeError, subprocess.SubprocessError):
+                    pass
             if mutated and operation == 'install':
                 pending.unlink(missing_ok=True)
             raise
@@ -1889,6 +1908,7 @@ def main(argv=None):
         elif args.action == 'list':
             connection = sqlite3.connect((root / 'queue.sqlite3').as_uri() + '?mode=ro', uri=True)
             connection.row_factory = sqlite3.Row
+            connection.execute('PRAGMA busy_timeout=5000')
             try:
                 print(json.dumps([dict(row) for row in connection.execute(
                     'SELECT CAST(seq AS TEXT) AS id,state,cpus,memory_mb,created_at,started_at,finished_at,error FROM jobs ORDER BY seq')]))

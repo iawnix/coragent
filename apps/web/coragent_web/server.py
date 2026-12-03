@@ -6,6 +6,7 @@ import ipaddress
 import json
 import secrets
 import socket
+import sys
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -57,7 +58,11 @@ def serve(
     return bool(watcher and watcher.restart_requested)
 
 
-class _IPv6ThreadingHTTPServer(ThreadingHTTPServer):
+class _ThreadingHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+
+
+class _IPv6ThreadingHTTPServer(_ThreadingHTTPServer):
     address_family = socket.AF_INET6
 
 
@@ -106,7 +111,7 @@ def create_server(
 ) -> ThreadingHTTPServer:
     # The provider owns state directory validation and all workspace locations.
     client = provider
-    server_cls = ThreadingHTTPServer
+    server_cls = _ThreadingHTTPServer
     try:
         if ipaddress.ip_address(host).version == 6:
             server_cls = _IPv6ThreadingHTTPServer
@@ -162,10 +167,12 @@ def _make_handler(provider: ProviderClient, *, auth_token: str | None = None, bo
                     return
                 self._send_error("unknown route", status=HTTPStatus.NOT_FOUND)
             except ProviderClientError as error:
-                self._send_error(str(error), status=HTTPStatus.BAD_REQUEST, retryable=error.retryable)
+                status = HTTPStatus.BAD_GATEWAY if error.retryable else HTTPStatus.BAD_REQUEST
+                self._send_error(str(error), status=status, retryable=error.retryable)
             except (OSError, ValueError) as error:
                 self._send_error(str(error), status=HTTPStatus.BAD_REQUEST)
-            except Exception:  # noqa: BLE001 - the HTTP boundary always emits a bounded record
+            except Exception as error:  # noqa: BLE001 - the HTTP boundary always emits a bounded record
+                print(f"coragent-web request failed: {type(error).__name__}: {error}", file=sys.stderr, flush=True)
                 self._send_error("Research memory request failed", status=HTTPStatus.INTERNAL_SERVER_ERROR, retryable=True)
 
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002

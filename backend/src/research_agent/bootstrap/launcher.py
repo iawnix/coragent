@@ -1536,13 +1536,11 @@ def launch(argv: list[str], *, package_root: str | Path, install_root: str | Pat
             workspace = prepare_remote_terminal_cwd(installation, request.workspace_name)
             os.environ["CORAGENT_WORKSPACE_MODE"] = "research"
             os.environ["CORAGENT_WORKSPACE_ID"] = request.workspace_name
-            os.environ["CORAGENT_WORKSPACE_MODE"] = "research"
         else:
             workspace = prepare_workspace(installation, request.workspace_name)
             manifest = bind_workspace_mode(workspace, request.workspace_name)
             os.environ["CORAGENT_WORKSPACE_MODE"] = str(manifest["workspace_mode"])
             os.environ["CORAGENT_WORKSPACE_ID"] = str(manifest["workspace_id"])
-            os.environ["CORAGENT_WORKSPACE_MODE"] = str(manifest["workspace_mode"])
         configure_process_environment(installation, workspace, request.workspace_name)
         launch_terminal(installation, request, workspace)
 
