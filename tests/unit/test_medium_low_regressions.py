@@ -433,3 +433,30 @@ def test_qrun_configure_validation_raises_structured_request_error(tmp_path: Pat
         queue.handle({"schema_version": qrun.PROTOCOL, "action": "configure", "cpus": 0})
     assert exc_info.value.code == "invalid_arguments"
     assert exc_info.value.outcome == "not_submitted"
+
+
+def test_configuration_redacts_tri_node_token(tmp_path: Path):
+    from coragent_packaging.installer._configuration import commit_sections
+
+    root = tmp_path / "install"
+    layout = commit_sections(root, execution={
+        "schema_version": 2,
+        "default_platform": "cluster",
+        "platforms": {
+            "cluster": {
+                "transport": "local",
+                "default_scheduler": "main",
+                "storage": {"work_root": str(tmp_path / "work")},
+                "schedulers": {
+                    "main": {
+                        "executor": "tri",
+                        "handler": ["/usr/bin/python3", "/opt/tri.py"],
+                        "handler_environment": {"TRI_NODE_TOKEN": "fake-node-token-secret"},
+                    }
+                },
+            }
+        },
+    })
+    saved = layout.configuration.read()["execution"]["platforms"]["cluster"]["schedulers"]["main"]["handler_environment"]
+    assert saved["TRI_NODE_TOKEN"].startswith("credential:")
+    assert layout.configuration.resolve_credentials(saved)["TRI_NODE_TOKEN"] == "fake-node-token-secret"

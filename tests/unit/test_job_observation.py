@@ -93,15 +93,12 @@ def test_external_status_timeout_is_not_converted_to_an_unknown_job(queue, tmp_p
     config, state = queue
     platform = ExternalJobPlatform(config)
     receipt = platform.start(spec(tmp_path, command=('/bin/true',)))
-    status_command = state / 'tri_stat'
-    status_command.unlink()
-    status_command.write_text('#!' + sys.executable + '\nimport time\ntime.sleep(60)\n')
-    status_command.chmod(0o700)
+    hang = state / 'hang-status'
+    hang.touch()
     with observation_deadline(.2), pytest.raises(ObservationTimeout, match='job_observation_timed_out'):
         platform.status(receipt)
     assert not (Path(receipt.cwd) / 'status.json').exists()
-    status_command.unlink()
-    status_command.symlink_to(state / 'cli')
+    hang.unlink()
     assert platform.status(receipt).state == JobState.QUEUED
 
 

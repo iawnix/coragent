@@ -8,10 +8,10 @@
 - [Verify each compute node and backend](#verify-each-compute-node-and-backend)
 
 Use the bundled [tri.py](../scripts/tri.py) as the handler for a scheduler entry
-with `executor="tri"`. It needs Python 3 and the native `tri_sub`, `tri_stat`, `tri_del`
-commands on the submission host. It reads one JSON request from stdin and writes
-one normalized JSON response to stdout. Supported actions are `probe`, `submit`,
-`status`, `cancel` and `recover`.
+with `executor="tri"`. It needs Python 3 and the unified `tri` CLI (`tri sub`,
+`tri ls`, `tri show`, `tri cancel`) on the server/submission host. It reads one
+JSON request from stdin and writes one normalized JSON response to stdout.
+Supported actions are `probe`, `submit`, `status`, `cancel` and `recover`.
 
 For CoRAgent and TRI on the same login node, set the platform's `transport="local"`
 and `storage.work_root` to a persistent directory shared with compute nodes.
@@ -29,14 +29,15 @@ Set these in the scheduler entry's `handler_environment` as needed:
 
 | Variable | Use |
 | --- | --- |
-| `TRI_SOCKET` | Login host's queue socket |
-| `TRI_SERVER_ADDR` | TCP endpoint when using TCP instead of a local socket |
-| `TRI_AUTH_TOKEN` | TCP authentication; use the installation's protected credential configuration |
-| `CORAGENT_TRI_SUB`, `CORAGENT_TRI_STAT`, `CORAGENT_TRI_DEL` | Absolute paths when the native commands are not on PATH |
+| `TRI_SOCKET` | Local `tri-server` Unix socket (defaults to `$XDG_RUNTIME_DIR/tri/server.sock`, `/run/user/<uid>/tri/server.sock`, or `/run/tri/server.sock`; CLI authenticates via `SO_PEERCRED`) |
+| `CORAGENT_TRI` | Absolute path to `tri` when it is not on PATH (legacy `CORAGENT_TRI_SUB`/`CORAGENT_TRI_STAT`/`CORAGENT_TRI_DEL` overrides remain supported only for older deployments) |
 | `CORAGENT_TRI_NODE` | Optional fixed compute-node name; otherwise TRI selects a node |
 
-For SSH submission, install the same handler on the login host and configure its
-paths and connection environment there. The Job protocol and helper are identical.
+In TriQueue protocol v4, CLI commands always connect through the local server
+Unix socket (`SO_PEERCRED`); TCP is reserved for compute-node RPCs. For remote
+submission, use `transport="ssh"` to run the same handler on the `tri-server`
+host and configure its socket/paths there. The Job protocol and helper are
+identical.
 
 ## Resource and state handling
 
@@ -57,11 +58,14 @@ This prevents an old file at the same absolute path from silently running anothe
 calculation. It does not repair mismatched mounts or transfer files between TRI nodes.
 
 Submission uses the Job's stable request identity as both `--request-id` and
-`--external-id`. Recovery queries `tri_stat --external-id` for the original task.
-The helper reports `wait` as queued, `run` as running, and `lost` as unknown.
-Running cancellations remain pending until TRI reports completion; a cancellation
-closed by lease expiry without a process exit remains unknown. This keeps
-recovery focused on the original attempt.
+`--external-id`. Recovery queries `tri show --external-id` for the original task.
+The helper reports `wait` as queued, `run` as running, and `unknown` or `lost`
+as unknown. Any record with `recovery_pending=true` (lease renewal stopped and
+node quarantined) remains unknown and unfinished with resources reserved until
+reconciled or resolved with `tri admin confirm-stopped`. Running cancellations
+remain pending until TRI reports completion with `cancel_confirmed=true`; an
+unconfirmed cancellation after lease expiry remains unknown. This keeps recovery
+focused on the original attempt.
 
 To check the handler's endpoint without submitting a calculation, set
 `TRI_JOB_HANDLER` to this installed script and run in the configured environment:
@@ -83,11 +87,12 @@ external Job protocol.
 
 A successful TRI submission receipt must contain `driver="external"` and a non-empty `scheduler_id`; successful local handler execution alone does not prove admission to the TRI queue.
 
-An explicit native `invalid_request` is recorded as a failed Job with
-`action_outcome=not_submitted`. A lost response, `request_id_reused` or
-`external_id_conflict` remains ambiguous: reconcile the existing Job before
-considering replacement work. Native error code and retryability remain available;
-retryability alone is not permission to submit again.
+An explicit native `invalid_request` or `permission_denied` on submit is
+recorded as a failed Job with `action_outcome=not_submitted`. A lost response,
+`request_id_reused` or `external_id_conflict` remains ambiguous: reconcile the
+existing Job before considering replacement work. Native error code and
+retryability remain available; retryability alone is not permission to submit
+again.
 
 Submit/recovery responses must match the stable external identity. Status and
 cancellation also check the original numeric ID. A mismatch remains unknown and
@@ -95,17 +100,18 @@ blocks cancellation. TRI currently cancels by numeric ID only, so the helper's
 lookup and cancellation are not an atomic operation; do not reset/replace a queue
 while operations are in flight.
 
-Diagnostics show the observed node, requested CPU/memory/GPU resources, effective
-memory and swap limits, and assigned CPU/GPU sets separately. A request is not
-evidence of allocation. `resource_failure` distinguishes `memory_limit` from
-`resource_enforcement` failures, while ordinary command failures remain null.
-When `CORAGENT_TRI_NODE` pins a target, `requested_node` and `node_match` make the
-actual assignment explicit. While queued or held, `wait_seconds` is the age since
-TRI's `created_at`; missing timestamps remain unknown. This feeds the existing
-`queue_wait_seconds` Monitor threshold, with one queue-delay event per Job. Normal
-queue/running changes do not wake the Agent. Running cancellation is terminal only
-with completion evidence and `cancel_confirmed=true`; `completion_reason=lease_expired`
-is not stop proof.
+Diagnostics show the observed node, owner, `recovery_pending`, `lease_expires_at`,
+requested CPU/memory/GPU resources, effective memory and swap limits, and
+assigned CPU/GPU sets separately. A request is not evidence of allocation.
+`resource_failure` distinguishes `memory_limit` from `resource_enforcement`
+failures, while ordinary command failures remain null. When `CORAGENT_TRI_NODE`
+pins a target, `requested_node` and `node_match` make the actual assignment
+explicit. While queued or held, `wait_seconds` is the age since TRI's
+`created_at`; missing timestamps remain unknown. This feeds the existing
+`queue_wait_seconds` Monitor threshold, with one queue-delay event per Job.
+Normal queue/running changes do not wake the Agent. Running cancellation is
+terminal only with completion evidence and `cancel_confirmed=true`;
+`recovery_pending=true` or `completion_reason=lease_expired` is not stop proof.
 
 ## Verify each compute node and backend
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""TRI native CLI bridge for coragent-external-job/1; stdlib only."""
+"""TRI unified CLI bridge for coragent-external-job/1; stdlib only."""
 from __future__ import annotations
 
 import hashlib
@@ -45,37 +45,73 @@ def identity(task, request, *, existing=False):
     return task
 
 
-def native(command, *args):
-    executable = os.environ.get("CORAGENT_" + command.upper(), command)
+LEGACY_COMMANDS = {
+    "probe": ("tri_stat", "CORAGENT_TRI_STAT"),
+    "submit": ("tri_sub", "CORAGENT_TRI_SUB"),
+    "recover": ("tri_stat", "CORAGENT_TRI_STAT"),
+    "status": ("tri_stat", "CORAGENT_TRI_STAT"),
+    "cancel": ("tri_del", "CORAGENT_TRI_DEL"),
+}
+UNIFIED_SUBCOMMANDS = {
+    "probe": "ls",
+    "submit": "sub",
+    "recover": "show",
+    "status": "show",
+    "cancel": "cancel",
+}
+
+
+def _use_legacy_overrides():
+    return (not os.environ.get("CORAGENT_TRI")
+            and all(os.environ.get(var) for _, var in LEGACY_COMMANDS.values()))
+
+
+def _resolve_command(action):
+    if _use_legacy_overrides():
+        command, env_var = LEGACY_COMMANDS[action]
+        return [os.environ[env_var]], command
+    subcommand = UNIFIED_SUBCOMMANDS[action]
+    executable = os.environ.get("CORAGENT_TRI", "tri")
+    return [executable, subcommand], f"tri {subcommand}"
+
+
+def native(action, *args):
+    argv, label = _resolve_command(action)
     try:
-        result = subprocess.run([executable, *args], text=True, capture_output=True, timeout=45)
+        result = subprocess.run([*argv, *args], text=True, capture_output=True, timeout=45)
     except OSError as exc:
-        raise QueueError("cli_unavailable", f"{command}: {exc.strerror}",
-                         action_outcome="not_submitted" if command == "tri_sub" else "unknown") from None
+        raise QueueError("cli_unavailable", f"{label}: {exc.strerror}",
+                         action_outcome="not_submitted" if action == "submit" else "unknown") from None
     try:
         value = json.loads(result.stdout)
     except ValueError:
-        raise RuntimeError(f"{command}: invalid JSON (exit {result.returncode})") from None
+        raise RuntimeError(f"{label}: invalid JSON (exit {result.returncode})") from None
     if result.returncode:
         error = value.get("error", {}) if isinstance(value, dict) else {}
         code = error.get("code", "request_failed")
         # Identity conflicts may refer to an already accepted task. A transport
         # failure can also hide acceptance: neither proves non-submission.
-        raise QueueError(code, f"{command}: {error.get('message', result.stderr.strip())}",
+        not_submitted = action == "submit" and code in {"invalid_request", "permission_denied"}
+        raise QueueError(code, f"{label}: {error.get('message', result.stderr.strip())}",
                          retryable=error.get("retryable") is True,
-                         action_outcome="not_submitted" if command == "tri_sub" and code == "invalid_request" else "unknown")
+                         action_outcome="not_submitted" if not_submitted else "unknown")
     return value
 
 
 def observation(task):
-    state = {"wait": "queued", "run": "running", "done": "succeeded", "fail": "failed",
+    state = {"wait": "queued", "run": "running", "unknown": "unknown", "done": "succeeded", "fail": "failed",
              "timed_out": "timed_out", "cancel": "cancelled", "blocked": "held", "lost": "unknown"}.get(task["state"], "unknown")
-    finished = bool(task.get("finished_at")) and not task.get("lease_id")
-    if (state == "cancelled" and finished and task.get("started_at")
+    recovery_pending = bool(task.get("recovery_pending", False))
+    finished = bool(task.get("finished_at")) and not task.get("lease_id") and not recovery_pending
+    if recovery_pending:
+        # Lease renewal stopped and the node is quarantined; execution outcome
+        # is unresolved and resources remain reserved until reconciled or confirmed stopped.
+        state, finished = "unknown", False
+    elif (state == "cancelled" and finished and task.get("started_at")
             and not task.get("cancel_confirmed", False)
             and ("cancel_confirmed" in task or task.get("exit_code") is None)):
-        # TRI also closes cancelled records when a node lease expires. That
-        # does not establish that the process on the unreachable node exited.
+        # Legacy TRI records could close cancelled tasks on lease expiry without
+        # proving that the process on the unreachable node exited.
         state, finished = "unknown", False
     if state == "cancelled" and not finished:
         state = "running" if task.get("started_at") else "submitted"
@@ -98,8 +134,11 @@ def observation(task):
             "execution_finished": finished, "exit_code": task.get("exit_code"),
             "started_at": task.get("started_at"), "finished_at": task.get("finished_at"),
             "error": task.get("error"), "diagnostics": {
-                "native_state": task["state"], "node": task.get("node"), "attempt": task.get("attempt"),
-                "lease_id": task.get("lease_id"), "stdout_path": task.get("stdout_path"),
+                "native_state": task["state"], "owner": task.get("owner"),
+                "node": task.get("node"), "attempt": task.get("attempt"),
+                "lease_id": task.get("lease_id"), "lease_expires_at": task.get("lease_expires_at"),
+                "recovery_pending": recovery_pending,
+                "stdout_path": task.get("stdout_path"),
                 "stderr_path": task.get("stderr_path"), "cancellation_requested": task["state"] == "cancel",
                 "cancel_confirmed": task.get("cancel_confirmed", False),
                 "completion_reason": task.get("completion_reason"),
@@ -122,11 +161,16 @@ def handle(request):
         raise ValueError("unsupported external Job protocol")
     action = request["action"]
     if action == "probe":
-        missing = [command for command in ("tri_sub", "tri_stat", "tri_del")
-                   if not shutil.which(os.environ.get("CORAGENT_" + command.upper(), command))]
-        if missing:
-            return {"schema_version": SCHEMA, "available": False, "error": "missing commands: " + ", ".join(missing)}
-        native("tri_stat", "--json")
+        if _use_legacy_overrides():
+            missing = [command for command in ("tri_sub", "tri_stat", "tri_del")
+                       if not shutil.which(os.environ.get("CORAGENT_" + command.upper(), command))]
+            if missing:
+                return {"schema_version": SCHEMA, "available": False, "error": "missing commands: " + ", ".join(missing)}
+        else:
+            executable = os.environ.get("CORAGENT_TRI", "tri")
+            if not shutil.which(executable):
+                return {"schema_version": SCHEMA, "available": False, "error": f"missing command: {executable}"}
+        native("probe", "--json")
         return {"schema_version": SCHEMA, "available": True}
     if action == "submit":
         resources = request.get("resources", {})
@@ -153,22 +197,22 @@ def handle(request):
         bootstrap = ('coragent_script_hash=$(sha256sum < "$2") || ' + reject + '\n'
                      'test "$coragent_script_hash" = "$1  -" || ' + reject + '\n'
                      'exec /bin/sh "$2"\n')
-        task = native("tri_sub", *args, "--", "/bin/sh", "-c", bootstrap,
+        task = native("submit", *args, "--", "/bin/sh", "-c", bootstrap,
                       "coragent-tri", digest, request["script"])["task"]
         return observation(identity(task, request))
     if action == "recover":
         # A read-only lookup by persistent workflow identity. An unavailable
         # server or removed record remains unresolved; recovery never submits.
-        task = native("tri_stat", "--json", "--external-id", request["request_id"])
+        task = native("recover", "--json", "--external-id", request["request_id"])
         return observation(identity(task, request))
     if action in {"status", "cancel"}:
-        task = identity(native("tri_stat", "--json", "--external-id", request["request_id"]), request, existing=True)
+        task = identity(native("status", "--json", "--external-id", request["request_id"]), request, existing=True)
         if action == "status":
             return observation(task)
         # Check before the destructive command, then verify its response too.
         # TRI's numeric-only cancel API cannot make this lookup atomic with cancel.
-        task = identity(native("tri_del", "--json", request["scheduler_id"]), request, existing=True)
-        return {**observation(task), "accepted": task["state"] in {"cancel", "done", "fail", "timed_out"}}
+        task = identity(native("cancel", "--json", request["scheduler_id"]), request, existing=True)
+        return {**observation(task), "accepted": task["state"] in {"cancel", "done", "fail", "timed_out", "lost"}}
     raise ValueError("unknown external Job action: " + str(action))
 
 

@@ -182,7 +182,8 @@ Skill. Use a small helper only where persistent observation requires conversion
 to this protocol. A helper can be written in any executable language.
 
 The bundled [TRI helper](../skills/core/batch-schedulers/scripts/tri.py) calls
-`tri_sub`, `tri_stat` and `tri_del` and uses TRI's external identity for recovery.
+the unified `tri` CLI (`tri sub`, `tri ls`, `tri show` and `tri cancel`) and uses
+TRI's external identity for recovery.
 Its [usage reference](../skills/core/batch-schedulers/references/tri.md)
 documents command overrides and node selection.
 

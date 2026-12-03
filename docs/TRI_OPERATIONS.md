@@ -8,15 +8,15 @@ This deployment guide uses installed TRI and system service commands. Job submis
 
 ## Identify the installation
 
-Locate `tri-server`, `tri-client` and `tri_node`, and record their build identity from installation metadata. Read `tri-client --help` and `tri_node --help` for installed options. The server entrypoint starts the service; inspect its service definition to identify it.
+Locate `tri-server`, `tri-client` and `tri`, and record their version/build identity (`tri --version` and installation metadata). Read `tri-client --help` and `tri --help` for installed options. The server entrypoint starts the service; inspect its service definition to identify it.
 
-Identify the service owner and system/user service scope, socket/TCP endpoint, database path and registered nodes. Keep authentication tokens in their protected environment files. The CLI prefers an existing `TRI_SOCKET`, otherwise TCP through `TRI_SERVER_ADDR`.
+Identify the service owner and system/user service scope, Unix socket/TCP endpoint, TLS/token configuration, database path and registered nodes. Keep authentication tokens and TLS keys in protected environment/key files (`0600`). In protocol v4, CLI commands always connect over the local `tri-server` Unix socket (`TRI_SOCKET`, defaulting to `$XDG_RUNTIME_DIR/tri/server.sock`, `/run/user/<uid>/tri/server.sock`, then `/run/tri/server.sock`) and authenticate via kernel peer credentials (`SO_PEERCRED`); TCP is reserved for compute-node RPCs.
 
 ## Deploy and maintain
 
 [Service setup](#service-setup-and-maintenance) covers server/client installation, service units, shared paths, resource advertisement, acceptance, backups, upgrades and history retention. A single-host installation runs both server and client; multiple compute hosts register unique node names with the same queue server.
 
-Use `tri_node --json` and `tri_node --check` to inspect registration, capacity, cgroups and the user manager. Inspect the identified server/client units and their journals. For connection failures, verify endpoint, ownership, service health and network connectivity. For protocol mismatch, compare server/CLI/client build identities. For an offline node, inspect its client service and heartbeat connection before changing advertised capacity.
+Use `tri node --json`, `tri node --check` and `tri-client --check` to inspect registration, capacity, quarantine state (`hold`), cgroups and resource enforcement. Inspect the identified server/client units and their journals. For connection failures, verify endpoint, socket permissions, TLS/node token configuration, service health and network connectivity. For protocol mismatch, compare server/CLI/client build identities (protocol v4). For an offline or quarantined node, inspect its client service, heartbeat connection and unresolved `unknown` tasks before changing advertised capacity or confirming stopped attempts via `tri admin confirm-stopped`.
 
 ## Verify maintenance
 
@@ -28,9 +28,9 @@ Report affected services/nodes and verification results. Diagnose individual que
 
 ### Installation and topology
 
-Use the selected TRI release or build its source with `cargo build --locked --release --bins`. Set `CARGO_HOME` and `CARGO_TARGET_DIR` to the installation/build area; use the repository's private test area for test builds. Install `tri-server`, `tri-client` and the `tri_*` tools from the same build. Keep the old binaries and service configuration for rollback.
+Use the selected TRI release or build its source with `cargo build --locked --release --bins`. Set `CARGO_HOME` and `CARGO_TARGET_DIR` to the installation/build area; use the repository's private test area for test builds. Install `tri-server`, `tri-client` and `tri` from the same build. Keep the old binaries and service configuration for rollback.
 
-One server owns the queue database. Each participating compute host runs a client with a unique node name; a single-host installation runs both. Run CLI diagnostics on the server host or configure its TCP address. Multi-host jobs need matching input, output and executable paths, usually through a shared filesystem. Keep the SQLite database on the server's local disk.
+One server owns the queue database. Each participating compute host runs a client with a unique node name; a single-host installation runs both. Run CLI commands (`tri`) on the server host over its local Unix socket (using SSH from remote hosts). Multi-host jobs need matching input, output and executable paths, usually through a shared filesystem. Keep the SQLite database on the server's local disk.
 
 ### Explicit environment configuration
 
@@ -38,11 +38,11 @@ Set absolute paths before starting the server. `TRI_DATA_DIR` defaults to `./dat
 
 | Process | Settings |
 | --- | --- |
-| Server | `TRI_SOCKET`, `TRI_SERVER_ADDR`, `TRI_DATA_DIR`, `TRI_DB`, `TRI_AUTH_TOKEN` |
-| Compute client | `TRI_SERVER_ADDR`, `TRI_AUTH_TOKEN`, `TRI_NODE`, `TRI_NODE_ADDRESS`, `TRI_NODE_CPUS`, `TRI_NODE_MEMORY`, `TRI_NODE_GPUS`, `TRI_NODE_SCRATCH` |
-| CLI | `TRI_SOCKET` for a local server; `TRI_SERVER_ADDR` and `TRI_AUTH_TOKEN` for TCP |
+| Server | `TRI_SOCKET`, `TRI_SOCKET_MODE`, `TRI_SERVER_ADDR`, `TRI_DATA_DIR`, `TRI_DB`, `TRI_NODE_TOKEN` (or `TRI_NODE_TOKENS_FILE`; legacy `TRI_AUTH_TOKEN`), `TRI_TLS_CERT`, `TRI_TLS_KEY`, `TRI_ADMINS`, `TRI_USER_MAX_CPUS`, `TRI_USER_MAX_GPUS`, `TRI_RESERVE_AFTER_SECONDS` |
+| Compute client | `TRI_SERVER_ADDR`, `TRI_NODE_TOKEN` (legacy `TRI_AUTH_TOKEN`), `TRI_TLS_SERVER_FINGERPRINT` or `TRI_TLS_CA`, `TRI_NODE`, `TRI_TASK_USER` (or `TRI_ALLOW_USERS`/`TRI_ALLOW_GROUP`/`TRI_CHECK_USER`), `TRI_NODE_ADDRESS`, `TRI_NODE_CPUS`, `TRI_NODE_MEMORY`, `TRI_NODE_GPUS`, `TRI_NODE_GPU_DEVICES`, `TRI_NODE_SCRATCH` |
+| CLI | `TRI_SOCKET` (local server Unix socket only; authenticates via `SO_PEERCRED` and multi-user RBAC managed with `tri user`) |
 
-Store server/client settings in separate environment files readable by the service owner (mode `0600`). Systemd `EnvironmentFile` values use literal absolute paths, not shell expansions. Set the same random token for the server and TCP clients. Bind a single-host deployment to loopback; use a private address and restrict TCP access to participating hosts for a cluster.
+Store server/client settings in separate environment files readable by the service owner (mode `0600`). Systemd `EnvironmentFile` values use literal absolute paths, not shell expansions. For multi-node clusters, configure per-node tokens (`TRI_NODE_TOKENS_FILE`) or a shared `TRI_NODE_TOKEN` and enable TLS (`TRI_TLS_CERT`/`TRI_TLS_KEY` on server, `TRI_TLS_SERVER_FINGERPRINT` or `TRI_TLS_CA` on clients); non-loopback `tri-server` refuses to start without node authentication, and root-owned `tri-client` refuses plaintext non-loopback TCP unless `TRI_ALLOW_INSECURE_TRANSPORT=1`. Bind a single-host deployment to loopback.
 
 Advertise CPUs, memory and GPUs actually available to the queue, reserving resources for other applications. Set a writable node-local `TRI_NODE_SCRATCH`. GPU clients discover device paths; use `TRI_NODE_GPU_DEVICES` for nonstandard devices. Allocated tasks receive CPU sets, GPU visibility/device rules and, when requested, a cgroup memory limit.
 
@@ -66,16 +66,16 @@ UMask=0077
 WantedBy=default.target
 ```
 
-Create a corresponding `tri-client.service` using `client.env` and `tri-client` in the two relevant lines. Each host gets its own client configuration. Start the server, then clients, after `systemctl --user daemon-reload`. For persistent user services, configure login linger for the service account as part of host provisioning. On compute hosts verify cgroup v2, the user manager and cpuset/CPU/memory controllers with `tri_node --check`.
+Create a corresponding `tri-client.service` using `client.env` and `tri-client` in the two relevant lines (for multi-user or GPU enforcement, prefer a root-owned system `tri-client.service` with `TRI_TASK_USER` or `TRI_ALLOW_USERS`/`TRI_ALLOW_GROUP`). Each host gets its own client configuration. Start the server, then clients, after `systemctl --user daemon-reload`. For persistent user services, configure login linger for the service account as part of host provisioning. On compute hosts verify cgroup v2, systemd manager and resource enforcement with `tri-client --check` and `tri node --check`.
 
 Read service logs using `journalctl --user -u "$TRI_UNIT" -n 100 --no-pager` for user units, or the corresponding system journal for system units. Use actual discovered unit names.
 
 ### Acceptance and resource changes
 
-After `tri_node --check` succeeds, choose an absolute shared diagnostic directory `TRI_CHECK_DIR` and a fresh, installation-scoped `TRI_CHECK_ID`. Create the directory, then submit:
+After `tri node --check` succeeds, choose an absolute shared diagnostic directory `TRI_CHECK_DIR` and a fresh, installation-scoped `TRI_CHECK_ID`. Create the directory, then submit:
 
 ```bash
-tri_sub --json --name ops-check --request-id "$TRI_CHECK_ID" \
+tri sub --json --name ops-check --request-id "$TRI_CHECK_ID" \
   --chdir "$TRI_CHECK_DIR" --cpu 1 --mem 64M --timeout 30 \
   --output 'tri-%j.out' --error 'tri-%j.err' -- /bin/echo tri-ready
 ```
@@ -92,4 +92,4 @@ CoRAgent Job integration and per-node software acceptance are documented in [bat
 
 ### History retention
 
-For requested history maintenance, select a retention window and collect the needed Job outputs/receipts first. `tri_clean --json --older-than SECONDS` removes old terminal records; the default window is 30 days. Cleanup also removes idempotency receipts, so retrying a cleaned request can create a new task. Choose the retention window to cover outstanding workflow recovery and retry needs; use `--all` only for an explicitly selected complete terminal-history removal.
+For requested history maintenance, select a retention window and collect the needed Job outputs/receipts first. `tri admin clean --json --older-than SECONDS` (administrator only) removes old terminal records; the default window is 30 days. Cleanup also removes idempotency receipts and execution history, so retrying a cleaned request can create a new task; unfinished cancellations and unresolved `unknown` attempts are never removed. Choose the retention window to cover outstanding workflow recovery and retry needs; use `--all` only for an explicitly selected complete terminal-history removal.

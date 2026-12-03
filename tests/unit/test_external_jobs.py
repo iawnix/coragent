@@ -29,11 +29,12 @@ def queue(tmp_path):
     executable = state / "cli"
     executable.write_text("#!" + sys.executable + "\n" + (Path(__file__).with_name("external_queue_fixture.py")).read_text())
     executable.chmod(0o700)
-    for name in ("tri_sub", "tri_stat", "tri_del"):
-        (state / name).symlink_to(executable)
+    (state / "tri").symlink_to(executable)
     shared = tmp_path / "shared files"
     shared.mkdir()
-    config = {'executor': 'tri', 'transport': 'local', 'work_root': str(shared), 'cluster_name': 'compute', 'handler': [sys.executable, str(HANDLER)], 'handler_environment': {'QUEUE_FIXTURE_ROOT': str(state), **{'CORAGENT_' + name.upper(): str(state / name) for name in ('tri_sub', 'tri_stat', 'tri_del')}}}
+    config = {'executor': 'tri', 'transport': 'local', 'work_root': str(shared), 'cluster_name': 'compute',
+              'handler': [sys.executable, str(HANDLER)],
+              'handler_environment': {'QUEUE_FIXTURE_ROOT': str(state), 'CORAGENT_TRI': str(state / 'tri')}}
     return config, state
 
 
@@ -120,8 +121,60 @@ def test_native_errors_preserve_ambiguity_and_retryability(queue, tmp_path, code
     (state / 'submit-error.json').write_text(json.dumps({'code': code, 'message': 'fixture error', 'retryable': retryable}))
     with pytest.raises(ExternalHandlerError) as error:
         ExternalJobPlatform(config).start(spec(tmp_path, command=('/bin/true',)))
-    assert error.value.details == {'code': code, 'message': 'tri_sub: fixture error',
+    assert error.value.details == {'code': code, 'message': 'tri sub: fixture error',
                                   'retryable': retryable, 'action_outcome': 'unknown'}
+
+
+def test_tri_permission_denied_submit_is_not_submitted(queue, tmp_path, monkeypatch):
+    from research_agent.application.execution import dispatch
+    root, request, state = application_queue(queue, tmp_path, monkeypatch)
+    (state / 'submit-error.json').write_text(json.dumps({'code': 'permission_denied', 'message': 'account disabled', 'retryable': False}))
+    receipt = dispatch('start', request)
+    assert receipt['state'] == 'failed'
+    assert receipt['action_outcome'] == 'not_submitted'
+    assert receipt['metadata']['scheduler_id'] is None
+    assert receipt['metadata']['submission_error']['code'] == 'permission_denied'
+    assert receipt['metadata']['submission_error']['message'] == 'tri sub: account disabled'
+    status = dispatch('status', {'root': str(root), 'job_id': receipt['job_id']})
+    assert status['state'] == 'failed'
+
+
+@pytest.mark.parametrize('native_state', ['unknown', 'cancel'])
+def test_tri_recovery_pending_remains_unknown_and_unfinished(queue, tmp_path, native_state):
+    config, state = queue
+    platform = ExternalJobPlatform(config)
+    receipt = platform.start(spec(tmp_path, command=('/bin/true',)))
+    update_task(state, state=native_state, started_at='earlier', finished_at=None,
+                lease_id='lease-1', lease_expires_at='1700000000',
+                recovery_pending=True, cancel_confirmed=False)
+    status = platform.status(receipt)
+    assert status.state == JobState.UNKNOWN
+    assert status.diagnostics['recovery_pending'] is True
+    assert status.diagnostics['lease_expires_at'] == '1700000000'
+    assert status.diagnostics['owner'] == 'fixture'
+    assert not (Path(receipt.cwd) / 'status.json').exists()
+    with pytest.raises(RuntimeError, match='not complete'):
+        platform.collect(receipt)
+
+
+def test_tri_legacy_command_env_overrides_remain_supported(tmp_path):
+    state = tmp_path / 'legacy-queue'
+    state.mkdir()
+    executable = state / 'cli'
+    executable.write_text('#!' + sys.executable + '\n' + (Path(__file__).with_name('external_queue_fixture.py')).read_text())
+    executable.chmod(0o700)
+    for name in ('tri_sub', 'tri_stat', 'tri_del'):
+        (state / name).symlink_to(executable)
+    shared = tmp_path / 'shared'
+    shared.mkdir()
+    config = {'executor': 'tri', 'transport': 'local', 'work_root': str(shared), 'cluster_name': 'compute',
+              'handler': [sys.executable, str(HANDLER)],
+              'handler_environment': {'QUEUE_FIXTURE_ROOT': str(state),
+                                      **{'CORAGENT_' + name.upper(): str(state / name) for name in ('tri_sub', 'tri_stat', 'tri_del')}}}
+    platform = ExternalJobPlatform(config)
+    receipt = platform.start(spec(tmp_path, command=('/bin/true',)))
+    assert platform.status(receipt).state == JobState.QUEUED
+    assert platform.cancel(receipt).state == JobState.CANCELLED
 
 
 def application_queue(queue, tmp_path, monkeypatch, file_mode='staged'):
@@ -457,7 +510,8 @@ def test_running_cancellation_waits_for_execution_to_finish(queue, tmp_path):
     update_task(state, state="run", started_at="earlier", lease_id="lease-1", attempt=1)
     assert platform.cancel(receipt).state == JobState.RUNNING
     assert not (Path(receipt.cwd) / "status.json").exists()
-    update_task(state, finished_at="now", lease_id=None, exit_code=-15)
+    update_task(state, finished_at="now", lease_id=None, exit_code=-15,
+                cancel_confirmed=True, completion_reason="node_completion")
     assert ExternalJobPlatform(config).status(receipt).state == JobState.CANCELLED
 
 

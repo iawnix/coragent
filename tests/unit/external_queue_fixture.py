@@ -11,11 +11,27 @@ def main():
     root = Path(os.environ["QUEUE_FIXTURE_ROOT"])
     command = Path(sys.argv[0]).name
     args = sys.argv[1:]
+    if command == "tri":
+        subcommand = args[0]
+        args = args[1:]
+        action = {"sub": "submit", "ls": "list", "show": "show", "cancel": "cancel"}[subcommand]
+        override_keys = (f"tri {subcommand}", subcommand,
+                         {"sub": "tri_sub", "ls": "tri_stat", "show": "tri_stat", "cancel": "tri_del"}[subcommand])
+    else:
+        action = {"tri_sub": "submit", "tri_del": "cancel"}.get(command, "list" if len(args) == 1 else "show")
+        override_keys = (command,)
     state_file = root / "tasks.json"
     tasks = json.loads(state_file.read_text()) if state_file.exists() else []
     overrides = root / 'response-overrides.json'
     changes = json.loads(overrides.read_text()) if overrides.exists() else {}
-    if command == "tri_sub":
+
+    def merged_override():
+        for key in override_keys:
+            if key in changes:
+                return changes[key]
+        return {}
+
+    if action == "submit":
         failure = root / 'submit-error.json'
         if failure.exists():
             print(json.dumps({'error': json.loads(failure.read_text())}))
@@ -24,10 +40,13 @@ def main():
             return args[args.index(name) + 1] if name in args else default
         request = option("--external-id")
         task = next((item for item in tasks if item["external_id"] == request), None)
+        created = task is None
         if task is None:
-            task = {"id": len(tasks) + 1, "external_id": request, "state": "wait", "attempt": 0,
-                    "started_at": None, "finished_at": None, "lease_id": None, "exit_code": None,
-                    "created_at": str(time.time()), "node": None, "assigned_cpus": None, "assigned_gpus": None,
+            task = {"id": len(tasks) + 1, "owner": "fixture", "external_id": request, "state": "wait", "attempt": 0,
+                    "started_at": None, "finished_at": None, "lease_id": None, "lease_expires_at": None,
+                    "recovery_pending": False, "cancel_confirmed": False, "completion_reason": None,
+                    "exit_code": None, "created_at": str(time.time()), "node": None,
+                    "assigned_cpus": None, "assigned_gpus": None,
                     "spec": {"requested_cpu": int(option('--cpu', '1')),
                              "requested_mem_bytes": int(option('--mem', '64M')[:-1]) * 1024**2,
                              "requested_gpus": int(option('--gpu', '0'))},
@@ -43,25 +62,29 @@ def main():
         if (root / "lose-submit-response").exists():
             print("lost response", file=sys.stderr)
             return 1
-        print(json.dumps({"task": {**task, **changes.get(command, {})}, "created": True}))
+        print(json.dumps({"task": {**task, **merged_override()}, "created": created, "deduplicated": not created}))
         return 0
-    if len(args) == 1:
+    if action == "list":
         print(json.dumps(tasks))
         return 0
+    if action == "show" and (root / "hang-status").exists():
+        time.sleep(60)
     if "--external-id" in args:
-        task = next(item for item in tasks if item["external_id"] == args[-1])
+        task = next(item for item in tasks if item["external_id"] == args[args.index("--external-id") + 1])
     else:
         task = next(item for item in tasks if item["id"] == int(args[-1]))
-    if command == "tri_del":
+    if action == "cancel":
         (root / 'cancel-called').touch()
         task["state"] = "cancel"
         if not task["started_at"]:
             task["finished_at"] = "now"
+            task["cancel_confirmed"] = True
+            task["completion_reason"] = "cancelled_before_start"
         state_file.write_text(json.dumps(tasks))
     if (root / "invalid-status").exists():
         print("bad json")
     else:
-        print(json.dumps({**task, **changes.get(command, {})}))
+        print(json.dumps({**task, **merged_override()}))
     return 0
 
 
