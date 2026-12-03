@@ -141,7 +141,7 @@ def dispatch(root, request):
                     with os.fdopen(target, "wb", closefd=False) as output:
                         output.write(data)
                         output.flush()
-                        os.fchmod(target, 0o444)
+                        os.fchmod(target, 0o400)
                         os.fsync(target)
                 finally:
                     os.close(target)

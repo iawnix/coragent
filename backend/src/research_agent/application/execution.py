@@ -43,11 +43,21 @@ def _job_manager(root: Path) -> JobManager:
     return JobManager(cached.platforms, default=cached.default)
 
 
+from research_agent.foundation.path_safety import has_symlink_component, lexical_path, path_has_symlink
+
+_RESERVED_JOB_PATHS = frozenset({
+    'spec.json', 'receipt.json', 'status.json', 'input_manifest.json',
+    'supervisor.json', 'remote.json', 'cancel.request', '.coragent', '.scratch', 'logs',
+})
+
+
 def _root(params: dict[str, Any]) -> Path:
     value = params.get("workspace_root") or params.get("root")
     if not isinstance(value, str) or not value:
         raise ValueError("workspace root is required")
-    root = Path(value).expanduser().resolve()
+    root = lexical_path(value)
+    if path_has_symlink(root):
+        raise ValueError("workspace_root_symlink")
     manifest = root / "workspace_manifest.json"
     if manifest.exists():
         from research_agent.research.workspace import validate_workspace_manifest
@@ -117,8 +127,13 @@ def _spec(root: Path, params: dict[str, Any]) -> JobSpec:
         rel = Path(destination)
         if rel.is_absolute() or ".." in rel.parts or str(rel) in {".", ""}:
             raise ValueError("input destination must stay below job cwd")
-        target = (cwd / rel).resolve()
-        if not target.is_relative_to(cwd.resolve()): raise ValueError("input destination escapes job cwd")
+        if rel.parts[0] in _RESERVED_JOB_PATHS:
+            raise ValueError("input destination overlaps reserved Job control paths")
+        target = lexical_path(cwd / rel)
+        if has_symlink_component(base, target) or not target.resolve().is_relative_to(cwd.resolve()):
+            raise ValueError("input destination escapes job cwd")
+        if target.relative_to(base).parts[0] in _RESERVED_JOB_PATHS:
+            raise ValueError("input destination overlaps reserved Job control paths")
         if target in destinations or any(x in target.parents or target in x.parents for x in destinations):
             raise ValueError("input destinations overlap")
         destinations.add(target)
@@ -282,16 +297,38 @@ def dispatch(operation: str, params: dict[str, Any]) -> dict[str, Any]:
                       prepared_repeat=prepared_submission and bool(params.get("repeat")))
     if operation == "probe":
         runtime = _job_manager(root)
-        # Probe is a capability query and intentionally does not require a
-        # command or a workspace job directory.
+        from research_agent.jobs.config_contract import load_job_config, resolve_target
+        platform = resolve_target(load_job_config(_job_config_path()), params.get("execution_target"))
+        if platform not in runtime.platforms:
+            return {"platform": platform, "available": False, "reason": "platform adapter is not configured"}
+        # Probe is a side-effect-free capability check and must never create or
+        # mutate runs/jobs/<job_id> or input_manifest.json.
         if not params.get("command"):
-            from research_agent.jobs.config_contract import load_job_config, resolve_target
-            platform = resolve_target(load_job_config(_job_config_path()), params.get("execution_target"))
-            if platform not in runtime.platforms:
-                return {"platform": platform, "available": False, "reason": "platform adapter is not configured"}
             spec = JobSpec(command=("true",), cwd=root)
             return runtime.job_probe(spec, platform=platform)
-        return runtime.job_probe(_spec(root, params), platform=_platform_name(params))
+        command = params.get("command")
+        if not isinstance(command, list) or not command or any(not isinstance(item, str) or not item for item in command):
+            raise ValueError("job command must be a non-empty array of strings")
+        probe_cwd = root
+        if params.get("job_id"):
+            base = root / "runs" / "jobs" / _job_id(params)
+            relative = Path(params.get("cwd") or ".")
+            if relative.is_absolute() or ".." in relative.parts:
+                raise ValueError("cwd must be a relative subdirectory of the isolated Job root")
+            probe_cwd = base / relative
+        probe_inputs = []
+        for value in params.get("inputs", []):
+            source = value.get("source") if isinstance(value, dict) else value
+            path = Path(source)
+            probe_inputs.append((path if path.is_absolute() else root / path).resolve())
+        spec = JobSpec(
+            command=tuple(command),
+            cwd=probe_cwd,
+            inputs=tuple(probe_inputs),
+            job_id=params.get("job_id") or "job_probe",
+            metadata=dict(params.get("metadata") or {}),
+        )
+        return runtime.job_probe(spec, platform=platform)
     params = _resolve_selector(root, params)
     intent_path = root / _intent_path(root, _job_id(params))
     if not intent_path.is_file():
@@ -680,6 +717,9 @@ def _start(root, runtime, params, preparation=None, *, prepared_repeat=False):
         result = _start_result(receipt, intent)
         committed = {**intent, "state": result.get("state", "submitted"), "receipt": result}
         coordinator.commit_files(f"{request_id}:receipt", "job.receipt", result, writes={_intent_path(root, spec.job_id): committed}, result=result)
+        if result.get("state") == "failed" or receipt.metadata.get("submission_error"):
+            from .job_state import observe_execution
+            observe_execution(root, receipt, result)
         from .job_manager import bind
         bind(root, committed, params.get("session_id"))
         return result

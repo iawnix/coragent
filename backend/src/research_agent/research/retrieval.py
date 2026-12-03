@@ -47,36 +47,40 @@ def _index(root):
         raise ValueError('search_path_symlink')
     directory.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(directory / 'index.sqlite')
-    db.row_factory = sqlite3.Row
-    db.execute('CREATE TABLE IF NOT EXISTS meta (sequence INTEGER NOT NULL)')
-    db.execute('CREATE TABLE IF NOT EXISTS objects (ref TEXT PRIMARY KEY, sequence INTEGER, origin TEXT, kind TEXT, node_id TEXT, title TEXT, content TEXT, searchable TEXT, created_at TEXT)')
-    db.execute('CREATE INDEX IF NOT EXISTS object_node ON objects(node_id, sequence)')
-    db.execute('CREATE INDEX IF NOT EXISTS object_kind ON objects(kind, sequence)')
-    cursor = db.execute('SELECT sequence FROM meta').fetchone()
-    sequence = cursor[0] if cursor else 0
-    index = journal(root)
-    if sequence > index['sequence']:
-        db.execute('DELETE FROM objects')
-        sequence = 0
-    for header in index['records']:
-        if header['sequence'] <= sequence:
-            continue
-        value = record(root, header['ref'])
-        items = [(value['ref'], value['kind'], value['title'], value['content'])]
-        if value['data'].get('node'):
-            node = value['data']['node']
-            validate_node(node, value['node_id'], workspace_id)
-            items.append((node['id'], 'node', node['title'], json.dumps(node, ensure_ascii=False)))
-        if value['data'].get('result_id'):
-            result = get_result(root, value['data']['result_id'])
-            items.append((result['id'], 'result', result['summary'], json.dumps(result, ensure_ascii=False)))
-        for ref, kind, title, content in items:
-            db.execute('INSERT OR REPLACE INTO objects VALUES (?,?,?,?,?,?,?,?,?)',
-                       (ref, value['sequence'], value['origin'], kind, value['node_id'], title, content,
-                        (title + '\n' + content).casefold(), value['created_at']))
-    db.execute('DELETE FROM meta')
-    db.execute('INSERT INTO meta VALUES (?)', (index['sequence'],))
-    db.commit()
+    try:
+        db.row_factory = sqlite3.Row
+        db.execute('CREATE TABLE IF NOT EXISTS meta (sequence INTEGER NOT NULL)')
+        db.execute('CREATE TABLE IF NOT EXISTS objects (ref TEXT PRIMARY KEY, sequence INTEGER, origin TEXT, kind TEXT, node_id TEXT, title TEXT, content TEXT, searchable TEXT, created_at TEXT)')
+        db.execute('CREATE INDEX IF NOT EXISTS object_node ON objects(node_id, sequence)')
+        db.execute('CREATE INDEX IF NOT EXISTS object_kind ON objects(kind, sequence)')
+        cursor = db.execute('SELECT sequence FROM meta').fetchone()
+        sequence = cursor[0] if cursor else 0
+        index = journal(root)
+        if sequence > index['sequence']:
+            db.execute('DELETE FROM objects')
+            sequence = 0
+        for header in index['records']:
+            if header['sequence'] <= sequence:
+                continue
+            value = record(root, header['ref'])
+            items = [(value['ref'], value['kind'], value['title'], value['content'])]
+            if value['data'].get('node'):
+                node = value['data']['node']
+                validate_node(node, value['node_id'], workspace_id)
+                items.append((node['id'], 'node', node['title'], json.dumps(node, ensure_ascii=False)))
+            if value['data'].get('result_id'):
+                result = get_result(root, value['data']['result_id'])
+                items.append((result['id'], 'result', result['summary'], json.dumps(result, ensure_ascii=False)))
+            for ref, kind, title, content in items:
+                db.execute('INSERT OR REPLACE INTO objects VALUES (?,?,?,?,?,?,?,?,?)',
+                           (ref, value['sequence'], value['origin'], kind, value['node_id'], title, content,
+                            (title + '\n' + content).casefold(), value['created_at']))
+        db.execute('DELETE FROM meta')
+        db.execute('INSERT INTO meta VALUES (?)', (index['sequence'],))
+        db.commit()
+    except BaseException:
+        db.close()
+        raise
     return db
 
 

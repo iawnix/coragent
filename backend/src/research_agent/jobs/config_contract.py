@@ -224,6 +224,8 @@ def resolve_target(settings, requested=None, *, scheduler=None):
     _keys(requested, {"platform", "scheduler_entry"}, "execution target")
     platforms = settings["execution"]["platforms"]
     requested_platform = requested.get("platform", settings["execution"]["default_platform"])
+    if not isinstance(requested_platform, str) or not requested_platform.strip():
+        raise ValueError("execution_platform_unavailable: platform must be a non-empty string")
     matches = [name for name, platform in platforms.items()
                if requested_platform.casefold() in {name.casefold(), *(alias.casefold() for alias in platform.get("aliases", []))}]
     if len(matches) != 1 or not platforms[matches[0]].get("enabled", True):

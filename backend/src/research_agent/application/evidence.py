@@ -3,17 +3,22 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import stat
 from pathlib import Path
 from typing import Any
 
 from research_agent.artifacts import PayloadStore
+from research_agent.foundation.path_safety import has_symlink_component, lexical_path, path_has_symlink
 
 
 def _root(params: dict[str, Any]) -> Path:
     value = params.get("workspace_root") or params.get("root")
     if not isinstance(value, str) or not value:
         raise ValueError("workspace root is required")
-    root = Path(value).expanduser().resolve()
+    root = lexical_path(value)
+    if path_has_symlink(root):
+        raise ValueError("workspace_root_symlink")
     manifest = root / "workspace_manifest.json"
     if manifest.exists():
         from research_agent.research.workspace import validate_workspace_manifest
@@ -51,23 +56,41 @@ def _dispatch(root, request):
                 input_artifact_ids = list(spec["metadata"]["input_artifact_ids"])
                 provenance["derivation_executed"] = True
         if operation == "register":
-            path = Path(params["path"]).expanduser()
-            if not path.is_absolute(): path = root / path
-            path = path.resolve()
-            if not path.is_relative_to(root): raise ValueError("artifact path escapes workspace")
-            if job_id:
-                job_root = Path(job.cwd).resolve()
-                if not path.is_relative_to(job_root):
-                    raise ValueError("artifact_source_mismatch: raw Job output must be collected from its own directory")
-                from research_agent.jobs.outputs import collect_outputs
-                spec = json.loads((job_root / 'spec.json').read_text())
-                outputs, _ = collect_outputs(job_root, spec.get('outputs', []))
-                allowed = {(job_root / item['path']).resolve() for item in outputs if item.get('exists')}
-                allowed.update((job_root / 'logs' / name).resolve() for name in ('stdout.log', 'stderr.log'))
-                if path not in allowed:
-                    raise ValueError("artifact_source_mismatch: path is not a declared collected Job output")
-            payload = path.read_bytes()
-            provenance["source_path"] = str(path.relative_to(root))
+            raw_path = Path(params["path"]).expanduser()
+            candidate = lexical_path(raw_path if raw_path.is_absolute() else root / raw_path)
+            if has_symlink_component(root, candidate):
+                raise ValueError("artifact path contains a symbolic link or escapes workspace")
+            path = candidate.resolve()
+            if not path.is_relative_to(root.resolve()): raise ValueError("artifact path escapes workspace")
+            try:
+                fd = os.open(candidate, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+            except FileNotFoundError as exc:
+                raise FileNotFoundError(f"artifact source missing: {candidate}") from exc
+            try:
+                st = os.fstat(fd)
+                if not stat.S_ISREG(st.st_mode):
+                    raise ValueError("artifact source must be a regular file")
+                if job_id:
+                    job_root = lexical_path(job.cwd)
+                    if has_symlink_component(job_root, candidate) or not path.is_relative_to(job_root.resolve()):
+                        raise ValueError("artifact_source_mismatch: raw Job output must be collected from its own directory")
+                    from research_agent.jobs.outputs import collect_outputs
+                    spec = json.loads((job_root / 'spec.json').read_text())
+                    outputs, _ = collect_outputs(job_root, spec.get('outputs', []))
+                    allowed = {lexical_path(job_root / item['path']) for item in outputs if item.get('exists')}
+                    for name in ('stdout.log', 'stderr.log'):
+                        log_path = lexical_path(job_root / 'logs' / name)
+                        if not has_symlink_component(job_root, log_path) and log_path.exists() and stat.S_ISREG(log_path.lstat().st_mode):
+                            allowed.add(log_path)
+                    if candidate not in allowed:
+                        raise ValueError("artifact_source_mismatch: path is not a declared collected Job output")
+                with os.fdopen(fd, "rb") as stream:
+                    fd = -1
+                    payload = stream.read()
+            finally:
+                if fd >= 0:
+                    os.close(fd)
+            provenance["source_path"] = str(candidate.relative_to(root))
         else:
             if job_id:
                 raise ValueError("artifact_source_mismatch: agent-created text is not raw Job output")
@@ -91,10 +114,23 @@ def _dispatch(root, request):
         return result
     if operation == "read":
         artifact_id = supplied
-        payload = store.read_bytes(artifact_id)
         offset = params.get("offset", 0); limit = params.get("limit", 16000)
         if not isinstance(offset, int) or offset < 0: raise ValueError("offset must be non-negative")
         if type(limit) is not int or not 1 <= limit <= 1_000_000: raise ValueError("limit must be 1..1000000")
+        from research_agent.artifacts.registry import read_manifest
+        manifest = read_manifest(root, artifact_id)
+        payload = store.read_bytes(artifact_id)
+        actual_sha = f"sha256:{hashlib.sha256(payload).hexdigest()}"
+        if manifest.get("sha256") != actual_sha or manifest.get("size_bytes") != len(payload):
+            raise ValueError("artifact_integrity_mismatch: payload does not match manifest")
         view = payload[offset:offset + limit]
-        return {**store.receipt(artifact_id).as_dict(), "content": view.decode("utf-8", errors="replace"), "next_offset": offset + len(view) if offset + len(view) < len(payload) else None}
+        return {
+            "artifact_id": artifact_id,
+            "location": manifest.get("location", str(root / "artifacts" / artifact_id / "payload")),
+            "sha256": actual_sha,
+            "size_bytes": len(payload),
+            "media_type": manifest.get("media_type", "application/octet-stream"),
+            "content": view.decode("utf-8", errors="replace"),
+            "next_offset": offset + len(view) if offset + len(view) < len(payload) else None,
+        }
     raise ValueError("unsupported artifact operation: " + operation)

@@ -113,13 +113,30 @@ def prepare(root, params):
     manifest_data = json.dumps({'schema_version':'validator-bound-inputs/1','inputs':records},sort_keys=True).encode()
     manifest_digest = hashlib.sha256(manifest_data).hexdigest()
     manifest_path = root/'operations/validator-inputs'/f'{manifest_digest}.json'
+    from research_agent.foundation.path_safety import path_has_symlink
+    if path_has_symlink(manifest_path):
+        raise ValueError('validator_input_manifest_symlink')
     manifest_path.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        with manifest_path.open('xb') as stream:
-            stream.write(manifest_data)
-    except FileExistsError:
+    if manifest_path.exists():
         if manifest_path.read_bytes() != manifest_data:
             raise ValueError('validator_input_manifest_conflict')
+    else:
+        import os, tempfile
+        fd, tmp_name = tempfile.mkstemp(prefix='.validator-inputs.', suffix='.tmp', dir=manifest_path.parent)
+        tmp_path = Path(tmp_name)
+        try:
+            with os.fdopen(fd, 'wb') as stream:
+                fd = -1
+                stream.write(manifest_data)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(tmp_path, manifest_path)
+            tmp_path = None
+        finally:
+            if fd >= 0:
+                os.close(fd)
+            if tmp_path is not None:
+                tmp_path.unlink(missing_ok=True)
     inputs.append({'source':str(manifest_path),'destination':'validator_inputs.json','sha256':manifest_digest})
     environment = probe_binding(settings, selected, descriptor.get('requirements', {}))
     argv = ['validator.py', *[f'input_{i}' for i in range(len(refs))]]

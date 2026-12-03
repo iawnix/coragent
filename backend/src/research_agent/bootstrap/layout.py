@@ -114,7 +114,8 @@ class AppLayout:
     @property
     def guards(self):
         service = self.read_config().get('service') or {}
-        base = service.get('runtime_dir') or str(Path(os.environ.get('XDG_RUNTIME_DIR', f'/run/user/{os.getuid()}')) / 'coragent')
+        runtime_dir = (os.environ.get('XDG_RUNTIME_DIR') or '').strip() or f'/run/user/{os.getuid()}'
+        base = service.get('runtime_dir') or str(Path(runtime_dir) / 'coragent')
         return Path(base) / self.identity / 'guards'
     @property
     def identity(self): return hashlib.sha256(os.fsencode(self.root)).hexdigest()[:16]

@@ -16,7 +16,6 @@ def dispatch(method, payload):
     workspace_root = payload.get("workspace_root")
     if not isinstance(workspace_root, str) or not workspace_root:
         raise ValueError("workspace_root is required")
-    root = Path(workspace_root).expanduser().resolve()
     if method == "workspace_files":
         from research_agent.application.workspace_files import dispatch as dispatch_files
         return dispatch_files(workspace_root, payload)
@@ -37,6 +36,10 @@ def dispatch(method, payload):
         _reject_nested_workspace(root, root / "workspace_manifest.json")
         manifest = json.loads((root / "workspace_manifest.json").read_text())
         return validate_workspace_manifest(manifest, root)
+    from research_agent.foundation.path_safety import lexical_path, path_has_symlink
+    root = lexical_path(workspace_root)
+    if path_has_symlink(root):
+        raise ValueError("workspace_root_symlink")
     if method == "execute_command":
         command = payload.get("command")
         params = payload.get("params", {})

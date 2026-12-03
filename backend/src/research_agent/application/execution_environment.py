@@ -45,25 +45,31 @@ def check_binding(params, *, probe):
         raise ValueError("execution_argv_invalid")
     requirements = {}
     module_paths = None
-    if metadata.get("executor"):
+    if metadata.get("executor") is not None:
         from .executors import registered_executor, validate_prepared_entry
         identity = metadata["executor"]
+        if not isinstance(identity, dict) or "id" not in identity or "version" not in identity:
+            raise ValueError("executor_binding_invalid")
         base, descriptor = registered_executor(identity["id"], identity["version"])
         if descriptor["backend"] != selected["backend"] or descriptor["runtime"] != selected["runtime"]:
             raise ValueError("executor_binding_mismatch")
         requirements = descriptor.get("requirements", {})
         module_paths = descriptor.get('module_paths')
         validate_prepared_entry(params, descriptor, base)
-    elif metadata.get("validator"):
+    elif metadata.get("validator") is not None:
         from research_agent.application.execution_catalog import registered_entry
         identity = metadata["validator"]
+        if not isinstance(identity, dict) or "id" not in identity or "version" not in identity:
+            raise ValueError("validator_binding_invalid")
         _, descriptor = registered_entry("validators", identity["id"], identity["version"])
         if descriptor["backend"] != selected["backend"] or selected["runtime"] != "python":
             raise ValueError("validator_binding_mismatch")
         requirements = descriptor.get("requirements", {})
         module_paths = descriptor.get('module_paths')
-    elif metadata.get('script'):
+    elif metadata.get('script') is not None:
         script = metadata['script']
+        if not isinstance(script, dict):
+            raise ValueError('execution_script_mismatch')
         if argv[0] != script.get('entry') or not any(row.get('destination') == script.get('entry') and
                 'sha256:' + row.get('sha256', '') == script.get('sha256') for row in params.get('inputs', []) if isinstance(row, dict)):
             raise ValueError('execution_script_mismatch')

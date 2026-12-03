@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import stat
 from .outputs import collect_outputs
 import json
 import re
@@ -51,8 +52,43 @@ class StagedJobPlatform(ExecutionPlatform):
     def run_command(self, script: str, *, check: bool = True):
         return self.transport.run(script, check=check)
 
-    def _pull_path(self, remote_path: str, local_path: Path, *, recursive: bool = False):
-        return self.transport.pull(remote_path, local_path, recursive=recursive)
+    def _pull_path(self, remote_path: str, local_path: Path, *, recursive: bool = False, root_dir: str | None = None):
+        return self.transport.pull(remote_path, local_path, recursive=recursive, root_dir=root_dir)
+
+    @staticmethod
+    def _verify_pulled_path(root: Path, local_path: Path, *, recursive: bool = False) -> None:
+        raw_root = Path(os.path.abspath(root))
+        raw_candidate = Path(os.path.abspath(local_path))
+        try:
+            relative = raw_candidate.relative_to(raw_root)
+        except ValueError as exc:
+            raise ValueError("collected output escapes job cwd") from exc
+        base = root.resolve()
+        candidate = base / relative
+        current = base
+        for part in relative.parts:
+            current = current / part
+            try:
+                mode = current.lstat().st_mode
+            except FileNotFoundError:
+                return
+            if stat.S_ISLNK(mode):
+                raise ValueError("collected output contains a symlink")
+        st = candidate.lstat()
+        if recursive:
+            if not stat.S_ISDIR(st.st_mode):
+                raise ValueError("collected recursive output is not a directory")
+            for dirpath, dirs, filenames in os.walk(candidate, followlinks=False):
+                dp = Path(dirpath)
+                for name in (*dirs, *filenames):
+                    entry = dp / name
+                    entry_st = entry.lstat()
+                    if stat.S_ISLNK(entry_st.st_mode):
+                        raise ValueError("collected output directory contains a symlink")
+                    if name in filenames and not stat.S_ISREG(entry_st.st_mode):
+                        raise ValueError("collected output directory contains a non-regular file")
+        elif not stat.S_ISREG(st.st_mode):
+            raise ValueError("collected output is not a regular file")
 
     def _remote_dir(self, spec: JobSpec, execution_id: str) -> str:
         job_id = spec.job_id
@@ -143,13 +179,16 @@ class StagedJobPlatform(ExecutionPlatform):
         script += 'printf "%s\\n" "$code" > status.exit.tmp; mv status.exit.tmp status.exit\nexit "$code"\n'
         # Scheduler/login variables are not inherited by the scientific process.
         # HOME is supplied by the remote account, never by the submitting Host.
-        wrapper = '#!/bin/sh\nexec /usr/bin/env -i HOME="$HOME" '
+        wrapper_lines = ['#!/bin/sh', 'set -- /usr/bin/env -i HOME="$HOME"']
         for key in inherit_environment:
             if not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', key):
                 raise ValueError("invalid inherited process variable")
-            wrapper += f'{key}="${{{key}-}}" '
-        wrapper += shlex.join([f'{key}={value}' for key, value in variables.items()])
-        wrapper += ' /bin/sh -c ' + shlex.quote(script) + '\n'
+            wrapper_lines.append(f'if [ "${{{key}+set}}" = set ]; then set -- "$@" "{key}=${key}"; fi')
+        env_args = shlex.join([f'{key}={value}' for key, value in variables.items()])
+        if env_args:
+            wrapper_lines.append(f'set -- "$@" {env_args}')
+        wrapper_lines.append('exec "$@" /bin/sh -c ' + shlex.quote(script))
+        wrapper = '\n'.join(wrapper_lines) + '\n'
         return wrapper, scratch, timeout
 
     def collect(self, receipt: JobReceipt) -> dict[str, Any]:
@@ -173,7 +212,8 @@ class StagedJobPlatform(ExecutionPlatform):
             if self.shared:
                 self.shared.check_path(root, root / relative)
             else:
-                self._pull_path(remote_dir + "/" + relative, root / relative)
+                self._pull_path(remote_dir + "/" + relative, root / relative, root_dir=remote_dir)
+                self._verify_pulled_path(root, root / relative, recursive=False)
         for output in declared:
             relative = output.get("path") if isinstance(output, dict) else None
             if not isinstance(relative, str):
@@ -185,11 +225,13 @@ class StagedJobPlatform(ExecutionPlatform):
                 raise ValueError("output path overlaps Job control files or escapes job cwd")
             if not (root / output_path).resolve().is_relative_to(root.resolve()):
                 raise ValueError("output destination escapes job cwd")
+            recursive = bool(output.get("recursive", False))
             if self.shared:
-                self.shared.check_path(root, root / output_path, recursive=bool(output.get('recursive', False)))
+                self.shared.check_path(root, root / output_path, recursive=recursive)
             else:
                 self._pull_path(remote_dir + "/" + output_path.as_posix(), root / output_path,
-                                recursive=bool(output.get("recursive", False)))
+                                recursive=recursive, root_dir=remote_dir)
+                self._verify_pulled_path(root, root / output_path, recursive=recursive)
         outputs, validation = collect_outputs(root, declared)
         return {
             "job_id": receipt.job_id, "status": status.__dict__, "outputs": outputs, "output_validation": validation,

@@ -838,6 +838,7 @@ class Queue:
                 'diagnostics': {'executor': 'qrun', 'unit': job['unit'], 'cancel_requested': bool(job['cancel']),
                                 'resources': {'cpus': job['cpus'], 'memory_mb': job['memory_mb']},
                                 'usage': self.view().usage(job),
+                                'wait_seconds': age(job['created_at'], job['started_at'] or job['finished_at']),
                                 'wait_reason': self.view().waiting.get(job['id'])}}
 
     def view(self):
@@ -948,7 +949,8 @@ def socket_path(root):
     config = root / 'config.json'
     if config.is_file() and json.loads(config.read_text()).get('runtime') == 'portable':
         return '\0qrun-' + str(os.getuid()) + '-' + hashlib.sha256(str(root.resolve()).encode()).hexdigest()
-    runtime = Path(os.environ.get('XDG_RUNTIME_DIR', f'/run/user/{os.getuid()}'))
+    runtime_env = (os.environ.get('XDG_RUNTIME_DIR') or '').strip()
+    runtime = Path(runtime_env or f'/run/user/{os.getuid()}')
     return runtime / ('qrun-' + hashlib.sha256(str(root.resolve()).encode()).hexdigest()[:20] + '.sock')
 
 
@@ -1158,7 +1160,8 @@ def _install_locked(root, cpus, memory_mb, work_roots, *, start=True, owner=None
             os.fsync(stream.fileno())
         binary.chmod(0o700)
     unit = 'coragent-qrun-queue-' + hashlib.sha256(str(root).encode()).hexdigest()[:20] + '.service'
-    config_home = Path(os.environ.get('XDG_CONFIG_HOME', Path.home() / '.config'))
+    config_env = (os.environ.get('XDG_CONFIG_HOME') or '').strip()
+    config_home = Path(config_env or (Path.home() / '.config'))
     directory = root if mode == 'portable' else config_home / 'systemd/user'
     directory.mkdir(parents=True, exist_ok=True)
     destination = root / 'service.json' if mode == 'portable' else directory / unit
@@ -1301,7 +1304,7 @@ def owned_record(root, owner):
         raise ValueError('Qrun installation record cannot be a symlink')
     if not manifest.exists():
         unit = 'coragent-qrun-queue-' + hashlib.sha256(str(root).encode()).hexdigest()[:20] + '.service'
-        destination = Path(os.environ.get('XDG_CONFIG_HOME', Path.home() / '.config')) / 'systemd/user' / unit
+        destination = Path((os.environ.get('XDG_CONFIG_HOME') or '').strip() or (Path.home() / '.config')) / 'systemd/user' / unit
         if destination.exists() or destination.is_symlink():
             raise ValueError('Qrun unit exists without this installation ownership')
         if (root / 'config.json').exists():
@@ -1312,7 +1315,7 @@ def owned_record(root, owner):
     record = json.loads(manifest.read_text())
     unit = 'coragent-qrun-queue-' + hashlib.sha256(str(root).encode()).hexdigest()[:20] + '.service'
     expected = (root / 'service.json' if record.get('runtime') == 'portable' else
-                Path(os.environ.get('XDG_CONFIG_HOME', Path.home() / '.config')) / 'systemd/user' / unit)
+                Path((os.environ.get('XDG_CONFIG_HOME') or '').strip() or (Path.home() / '.config')) / 'systemd/user' / unit)
     if record.get('owner') != owner or record.get('unit') != unit or record.get('unit_path') != str(expected):
         raise ValueError('Qrun pool is not owned by this installation and account')
     if expected.is_symlink() or (expected.exists() and hashlib.sha256(expected.read_bytes()).hexdigest() != record.get('unit_sha256')):
@@ -1388,7 +1391,7 @@ def maintain(root, request):
                     'config': previous_config}
         unit = 'coragent-qrun-queue-' + hashlib.sha256(str(root).encode()).hexdigest()[:20] + '.service'
         snapshot['unit_path'] = str(root / 'service.json' if mode == 'portable' else
-            Path(os.environ.get('XDG_CONFIG_HOME', Path.home() / '.config')) / 'systemd/user' / unit)
+            Path((os.environ.get('XDG_CONFIG_HOME') or '').strip() or (Path.home() / '.config')) / 'systemd/user' / unit)
         # Durable recovery information exists even if the installer loses SSH.
         pending = root / 'maintenance-snapshot.json'
         if operation == 'install' and pending.exists():
@@ -1489,8 +1492,11 @@ def maintain(root, request):
                 # Activation can fail after systemd accepted the start request.
                 # Stop that daemon before restoring files it may be using.
                 if activation_attempted:
-                    service_command(root, 'stop', record['unit'])
-                    service_command(root, 'disable', record['unit'])
+                    for action_name in ('stop', 'disable'):
+                        try:
+                            service_command(root, action_name, record['unit'])
+                        except (OSError, RuntimeError, subprocess.SubprocessError):
+                            pass
                 _restore_files(root, snapshot)
                 if registered or activation_attempted:
                     service_command(root, 'daemon-reload')

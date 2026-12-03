@@ -77,20 +77,53 @@ class PayloadStore:
         if path_has_symlink(source_path):
             raise ArtifactPayloadError(f"payload source contains a symbolic link: {source_path}")
         try:
-            source_stat = source_path.lstat()
+            in_fd = os.open(source_path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
         except FileNotFoundError as exc:
             raise ArtifactPayloadError(f"payload source does not exist: {source_path}") from exc
-        if not stat.S_ISREG(source_stat.st_mode):
-            raise ArtifactPayloadError(f"payload source must be a regular file: {source_path}")
-        with source_path.open("rb") as handle:
-            digest, size = _digest_stream(handle)
-        self._check_expected_digest(expected_sha256, digest)
+        except OSError as exc:
+            raise ArtifactPayloadError(f"cannot open payload source: {source_path}: {exc}") from exc
         destination = self._payload_path(artifact_id)
-        if destination.exists() or destination.is_symlink():
-            return self._verify_existing(artifact_id, destination, digest, size, media_type, source_path)
         destination.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        self._copy_atomic(source_path, destination)
-        return self._receipt(artifact_id, destination, digest, size, media_type, source_path)
+        descriptor = -1
+        temporary = ""
+        try:
+            source_stat = os.fstat(in_fd)
+            if not stat.S_ISREG(source_stat.st_mode):
+                raise ArtifactPayloadError(f"payload source must be a regular file: {source_path}")
+            descriptor, temporary = tempfile.mkstemp(prefix=".payload.", suffix=".tmp", dir=destination.parent)
+            hasher = hashlib.sha256()
+            size = 0
+            with os.fdopen(in_fd, "rb") as input_handle, os.fdopen(descriptor, "wb") as output_handle:
+                in_fd = -1
+                descriptor = -1
+                while chunk := input_handle.read(_CHUNK_SIZE):
+                    hasher.update(chunk)
+                    output_handle.write(chunk)
+                    size += len(chunk)
+                output_handle.flush()
+                os.fsync(output_handle.fileno())
+            digest = f"sha256:{hasher.hexdigest()}"
+            self._check_expected_digest(expected_sha256, digest)
+            if destination.exists() or destination.is_symlink():
+                return self._verify_existing(artifact_id, destination, digest, size, media_type, source_path)
+            PayloadStore._replace_regular(temporary, destination)
+            temporary = ""
+            dir_fd = os.open(destination.parent, os.O_RDONLY)
+            try:
+                os.fsync(dir_fd)
+            finally:
+                os.close(dir_fd)
+            return self._receipt(artifact_id, destination, digest, size, media_type, source_path)
+        finally:
+            if in_fd >= 0:
+                os.close(in_fd)
+            if descriptor >= 0:
+                os.close(descriptor)
+            if temporary:
+                try:
+                    os.unlink(temporary)
+                except FileNotFoundError:
+                    pass
 
     def put_bytes(
         self,

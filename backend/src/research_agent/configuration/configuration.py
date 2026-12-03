@@ -46,21 +46,40 @@ def atomic_write(path: Path, content: str | bytes):
         temporary.unlink(missing_ok=True)
 
 
+def _toml_string(text):
+    out = ['"']
+    for ch in text:
+        code = ord(ch)
+        if 0xD800 <= code <= 0xDFFF:
+            raise ValueError('configuration strings cannot contain UTF-16 surrogates')
+        if ch == '\\': out.append('\\\\')
+        elif ch == '"': out.append('\\"')
+        elif ch == '\b': out.append('\\b')
+        elif ch == '\t': out.append('\\t')
+        elif ch == '\n': out.append('\\n')
+        elif ch == '\f': out.append('\\f')
+        elif ch == '\r': out.append('\\r')
+        elif code < 0x20 or code == 0x7F: out.append(f'\\u{code:04x}')
+        else: out.append(ch)
+    out.append('"')
+    return ''.join(out)
+
+
 def toml_text(document):
     """Encode JSON-shaped configuration, including inline tables in arrays."""
     def value(item):
-        if isinstance(item, str): return json.dumps(item, ensure_ascii=True)
+        if isinstance(item, str): return _toml_string(item)
         if isinstance(item, bool): return str(item).lower()
         if isinstance(item, (int, float)): return repr(item)
         if isinstance(item, list): return '[' + ', '.join(value(v) for v in item) + ']'
         if isinstance(item, dict):
-            return '{' + ', '.join(json.dumps(k) + ' = ' + value(v) for k, v in item.items()) + '}'
+            return '{' + ', '.join(_toml_string(k) + ' = ' + value(v) for k, v in item.items() if v is not None) + '}'
         raise ValueError('configuration values must be strings, numbers, booleans, arrays or tables')
     lines = []
     def table(keys, obj):
-        if keys: lines.append('[' + '.'.join(json.dumps(k) for k in keys) + ']')
+        if keys: lines.append('[' + '.'.join(_toml_string(k) for k in keys) + ']')
         for key, item in obj.items():
-            if item is not None and not isinstance(item, dict): lines.append(json.dumps(key) + ' = ' + value(item))
+            if item is not None and not isinstance(item, dict): lines.append(_toml_string(key) + ' = ' + value(item))
         for key, item in obj.items():
             if isinstance(item, dict):
                 lines.append('')

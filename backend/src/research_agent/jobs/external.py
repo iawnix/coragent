@@ -92,7 +92,7 @@ class ExternalJobPlatform(StagedJobPlatform):
 
     def start(self, spec):
         # Existing execution evidence never proves that a submission is new.
-        if any((spec.cwd / name).exists() for name in ("receipt.json", "spec.json")):
+        if any((spec.cwd / name).exists() or (spec.cwd / name).is_symlink() for name in ("receipt.json", "spec.json", "status.json")):
             raise ValueError("job directory already contains an execution; reconcile instead of resubmitting")
         try:
             request, metadata = self._prepare_submission(spec)

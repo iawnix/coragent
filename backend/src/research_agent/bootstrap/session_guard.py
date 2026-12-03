@@ -114,6 +114,8 @@ def session_lock_path(installation: Path, workspace: Path, session_id: str) -> P
 
 def acquire_directory_guard(installation: Path, workspace: Path, *, exclusive: bool = False) -> int:
     directory = guard_directory(installation, workspace)
+    if not directory.is_absolute():
+        raise SessionGuardError(f"session guard directory must be absolute: {directory}")
     current = Path(directory.anchor)
     for part in directory.parts[1:]:
         current = current / part
