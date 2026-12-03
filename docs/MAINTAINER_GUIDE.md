@@ -6,7 +6,7 @@ CoRAgent uses native Pi Harness. Host owns workspace routing and authentication;
 
 Install the pinned Pi source and the separate test environment with
 `python3 tools/test/runner.py prepare`. It uses `tools/test/environment.lock.txt`
-under `/home/iaw/project/TSPi/local_debug`. `CORAGENT_TEST_ENV_ROOT` can select a
+under `<repo>/local_debug`. `CORAGENT_TEST_ENV_ROOT` can select a
 subdirectory of that private root; local runs reject paths outside it.
 The root `environment.lock.txt` belongs to the minimal Host and does not include
 scientific or pytest dependencies. Run the fast test suite before changing package layout:
@@ -141,4 +141,8 @@ it has been content-addressed.
 Stop the Host service, select a prior validated release under
 `releases`, and restart the single Host. Workspace JSONL and
 scientific records are independent of the package release and must not be
-deleted during rollback.
+deleted during rollback. Note that Pi 1.4 upgrades session SQLite databases from
+schema version 1 to 2 (creating a pre-migration backup alongside each database,
+e.g. `session.sqlite.pre-pi-1.4`); rolling back to a pre-Pi-1.4 release requires
+restoring both the pre-migration SQLite backup and its matching workspace state
+as documented in [PI_1_4_MIGRATION.zh-CN.md](PI_1_4_MIGRATION.zh-CN.md).

@@ -93,3 +93,5 @@ CoRAgent Job integration and per-node software acceptance are documented in [bat
 ### History retention
 
 For requested history maintenance, select a retention window and collect the needed Job outputs/receipts first. `tri admin clean --json --older-than SECONDS` (administrator only) removes old terminal records; the default window is 30 days. Cleanup also removes idempotency receipts and execution history, so retrying a cleaned request can create a new task; unfinished cancellations and unresolved `unknown` attempts are never removed. Choose the retention window to cover outstanding workflow recovery and retry needs; use `--all` only for an explicitly selected complete terminal-history removal.
+
+During cancellation or node disconnection, inspect `cancel_confirmed`, `recovery_pending` and `completion_reason`. Lease expiration retains reserved resources and isolates the node without proving that the calculation process stopped; do not treat the attempt as terminal before stoppage is confirmed, and run `tri admin confirm-stopped` as administrator when automatic recovery cannot finish.

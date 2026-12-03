@@ -8,7 +8,7 @@ CoRAgent 只使用 Pi 原生 Harness 循环。Workspace 是跨会话存在的研
 
 | 组件 | 负责 |
 | --- | --- |
-| Agent Server / Host | 整体服务宿主；Host 负责工作区准入、认证、会话路由与 Worker 恢复发现 |
+| CoRAgent Host | 整体服务宿主、工作区准入、认证、会话路由与 Worker 恢复发现 |
 | Pi SessionWorker / durable Harness | 会话存储的唯一拥有者，负责对话、模型/工具执行、原子输入接纳与恢复 |
 | Research Memory | Workspace 存储合同、原始要求、Node、不可变 Result、显式研究关系 |
 | Job Manager | 派发、执行、取消、核对、收集、后台跟踪和可靠事件投递 |
@@ -112,7 +112,7 @@ Monitor 连接、持久化的 Task 状态和运行中／排队中的 Job 数量�
 
 自动观察与显式进展更新共用持久身份集合：单项 Result ID、Artifact 内容摘要及归属 Job 的里程碑。改计划、追加 note、新建 Node 和换焦点记录活动但不补充进展额度；复用身份、换引用组合或重启也不补充额度。每项完成条件需要固定 Result 或 Artifact 证据，科学适用性仍由 Agent 判断。这些控制不能判断新产出是否具有科学价值。
 
-Host 重启从 Pi 现有 session catalog 发现会话，最多并行恢复四个 Worker；每个 Worker 核对自身 durable 任务。恢复失败通过 `monitor/health` 展示。只有 SessionWorker 写会话 SQLite；聚合视图来自 Task、Pi、Job 各自事实源，不声称跨系统原子快照。
+Host 重启从 CoRAgent 会话目录（`runtime/session-catalog.mjs`）发现会话，最多并行恢复四个 Worker；每个 Worker 核对自身 durable 任务。恢复失败通过 `monitor/health` 展示。只有 SessionWorker 写会话 SQLite；聚合视图来自 Task、Pi、Job 各自事实源，不声称跨系统原子快照。
 
 `/monitor` 统一展示任务、作业和执行详情。Host 与浏览器共用 `apps/agent/contracts/monitor.mjs` 的唯一方法目录，请求与返回见 [Monitor 合同](../contracts/monitor/README.md)。Pi generation/tool Task 位于 run 的诊断详情中，不列入用户任务。任务/作业变化与重连沿用现有通知读取最新快照。
 
@@ -135,5 +135,9 @@ Context 用量只依赖 Pi 历史和模型配置，与两个 Python 通道独立
 Pi 原生加载 Skill。CoRAgent 验证安装资源摘要。使用 Pi 提供的真实 Skill 路径，相对引用以该 Skill 目录为基准。research-memory 教五种小操作，research-workflow 协调 Job 和材料，领域 Skill 提供科学方法。reaction_mapping.md 位于 material-preparation/references/。
 
 进程完成、文件存在和 Node 关闭都不证明科学结论。Email 使用已有用户授权和独立投递回执；运输接受后 Memory 记录失败，只恢复记录，不重发。安装、运行和科学结论分别需要对应证据。
+
+### 手机端材料文件
+
+Host 暴露经过认证的 `files/*` 能力，合同见 [`contracts/files/README.md`](../contracts/files/README.md)。Python 材料投影负责限制目录分页大小和带版本校验的文件分段读取。显式 `files/pin` 会为手机草稿在工作区 `inputs/` 下创建内容寻址快照（不是 Research Memory Artifact）。这些操作不附着会话，也不调用 Pi。CoRHub 提交引用时沿用现有文本消息与 outbox 协议；私有状态路径与符号链接被排除。
 
 职责、执行原因和单协议升级边界见[任务、作业与执行](TASK_JOB_ARCHITECTURE.zh-CN.md)。

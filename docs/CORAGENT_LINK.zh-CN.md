@@ -6,7 +6,7 @@ CoRAgent Link 让 CoRHub 在不暴露 Pi 或 Host 公网端口的情况下连接
 传输边界，不是第二套应用服务器：
 
 ```text
-CoRHub -- WSS --> CoRAgent Link Relay <-- WSS -- CoRAgent Host -- Unix socket -- Pi App Server / Harness
+CoRHub -- WSS --> CoRAgent Link Relay <-- WSS -- CoRAgent Host -- Unix socket -- Pi SessionWorker / Harness
 ```
 
 Relay 只管理 Host 注册、Phone 配对、设备撤销和不透明帧转发。Host 管理路由与客户端

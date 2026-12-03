@@ -125,7 +125,7 @@ python3 /absolute/coragent/current/agent/packaging/coragent_packaging/installer/
 TRI 是独立集群基础设施。CoRAgent 的配置只描述如何连接与提交任务，不管理 TRI server/client、
 节点注册、认证配置或集群数据库。TRI 服务与集群计算软件不随 CoRAgent 卸载。
 
-fed1/fed2 共享软件时，在有写权限的节点安装一次，两个节点分别验证运行兼容性。
+多节点共享软件时，在有写权限的节点安装一次，各计算节点分别验证运行兼容性。
 共享软件的缓存、临时文件应写到各节点本地。TRI 在线不代表所有计算后端都已准备好。
 资源申请与具体节点选择使用现有外部 Job 接口，见 [EXTERNAL_JOBS.zh-CN.md](EXTERNAL_JOBS.zh-CN.md)。
 

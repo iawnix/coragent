@@ -15,7 +15,7 @@ reports are retained in Git history rather than used as operating instructions.
 | Phone connection and client contract | [CoRAgent Link](CORAGENT_LINK.md), [Phone protocol (Chinese)](PHONE_PROTOCOL.zh-CN.md) |
 | Models, credentials and context capacity | [Model configuration](MODEL_COMPATIBILITY.md) |
 | Scientific methods and supported scope | [Scientific operations](SCIENTIFIC_CAPABILITIES_OPERATIONS.md), [Capability inventory](../skills/chemical/method-selection/references/capabilities.md) |
-| Scheduler handlers and Job resources | [External Jobs](EXTERNAL_JOBS.md), [Qrun local/SSH queues](QRUN.md) |
+| Scheduler handlers and Job resources | [External Jobs](EXTERNAL_JOBS.md), [Qrun local/SSH queues](QRUN.md), [TRI deployment and maintenance](TRI_OPERATIONS.md) |
 | Skills and their operation entrypoints | [Skill catalog](../skills/README.md), [Script index](skill-script-routing.md) |
 
 ## Understand and maintain
@@ -52,5 +52,3 @@ apply only to the tested source or release artifact, not every later version.
 
 Project source uses [Apache License 2.0](../LICENSE); third-party dependencies,
 Pi source and assets retain their own notices.
-
-- [TRI deployment and maintenance](TRI_OPERATIONS.md)

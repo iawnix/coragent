@@ -7,7 +7,7 @@ CoRAgent 使用 Pi 原生 Harness。Host 负责工作区路由和认证，Sessio
 ## 开发环境
 
 安装固定 Pi 源码，通过 `python3 tools/test/runner.py prepare` 安装独立测试环境。
-测试使用 `tools/test/environment.lock.txt`，默认位于 `/home/iaw/project/TSPi/local_debug`，
+测试使用 `tools/test/environment.lock.txt`，默认位于 `<repo>/local_debug`，
 可用 `CORAGENT_TEST_ENV_ROOT` 选择该私有目录下的子目录；本地运行拒绝目录外的路径。根目录的 `environment.lock.txt` 仅用于最小 Host，
 不含科学依赖或 pytest。修改包布局前运行：
 
@@ -116,4 +116,7 @@ session owner。
 
 package manifest、archive digest、Agent component 和 Pi source commit 必须一致。不要
 发布 dirty source，也不要修改已 content-addressed 的 release。回滚只切换已验证的
-release，不删除 workspace 科学记录。
+release，不删除 workspace 科学记录。注意 Pi 1.4 会将会话 SQLite 数据库从 schema v1
+升级到 v2（并在同目录保留升级前备份，如 `session.sqlite.pre-pi-1.4`）；回滚到 Pi 1.4
+之前的版本必须同时恢复对应的升级前 SQLite 备份与工作区状态，详见
+[Pi 1.4 迁移与回滚说明](PI_1_4_MIGRATION.zh-CN.md)。

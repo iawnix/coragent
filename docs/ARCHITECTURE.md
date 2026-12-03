@@ -9,7 +9,7 @@ CoRAgent uses the native Pi Harness as its only Agent loop. Workspace is the per
 
 | Component | Owns |
 | --- | --- |
-| Agent Server / Host | Service hosting; Host owns workspace admission, authentication, session routing and worker recovery discovery |
+| CoRAgent Host | Service hosting, workspace admission, authentication, session routing and worker recovery discovery |
 | Pi SessionWorker / durable Harness | Sole owner of session storage, conversation, model/tool execution, atomic input admission and recovery |
 | Research Memory | Workspace storage contract, original requirements, Nodes, immutable Results and explicit research relations |
 | Job Manager | Dispatch, execution, cancellation, reconciliation, collection, background tracking and reliable event delivery |
@@ -122,7 +122,7 @@ Natural-language task control uses `task_update action=apply_user_control` with 
 
 Progress observations and explicit progress updates share persistent identities: individual Result IDs, Artifact content digests and owned Job milestones. Plan edits, notes, Node creation and focus changes are activity without progress credit. Reusing an identity, changing a reference combination or restarting does not replenish the allowance. Each completion criterion needs fixed Result or Artifact evidence; scientific applicability remains the Agent's responsibility. These controls cannot assess whether newly produced evidence is scientifically valuable.
 
-Host restart discovers sessions from Pi's existing catalog and reopens at most four Workers concurrently; each Worker reconciles its durable task. Recovery failures appear in `monitor/health`. No process besides the SessionWorker writes its SQLite store. The aggregate is a projection of independent Task, Pi and Job owners, not a cross-system atomic snapshot.
+Host restart discovers sessions from CoRAgent's session catalog (`runtime/session-catalog.mjs`) and reopens at most four Workers concurrently; each Worker reconciles its durable task. Recovery failures appear in `monitor/health`. No process besides the SessionWorker writes its SQLite store. The aggregate is a projection of independent Task, Pi and Job owners, not a cross-system atomic snapshot.
 
 `/monitor` is the unified product entry point for tasks, Jobs and execution details. Host and browser transports share one canonical method list in `apps/agent/contracts/monitor.mjs`; the [Monitor contract](../contracts/monitor/README.md) describes requests and results. Pi generation/tool Tasks appear under a run's diagnostic details, never as user tasks. Existing session and Job notifications request a fresh snapshot after changes or reconnects.
 

@@ -13,7 +13,7 @@ defaults to `structure,wrapper,path`. The installation tests use those caches of
 cover package activation, ordinary structure Jobs, repeat installation, and purge.
 
 ```bash
-export CORAGENT_TEST_CONDA=/home/iaw/soft/miniconda/26.7.1-1/bin/conda
+export CORAGENT_TEST_CONDA=/path/to/miniconda/bin/conda
 python3 tools/test/runner.py prepare
 python3 tools/test/runner.py doctor
 python3 tools/test/runner.py plan --changed --base origin/main
@@ -24,7 +24,7 @@ python3 tools/test/runner.py source -- -q
 python3 tools/test/runner.py verify
 python3 tools/test/runner.py replay --run RUN_ID --failed
 python3 tools/test/runner.py release --artifact /absolute/path/to/package.tar.gz
-python3 tools/test/runner.py phone --phone-source /absolute/path/to/corhub --flutter-root /home/iaw/project/TSPi/local_debug/deps/flutter/3.44.0 --pub-cache /home/iaw/project/TSPi/local_debug/deps/flutter-pub
+python3 tools/test/runner.py phone --phone-source /absolute/path/to/corhub --flutter-root /absolute/path/to/local_debug/deps/flutter/3.44.0 --pub-cache /absolute/path/to/local_debug/deps/flutter-pub
 python3 tools/test/runner.py gc --dry-run
 python3 tools/test/runner.py gc --apply
 ```
@@ -36,7 +36,7 @@ verification. Then run:
 
 ```bash
 python3 tools/test/pi_upgrade.py \
-  --legacy-source /home/iaw/project/TSPi/local_debug/pi-1.4-migration/legacy-ae15d69c \
+  --legacy-source /absolute/private/path/to/local_debug/pi-1.4-migration/legacy-checkout \
   --legacy-pi /absolute/private/path/to/prepared/pi-1.1-runtime \
   --candidate-source /absolute/private/path/to/clean/pi-1.4-product-checkout
 ```

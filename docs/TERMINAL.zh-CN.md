@@ -42,8 +42,7 @@ socket。SSH transport 只改变连接路径，不改变 workspace、session 或
 proxy 示例假定远端软件根是 `/opt/coragent`；使用源码检出时则为
 `<checkout>/apps/agent/transport/ssh.mjs`。
 
-启动器会对 Host 返回的 Host socket 再使用同一个 SSH proxy，并给终端客户端一个本地私有
-Unix endpoint。workspace 和 session 仍由远端 Host 持有；本地目录只用于 presentation cwd。
+启动器为终端提供连接远端 Host 的本地私有 Unix proxy。workspace 和 session 仍由远端 Host 持有；本地目录只用于 presentation cwd。
 
 ## 打开工作区
 
@@ -102,10 +101,10 @@ CoRAgent 提供以下客户端命令，名称、参数和补全由同一命令�
 
 无实际诊断功能的 `/debug` 已移除。
 
-Slash 补全在输入框上方使用稳定的候选窗口。上下键选择候选，Tab 或点击只补全，
-Enter 打开命令入口；参数候选的 Enter 只补全，再次 Enter 才提交完整命令。
-Esc 关闭候选并保留输入，Tab 可重新打开。`/monitor` 按当前参数位置展示子命令和选项，
-不会把任务 ID 改成小写，也不会将占位符作为真实参数提交。缺少参数时不执行操作。
+执行类命令（如 `/compact` 和 `/reload`）使用单行状态提示并保持输入框可用，无需手动关闭面板。
+`/compact` 跟踪其持久化操作直至摘要落盘，或报告已跳过、已取消或失败；对话记录显示压缩上下文标记，不会把内部摘要当作普通回复输出。
+
+Slash 补全使用 Pi 1.4 公开的 `Editor`。候选列表显示在输入框旁，上下键选择候选，Tab 或点击完成补全。`/monitor` 建议保留大小写敏感的 ID。括号粘贴（bracketed paste）绝不触发命令执行；缺少参数时直接报告缺失参数，不执行操作。
 
 命令失败后，如果输入框尚未被编辑，原命令会恢复以便修正；迟到的失败回执不会覆盖新草稿。
 错误行保留 `F2 Details` 入口，可查看完整错误与用法；运行时查询错误还显示可用的命令名、

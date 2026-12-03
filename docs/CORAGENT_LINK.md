@@ -6,7 +6,7 @@ CoRAgent Link connects CoRHub to an installation Host without exposing a public
 Pi or Host socket. It is a transport boundary, not a second application server:
 
 ```text
-CoRHub -- WSS --> CoRAgent Link Relay <-- WSS -- CoRAgent Host -- Unix socket -- Pi App Server / Harness
+CoRHub -- WSS --> CoRAgent Link Relay <-- WSS -- CoRAgent Host -- Unix socket -- Pi SessionWorker / Harness
 ```
 
 The Relay owns Host enrollment, Phone pairing, device revocation, and opaque

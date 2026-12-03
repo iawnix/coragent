@@ -176,7 +176,7 @@ export CORAGENT_DEBUG_OMIT_RUNTIME_CONTROL_SESSIONS="<测试会话 UUID>"
 
 ```bash
 python3 -B tools/test/cache_probe.py --size-k 128
-python3 -B tools/test/cache_probe.py --live --size-k 128 --installation /home/iaw/soft/coragent
+python3 -B tools/test/cache_probe.py --live --size-k 128 --installation /path/to/coragent
 ```
 
 第一条使用本地假响应，验证请求流程；第二条使用安装配置中的 `CPA/gpt-6-astra`，会产生真实用量。
