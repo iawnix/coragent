@@ -323,3 +323,32 @@ def test_cf22d_rejects_zero_temperature_and_batch_rejects_zero_timeout():
         batch.submit_arguments("slurm", {**base_req, "timeout_seconds": 0})
     with pytest.raises(ValueError, match="positive"):
         batch.submit_arguments("slurm", {**base_req, "resources": {"walltime": "00:00:00"}})
+
+
+def test_runner_gc_removes_readonly_release_dirs_and_orphaned_evidence(tmp_path: Path):
+    from tools.test import runner
+
+    root = tmp_path / "env"
+    for name in ("runs", "t", "s", "deps", "builds", "evidence", "registry"):
+        (root / name).mkdir(parents=True)
+    old_time = 1_000_000_000
+    run_dir = root / "runs/old-run"
+    ro_dir = run_dir / "install/release"
+    ro_dir.mkdir(parents=True)
+    (ro_dir / "file.txt").write_text("readonly")
+    (run_dir / "run.json").write_text(json.dumps({"status": "passed"}))
+    ro_dir.chmod(0o500)
+    os.utime(run_dir, (old_time, old_time))
+
+    orphan_ev = root / "evidence/old-run"
+    orphan_ev.mkdir()
+    (orphan_ev / "result.json").write_text("{}")
+    os.utime(orphan_ev, (old_time, old_time))
+
+    try:
+        assert runner.gc(root, apply=True) == 0
+        assert not run_dir.exists()
+        assert not orphan_ev.exists()
+    finally:
+        if ro_dir.exists():
+            ro_dir.chmod(0o700)

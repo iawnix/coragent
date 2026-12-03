@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -360,18 +361,56 @@ def doctor(root: Path) -> int:
     return 0 if all(report['dependencies'].values()) and report['network_isolation'] else 2
 
 
+def _rmtree_writable(root: Path, target: Path) -> None:
+    resolved_root = root.resolve()
+    if target.is_symlink():
+        if not target.parent.resolve().is_relative_to(resolved_root):
+            raise RuntimeError(f'Refusing to remove path outside test root: {target}')
+        target.unlink()
+        return
+    resolved_target = target.resolve()
+    if not resolved_target.is_relative_to(resolved_root) or resolved_target == resolved_root:
+        raise RuntimeError(f'Refusing to remove path outside test root: {target}')
+    if target.is_file():
+        os.chmod(target, target.lstat().st_mode | stat.S_IWUSR | stat.S_IRUSR)
+        target.unlink()
+        return
+    # Restore owner write/traverse permissions top-down without following links
+    # before removal so 0500 release trees delete cleanly across Python versions.
+    for current, dirs, files in os.walk(target, topdown=True, followlinks=False):
+        current_path = Path(current)
+        if not current_path.is_symlink():
+            try:
+                os.chmod(current_path, current_path.lstat().st_mode | stat.S_IRWXU)
+            except OSError:
+                pass
+        for name in dirs:
+            child = current_path / name
+            if not child.is_symlink():
+                try:
+                    os.chmod(child, child.lstat().st_mode | stat.S_IRWXU)
+                except OSError:
+                    pass
+    shutil.rmtree(target)
+
+
 def gc(root: Path, apply: bool) -> int:
     candidates=[]
     now=time.time()
     retained=[]
-    for run in (root/'runs').iterdir():
+    retained_names=set()
+    runs_dir=root/'runs'
+    for run in (runs_dir.iterdir() if runs_dir.exists() else ()):
         ledger=json.loads((run/'services.json').read_text()) if (run/'services.json').is_file() else {}
         record=json.loads((run/'run.json').read_text()) if (run/'run.json').is_file() else {}
         active=(ledger.get('owner') and alive(ledger['owner'])) or any(alive(item) for item in ledger.get('processes',[]))
         retention=14 if record.get('status')=='passed' else 30
         protected=active or (run/'KEEP').exists() or 'artifact' in record or now-run.stat().st_mtime < retention*86400
-        if protected: retained.append(run)
-        else: candidates.append(run)
+        if protected:
+            retained.append(run)
+            retained_names.add(run.name)
+        else:
+            candidates.append(run)
     dependencies=set(environment.dependency_paths(ROOT,root).values())
     wheel_hashes=set()
     for run in retained:
@@ -379,7 +418,7 @@ def gc(root: Path, apply: bool) -> int:
         dependencies.update(Path(path) for path in record.get('dependencies',{}).values())
         wheel_record=run/'report/wheel.json'
         if wheel_record.is_file(): wheel_hashes.add(json.loads(wheel_record.read_text())['artifact']['sha256'])
-    for path in (root/'registry').glob('lease-*.json'):
+    for path in (root/'registry').glob('lease-*.json') if (root/'registry').exists() else ():
         lease=json.loads(path.read_text())
         dependencies.update(Path(value) for value in lease.get('dependencies',{}).values())
     for category in ('python','host','node','pi'):
@@ -387,10 +426,15 @@ def gc(root: Path, apply: bool) -> int:
         healthy=sorted((path for path in directory.iterdir() if (path/'.prepared.json').is_file()),key=lambda p:p.stat().st_mtime,reverse=True) if directory.exists() else []
         dependencies.update(healthy[:3])
         candidates.extend(path for path in healthy if path not in dependencies and not (path/'KEEP').exists())
-    for build in (root/'builds').iterdir():
+    builds_dir=root/'builds'
+    for build in (builds_dir.iterdir() if builds_dir.exists() else ()):
         receipt=build/'wheel.json'
         if receipt.is_file() and json.loads(receipt.read_text())['sha256'] not in wheel_hashes and now-build.stat().st_mtime > 14*86400:
             candidates.append(build)
+    evidence_dir=root/'evidence'
+    for item in (evidence_dir.iterdir() if evidence_dir.exists() else ()):
+        if item.name not in retained_names and not (item/'KEEP').exists() and now-item.stat().st_mtime > 14*86400:
+            candidates.append(item)
     plan={'created':now,'paths':[str(path.relative_to(root)) for path in candidates]}
     write_json(root/'registry/gc-plan.json',plan)
     if apply:
@@ -398,8 +442,9 @@ def gc(root: Path, apply: bool) -> int:
             if path.parent==root/'runs':
                 for name in ('tmp','sockets'):
                     link=path/name
-                    if link.is_symlink() and link.exists(): shutil.rmtree(link.resolve())
-            shutil.rmtree(path)
+                    if link.is_symlink() and link.exists(): _rmtree_writable(root, link.resolve())
+            if path.exists():
+                _rmtree_writable(root, path)
     print(json.dumps({'eligible_paths':len(candidates),'applied':apply}))
     return 0
 
