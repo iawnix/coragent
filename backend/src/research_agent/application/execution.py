@@ -49,6 +49,11 @@ _RESERVED_JOB_PATHS = frozenset({
     'spec.json', 'receipt.json', 'status.json', 'input_manifest.json',
     'supervisor.json', 'remote.json', 'cancel.request', '.coragent', '.scratch', 'logs',
 })
+_JOBS_PACKAGE_DIR = Path(__file__).resolve().parents[1] / "jobs"
+_TRUSTED_RUNTIME_INPUTS = {
+    ".coragent/environment_probe.py": (_JOBS_PACKAGE_DIR / "environment_probe.py").resolve(),
+    ".coragent/python_entrypoint.py": (_JOBS_PACKAGE_DIR / "python_entrypoint.py").resolve(),
+}
 
 
 def _root(params: dict[str, Any]) -> Path:
@@ -127,12 +132,16 @@ def _spec(root: Path, params: dict[str, Any]) -> JobSpec:
         rel = Path(destination)
         if rel.is_absolute() or ".." in rel.parts or str(rel) in {".", ""}:
             raise ValueError("input destination must stay below job cwd")
-        if rel.parts[0] in _RESERVED_JOB_PATHS:
+        trusted_runtime_input = (
+            rel.as_posix() in _TRUSTED_RUNTIME_INPUTS
+            and path == _TRUSTED_RUNTIME_INPUTS[rel.as_posix()]
+        )
+        if rel.parts[0] in _RESERVED_JOB_PATHS and not trusted_runtime_input:
             raise ValueError("input destination overlaps reserved Job control paths")
         target = lexical_path(cwd / rel)
         if has_symlink_component(base, target) or not target.resolve().is_relative_to(cwd.resolve()):
             raise ValueError("input destination escapes job cwd")
-        if target.relative_to(base).parts[0] in _RESERVED_JOB_PATHS:
+        if target.relative_to(base).parts[0] in _RESERVED_JOB_PATHS and not trusted_runtime_input:
             raise ValueError("input destination overlaps reserved Job control paths")
         if target in destinations or any(x in target.parents or target in x.parents for x in destinations):
             raise ValueError("input destinations overlap")

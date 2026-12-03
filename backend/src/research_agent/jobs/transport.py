@@ -33,7 +33,8 @@ class LocalTransport:
 
     def __init__(self, config):
         self.timeout = int(config.get("command_timeout_seconds", 60))
-        self.root = Path(config["work_root"]).resolve()
+        self.raw_root = Path(os.path.abspath(config["work_root"]))
+        self.root = self.raw_root.resolve()
 
     def run(self, script, *, check=True):
         result = _capture(["/bin/sh", "-c", script], timeout=self.timeout)
@@ -55,18 +56,27 @@ class LocalTransport:
 
     def pull(self, source: str, destination: Path, *, recursive=False, root_dir: str | None = None):
         if root_dir is not None:
-            raw_boundary = Path(root_dir)
+            raw_boundary = Path(os.path.abspath(root_dir))
             if raw_boundary.is_symlink() or not raw_boundary.resolve().is_relative_to(self.root):
                 raise ValueError("local execution directory escapes execution storage or is a symlink")
             boundary = raw_boundary.resolve()
         else:
+            raw_boundary = self.raw_root
             boundary = self.root
         path = Path(os.path.abspath(source))
         try:
             st = path.lstat()
         except FileNotFoundError:
             return False
-        if (stat.S_ISLNK(st.st_mode) or _has_symlink_below(boundary, path)
+        try:
+            relative = path.relative_to(boundary)
+        except ValueError:
+            try:
+                relative = path.relative_to(raw_boundary)
+            except ValueError:
+                relative = None
+        if (relative is None or stat.S_ISLNK(st.st_mode)
+                or _has_symlink_below(boundary, boundary / relative)
                 or not path.resolve().is_relative_to(boundary)
                 or destination.is_symlink()):
             raise ValueError("local output transfer escapes execution storage or targets a symlink")
