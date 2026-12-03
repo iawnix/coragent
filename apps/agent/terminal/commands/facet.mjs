@@ -146,8 +146,8 @@ export function createTerminalCommands({ ui, queries, session, show, usage, moni
         }
         if (definition.name === "monitor") {
           const { method, ...params } = invocation.params;
-          const response = await session.monitor(method, params);
-          if (session.signal?.aborted) return;
+          const response = await session.monitor(method, params, { signal: context?.abortSignal });
+          if (session.signal?.aborted || context?.abortSignal?.aborted) return;
           if (method === "monitor/overview" && monitor) monitor(response);
           const body = method === "monitor/overview" && monitor ? monitor : formatMonitor(method, response, params);
           await show("Monitor", body, context, `monitor${args ? ` ${args}` : ''}`, 'Session', 'panel');
@@ -156,7 +156,8 @@ export function createTerminalCommands({ ui, queries, session, show, usage, moni
         if (definition.name === "resume") {
           let id = invocation.params.sessionId;
           if (!id) {
-            const sessions = await session.list();
+            const sessions = await session.list({ signal: context?.abortSignal });
+            if (session.signal?.aborted || context?.abortSignal?.aborted) return;
             if (!sessions.length) { ui.showStatus("No writable sessions in this workspace.", context); return; }
             id = await ui.select("Resume session", sessions.map((item) => ({
               value: item.session_id,
@@ -164,8 +165,9 @@ export function createTerminalCommands({ ui, queries, session, show, usage, moni
               description: `${item.updated_at || item.created_at || ""}${item.is_streaming ? " · running" : ""}`,
             })), session.sessionId, context);
           }
+          if (session.signal?.aborted || context?.abortSignal?.aborted) return;
           if (id === session.sessionId) ui.showStatus("Already in this session. Research State is shared by sessions in this workspace.", context);
-          else if (id) await session.resume(id);
+          else if (id) await session.resume(id, { signal: context?.abortSignal });
           return;
         }
         if (definition.name === "research") {
@@ -175,7 +177,7 @@ export function createTerminalCommands({ ui, queries, session, show, usage, moni
             return response;
           };
           let response = await query(args);
-          if (session.signal?.aborted) return;
+          if (session.signal?.aborted || context?.abortSignal?.aborted) return;
           let command = `research${args ? ` ${args}` : ''}`;
           if (invocation.command === 'research_search' && invocation.params.kind === 'node') {
             while (true) {
@@ -184,14 +186,14 @@ export function createTerminalCommands({ ui, queries, session, show, usage, moni
               const next = response.result.next_offset;
               if (next !== null) choices.push({value:'next-page',label:'More research questions',description:'Show the next page'});
               const selected = await ui.select('Research questions', choices, undefined, context);
-              if (!selected || session.signal?.aborted) return;
+              if (!selected || session.signal?.aborted || context?.abortSignal?.aborted) return;
               if (selected === 'next-page') {
                 response = await query(`read --offset ${next} --limit ${invocation.params.limit || 20}`);
-                if (session.signal?.aborted) return;
+                if (session.signal?.aborted || context?.abortSignal?.aborted) return;
                 continue;
               }
               response = await query(`read ${selected}`);
-              if (session.signal?.aborted) return;
+              if (session.signal?.aborted || context?.abortSignal?.aborted) return;
               command = `research read ${selected}`;
               break;
             }

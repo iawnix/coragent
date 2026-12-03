@@ -24,7 +24,7 @@ function textOf(result) {
     .join('\n');
 }
 
-function sanitizeToolText(value) {
+export function sanitizeToolText(value) {
   return String(value)
     .replace(UNSAFE_TERMINAL_ESCAPE, '')
     .replace(/\x1B/g, '')
@@ -41,7 +41,7 @@ function statusMark(theme, context = {}) {
 }
 
 function compactArgument(value) {
-  const normalized = String(value).replace(/\s+/g, ' ');
+  const normalized = sanitizeToolText(value).replace(/\s+/g, ' ');
   if (normalized.length <= MAX_ARGUMENT_WIDTH) return normalized;
   if (!normalized.includes('/')) return `${normalized.slice(0, MAX_ARGUMENT_WIDTH - 1)}…`;
   const parts = normalized.split('/');
@@ -73,12 +73,13 @@ function formatDuration(durationMs) {
 }
 
 function compactToolLine(toolName, args, theme, context = {}, expanded, showToggle, durationMs) {
+  const safeName = sanitizeToolText(toolName).replace(/\s+/g, ' ');
   const value = argumentText(args);
   const detail = value ? `  ${theme.fg('muted', compactArgument(value))}` : '';
   const duration = formatDuration(durationMs);
   const elapsed = duration ? `  ${theme.fg('muted', duration)}` : '';
   const toggle = showToggle ? `  ${theme.fg('accent', expanded ? '▴' : '▾')}` : '';
-  return `${statusMark(theme, context)} ${theme.fg('toolTitle', theme.bold(toolName))}${detail}${elapsed}${toggle}`;
+  return `${statusMark(theme, context)} ${theme.fg('toolTitle', theme.bold(safeName))}${detail}${elapsed}${toggle}`;
 }
 
 function textComponent(Text, candidate) {

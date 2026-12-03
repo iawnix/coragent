@@ -1,10 +1,13 @@
 import { stripVTControlCharacters } from 'node:util';
 
+const cleanPanelText = value => stripVTControlCharacters(String(value ?? '')).replace(/[\x00-\x1f\x7f-\x9f]/gu, ' ');
+
 /** Command-only palette: never changes transcript or tool message colors. */
 export function createPanelPainter({ theme, truncateToWidth, visibleWidth, monochrome = process.env.TERM === 'dumb' || 'NO_COLOR' in process.env }) {
   return (text, width, selected = false, role = 'text') => {
     const size = Math.max(1, width);
-    const fitted = truncateToWidth(text, size);
+    const safeText = cleanPanelText(text);
+    const fitted = truncateToWidth(safeText, size);
     const padded = fitted + ' '.repeat(Math.max(0, size - visibleWidth(fitted)));
     const current = typeof theme === 'function' ? theme() : theme;
     if (monochrome || !current) return stripVTControlCharacters(padded);
@@ -80,7 +83,7 @@ export function createCommandPresentation(options) {
         render(width) {
           // Executing a command is a status update, not an interactive panel.
           const hint = kind === 'error' ? ' · F2 Details' : '';
-          const text = ` /${command} · ${label} · ${message.split('\n')[0]}`;
+          const text = cleanPanelText(` /${command} · ${label} · ${String(message ?? '').split('\n')[0]}`);
           const body = options.truncateToWidth(text, Math.max(1, width - hint.length));
           return [paint(body + hint, width, false, kind === 'error' ? 'error' : kind === 'success' ? 'success' : 'muted')];
         },

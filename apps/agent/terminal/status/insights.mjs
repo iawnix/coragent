@@ -37,9 +37,12 @@ export function createSessionInsights({ theme, truncateToWidth, wrapTextWithAnsi
   ];
   return {
     update(value) {
-      // The sidebar uses failure metadata, never the streaming transcript.
+      // The sidebar uses failure and active-run metadata, never the streaming transcript.
       if (value.view) value = { ...value, view: { failure: value.view.failure,
-        docs: { "pi.live": { compactionFailure: value.view.docs?.["pi.live"]?.compactionFailure } } } };
+        docs: { "pi.live": {
+          compactionFailure: value.view.docs?.["pi.live"]?.compactionFailure,
+          run: Boolean(value.view.docs?.["pi.live"]?.run),
+        } } } };
       const changed = Object.entries(value).some(([key, item]) => !isDeepStrictEqual(state[key], item));
       state = { ...state, ...value };
       if (changed) revision++;

@@ -651,6 +651,7 @@ def test_default_terminal_connects_to_host_and_continues_latest_workspace_sessio
         "--workspace-id", "reaction-a",
         "--workspace-root", str(installation.workspaces_root / "reaction-a"),
         "--state-root", str(app_paths(installation.root).state / 'host'),
+        "--diagnostic-file", str(app_paths(installation.root).log / 'worker-diagnostics.log'),
         "--install-root", str(installation.root),
         "--package-root", str(installation.package_root),
         "--continue",

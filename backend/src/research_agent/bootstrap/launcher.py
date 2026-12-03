@@ -1138,6 +1138,7 @@ def build_host_client_command(
         "--workspace-id", str(request.workspace_name),
         "--workspace-root", str(workspace_path or (installation.workspaces_root / str(request.workspace_name))),
         "--state-root", str(app_paths(installation.root).state / 'host'),
+        "--diagnostic-file", str(app_paths(installation.root).log / 'worker-diagnostics.log'),
         "--install-root", str(installation.root),
         "--package-root", str(installation.package_root),
     ]

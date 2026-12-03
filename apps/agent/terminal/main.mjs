@@ -33,7 +33,7 @@ for (let index = 0; index < args.length; index += 1) {
     options.resume = true;
     continue;
   }
-  if (["--socket-path", "--workspace-id", "--workspace-root", "--state-root", "--install-root", "--package-root", "--expected-release-id", "--session-id", "--provider", "--model", "--ssh-host", "--remote-host-socket", "--remote-proxy-path", "--ssh-config", "--ssh-option"].includes(value)) {
+  if (["--socket-path", "--workspace-id", "--workspace-root", "--state-root", "--diagnostic-file", "--install-root", "--package-root", "--expected-release-id", "--session-id", "--provider", "--model", "--ssh-host", "--remote-host-socket", "--remote-proxy-path", "--ssh-config", "--ssh-option"].includes(value)) {
     const next = args[++index];
     if (!next) throw new Error(`${value} requires a value`);
     const key = value.slice(2).replaceAll("-", "_");
@@ -172,6 +172,8 @@ async function main() {
     const childArgs = ["--import", resolver, client, "--session-id", descriptor.session_id, ...kept];
     process.env.CORAGENT_SESSION_CWD = workspaceRoot;
     process.env.CORAGENT_PACKAGE_ROOT = packageRoot;
+    const diagnosticFile = options.diagnostic_file
+      || (options.state_root ? `${options.state_root.replace(/\/$/u, "")}/worker-diagnostics.log` : undefined);
     const child = spawn(process.execPath, childArgs, {
       cwd: workspaceRoot,
       env: {
@@ -180,27 +182,45 @@ async function main() {
         CORAGENT_HOST_RELEASE_ID: remote ? "" : expectedReleaseId,
         CORAGENT_WORKSPACE_ID: workspaceId,
         ...(options.install_root ? { CORAGENT_INSTALL_ROOT: options.install_root } : {}),
-        ...(options.state_root ? {
-          CORAGENT_STATE_ROOT: options.state_root,
-          CORAGENT_DIAGNOSTIC_FILE: `${options.state_root.replace(/\/$/u, "")}/worker-diagnostics.log`,
-        } : {}),
+        ...(options.state_root ? { CORAGENT_STATE_ROOT: options.state_root } : {}),
+        ...(diagnosticFile ? { CORAGENT_DIAGNOSTIC_FILE: diagnosticFile } : {}),
       },
       stdio: "inherit",
     });
-    const result = await new Promise((resolvePromise, reject) => {
-      child.once("error", reject);
-      child.once("exit", (code, signal) => resolvePromise({ code, signal }));
-    });
-    process.exitCode = result.code ?? (result.signal ? 1 : 0);
+    let terminatedBySignal;
+    let killTimer;
+    const onSignal = signal => {
+      if (terminatedBySignal) return;
+      terminatedBySignal = signal;
+      if (child.exitCode === null && child.signalCode === null) {
+        try { child.kill(signal); } catch {}
+        killTimer = setTimeout(() => {
+          if (child.exitCode === null && child.signalCode === null) {
+            try { child.kill("SIGKILL"); } catch {}
+          }
+        }, 3000);
+        killTimer.unref();
+      }
+    };
+    for (const signal of ["SIGTERM", "SIGHUP"]) process.on(signal, onSignal);
+    try {
+      const result = await new Promise((resolvePromise, reject) => {
+        child.once("error", reject);
+        child.once("exit", (code, signal) => resolvePromise({ code, signal }));
+      });
+      process.exitCode = result.code ?? (result.signal || terminatedBySignal ? 1 : 0);
+    } finally {
+      clearTimeout(killTimer);
+      for (const signal of ["SIGTERM", "SIGHUP"]) process.off(signal, onSignal);
+    }
   } finally {
     await hostProxy?.close();
   }
 }
 
 main().catch((error) => {
-  const diagnosticFile = options.state_root
-    ? `${options.state_root.replace(/\/$/u, "")}/worker-diagnostics.log`
-    : undefined;
+  const diagnosticFile = options.diagnostic_file
+    || (options.state_root ? `${options.state_root.replace(/\/$/u, "")}/worker-diagnostics.log` : undefined);
   process.stderr.write(`CoRAgent: ${formatTerminalFailure(error, {
     installRoot: options.install_root,
     diagnosticFile,

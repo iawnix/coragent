@@ -75,3 +75,197 @@ test("host-client RPC peer handles fragmented chunks and enforces backpressure c
   assert.deepEqual(received, [["ping", { n: 1 }]]);
   peer.close();
 });
+
+test("host session/query enforces per-query args and updates view.failure on snapshot events", async () => {
+  const { createHostSessions } = await import("../../../apps/agent/host/sessions.mjs");
+  let emitBackend;
+  const queryCalls = [];
+  const sessions = createHostSessions({
+    workspace: async id => ({ workspace_id: id }),
+    deduplicate: async (_m, _id, _req, fn) => fn(),
+    clients: new Set(),
+    epoch: "e1",
+    jobToken: "0".repeat(64),
+    sessionBackend: {
+      setEventHandler: fn => { emitBackend = fn; },
+      query: async params => { queryCalls.push(params); return { ok: true }; },
+      readView: async () => ({ entries: [], docs: {}, failure: null }),
+    },
+  });
+  const base = { workspace_id: "ws-1", session_id: "sess-1" };
+  for (const query of ["view", "telemetry", "systemPrompt", "runtime"]) {
+    await assert.rejects(() => sessions.handle({}, "session/query", { ...base, query, args: "injected" }), /Invalid session query/);
+    await sessions.handle({}, "session/query", { ...base, query });
+  }
+  await assert.rejects(() => sessions.handle({}, "session/query", { ...base, query: "compaction" }), /Invalid session query/);
+  await assert.rejects(() => sessions.handle({}, "session/query", { ...base, query: "compaction", args: "abc" }), /Invalid session query/);
+  await sessions.handle({}, "session/query", { ...base, query: "compaction", args: "42" });
+  await sessions.handle({}, "session/query", { ...base, query: "research" });
+  await sessions.handle({}, "session/query", { ...base, query: "research", args: "read node_1" });
+  assert.equal(queryCalls.length, 7);
+
+  // Verify acceptBackendEvent refreshes record.view.failure even when value.view is omitted.
+  const sent = [];
+  const client = { subscriptions: new Set(), viewSubscriptions: new Map(), peer: { notify: (m, p) => sent.push([m, p]), close() {} } };
+  const sessions2 = createHostSessions({
+    workspace: async id => ({ workspace_id: id }),
+    deduplicate: async (_m, _id, _req, fn) => fn(),
+    clients: new Set([client]),
+    epoch: "e1",
+    jobToken: "0".repeat(64),
+    sessionBackend: {
+      setEventHandler: fn => { emitBackend = fn; },
+      readView: async () => ({ entries: [], docs: {}, failure: null }),
+    },
+  });
+  await sessions2.handle(client, "session/attach", { ...base, presentation: "terminal", view_stream: true });
+  emitBackend({ workspace_id: "ws-1", session_id: "sess-1", snapshot: { messages: [], runtime_error: null }, view: { entries: [], docs: {} }, event: null });
+  emitBackend({ workspace_id: "ws-1", session_id: "sess-1", snapshot: { messages: [], runtime_error: { code: "err", summary: "Failed", detail: "boom" } }, event: null });
+  const lastViewFrame = sent.filter(([m]) => m === "session/view").at(-1)?.[1]?.frame;
+  assert.equal(lastViewFrame?.failure?.detail, "boom");
+});
+
+test("backupBeforeMigration succeeds on WAL-mode SQLite database with uncheckpointed pages", async () => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const { backupBeforeMigration } = await import("../../../apps/agent/runtime/storage.mjs");
+  const dir = mkdtempSync(join(tmpdir(), "coragent-wal-backup-"));
+  const dbPath = join(dir, "session.sqlite");
+  try {
+    const db = new DatabaseSync(dbPath);
+    db.exec("PRAGMA journal_mode = WAL; CREATE TABLE durable_schema (version INTEGER); INSERT INTO durable_schema VALUES (1);");
+    db.exec("CREATE TABLE kv (k TEXT, v TEXT); INSERT INTO kv VALUES ('a', 'from-wal');");
+    // Close without manual checkpoint so WAL pages must be recovered on open.
+    db.close();
+    await backupBeforeMigration(dbPath);
+    const backupDb = new DatabaseSync(`${dbPath}.pre-pi-1.4`, { readOnly: true });
+    try {
+      const row = backupDb.prepare("SELECT v FROM kv WHERE k = 'a'").get();
+      assert.equal(row.v, "from-wal");
+    } finally {
+      backupDb.close();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("view-stream handles non-plain-object transitions and fields cleared via undefined", async () => {
+  const { createViewStream, createViewReplica } = await import("../../../apps/agent/transport/view-stream.mjs");
+  const stream = createViewStream();
+  const replica = createViewReplica();
+  let view = replica.apply(stream.next({ entries: [], docs: { a: null, b: { x: 1, y: 2 } }, failure: null, conversation: { id: "c1" } }));
+  assert.equal(view.docs.a, null);
+  view = replica.apply(stream.next({ entries: [], docs: { a: { ok: true }, b: { x: 1, y: undefined } }, failure: null, conversation: { id: "c1" } }));
+  assert.deepEqual(view.docs.a, { ok: true });
+  assert.equal(view.docs.b.y, undefined);
+  assert.equal("y" in view.docs.b && view.docs.b.y !== undefined, false);
+});
+
+test("terminal tool renderers, panel painter, chat view, and insights sanitize escapes and preserve live.run", async () => {
+  const { createCoRAgentToolRenderers } = await import("../../../apps/agent/terminal/renderers/tools.mjs");
+  const { createPanelPainter, createCommandPresentation } = await import("../../../apps/agent/terminal/commands/panel.mjs");
+  const { createChatView } = await import("../../../apps/agent/terminal/chat.mjs");
+  const { createSessionInsights, runtimeSummary } = await import("../../../apps/agent/terminal/status/insights.mjs");
+
+  class FakeText {
+    constructor(text = "") { this.text = text; }
+    setText(t) { this.text = t; }
+    render() { return [this.text]; }
+  }
+  class FakeContainer {
+    constructor() { this.children = []; }
+    clear() { this.children = []; }
+    addChild(c) { this.children.push(c); }
+    render(w) { return this.children.flatMap(c => c.render(w)); }
+  }
+  const plainTheme = { fg: (_, t) => t, bold: t => t, style: t => t };
+  const renderers = createCoRAgentToolRenderers({ Text: FakeText }, ["evil\x1b]52;c;YQ==\x07tool"]);
+  const callComp = renderers["evil\x1b]52;c;YQ==\x07tool"].renderCall({ path: "/tmp/\x1b[31mboom\x1b]0;title\x07" }, plainTheme, {});
+  assert.doesNotMatch(callComp.text, /\x1b/);
+
+  const paint = createPanelPainter({ theme: plainTheme, truncateToWidth: (s, w) => s.slice(0, w), visibleWidth: s => s.length, monochrome: false });
+  assert.doesNotMatch(paint("hi \x1b]52;c;YQ==\x07\x1b[31mthere", 40, false), /\x1b/);
+  const pres = createCommandPresentation({ theme: plainTheme, truncateToWidth: (s, w) => s.slice(0, w), visibleWidth: s => s.length, matchesKey: () => false, monochrome: false });
+  const fb = pres.feedback({ command: "test", message: "bad \x1b[2Jmsg", kind: "error" });
+  assert.doesNotMatch(fb.render(80)[0], /\x1b/);
+
+  const chat = createChatView({
+    components: { Text: FakeText, Markdown: FakeText, Container: FakeContainer },
+    theme: plainTheme, markdownTheme: {}, requestRender() {},
+  });
+  chat.update({
+    entries: [{ id: 1, kind: "pi.assistant", model: [{ role: "assistant", content: [{ type: "thinking", thinking: "plan \x1b]0;pwn\x07ok" }], stopReason: "error", errorMessage: "err \x1b[31mbad" }] }],
+    docs: { "pi.live": { compactionFailure: { error: "cmp \x1b[31mfail" } }, "pi.inbox": { items: [{ mode: "steer", content: "in \x1b]52;c;YQ==\x07box" }] } },
+    failure: { summary: "sum \x1b[31m", detail: "det \x1b]0;x\x07" },
+  });
+  const lines = chat.render(80).join("\n");
+  assert.doesNotMatch(lines, /\x1b/);
+
+  const insights = createSessionInsights({ theme: plainTheme, truncateToWidth: (s, w) => s.slice(0, w), wrapTextWithAnsi: s => [s] });
+  const nowIso = new Date().toISOString();
+  insights.update({
+    runtime: { scheduling: "running", updated_at: nowIso, counts: { running: 1 }, queued_inputs: 0, tasks: [] },
+    view: { failure: { summary: "Old failure", detail: "old" }, docs: { "pi.live": { run: { taskId: 1 } } } },
+  });
+  assert.doesNotMatch(insights.activity.render(80)[0], /Old failure/);
+  assert.match(runtimeSummary({ scheduling: "running", updated_at: nowIso, counts: { running: 1 }, tasks: [] }, { failure: { summary: "Old" }, docs: { "pi.live": { run: true } } }), /Running/);
+});
+
+test("terminal session monitor/resume abort cleanly on callSignal and compactionOutcome handles blocked tasks", async () => {
+  const { createTerminalSession } = await import("../../../apps/agent/terminal/session.mjs");
+  const { compactionOutcome } = await import("../../../apps/agent/runtime/compaction.mjs");
+
+  const ac = new AbortController();
+  let switched = null;
+  let calls = [];
+  const session = createTerminalSession({
+    workspaceId: "ws-1",
+    sessionId: "sess-1",
+    signal: new AbortController().signal,
+    switchSession: id => { switched = id; },
+    quit() {},
+    request: async (method) => {
+      calls.push(method);
+      if (method === "monitor/tasks") {
+        ac.abort();
+        return { items: [{ user_task_id: "t1", revision: 1 }], next_cursor: null };
+      }
+      if (method === "session/list") return { sessions: [{ workspace_id: "ws-1", session_id: "sess-2" }] };
+      if (method === "session/resume") {
+        ac.abort();
+        return { session: { workspace_id: "ws-1", session_id: "sess-2" }, client: { session_id: "sess-2" } };
+      }
+      return {};
+    },
+  });
+  await assert.rejects(() => session.monitor("monitor/task/pause", { user_task_id: "t1" }, { signal: ac.signal }));
+  assert.deepEqual(calls, ["monitor/tasks"]);
+
+  const ac2 = new AbortController();
+  const session2 = createTerminalSession({
+    workspaceId: "ws-1",
+    sessionId: "sess-1",
+    signal: new AbortController().signal,
+    switchSession: id => { switched = id; },
+    quit() {},
+    request: async (method) => {
+      if (method === "session/list") return { sessions: [{ workspace_id: "ws-1", session_id: "sess-2" }] };
+      if (method === "session/resume") {
+        ac2.abort();
+        return { session: { workspace_id: "ws-1", session_id: "sess-2" }, client: { session_id: "sess-2" } };
+      }
+      return {};
+    },
+  });
+  await assert.rejects(() => session2.resume("sess-2", { signal: ac2.signal }));
+  assert.equal(switched, null);
+
+  const blocked = await compactionOutcome(
+    { getTask: async () => ({ kind: "pi.compaction", conversationId: "c1", state: { status: "blocked", reason: "restart_limit" } }) },
+    { id: "c1" },
+    "7",
+    {},
+    { wait: false },
+  );
+  assert.deepEqual(blocked, { status: "failed", error: "restart_limit" });
+});

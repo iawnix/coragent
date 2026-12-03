@@ -1,6 +1,8 @@
-import { createCoRAgentToolRenderers } from "./renderers/tools.mjs";
+import { createCoRAgentToolRenderers, sanitizeToolText } from "./renderers/tools.mjs";
 import { enhanceMarkdown } from "./renderers/markdown-enhance.mjs";
 import { createImageView } from "./images.mjs";
+
+const sanitizeLine = value => sanitizeToolText(value ?? "").replace(/\n/gu, " ");
 
 export const messageText = content => typeof content === "string" ? content
   : (content || []).filter(part => part.type === "text").map(part => part.text).join("\n");
@@ -83,13 +85,13 @@ export function createChatView({ components, theme, markdownTheme, requestRender
         } else if (block.type === "text" && block.text) add(`${key}:${index}:text`, JSON.stringify([block.text, isStreaming]), () => ({ component: markdown(block.text, isStreaming) }),
           component => component.setText(enhanceMarkdown(block.text, { isStreaming })));
         else if (block.type === "thinking" && block.thinking) add(`${key}:${index}:thinking`, block.thinking,
-          () => ({ component: line(theme.fg("muted", `Thinking: ${block.thinking}`)) }),
-          component => component.setText(theme.fg("muted", `Thinking: ${block.thinking}`)));
+          () => ({ component: line(theme.fg("muted", `Thinking: ${sanitizeToolText(block.thinking)}`)) }),
+          component => component.setText(theme.fg("muted", `Thinking: ${sanitizeToolText(block.thinking)}`)));
         else if (block.type === "image") add(`${key}:${index}:image`, JSON.stringify(block),
           () => ({ component: createImageView({ components, theme, block }) }));
       }
       if (message.stopReason === "error" || message.errorMessage) add(`${key}:error`, message.errorMessage,
-        () => ({ component: line(theme.fg("error", message.errorMessage || "Model request failed")) }));
+        () => ({ component: line(theme.fg("error", sanitizeLine(message.errorMessage || "Model request failed"))) }));
     };
     if (history) for (const entry of view.entries) {
       if (entry.kind === "pi.compaction") {
@@ -115,7 +117,7 @@ export function createChatView({ components, theme, markdownTheme, requestRender
           const skill = /<skill[^>]*name="([^"]+)"[^>]*>/u.exec(text);
           if (skill) {
             const component = new Container();
-            component.addChild(line(`[skill] ${skill[1]} ${open ? "▴" : "▾"}`));
+            component.addChild(line(`[skill] ${sanitizeLine(skill[1])} ${open ? "▴" : "▾"}`));
             if (open) component.addChild(markdown(text));
             return { component, id };
           }
@@ -128,12 +130,12 @@ export function createChatView({ components, theme, markdownTheme, requestRender
     }
     if (!history) {
       if (live.generation?.message) assistant(live.generation.message, "streaming", true);
-      if (!live.run && view.failure) output.push({ component: line(theme.fg("error", `${view.failure.summary}: ${view.failure.detail}`)) });
-      if (live.compactionFailure) output.push({ component: line(theme.fg("error", `Compaction failed: ${live.compactionFailure.error || live.compactionFailure.reason}`)) });
+      if (!live.run && view.failure) output.push({ component: line(theme.fg("error", `${sanitizeLine(view.failure.summary)}: ${sanitizeLine(view.failure.detail)}`)) });
+      if (live.compactionFailure) output.push({ component: line(theme.fg("error", `Compaction failed: ${sanitizeLine(live.compactionFailure.error || live.compactionFailure.reason)}`)) });
       for (const item of view.docs["pi.inbox"]?.items || []) {
         if (item.mode === "write") continue;
         const text = messageText(item.content);
-        output.push({ component: line(theme.fg("muted", `[${item.mode}] ${isRuntimeTaskContinuation(text) ? "Continuing authorized task" : text}`)) });
+        output.push({ component: line(theme.fg("muted", `[${sanitizeLine(item.mode)}] ${isRuntimeTaskContinuation(text) ? "Continuing authorized task" : sanitizeLine(text)}`)) });
       }
     }
     if (history) historyCache = nextCache; else liveCache = nextCache;

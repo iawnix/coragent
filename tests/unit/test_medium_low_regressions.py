@@ -352,3 +352,84 @@ def test_runner_gc_removes_readonly_release_dirs_and_orphaned_evidence(tmp_path:
     finally:
         if ro_dir.exists():
             ro_dir.chmod(0o700)
+
+
+def test_runner_gc_handles_0000_dir_and_dangling_symlink(tmp_path: Path):
+    from tools.test import runner
+
+    root = tmp_path / "env"
+    for name in ("runs", "t", "s", "deps", "builds", "evidence", "registry"):
+        (root / name).mkdir(parents=True)
+    old_time = 1_000_000_000
+    run_dir = root / "runs/locked-run"
+    run_dir.mkdir(parents=True)
+    (run_dir / "file.txt").write_text("locked")
+    os.utime(run_dir, (old_time, old_time))
+    run_dir.chmod(0o000)
+
+    dangling = root / "evidence/dangling-ev"
+    dangling.symlink_to(tmp_path / "does-not-exist")
+    os.utime(dangling, (old_time, old_time), follow_symlinks=False)
+    try:
+        assert runner.gc(root, apply=True) == 0
+        assert not run_dir.exists()
+        assert not dangling.is_symlink()
+    finally:
+        if run_dir.exists():
+            run_dir.chmod(0o700)
+
+
+def test_pi_prepare_rebuilds_when_patch_applied_inplace_and_verifies_without_parent_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from coragent_packaging.pi import prepare
+
+    dest = tmp_path / "pi-runtime/deadbeef"
+    (dest / "packages/durable/src").mkdir(parents=True)
+    (dest / "packages/durable/src/index.ts").write_text("export {};\n")
+    (dest / "node_modules").mkdir()
+    force_calls: list[bool] = []
+    monkeypatch.setattr(prepare, "apply_patch", lambda _source: True)
+    monkeypatch.setattr(prepare, "verify", lambda _source: "deadbeef")
+    monkeypatch.setattr(prepare, "hydrate_model_data", lambda _source: None)
+    monkeypatch.setattr(prepare, "prepare_build", lambda _source, *, force=False: force_calls.append(force))
+    prepare._install_locked(dest, "deadbeef")
+    assert force_calls == [True]
+
+    source = (ROOT / "packaging/coragent_packaging/pi/prepare.py").read_text()
+    assert 'tempfile.TemporaryDirectory(prefix=".pi-verify-")' in source
+
+
+def test_launcher_client_command_passes_log_diagnostic_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from research_agent.bootstrap import launcher
+
+    install_root = tmp_path / "install"
+    pkg_root = tmp_path / "pkg"
+    ws_root = tmp_path / "workspaces"
+    (ws_root / "demo").mkdir(parents=True)
+    installation = launcher.Installation(
+        root=install_root,
+        package_root=pkg_root,
+        workspaces_root=ws_root,
+        process_cache_root=tmp_path / "cache",
+        notification_config_default=install_root / "notifications.yaml",
+        runtime_home=install_root / "runtime",
+        runtime_manifest=install_root / "runtime/manifest.json",
+        env_root=install_root / "env",
+    )
+    request = launcher.parse_launch_request(["--workspace", "demo"])
+    monkeypatch.setattr(launcher, "_node_binary", lambda: "/usr/bin/node")
+    cmd = launcher.build_host_client_command(installation, request, socket_path=tmp_path / "host.sock")
+    idx = cmd.index("--diagnostic-file")
+    assert Path(cmd[idx + 1]) == launcher.app_paths(install_root).log / "worker-diagnostics.log"
+
+
+def test_qrun_configure_validation_raises_structured_request_error(tmp_path: Path):
+    from research_agent.jobs import qrun
+
+    queue = object.__new__(qrun.Queue)
+    queue.root = tmp_path
+    queue.config = {"cpus": 2, "memory_mb": 1024, "runtime": "portable", "work_root": str(tmp_path)}
+    queue.host_sampler = type("S", (), {"sample": staticmethod(lambda: {"memory_total_mb": 2048})})()
+    with pytest.raises(qrun.RequestError) as exc_info:
+        queue.handle({"schema_version": qrun.PROTOCOL, "action": "configure", "cpus": 0})
+    assert exc_info.value.code == "invalid_arguments"
+    assert exc_info.value.outcome == "not_submitted"

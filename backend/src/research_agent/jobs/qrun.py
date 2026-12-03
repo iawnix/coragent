@@ -785,11 +785,14 @@ class Queue:
             return self.view().query({'action': 'overview'})
         if action == 'configure':
             config = {**self.config, **{key: request[key] for key in ('cpus', 'memory_mb') if key in request}}
-            validate_pool(config)
-            if config.get('runtime') == 'portable' and config['cpus'] > len(os.sched_getaffinity(0)):
-                raise ValueError('CPU capacity exceeds available CPU affinity')
-            if config['memory_mb'] > self.host_sampler.sample()['memory_total_mb']:
-                raise ValueError('memory capacity exceeds host physical memory')
+            try:
+                validate_pool(config)
+                if config.get('runtime') == 'portable' and config['cpus'] > len(os.sched_getaffinity(0)):
+                    raise ValueError('CPU capacity exceeds available CPU affinity')
+                if config['memory_mb'] > self.host_sampler.sample()['memory_total_mb']:
+                    raise ValueError('memory capacity exceeds host physical memory')
+            except ValueError as exc:
+                raise RequestError(str(exc), outcome='not_submitted', code='invalid_arguments') from exc
             atomic_json(self.root / 'config.json', config)
             self.config = config
             return self.view().query({'action': 'overview'})

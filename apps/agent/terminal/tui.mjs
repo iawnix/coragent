@@ -75,9 +75,12 @@ export async function createClientTui({ session, request, connect, sourceRoot, t
     const { task_id } = await request("session/compact", { ...scope, request_id: randomUUID(), ...(args ? { instructions: args } : {}) });
     let result;
     do {
-      await delay(250, undefined, { signal: session.signal });
+      try { await delay(250, undefined, { signal: context.abortSignal }); }
+      catch (error) { if (context.abortSignal.aborted) return; throw error; }
+      if (!active(context)) return;
       result = await request("session/query", { ...scope, query: "compaction", args: task_id });
     } while (result.status === "running" && active(context));
+    if (!active(context)) return;
     const message = result.error || ({ skipped: "Nothing to compact.", completed: "Context compacted.", cancelled: "Compaction cancelled." }[result.status] || "Compaction running…");
     ui.showStatus(message, context, result.status === "failed" ? "error" : "success");
   } });
@@ -118,12 +121,17 @@ export async function createClientTui({ session, request, connect, sourceRoot, t
       if (original && !editor.getText()) editor.setText(original);
       ui.showStatus(error.message, context, "error");
     };
-    if (!command) { fail(new Error(`Unknown command: /${name}`)); return; }
-    const validation = command.validate?.(args);
-    if (validation) { fail(new Error(validation)); return; }
-    ui.showStatus("Running…", context, "running");
-    try { await command.run(args, context); }
-    catch (error) { fail(error); }
+    try {
+      if (!command) { fail(new Error(`Unknown command: /${name}`)); return; }
+      const validation = command.validate?.(args);
+      if (validation) { fail(new Error(validation)); return; }
+      ui.showStatus("Running…", context, "running");
+      await command.run(args, context);
+    } catch (error) {
+      fail(error);
+    } finally {
+      if (currentCommand === context) currentCommand = undefined;
+    }
   }
   async function submit(text) {
     if (!text.trim() || stopped) return;
@@ -141,7 +149,10 @@ export async function createClientTui({ session, request, connect, sourceRoot, t
         client_message_id, text, source: "terminal", mode: "auto" });
       if (!receipt.accepted) {
         uncertain.delete(text);
-        throw new Error(receipt.error?.message || "Input was rejected");
+        if (!active()) return;
+        if (!editor.getText()) editor.setText(text);
+        ui.showStatus(receipt.error?.message || "Input was rejected", undefined, "error");
+        return;
       }
       uncertain.delete(text); redraw();
     } catch (error) {
