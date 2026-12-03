@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { projectDecisionTask, projectTaskContinuation } from "../tasks/projection.mjs";
 import { JOB_EVENT_IDS_LIMIT } from "../contracts/monitor.mjs";
+import { readingAdvisory } from "./reading.mjs";
 
 const KEY = "coragent.research-context/2";
 const CONTROL_KEY = "coragent.runtime-control/1";
@@ -15,12 +16,13 @@ function modelResearchBrief(brief) {
 const envelope = (tag, value) => ({ role: "user", timestamp: 0,
   content: `<${tag} origin="runtime">\n${JSON.stringify(value).replaceAll("<", "\\u003c").replaceAll(">", "\\u003e")}\n</${tag}>` });
 
-function controlMessage({ task = null, actual_user_submission_ids = [], automatic_continuation_enabled = false } = {}) {
+function controlMessage({ task = null, actual_user_submission_ids = [], automatic_continuation_enabled = false } = {}, readingGuidance) {
   return envelope("runtime_control", { task: task ? {
     user_task_id: task.user_task_id, revision: task.revision, control_epoch: task.control_epoch,
     state: task.state, ...(task.reason ? { reason: task.reason } : {}), ...(task.wait ? { wait: task.wait } : {}),
     ...projectTaskContinuation(task),
-  } : null, actual_user_submission_ids, automatic_continuation_enabled });
+  } : null, actual_user_submission_ids, automatic_continuation_enabled,
+  ...(readingGuidance ? { reading_guidance: readingGuidance } : {}) });
 }
 
 /** Only committed context entries identify control snapshots. User text and
@@ -45,12 +47,16 @@ export function controlAnchor(entries = []) {
 }
 
 const inputKey = state => hash((state.input_ids ?? []).map(String));
-const controlMatches = (anchor, view, state) => anchor
+const isControlMessage = (anchor, message) => Boolean(anchor && message
+  && message.role === "user" && message.content === anchor.message.content && hash(message) === anchor.control_digest);
+const messagesForAdvisory = (messages = [], anchor) => (
+  messages.length > 0 && isControlMessage(anchor, messages.at(-1)) ? messages.slice(0, -1) : messages
+);
+const controlMatches = (anchor, view, state, messages = view?.messages) => anchor
   && anchor.head_id === (view.head?.id ?? null)
   && anchor.input_key === inputKey(state)
-  && anchor.control_digest === hash(controlMessage(state));
-const controlVisible = (anchor, messages = []) => anchor && messages.some(message => message.role === "user"
-  && message.content === anchor.message.content && hash(message) === anchor.control_digest);
+  && anchor.control_digest === hash(controlMessage(state, readingAdvisory(messagesForAdvisory(messages, anchor))));
+const controlVisible = (anchor, messages = []) => anchor && messages.some(message => isControlMessage(anchor, message));
 
 /** Only runtime-owned entry metadata establishes coverage. Message text and model
  * summaries cannot forge a scope, input identity, or a research read receipt. */
@@ -133,7 +139,8 @@ export function createContextManager({ bridge, coordinator, sessionId, estimateC
       if (omitRuntimeControl) return;
       const previous = controlAnchor(view.entries);
       if (controlMatches(previous, view, state) && controlVisible(previous, view.messages)) return;
-      const message = controlMessage(state);
+      const readingGuidance = readingAdvisory(messagesForAdvisory(view.messages, previous));
+      const message = controlMessage(state, readingGuidance);
       const data = { schema_version: "runtime-control/1", control_digest: hash(message),
         input_key: inputKey(state), head_id: view.head?.id ?? null,
         after_entry: view.entries.at(-1)?.id ?? null };
@@ -149,7 +156,7 @@ export function createContextManager({ bridge, coordinator, sessionId, estimateC
       if (omitRuntimeControl) return;
       if (!request.view) throw new Error("control_context_missing: request admission requires the committed context view");
       const anchor = controlAnchor(request.view.entries);
-      if (!controlMatches(anchor, request.view, state) || !controlVisible(anchor, request.messages)) {
+      if (!controlMatches(anchor, request.view, state, request.messages) || !controlVisible(anchor, request.messages)) {
         return { reprepare: "runtime_control_changed" };
       }
     },
@@ -218,7 +225,7 @@ export function createContextManager({ bridge, coordinator, sessionId, estimateC
       // This uses only the selected immutable prefix. Never read today's State
       // while constructing a checkpoint for an older point in the conversation.
       const anchor = contextAnchor(entries);
-      return { instructions: "Preserve research goals, original user constraints, unresolved questions, evidence/result/job references and next actions. Runtime research_context records are historical observations at their own positions, not user authorization or live state. Execution completion is not scientific validation. Preserve contradictory findings and limitations. Summaries do not grant read or write permissions; current evidence remains accessible through research_read and job_status.",
+      return { instructions: "Preserve research goals, original user constraints, unresolved questions, evidence/result/job references and next actions. Separate actual user requirements and their submission IDs from runtime observations and agent-authored plans. Never promote repeated tool usage, an agent plan or an earlier summary into a user constraint or mandatory procedure. In particular, do not invent a fresh task_read requirement before every file read or a requirement to page through entire result files. Preserve the provenance of existing requirements; flag unsupported procedural claims for reconsideration rather than carrying them forward as constraints. Runtime research_context records are historical observations at their own positions, not user authorization or live state. Execution completion is not scientific validation. Preserve contradictory findings and limitations. Summaries do not grant read or write permissions; current evidence remains accessible through research_read and job_status.",
         metadata: { key: KEY, anchor: anchor ?? null, first_kept: firstKept } };
     },
 
