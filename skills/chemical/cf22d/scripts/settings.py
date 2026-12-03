@@ -119,8 +119,8 @@ def normalize_pyscf_settings(
         "imaginary_threshold_cm": _negative_float(
             settings.get("imaginary_threshold_cm", "-20"), "imaginary_threshold_cm"
         ),
-        "temperature": _bounded_float(
-            settings.get("temperature", "298.15"), "temperature", 0.0, 10_000.0
+        "temperature": _positive_float(
+            settings.get("temperature", "298.15"), "temperature", 10_000.0
         ),
         "pressure": _positive_float(settings.get("pressure", "101325"), "pressure", 10_000_000.0),
         "use_initial_hessian": _boolean(

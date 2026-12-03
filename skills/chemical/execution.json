@@ -64,7 +64,7 @@
         "cf22d/scripts/doctor.py": "sha256:4455e8f7c09390d2575fc3a186170421a8da4d54570556c8565d726c12d5ddb6",
         "cf22d/scripts/run.py": "sha256:1126b01c6f10bd5ef0cd008a7cc689a14ec9d6c69001b31fe31c4ec65992937c",
         "cf22d/scripts/runner.py": "sha256:6af895b968539c19a6f37ad43bb0f88a629cc4aabc72b9d6c8d20781e26f37db",
-        "cf22d/scripts/settings.py": "sha256:7007f4e90d828962ef144aaeb4d9d01d9676b8f3664120bfb8b4719308f0aa6d"
+        "cf22d/scripts/settings.py": "sha256:1000334822fc6ad40d16fc4f82d65f7088116478f7562c70f74675d4d7c2d80b"
       },
       "module_paths": [
         "_shared"
@@ -128,7 +128,7 @@
         "_shared/science.py": "sha256:6cbee46b539cbfa05e48e657c64bf596a80a86b92fcece59d6fe5cab668bf2a8",
         "_shared/xyz.py": "sha256:40144fd8c30dac3b650a89064b49821f22a90e06f2063e5e27f1a49e3df7b1a9",
         "xtb/scripts/cli.py": "sha256:c1dec3cb29f2e30a5bcc66180efc793e9f3dd30fa542bc215fd7ef850decc016",
-        "xtb/scripts/parser.py": "sha256:5922d0093eddf05b166d11be7b17220dc2da30e5d78a36ce887bfd67c34fc677",
+        "xtb/scripts/parser.py": "sha256:ea76d9e7e07fbd01663437069d6bb086f354f9e383108c90ae64c5737af3beef",
         "xtb/scripts/run.py": "sha256:271e48da30a057f66024c6f6a86bc4eb180a15ca336133436fbf7bc3086adf0c"
       },
       "module_paths": [
@@ -189,8 +189,8 @@
         ]
       },
       "resources": {
-        "_shared/gaussian_input.py": "sha256:1d081d3136e957fc37acfae92f785fd264a074106b803ef41f3656eeaa4ae74b",
-        "_shared/geometry_safety.py": "sha256:46b72c00961cf50f83654e40a197e5be3cbb06ee3d78b7a9194283e913655c91",
+        "_shared/gaussian_input.py": "sha256:a0223443cc410a5e609eee7161a745b081ca2562d8319395843147e1ab0f2167",
+        "_shared/geometry_safety.py": "sha256:641ebf0dc98a5a11251b97ed1d50e6ddf57e6258cc64078acfaeb0311312a314",
         "_shared/job_resources.py": "sha256:2394eb206833fa18e60e9edee550f8fb0e3100566edeeaaafe2a6b70f73c1dd9",
         "_shared/path_validation.py": "sha256:4d80613ce27e2020b8a3c61a74b1be3a1e65ab432e8b122bab6df99a49883f34",
         "_shared/reaction_checks.py": "sha256:a8d4b1bd463521213d092a74222c9ff7c2f5802a3dc4d84fb7e14bf770a56191",
@@ -199,7 +199,7 @@
         "gaussian/scripts/cli.py": "sha256:b020439cd06a75962e9d75752b65b621264b7897d71ccea2167c49d5e0476bbc",
         "gaussian/scripts/gaussian_binding.py": "sha256:e7b2d3dc7e91b8d62bb2647f0e680f4c726a7ea74a7019855b9cac5a7f2e9810",
         "gaussian/scripts/gaussian_cclib.py": "sha256:796d082809ee5e12f238d563aab9e252e60359af03a26fb99a4413740e3f1256",
-        "gaussian/scripts/gaussian_io.py": "sha256:2ecf48eb9446a57a4735985ec663fef131cd05efd4e0fa1e9005347431bf1fad",
+        "gaussian/scripts/gaussian_io.py": "sha256:fa7f56d6388bbf10f4d2466368451ba3b8dc384c1005908e40ee08dad020054b",
         "gaussian/scripts/input_job.py": "sha256:f8ee439afed24c2e00ea174d114b2f2997caec8a432f5854ef171be56a5e7eac",
         "gaussian/scripts/run.py": "sha256:6cb3730d975b8b658dc1bfcb442ee02b19e0802135c156957932339475f05ff3"
       },
@@ -273,8 +273,8 @@
         ]
       },
       "resources": {
-        "_shared/gaussian_input.py": "sha256:1d081d3136e957fc37acfae92f785fd264a074106b803ef41f3656eeaa4ae74b",
-        "_shared/geometry_safety.py": "sha256:46b72c00961cf50f83654e40a197e5be3cbb06ee3d78b7a9194283e913655c91",
+        "_shared/gaussian_input.py": "sha256:a0223443cc410a5e609eee7161a745b081ca2562d8319395843147e1ab0f2167",
+        "_shared/geometry_safety.py": "sha256:641ebf0dc98a5a11251b97ed1d50e6ddf57e6258cc64078acfaeb0311312a314",
         "_shared/job_resources.py": "sha256:2394eb206833fa18e60e9edee550f8fb0e3100566edeeaaafe2a6b70f73c1dd9",
         "_shared/path_validation.py": "sha256:4d80613ce27e2020b8a3c61a74b1be3a1e65ab432e8b122bab6df99a49883f34",
         "_shared/reaction_checks.py": "sha256:a8d4b1bd463521213d092a74222c9ff7c2f5802a3dc4d84fb7e14bf770a56191",
@@ -283,7 +283,7 @@
         "gaussian/scripts/cli.py": "sha256:b020439cd06a75962e9d75752b65b621264b7897d71ccea2167c49d5e0476bbc",
         "gaussian/scripts/gaussian_binding.py": "sha256:e7b2d3dc7e91b8d62bb2647f0e680f4c726a7ea74a7019855b9cac5a7f2e9810",
         "gaussian/scripts/gaussian_cclib.py": "sha256:796d082809ee5e12f238d563aab9e252e60359af03a26fb99a4413740e3f1256",
-        "gaussian/scripts/gaussian_io.py": "sha256:2ecf48eb9446a57a4735985ec663fef131cd05efd4e0fa1e9005347431bf1fad",
+        "gaussian/scripts/gaussian_io.py": "sha256:fa7f56d6388bbf10f4d2466368451ba3b8dc384c1005908e40ee08dad020054b",
         "gaussian/scripts/input_job.py": "sha256:f8ee439afed24c2e00ea174d114b2f2997caec8a432f5854ef171be56a5e7eac",
         "gaussian/scripts/run.py": "sha256:6cb3730d975b8b658dc1bfcb442ee02b19e0802135c156957932339475f05ff3"
       },
@@ -675,8 +675,8 @@
       },
       "resources": {
         "_shared/chemical_identity.py": "sha256:14160579cc59849209b7a4424accd460aeb051e42df6c5097d2eadcc9a74f6c0",
-        "_shared/gaussian_input.py": "sha256:1d081d3136e957fc37acfae92f785fd264a074106b803ef41f3656eeaa4ae74b",
-        "_shared/geometry_safety.py": "sha256:46b72c00961cf50f83654e40a197e5be3cbb06ee3d78b7a9194283e913655c91",
+        "_shared/gaussian_input.py": "sha256:a0223443cc410a5e609eee7161a745b081ca2562d8319395843147e1ab0f2167",
+        "_shared/geometry_safety.py": "sha256:641ebf0dc98a5a11251b97ed1d50e6ddf57e6258cc64078acfaeb0311312a314",
         "_shared/job_resources.py": "sha256:2394eb206833fa18e60e9edee550f8fb0e3100566edeeaaafe2a6b70f73c1dd9",
         "_shared/xyz.py": "sha256:40144fd8c30dac3b650a89064b49821f22a90e06f2063e5e27f1a49e3df7b1a9",
         "candidate-generation/scripts/backends/gaussian_path.py": "sha256:fc778cf5f15df65e3e32fef953bb512f0017abfdb8486044bf7fd8aa22f62bc9",
@@ -776,7 +776,7 @@
       },
       "resources": {
         "_shared/chemical_identity.py": "sha256:14160579cc59849209b7a4424accd460aeb051e42df6c5097d2eadcc9a74f6c0",
-        "_shared/geometry_safety.py": "sha256:46b72c00961cf50f83654e40a197e5be3cbb06ee3d78b7a9194283e913655c91",
+        "_shared/geometry_safety.py": "sha256:641ebf0dc98a5a11251b97ed1d50e6ddf57e6258cc64078acfaeb0311312a314",
         "_shared/xyz.py": "sha256:40144fd8c30dac3b650a89064b49821f22a90e06f2063e5e27f1a49e3df7b1a9",
         "crest/scripts/ensemble_material.py": "sha256:2a52c033bb0ca2f6f531444808098206f2d2f48d74670f5fc8f1c2c93138302a",
         "material-preparation/scripts/diagnostics/diagnostics_cli.py": "sha256:4a955b9ea8268f7f768d909c5215dcc609989d07beb66ee5867c467356850e9f",
@@ -852,8 +852,8 @@
       },
       "resources": {
         "_shared/chemical_identity.py": "sha256:14160579cc59849209b7a4424accd460aeb051e42df6c5097d2eadcc9a74f6c0",
-        "_shared/gaussian_input.py": "sha256:1d081d3136e957fc37acfae92f785fd264a074106b803ef41f3656eeaa4ae74b",
-        "_shared/geometry_safety.py": "sha256:46b72c00961cf50f83654e40a197e5be3cbb06ee3d78b7a9194283e913655c91",
+        "_shared/gaussian_input.py": "sha256:a0223443cc410a5e609eee7161a745b081ca2562d8319395843147e1ab0f2167",
+        "_shared/geometry_safety.py": "sha256:641ebf0dc98a5a11251b97ed1d50e6ddf57e6258cc64078acfaeb0311312a314",
         "_shared/job_resources.py": "sha256:2394eb206833fa18e60e9edee550f8fb0e3100566edeeaaafe2a6b70f73c1dd9",
         "_shared/xyz.py": "sha256:40144fd8c30dac3b650a89064b49821f22a90e06f2063e5e27f1a49e3df7b1a9",
         "candidate-generation/scripts/backends/gaussian_path.py": "sha256:fc778cf5f15df65e3e32fef953bb512f0017abfdb8486044bf7fd8aa22f62bc9",
@@ -890,7 +890,7 @@
         "material-preparation/scripts/reaction/prepare.py": "sha256:542858638fe0d130a85f8dfcbcb6def8ae1661daa089436fa984ade51552a5ff",
         "material-preparation/scripts/tensor/tensor_order.py": "sha256:dd0ba1535a28cb8f4afc7178122ec074206c78a297db07f608830a21b14d058b",
         "reactive-geometry/scripts/pose_cli.py": "sha256:8c95da6067fa9111b6fbbd42ee5c153bf86eba73e82c20314c67f745b9263d5b",
-        "reactive-geometry/scripts/reactive_pose.py": "sha256:4a9fea01048d4bdbf96eed917ac1348056b394878243f36f87a2295590d45afa"
+        "reactive-geometry/scripts/reactive_pose.py": "sha256:939da10b3365ff196e1cc6bc49f8eebaa8db4bca5ad386a1d8f96dbeefbb634e"
       },
       "module_paths": [
         "_shared",
@@ -950,8 +950,8 @@
         ]
       },
       "resources": {
-        "_shared/gaussian_input.py": "sha256:1d081d3136e957fc37acfae92f785fd264a074106b803ef41f3656eeaa4ae74b",
-        "_shared/geometry_safety.py": "sha256:46b72c00961cf50f83654e40a197e5be3cbb06ee3d78b7a9194283e913655c91",
+        "_shared/gaussian_input.py": "sha256:a0223443cc410a5e609eee7161a745b081ca2562d8319395843147e1ab0f2167",
+        "_shared/geometry_safety.py": "sha256:641ebf0dc98a5a11251b97ed1d50e6ddf57e6258cc64078acfaeb0311312a314",
         "_shared/job_resources.py": "sha256:2394eb206833fa18e60e9edee550f8fb0e3100566edeeaaafe2a6b70f73c1dd9",
         "_shared/path_validation.py": "sha256:4d80613ce27e2020b8a3c61a74b1be3a1e65ab432e8b122bab6df99a49883f34",
         "_shared/reaction_checks.py": "sha256:a8d4b1bd463521213d092a74222c9ff7c2f5802a3dc4d84fb7e14bf770a56191",
@@ -1074,7 +1074,7 @@
         "cf22d/scripts/doctor.py": "sha256:4455e8f7c09390d2575fc3a186170421a8da4d54570556c8565d726c12d5ddb6",
         "cf22d/scripts/run.py": "sha256:1126b01c6f10bd5ef0cd008a7cc689a14ec9d6c69001b31fe31c4ec65992937c",
         "cf22d/scripts/runner.py": "sha256:6af895b968539c19a6f37ad43bb0f88a629cc4aabc72b9d6c8d20781e26f37db",
-        "cf22d/scripts/settings.py": "sha256:7007f4e90d828962ef144aaeb4d9d01d9676b8f3664120bfb8b4719308f0aa6d"
+        "cf22d/scripts/settings.py": "sha256:1000334822fc6ad40d16fc4f82d65f7088116478f7562c70f74675d4d7c2d80b"
       },
       "module_paths": [
         "_shared"
@@ -1559,11 +1559,11 @@
       },
       "resources": {
         "_shared/chemical_identity.py": "sha256:14160579cc59849209b7a4424accd460aeb051e42df6c5097d2eadcc9a74f6c0",
-        "_shared/gaussian_input.py": "sha256:1d081d3136e957fc37acfae92f785fd264a074106b803ef41f3656eeaa4ae74b",
-        "_shared/geometry_safety.py": "sha256:46b72c00961cf50f83654e40a197e5be3cbb06ee3d78b7a9194283e913655c91",
+        "_shared/gaussian_input.py": "sha256:a0223443cc410a5e609eee7161a745b081ca2562d8319395843147e1ab0f2167",
+        "_shared/geometry_safety.py": "sha256:641ebf0dc98a5a11251b97ed1d50e6ddf57e6258cc64078acfaeb0311312a314",
         "_shared/xyz.py": "sha256:40144fd8c30dac3b650a89064b49821f22a90e06f2063e5e27f1a49e3df7b1a9",
         "gaussian/scripts/gaussian_cclib.py": "sha256:796d082809ee5e12f238d563aab9e252e60359af03a26fb99a4413740e3f1256",
-        "gaussian/scripts/gaussian_io.py": "sha256:2ecf48eb9446a57a4735985ec663fef131cd05efd4e0fa1e9005347431bf1fad",
+        "gaussian/scripts/gaussian_io.py": "sha256:fa7f56d6388bbf10f4d2466368451ba3b8dc384c1005908e40ee08dad020054b",
         "material-preparation/scripts/diagnostics/diagnostics_cli.py": "sha256:4a955b9ea8268f7f768d909c5215dcc609989d07beb66ee5867c467356850e9f",
         "material-preparation/scripts/diagnostics/diagnostics_job.py": "sha256:432bd164afd4e12b570ca50ab4c6c8662e54afeb3fc11fe60e6b8490e4e29159",
         "material-preparation/scripts/diagnostics/local_diagnostics.py": "sha256:e2b3c721b022060b548e0581594763148cf08fb265fcd92f50e207395301c7b2",
@@ -1645,11 +1645,11 @@
       },
       "resources": {
         "_shared/chemical_identity.py": "sha256:14160579cc59849209b7a4424accd460aeb051e42df6c5097d2eadcc9a74f6c0",
-        "_shared/gaussian_input.py": "sha256:1d081d3136e957fc37acfae92f785fd264a074106b803ef41f3656eeaa4ae74b",
-        "_shared/geometry_safety.py": "sha256:46b72c00961cf50f83654e40a197e5be3cbb06ee3d78b7a9194283e913655c91",
+        "_shared/gaussian_input.py": "sha256:a0223443cc410a5e609eee7161a745b081ca2562d8319395843147e1ab0f2167",
+        "_shared/geometry_safety.py": "sha256:641ebf0dc98a5a11251b97ed1d50e6ddf57e6258cc64078acfaeb0311312a314",
         "_shared/xyz.py": "sha256:40144fd8c30dac3b650a89064b49821f22a90e06f2063e5e27f1a49e3df7b1a9",
         "gaussian/scripts/gaussian_cclib.py": "sha256:796d082809ee5e12f238d563aab9e252e60359af03a26fb99a4413740e3f1256",
-        "gaussian/scripts/gaussian_io.py": "sha256:2ecf48eb9446a57a4735985ec663fef131cd05efd4e0fa1e9005347431bf1fad",
+        "gaussian/scripts/gaussian_io.py": "sha256:fa7f56d6388bbf10f4d2466368451ba3b8dc384c1005908e40ee08dad020054b",
         "material-preparation/scripts/diagnostics/diagnostics_cli.py": "sha256:4a955b9ea8268f7f768d909c5215dcc609989d07beb66ee5867c467356850e9f",
         "material-preparation/scripts/diagnostics/diagnostics_job.py": "sha256:432bd164afd4e12b570ca50ab4c6c8662e54afeb3fc11fe60e6b8490e4e29159",
         "material-preparation/scripts/diagnostics/local_diagnostics.py": "sha256:e2b3c721b022060b548e0581594763148cf08fb265fcd92f50e207395301c7b2",
@@ -1740,11 +1740,11 @@
       },
       "resources": {
         "_shared/chemical_identity.py": "sha256:14160579cc59849209b7a4424accd460aeb051e42df6c5097d2eadcc9a74f6c0",
-        "_shared/gaussian_input.py": "sha256:1d081d3136e957fc37acfae92f785fd264a074106b803ef41f3656eeaa4ae74b",
-        "_shared/geometry_safety.py": "sha256:46b72c00961cf50f83654e40a197e5be3cbb06ee3d78b7a9194283e913655c91",
+        "_shared/gaussian_input.py": "sha256:a0223443cc410a5e609eee7161a745b081ca2562d8319395843147e1ab0f2167",
+        "_shared/geometry_safety.py": "sha256:641ebf0dc98a5a11251b97ed1d50e6ddf57e6258cc64078acfaeb0311312a314",
         "_shared/xyz.py": "sha256:40144fd8c30dac3b650a89064b49821f22a90e06f2063e5e27f1a49e3df7b1a9",
         "gaussian/scripts/gaussian_cclib.py": "sha256:796d082809ee5e12f238d563aab9e252e60359af03a26fb99a4413740e3f1256",
-        "gaussian/scripts/gaussian_io.py": "sha256:2ecf48eb9446a57a4735985ec663fef131cd05efd4e0fa1e9005347431bf1fad",
+        "gaussian/scripts/gaussian_io.py": "sha256:fa7f56d6388bbf10f4d2466368451ba3b8dc384c1005908e40ee08dad020054b",
         "material-preparation/scripts/diagnostics/diagnostics_cli.py": "sha256:4a955b9ea8268f7f768d909c5215dcc609989d07beb66ee5867c467356850e9f",
         "material-preparation/scripts/diagnostics/diagnostics_job.py": "sha256:432bd164afd4e12b570ca50ab4c6c8662e54afeb3fc11fe60e6b8490e4e29159",
         "material-preparation/scripts/diagnostics/local_diagnostics.py": "sha256:e2b3c721b022060b548e0581594763148cf08fb265fcd92f50e207395301c7b2",
@@ -1823,11 +1823,11 @@
       },
       "resources": {
         "_shared/chemical_identity.py": "sha256:14160579cc59849209b7a4424accd460aeb051e42df6c5097d2eadcc9a74f6c0",
-        "_shared/gaussian_input.py": "sha256:1d081d3136e957fc37acfae92f785fd264a074106b803ef41f3656eeaa4ae74b",
-        "_shared/geometry_safety.py": "sha256:46b72c00961cf50f83654e40a197e5be3cbb06ee3d78b7a9194283e913655c91",
+        "_shared/gaussian_input.py": "sha256:a0223443cc410a5e609eee7161a745b081ca2562d8319395843147e1ab0f2167",
+        "_shared/geometry_safety.py": "sha256:641ebf0dc98a5a11251b97ed1d50e6ddf57e6258cc64078acfaeb0311312a314",
         "_shared/xyz.py": "sha256:40144fd8c30dac3b650a89064b49821f22a90e06f2063e5e27f1a49e3df7b1a9",
         "gaussian/scripts/gaussian_cclib.py": "sha256:796d082809ee5e12f238d563aab9e252e60359af03a26fb99a4413740e3f1256",
-        "gaussian/scripts/gaussian_io.py": "sha256:2ecf48eb9446a57a4735985ec663fef131cd05efd4e0fa1e9005347431bf1fad",
+        "gaussian/scripts/gaussian_io.py": "sha256:fa7f56d6388bbf10f4d2466368451ba3b8dc384c1005908e40ee08dad020054b",
         "material-preparation/scripts/diagnostics/diagnostics_cli.py": "sha256:4a955b9ea8268f7f768d909c5215dcc609989d07beb66ee5867c467356850e9f",
         "material-preparation/scripts/diagnostics/diagnostics_job.py": "sha256:432bd164afd4e12b570ca50ab4c6c8662e54afeb3fc11fe60e6b8490e4e29159",
         "material-preparation/scripts/diagnostics/local_diagnostics.py": "sha256:e2b3c721b022060b548e0581594763148cf08fb265fcd92f50e207395301c7b2",
@@ -2242,8 +2242,8 @@
       },
       "resources": {
         "_shared/chemical_identity.py": "sha256:14160579cc59849209b7a4424accd460aeb051e42df6c5097d2eadcc9a74f6c0",
-        "_shared/gaussian_input.py": "sha256:1d081d3136e957fc37acfae92f785fd264a074106b803ef41f3656eeaa4ae74b",
-        "_shared/geometry_safety.py": "sha256:46b72c00961cf50f83654e40a197e5be3cbb06ee3d78b7a9194283e913655c91",
+        "_shared/gaussian_input.py": "sha256:a0223443cc410a5e609eee7161a745b081ca2562d8319395843147e1ab0f2167",
+        "_shared/geometry_safety.py": "sha256:641ebf0dc98a5a11251b97ed1d50e6ddf57e6258cc64078acfaeb0311312a314",
         "_shared/job_resources.py": "sha256:2394eb206833fa18e60e9edee550f8fb0e3100566edeeaaafe2a6b70f73c1dd9",
         "_shared/xyz.py": "sha256:40144fd8c30dac3b650a89064b49821f22a90e06f2063e5e27f1a49e3df7b1a9",
         "candidate-generation/scripts/backends/gaussian_path.py": "sha256:fc778cf5f15df65e3e32fef953bb512f0017abfdb8486044bf7fd8aa22f62bc9",
@@ -2270,7 +2270,7 @@
         "crest/scripts/ensemble_material.py": "sha256:2a52c033bb0ca2f6f531444808098206f2d2f48d74670f5fc8f1c2c93138302a",
         "crest/scripts/ensemble_select.py": "sha256:6d891716c8e85e8eb4b0274739e55028883801ef0c38d1d5a7fb56d07785f752",
         "gaussian/scripts/gaussian_cclib.py": "sha256:796d082809ee5e12f238d563aab9e252e60359af03a26fb99a4413740e3f1256",
-        "gaussian/scripts/gaussian_io.py": "sha256:2ecf48eb9446a57a4735985ec663fef131cd05efd4e0fa1e9005347431bf1fad",
+        "gaussian/scripts/gaussian_io.py": "sha256:fa7f56d6388bbf10f4d2466368451ba3b8dc384c1005908e40ee08dad020054b",
         "material-preparation/scripts/diagnostics/diagnostics_cli.py": "sha256:4a955b9ea8268f7f768d909c5215dcc609989d07beb66ee5867c467356850e9f",
         "material-preparation/scripts/diagnostics/diagnostics_job.py": "sha256:432bd164afd4e12b570ca50ab4c6c8662e54afeb3fc11fe60e6b8490e4e29159",
         "material-preparation/scripts/diagnostics/local_diagnostics.py": "sha256:e2b3c721b022060b548e0581594763148cf08fb265fcd92f50e207395301c7b2",
@@ -2286,7 +2286,7 @@
         "material-preparation/scripts/reaction/correspondence.py": "sha256:db52da74e8dc54fb00baaf6b326928596427039bcd0f9e235440981089d0594b",
         "material-preparation/scripts/reaction/prepare.py": "sha256:542858638fe0d130a85f8dfcbcb6def8ae1661daa089436fa984ade51552a5ff",
         "material-preparation/scripts/tensor/tensor_order.py": "sha256:dd0ba1535a28cb8f4afc7178122ec074206c78a297db07f608830a21b14d058b",
-        "xtb/scripts/parser.py": "sha256:5922d0093eddf05b166d11be7b17220dc2da30e5d78a36ce887bfd67c34fc677"
+        "xtb/scripts/parser.py": "sha256:ea76d9e7e07fbd01663437069d6bb086f354f9e383108c90ae64c5737af3beef"
       },
       "module_paths": [
         "_shared",
@@ -2396,8 +2396,8 @@
       },
       "resources": {
         "_shared/chemical_identity.py": "sha256:14160579cc59849209b7a4424accd460aeb051e42df6c5097d2eadcc9a74f6c0",
-        "_shared/gaussian_input.py": "sha256:1d081d3136e957fc37acfae92f785fd264a074106b803ef41f3656eeaa4ae74b",
-        "_shared/geometry_safety.py": "sha256:46b72c00961cf50f83654e40a197e5be3cbb06ee3d78b7a9194283e913655c91",
+        "_shared/gaussian_input.py": "sha256:a0223443cc410a5e609eee7161a745b081ca2562d8319395843147e1ab0f2167",
+        "_shared/geometry_safety.py": "sha256:641ebf0dc98a5a11251b97ed1d50e6ddf57e6258cc64078acfaeb0311312a314",
         "_shared/job_resources.py": "sha256:2394eb206833fa18e60e9edee550f8fb0e3100566edeeaaafe2a6b70f73c1dd9",
         "_shared/xyz.py": "sha256:40144fd8c30dac3b650a89064b49821f22a90e06f2063e5e27f1a49e3df7b1a9",
         "candidate-generation/scripts/backends/gaussian_path.py": "sha256:fc778cf5f15df65e3e32fef953bb512f0017abfdb8486044bf7fd8aa22f62bc9",
@@ -2424,7 +2424,7 @@
         "crest/scripts/ensemble_material.py": "sha256:2a52c033bb0ca2f6f531444808098206f2d2f48d74670f5fc8f1c2c93138302a",
         "crest/scripts/ensemble_select.py": "sha256:6d891716c8e85e8eb4b0274739e55028883801ef0c38d1d5a7fb56d07785f752",
         "gaussian/scripts/gaussian_cclib.py": "sha256:796d082809ee5e12f238d563aab9e252e60359af03a26fb99a4413740e3f1256",
-        "gaussian/scripts/gaussian_io.py": "sha256:2ecf48eb9446a57a4735985ec663fef131cd05efd4e0fa1e9005347431bf1fad",
+        "gaussian/scripts/gaussian_io.py": "sha256:fa7f56d6388bbf10f4d2466368451ba3b8dc384c1005908e40ee08dad020054b",
         "material-preparation/scripts/diagnostics/diagnostics_cli.py": "sha256:4a955b9ea8268f7f768d909c5215dcc609989d07beb66ee5867c467356850e9f",
         "material-preparation/scripts/diagnostics/diagnostics_job.py": "sha256:432bd164afd4e12b570ca50ab4c6c8662e54afeb3fc11fe60e6b8490e4e29159",
         "material-preparation/scripts/diagnostics/local_diagnostics.py": "sha256:e2b3c721b022060b548e0581594763148cf08fb265fcd92f50e207395301c7b2",
@@ -2440,7 +2440,7 @@
         "material-preparation/scripts/reaction/correspondence.py": "sha256:db52da74e8dc54fb00baaf6b326928596427039bcd0f9e235440981089d0594b",
         "material-preparation/scripts/reaction/prepare.py": "sha256:542858638fe0d130a85f8dfcbcb6def8ae1661daa089436fa984ade51552a5ff",
         "material-preparation/scripts/tensor/tensor_order.py": "sha256:dd0ba1535a28cb8f4afc7178122ec074206c78a297db07f608830a21b14d058b",
-        "xtb/scripts/parser.py": "sha256:5922d0093eddf05b166d11be7b17220dc2da30e5d78a36ce887bfd67c34fc677"
+        "xtb/scripts/parser.py": "sha256:ea76d9e7e07fbd01663437069d6bb086f354f9e383108c90ae64c5737af3beef"
       },
       "module_paths": [
         "_shared",
@@ -2508,8 +2508,8 @@
       },
       "resources": {
         "_shared/chemical_identity.py": "sha256:14160579cc59849209b7a4424accd460aeb051e42df6c5097d2eadcc9a74f6c0",
-        "_shared/gaussian_input.py": "sha256:1d081d3136e957fc37acfae92f785fd264a074106b803ef41f3656eeaa4ae74b",
-        "_shared/geometry_safety.py": "sha256:46b72c00961cf50f83654e40a197e5be3cbb06ee3d78b7a9194283e913655c91",
+        "_shared/gaussian_input.py": "sha256:a0223443cc410a5e609eee7161a745b081ca2562d8319395843147e1ab0f2167",
+        "_shared/geometry_safety.py": "sha256:641ebf0dc98a5a11251b97ed1d50e6ddf57e6258cc64078acfaeb0311312a314",
         "_shared/job_resources.py": "sha256:2394eb206833fa18e60e9edee550f8fb0e3100566edeeaaafe2a6b70f73c1dd9",
         "_shared/xyz.py": "sha256:40144fd8c30dac3b650a89064b49821f22a90e06f2063e5e27f1a49e3df7b1a9",
         "candidate-generation/scripts/backends/gaussian_path.py": "sha256:fc778cf5f15df65e3e32fef953bb512f0017abfdb8486044bf7fd8aa22f62bc9",
@@ -2536,7 +2536,7 @@
         "crest/scripts/ensemble_material.py": "sha256:2a52c033bb0ca2f6f531444808098206f2d2f48d74670f5fc8f1c2c93138302a",
         "crest/scripts/ensemble_select.py": "sha256:6d891716c8e85e8eb4b0274739e55028883801ef0c38d1d5a7fb56d07785f752",
         "gaussian/scripts/gaussian_cclib.py": "sha256:796d082809ee5e12f238d563aab9e252e60359af03a26fb99a4413740e3f1256",
-        "gaussian/scripts/gaussian_io.py": "sha256:2ecf48eb9446a57a4735985ec663fef131cd05efd4e0fa1e9005347431bf1fad",
+        "gaussian/scripts/gaussian_io.py": "sha256:fa7f56d6388bbf10f4d2466368451ba3b8dc384c1005908e40ee08dad020054b",
         "material-preparation/scripts/diagnostics/diagnostics_cli.py": "sha256:4a955b9ea8268f7f768d909c5215dcc609989d07beb66ee5867c467356850e9f",
         "material-preparation/scripts/diagnostics/diagnostics_job.py": "sha256:432bd164afd4e12b570ca50ab4c6c8662e54afeb3fc11fe60e6b8490e4e29159",
         "material-preparation/scripts/diagnostics/local_diagnostics.py": "sha256:e2b3c721b022060b548e0581594763148cf08fb265fcd92f50e207395301c7b2",
@@ -2552,7 +2552,7 @@
         "material-preparation/scripts/reaction/correspondence.py": "sha256:db52da74e8dc54fb00baaf6b326928596427039bcd0f9e235440981089d0594b",
         "material-preparation/scripts/reaction/prepare.py": "sha256:542858638fe0d130a85f8dfcbcb6def8ae1661daa089436fa984ade51552a5ff",
         "material-preparation/scripts/tensor/tensor_order.py": "sha256:dd0ba1535a28cb8f4afc7178122ec074206c78a297db07f608830a21b14d058b",
-        "xtb/scripts/parser.py": "sha256:5922d0093eddf05b166d11be7b17220dc2da30e5d78a36ce887bfd67c34fc677"
+        "xtb/scripts/parser.py": "sha256:ea76d9e7e07fbd01663437069d6bb086f354f9e383108c90ae64c5737af3beef"
       },
       "module_paths": [
         "_shared",
@@ -2620,8 +2620,8 @@
       },
       "resources": {
         "_shared/chemical_identity.py": "sha256:14160579cc59849209b7a4424accd460aeb051e42df6c5097d2eadcc9a74f6c0",
-        "_shared/gaussian_input.py": "sha256:1d081d3136e957fc37acfae92f785fd264a074106b803ef41f3656eeaa4ae74b",
-        "_shared/geometry_safety.py": "sha256:46b72c00961cf50f83654e40a197e5be3cbb06ee3d78b7a9194283e913655c91",
+        "_shared/gaussian_input.py": "sha256:a0223443cc410a5e609eee7161a745b081ca2562d8319395843147e1ab0f2167",
+        "_shared/geometry_safety.py": "sha256:641ebf0dc98a5a11251b97ed1d50e6ddf57e6258cc64078acfaeb0311312a314",
         "_shared/job_resources.py": "sha256:2394eb206833fa18e60e9edee550f8fb0e3100566edeeaaafe2a6b70f73c1dd9",
         "_shared/xyz.py": "sha256:40144fd8c30dac3b650a89064b49821f22a90e06f2063e5e27f1a49e3df7b1a9",
         "candidate-generation/scripts/backends/gaussian_path.py": "sha256:fc778cf5f15df65e3e32fef953bb512f0017abfdb8486044bf7fd8aa22f62bc9",
@@ -2648,7 +2648,7 @@
         "crest/scripts/ensemble_material.py": "sha256:2a52c033bb0ca2f6f531444808098206f2d2f48d74670f5fc8f1c2c93138302a",
         "crest/scripts/ensemble_select.py": "sha256:6d891716c8e85e8eb4b0274739e55028883801ef0c38d1d5a7fb56d07785f752",
         "gaussian/scripts/gaussian_cclib.py": "sha256:796d082809ee5e12f238d563aab9e252e60359af03a26fb99a4413740e3f1256",
-        "gaussian/scripts/gaussian_io.py": "sha256:2ecf48eb9446a57a4735985ec663fef131cd05efd4e0fa1e9005347431bf1fad",
+        "gaussian/scripts/gaussian_io.py": "sha256:fa7f56d6388bbf10f4d2466368451ba3b8dc384c1005908e40ee08dad020054b",
         "material-preparation/scripts/diagnostics/diagnostics_cli.py": "sha256:4a955b9ea8268f7f768d909c5215dcc609989d07beb66ee5867c467356850e9f",
         "material-preparation/scripts/diagnostics/diagnostics_job.py": "sha256:432bd164afd4e12b570ca50ab4c6c8662e54afeb3fc11fe60e6b8490e4e29159",
         "material-preparation/scripts/diagnostics/local_diagnostics.py": "sha256:e2b3c721b022060b548e0581594763148cf08fb265fcd92f50e207395301c7b2",
@@ -2664,7 +2664,7 @@
         "material-preparation/scripts/reaction/correspondence.py": "sha256:db52da74e8dc54fb00baaf6b326928596427039bcd0f9e235440981089d0594b",
         "material-preparation/scripts/reaction/prepare.py": "sha256:542858638fe0d130a85f8dfcbcb6def8ae1661daa089436fa984ade51552a5ff",
         "material-preparation/scripts/tensor/tensor_order.py": "sha256:dd0ba1535a28cb8f4afc7178122ec074206c78a297db07f608830a21b14d058b",
-        "xtb/scripts/parser.py": "sha256:5922d0093eddf05b166d11be7b17220dc2da30e5d78a36ce887bfd67c34fc677"
+        "xtb/scripts/parser.py": "sha256:ea76d9e7e07fbd01663437069d6bb086f354f9e383108c90ae64c5737af3beef"
       },
       "module_paths": [
         "_shared",
@@ -3373,8 +3373,8 @@
       },
       "resources": {
         "_shared/chemical_identity.py": "sha256:14160579cc59849209b7a4424accd460aeb051e42df6c5097d2eadcc9a74f6c0",
-        "_shared/gaussian_input.py": "sha256:1d081d3136e957fc37acfae92f785fd264a074106b803ef41f3656eeaa4ae74b",
-        "_shared/geometry_safety.py": "sha256:46b72c00961cf50f83654e40a197e5be3cbb06ee3d78b7a9194283e913655c91",
+        "_shared/gaussian_input.py": "sha256:a0223443cc410a5e609eee7161a745b081ca2562d8319395843147e1ab0f2167",
+        "_shared/geometry_safety.py": "sha256:641ebf0dc98a5a11251b97ed1d50e6ddf57e6258cc64078acfaeb0311312a314",
         "_shared/job_resources.py": "sha256:2394eb206833fa18e60e9edee550f8fb0e3100566edeeaaafe2a6b70f73c1dd9",
         "_shared/xyz.py": "sha256:40144fd8c30dac3b650a89064b49821f22a90e06f2063e5e27f1a49e3df7b1a9",
         "candidate-generation/scripts/backends/gaussian_path.py": "sha256:fc778cf5f15df65e3e32fef953bb512f0017abfdb8486044bf7fd8aa22f62bc9",
@@ -3406,7 +3406,7 @@
         "gaussian/scripts/electronic_contract.py": "sha256:b109a3018f8321325dfe0d9ce343ab2f7d01d3f0818b1d9e41c9cf941225ffe1",
         "gaussian/scripts/electronic_parse.py": "sha256:592d033be20122f716b2d350f9230ac158a05b0b22f0e04129e99ce91491c260",
         "gaussian/scripts/gaussian_cclib.py": "sha256:796d082809ee5e12f238d563aab9e252e60359af03a26fb99a4413740e3f1256",
-        "gaussian/scripts/gaussian_io.py": "sha256:2ecf48eb9446a57a4735985ec663fef131cd05efd4e0fa1e9005347431bf1fad",
+        "gaussian/scripts/gaussian_io.py": "sha256:fa7f56d6388bbf10f4d2466368451ba3b8dc384c1005908e40ee08dad020054b",
         "gaussian/scripts/state_tracking.py": "sha256:d22ad0867715f2d0b8da4679eb276010932c7aeb44319e38d339f85b8e14d3cc",
         "material-preparation/scripts/diagnostics/diagnostics_cli.py": "sha256:4a955b9ea8268f7f768d909c5215dcc609989d07beb66ee5867c467356850e9f",
         "material-preparation/scripts/diagnostics/diagnostics_job.py": "sha256:432bd164afd4e12b570ca50ab4c6c8662e54afeb3fc11fe60e6b8490e4e29159",
@@ -3487,8 +3487,8 @@
       },
       "resources": {
         "_shared/chemical_identity.py": "sha256:14160579cc59849209b7a4424accd460aeb051e42df6c5097d2eadcc9a74f6c0",
-        "_shared/gaussian_input.py": "sha256:1d081d3136e957fc37acfae92f785fd264a074106b803ef41f3656eeaa4ae74b",
-        "_shared/geometry_safety.py": "sha256:46b72c00961cf50f83654e40a197e5be3cbb06ee3d78b7a9194283e913655c91",
+        "_shared/gaussian_input.py": "sha256:a0223443cc410a5e609eee7161a745b081ca2562d8319395843147e1ab0f2167",
+        "_shared/geometry_safety.py": "sha256:641ebf0dc98a5a11251b97ed1d50e6ddf57e6258cc64078acfaeb0311312a314",
         "_shared/job_resources.py": "sha256:2394eb206833fa18e60e9edee550f8fb0e3100566edeeaaafe2a6b70f73c1dd9",
         "_shared/xyz.py": "sha256:40144fd8c30dac3b650a89064b49821f22a90e06f2063e5e27f1a49e3df7b1a9",
         "candidate-generation/scripts/backends/gaussian_path.py": "sha256:fc778cf5f15df65e3e32fef953bb512f0017abfdb8486044bf7fd8aa22f62bc9",
@@ -3520,7 +3520,7 @@
         "gaussian/scripts/electronic_contract.py": "sha256:b109a3018f8321325dfe0d9ce343ab2f7d01d3f0818b1d9e41c9cf941225ffe1",
         "gaussian/scripts/electronic_parse.py": "sha256:592d033be20122f716b2d350f9230ac158a05b0b22f0e04129e99ce91491c260",
         "gaussian/scripts/gaussian_cclib.py": "sha256:796d082809ee5e12f238d563aab9e252e60359af03a26fb99a4413740e3f1256",
-        "gaussian/scripts/gaussian_io.py": "sha256:2ecf48eb9446a57a4735985ec663fef131cd05efd4e0fa1e9005347431bf1fad",
+        "gaussian/scripts/gaussian_io.py": "sha256:fa7f56d6388bbf10f4d2466368451ba3b8dc384c1005908e40ee08dad020054b",
         "gaussian/scripts/state_tracking.py": "sha256:d22ad0867715f2d0b8da4679eb276010932c7aeb44319e38d339f85b8e14d3cc",
         "material-preparation/scripts/diagnostics/diagnostics_cli.py": "sha256:4a955b9ea8268f7f768d909c5215dcc609989d07beb66ee5867c467356850e9f",
         "material-preparation/scripts/diagnostics/diagnostics_job.py": "sha256:432bd164afd4e12b570ca50ab4c6c8662e54afeb3fc11fe60e6b8490e4e29159",
@@ -3602,8 +3602,8 @@
       },
       "resources": {
         "_shared/chemical_identity.py": "sha256:14160579cc59849209b7a4424accd460aeb051e42df6c5097d2eadcc9a74f6c0",
-        "_shared/gaussian_input.py": "sha256:1d081d3136e957fc37acfae92f785fd264a074106b803ef41f3656eeaa4ae74b",
-        "_shared/geometry_safety.py": "sha256:46b72c00961cf50f83654e40a197e5be3cbb06ee3d78b7a9194283e913655c91",
+        "_shared/gaussian_input.py": "sha256:a0223443cc410a5e609eee7161a745b081ca2562d8319395843147e1ab0f2167",
+        "_shared/geometry_safety.py": "sha256:641ebf0dc98a5a11251b97ed1d50e6ddf57e6258cc64078acfaeb0311312a314",
         "_shared/job_resources.py": "sha256:2394eb206833fa18e60e9edee550f8fb0e3100566edeeaaafe2a6b70f73c1dd9",
         "_shared/xyz.py": "sha256:40144fd8c30dac3b650a89064b49821f22a90e06f2063e5e27f1a49e3df7b1a9",
         "candidate-generation/scripts/backends/gaussian_path.py": "sha256:fc778cf5f15df65e3e32fef953bb512f0017abfdb8486044bf7fd8aa22f62bc9",
@@ -3635,7 +3635,7 @@
         "gaussian/scripts/electronic_contract.py": "sha256:b109a3018f8321325dfe0d9ce343ab2f7d01d3f0818b1d9e41c9cf941225ffe1",
         "gaussian/scripts/electronic_parse.py": "sha256:592d033be20122f716b2d350f9230ac158a05b0b22f0e04129e99ce91491c260",
         "gaussian/scripts/gaussian_cclib.py": "sha256:796d082809ee5e12f238d563aab9e252e60359af03a26fb99a4413740e3f1256",
-        "gaussian/scripts/gaussian_io.py": "sha256:2ecf48eb9446a57a4735985ec663fef131cd05efd4e0fa1e9005347431bf1fad",
+        "gaussian/scripts/gaussian_io.py": "sha256:fa7f56d6388bbf10f4d2466368451ba3b8dc384c1005908e40ee08dad020054b",
         "gaussian/scripts/state_tracking.py": "sha256:d22ad0867715f2d0b8da4679eb276010932c7aeb44319e38d339f85b8e14d3cc",
         "material-preparation/scripts/diagnostics/diagnostics_cli.py": "sha256:4a955b9ea8268f7f768d909c5215dcc609989d07beb66ee5867c467356850e9f",
         "material-preparation/scripts/diagnostics/diagnostics_job.py": "sha256:432bd164afd4e12b570ca50ab4c6c8662e54afeb3fc11fe60e6b8490e4e29159",
@@ -3721,8 +3721,8 @@
       },
       "resources": {
         "_shared/chemical_identity.py": "sha256:14160579cc59849209b7a4424accd460aeb051e42df6c5097d2eadcc9a74f6c0",
-        "_shared/gaussian_input.py": "sha256:1d081d3136e957fc37acfae92f785fd264a074106b803ef41f3656eeaa4ae74b",
-        "_shared/geometry_safety.py": "sha256:46b72c00961cf50f83654e40a197e5be3cbb06ee3d78b7a9194283e913655c91",
+        "_shared/gaussian_input.py": "sha256:a0223443cc410a5e609eee7161a745b081ca2562d8319395843147e1ab0f2167",
+        "_shared/geometry_safety.py": "sha256:641ebf0dc98a5a11251b97ed1d50e6ddf57e6258cc64078acfaeb0311312a314",
         "_shared/job_resources.py": "sha256:2394eb206833fa18e60e9edee550f8fb0e3100566edeeaaafe2a6b70f73c1dd9",
         "_shared/xyz.py": "sha256:40144fd8c30dac3b650a89064b49821f22a90e06f2063e5e27f1a49e3df7b1a9",
         "candidate-generation/scripts/backends/gaussian_path.py": "sha256:fc778cf5f15df65e3e32fef953bb512f0017abfdb8486044bf7fd8aa22f62bc9",
@@ -3754,7 +3754,7 @@
         "gaussian/scripts/electronic_contract.py": "sha256:b109a3018f8321325dfe0d9ce343ab2f7d01d3f0818b1d9e41c9cf941225ffe1",
         "gaussian/scripts/electronic_parse.py": "sha256:592d033be20122f716b2d350f9230ac158a05b0b22f0e04129e99ce91491c260",
         "gaussian/scripts/gaussian_cclib.py": "sha256:796d082809ee5e12f238d563aab9e252e60359af03a26fb99a4413740e3f1256",
-        "gaussian/scripts/gaussian_io.py": "sha256:2ecf48eb9446a57a4735985ec663fef131cd05efd4e0fa1e9005347431bf1fad",
+        "gaussian/scripts/gaussian_io.py": "sha256:fa7f56d6388bbf10f4d2466368451ba3b8dc384c1005908e40ee08dad020054b",
         "gaussian/scripts/state_tracking.py": "sha256:d22ad0867715f2d0b8da4679eb276010932c7aeb44319e38d339f85b8e14d3cc",
         "material-preparation/scripts/diagnostics/diagnostics_cli.py": "sha256:4a955b9ea8268f7f768d909c5215dcc609989d07beb66ee5867c467356850e9f",
         "material-preparation/scripts/diagnostics/diagnostics_job.py": "sha256:432bd164afd4e12b570ca50ab4c6c8662e54afeb3fc11fe60e6b8490e4e29159",
@@ -3841,8 +3841,8 @@
       },
       "resources": {
         "_shared/chemical_identity.py": "sha256:14160579cc59849209b7a4424accd460aeb051e42df6c5097d2eadcc9a74f6c0",
-        "_shared/gaussian_input.py": "sha256:1d081d3136e957fc37acfae92f785fd264a074106b803ef41f3656eeaa4ae74b",
-        "_shared/geometry_safety.py": "sha256:46b72c00961cf50f83654e40a197e5be3cbb06ee3d78b7a9194283e913655c91",
+        "_shared/gaussian_input.py": "sha256:a0223443cc410a5e609eee7161a745b081ca2562d8319395843147e1ab0f2167",
+        "_shared/geometry_safety.py": "sha256:641ebf0dc98a5a11251b97ed1d50e6ddf57e6258cc64078acfaeb0311312a314",
         "_shared/job_resources.py": "sha256:2394eb206833fa18e60e9edee550f8fb0e3100566edeeaaafe2a6b70f73c1dd9",
         "_shared/xyz.py": "sha256:40144fd8c30dac3b650a89064b49821f22a90e06f2063e5e27f1a49e3df7b1a9",
         "candidate-generation/scripts/backends/gaussian_path.py": "sha256:fc778cf5f15df65e3e32fef953bb512f0017abfdb8486044bf7fd8aa22f62bc9",
@@ -3880,7 +3880,7 @@
         "gaussian/scripts/electronic_contract.py": "sha256:b109a3018f8321325dfe0d9ce343ab2f7d01d3f0818b1d9e41c9cf941225ffe1",
         "gaussian/scripts/electronic_parse.py": "sha256:592d033be20122f716b2d350f9230ac158a05b0b22f0e04129e99ce91491c260",
         "gaussian/scripts/gaussian_cclib.py": "sha256:796d082809ee5e12f238d563aab9e252e60359af03a26fb99a4413740e3f1256",
-        "gaussian/scripts/gaussian_io.py": "sha256:2ecf48eb9446a57a4735985ec663fef131cd05efd4e0fa1e9005347431bf1fad",
+        "gaussian/scripts/gaussian_io.py": "sha256:fa7f56d6388bbf10f4d2466368451ba3b8dc384c1005908e40ee08dad020054b",
         "gaussian/scripts/state_tracking.py": "sha256:d22ad0867715f2d0b8da4679eb276010932c7aeb44319e38d339f85b8e14d3cc",
         "material-preparation/scripts/diagnostics/diagnostics_cli.py": "sha256:4a955b9ea8268f7f768d909c5215dcc609989d07beb66ee5867c467356850e9f",
         "material-preparation/scripts/diagnostics/diagnostics_job.py": "sha256:432bd164afd4e12b570ca50ab4c6c8662e54afeb3fc11fe60e6b8490e4e29159",
@@ -3897,7 +3897,7 @@
         "material-preparation/scripts/reaction/correspondence.py": "sha256:db52da74e8dc54fb00baaf6b326928596427039bcd0f9e235440981089d0594b",
         "material-preparation/scripts/reaction/prepare.py": "sha256:542858638fe0d130a85f8dfcbcb6def8ae1661daa089436fa984ade51552a5ff",
         "material-preparation/scripts/tensor/tensor_order.py": "sha256:dd0ba1535a28cb8f4afc7178122ec074206c78a297db07f608830a21b14d058b",
-        "xtb/scripts/parser.py": "sha256:5922d0093eddf05b166d11be7b17220dc2da30e5d78a36ce887bfd67c34fc677"
+        "xtb/scripts/parser.py": "sha256:ea76d9e7e07fbd01663437069d6bb086f354f9e383108c90ae64c5737af3beef"
       },
       "module_paths": [
         "_shared",
@@ -3970,8 +3970,8 @@
       },
       "resources": {
         "_shared/chemical_identity.py": "sha256:14160579cc59849209b7a4424accd460aeb051e42df6c5097d2eadcc9a74f6c0",
-        "_shared/gaussian_input.py": "sha256:1d081d3136e957fc37acfae92f785fd264a074106b803ef41f3656eeaa4ae74b",
-        "_shared/geometry_safety.py": "sha256:46b72c00961cf50f83654e40a197e5be3cbb06ee3d78b7a9194283e913655c91",
+        "_shared/gaussian_input.py": "sha256:a0223443cc410a5e609eee7161a745b081ca2562d8319395843147e1ab0f2167",
+        "_shared/geometry_safety.py": "sha256:641ebf0dc98a5a11251b97ed1d50e6ddf57e6258cc64078acfaeb0311312a314",
         "_shared/job_resources.py": "sha256:2394eb206833fa18e60e9edee550f8fb0e3100566edeeaaafe2a6b70f73c1dd9",
         "_shared/xyz.py": "sha256:40144fd8c30dac3b650a89064b49821f22a90e06f2063e5e27f1a49e3df7b1a9",
         "candidate-generation/scripts/backends/gaussian_path.py": "sha256:fc778cf5f15df65e3e32fef953bb512f0017abfdb8486044bf7fd8aa22f62bc9",
@@ -4009,7 +4009,7 @@
         "gaussian/scripts/electronic_contract.py": "sha256:b109a3018f8321325dfe0d9ce343ab2f7d01d3f0818b1d9e41c9cf941225ffe1",
         "gaussian/scripts/electronic_parse.py": "sha256:592d033be20122f716b2d350f9230ac158a05b0b22f0e04129e99ce91491c260",
         "gaussian/scripts/gaussian_cclib.py": "sha256:796d082809ee5e12f238d563aab9e252e60359af03a26fb99a4413740e3f1256",
-        "gaussian/scripts/gaussian_io.py": "sha256:2ecf48eb9446a57a4735985ec663fef131cd05efd4e0fa1e9005347431bf1fad",
+        "gaussian/scripts/gaussian_io.py": "sha256:fa7f56d6388bbf10f4d2466368451ba3b8dc384c1005908e40ee08dad020054b",
         "gaussian/scripts/state_tracking.py": "sha256:d22ad0867715f2d0b8da4679eb276010932c7aeb44319e38d339f85b8e14d3cc",
         "material-preparation/scripts/diagnostics/diagnostics_cli.py": "sha256:4a955b9ea8268f7f768d909c5215dcc609989d07beb66ee5867c467356850e9f",
         "material-preparation/scripts/diagnostics/diagnostics_job.py": "sha256:432bd164afd4e12b570ca50ab4c6c8662e54afeb3fc11fe60e6b8490e4e29159",
@@ -4026,7 +4026,7 @@
         "material-preparation/scripts/reaction/correspondence.py": "sha256:db52da74e8dc54fb00baaf6b326928596427039bcd0f9e235440981089d0594b",
         "material-preparation/scripts/reaction/prepare.py": "sha256:542858638fe0d130a85f8dfcbcb6def8ae1661daa089436fa984ade51552a5ff",
         "material-preparation/scripts/tensor/tensor_order.py": "sha256:dd0ba1535a28cb8f4afc7178122ec074206c78a297db07f608830a21b14d058b",
-        "xtb/scripts/parser.py": "sha256:5922d0093eddf05b166d11be7b17220dc2da30e5d78a36ce887bfd67c34fc677"
+        "xtb/scripts/parser.py": "sha256:ea76d9e7e07fbd01663437069d6bb086f354f9e383108c90ae64c5737af3beef"
       },
       "module_paths": [
         "_shared",
@@ -4099,8 +4099,8 @@
       },
       "resources": {
         "_shared/chemical_identity.py": "sha256:14160579cc59849209b7a4424accd460aeb051e42df6c5097d2eadcc9a74f6c0",
-        "_shared/gaussian_input.py": "sha256:1d081d3136e957fc37acfae92f785fd264a074106b803ef41f3656eeaa4ae74b",
-        "_shared/geometry_safety.py": "sha256:46b72c00961cf50f83654e40a197e5be3cbb06ee3d78b7a9194283e913655c91",
+        "_shared/gaussian_input.py": "sha256:a0223443cc410a5e609eee7161a745b081ca2562d8319395843147e1ab0f2167",
+        "_shared/geometry_safety.py": "sha256:641ebf0dc98a5a11251b97ed1d50e6ddf57e6258cc64078acfaeb0311312a314",
         "_shared/job_resources.py": "sha256:2394eb206833fa18e60e9edee550f8fb0e3100566edeeaaafe2a6b70f73c1dd9",
         "_shared/xyz.py": "sha256:40144fd8c30dac3b650a89064b49821f22a90e06f2063e5e27f1a49e3df7b1a9",
         "candidate-generation/scripts/backends/gaussian_path.py": "sha256:fc778cf5f15df65e3e32fef953bb512f0017abfdb8486044bf7fd8aa22f62bc9",
@@ -4138,7 +4138,7 @@
         "gaussian/scripts/electronic_contract.py": "sha256:b109a3018f8321325dfe0d9ce343ab2f7d01d3f0818b1d9e41c9cf941225ffe1",
         "gaussian/scripts/electronic_parse.py": "sha256:592d033be20122f716b2d350f9230ac158a05b0b22f0e04129e99ce91491c260",
         "gaussian/scripts/gaussian_cclib.py": "sha256:796d082809ee5e12f238d563aab9e252e60359af03a26fb99a4413740e3f1256",
-        "gaussian/scripts/gaussian_io.py": "sha256:2ecf48eb9446a57a4735985ec663fef131cd05efd4e0fa1e9005347431bf1fad",
+        "gaussian/scripts/gaussian_io.py": "sha256:fa7f56d6388bbf10f4d2466368451ba3b8dc384c1005908e40ee08dad020054b",
         "gaussian/scripts/state_tracking.py": "sha256:d22ad0867715f2d0b8da4679eb276010932c7aeb44319e38d339f85b8e14d3cc",
         "material-preparation/scripts/diagnostics/diagnostics_cli.py": "sha256:4a955b9ea8268f7f768d909c5215dcc609989d07beb66ee5867c467356850e9f",
         "material-preparation/scripts/diagnostics/diagnostics_job.py": "sha256:432bd164afd4e12b570ca50ab4c6c8662e54afeb3fc11fe60e6b8490e4e29159",
@@ -4155,7 +4155,7 @@
         "material-preparation/scripts/reaction/correspondence.py": "sha256:db52da74e8dc54fb00baaf6b326928596427039bcd0f9e235440981089d0594b",
         "material-preparation/scripts/reaction/prepare.py": "sha256:542858638fe0d130a85f8dfcbcb6def8ae1661daa089436fa984ade51552a5ff",
         "material-preparation/scripts/tensor/tensor_order.py": "sha256:dd0ba1535a28cb8f4afc7178122ec074206c78a297db07f608830a21b14d058b",
-        "xtb/scripts/parser.py": "sha256:5922d0093eddf05b166d11be7b17220dc2da30e5d78a36ce887bfd67c34fc677"
+        "xtb/scripts/parser.py": "sha256:ea76d9e7e07fbd01663437069d6bb086f354f9e383108c90ae64c5737af3beef"
       },
       "module_paths": [
         "_shared",
@@ -4214,8 +4214,8 @@
       },
       "resources": {
         "_shared/chemical_identity.py": "sha256:14160579cc59849209b7a4424accd460aeb051e42df6c5097d2eadcc9a74f6c0",
-        "_shared/gaussian_input.py": "sha256:1d081d3136e957fc37acfae92f785fd264a074106b803ef41f3656eeaa4ae74b",
-        "_shared/geometry_safety.py": "sha256:46b72c00961cf50f83654e40a197e5be3cbb06ee3d78b7a9194283e913655c91",
+        "_shared/gaussian_input.py": "sha256:a0223443cc410a5e609eee7161a745b081ca2562d8319395843147e1ab0f2167",
+        "_shared/geometry_safety.py": "sha256:641ebf0dc98a5a11251b97ed1d50e6ddf57e6258cc64078acfaeb0311312a314",
         "_shared/job_resources.py": "sha256:2394eb206833fa18e60e9edee550f8fb0e3100566edeeaaafe2a6b70f73c1dd9",
         "_shared/xyz.py": "sha256:40144fd8c30dac3b650a89064b49821f22a90e06f2063e5e27f1a49e3df7b1a9",
         "candidate-generation/scripts/backends/gaussian_path.py": "sha256:fc778cf5f15df65e3e32fef953bb512f0017abfdb8486044bf7fd8aa22f62bc9",
@@ -4242,7 +4242,7 @@
         "crest/scripts/ensemble_material.py": "sha256:2a52c033bb0ca2f6f531444808098206f2d2f48d74670f5fc8f1c2c93138302a",
         "crest/scripts/ensemble_select.py": "sha256:6d891716c8e85e8eb4b0274739e55028883801ef0c38d1d5a7fb56d07785f752",
         "gaussian/scripts/gaussian_cclib.py": "sha256:796d082809ee5e12f238d563aab9e252e60359af03a26fb99a4413740e3f1256",
-        "gaussian/scripts/gaussian_io.py": "sha256:2ecf48eb9446a57a4735985ec663fef131cd05efd4e0fa1e9005347431bf1fad",
+        "gaussian/scripts/gaussian_io.py": "sha256:fa7f56d6388bbf10f4d2466368451ba3b8dc384c1005908e40ee08dad020054b",
         "material-preparation/scripts/diagnostics/diagnostics_cli.py": "sha256:4a955b9ea8268f7f768d909c5215dcc609989d07beb66ee5867c467356850e9f",
         "material-preparation/scripts/diagnostics/diagnostics_job.py": "sha256:432bd164afd4e12b570ca50ab4c6c8662e54afeb3fc11fe60e6b8490e4e29159",
         "material-preparation/scripts/diagnostics/local_diagnostics.py": "sha256:e2b3c721b022060b548e0581594763148cf08fb265fcd92f50e207395301c7b2",
@@ -4258,7 +4258,7 @@
         "material-preparation/scripts/reaction/correspondence.py": "sha256:db52da74e8dc54fb00baaf6b326928596427039bcd0f9e235440981089d0594b",
         "material-preparation/scripts/reaction/prepare.py": "sha256:542858638fe0d130a85f8dfcbcb6def8ae1661daa089436fa984ade51552a5ff",
         "material-preparation/scripts/tensor/tensor_order.py": "sha256:dd0ba1535a28cb8f4afc7178122ec074206c78a297db07f608830a21b14d058b",
-        "xtb/scripts/parser.py": "sha256:5922d0093eddf05b166d11be7b17220dc2da30e5d78a36ce887bfd67c34fc677"
+        "xtb/scripts/parser.py": "sha256:ea76d9e7e07fbd01663437069d6bb086f354f9e383108c90ae64c5737af3beef"
       },
       "module_paths": [
         "_shared",
@@ -4326,8 +4326,8 @@
       },
       "resources": {
         "_shared/chemical_identity.py": "sha256:14160579cc59849209b7a4424accd460aeb051e42df6c5097d2eadcc9a74f6c0",
-        "_shared/gaussian_input.py": "sha256:1d081d3136e957fc37acfae92f785fd264a074106b803ef41f3656eeaa4ae74b",
-        "_shared/geometry_safety.py": "sha256:46b72c00961cf50f83654e40a197e5be3cbb06ee3d78b7a9194283e913655c91",
+        "_shared/gaussian_input.py": "sha256:a0223443cc410a5e609eee7161a745b081ca2562d8319395843147e1ab0f2167",
+        "_shared/geometry_safety.py": "sha256:641ebf0dc98a5a11251b97ed1d50e6ddf57e6258cc64078acfaeb0311312a314",
         "_shared/job_resources.py": "sha256:2394eb206833fa18e60e9edee550f8fb0e3100566edeeaaafe2a6b70f73c1dd9",
         "_shared/xyz.py": "sha256:40144fd8c30dac3b650a89064b49821f22a90e06f2063e5e27f1a49e3df7b1a9",
         "candidate-generation/scripts/backends/gaussian_path.py": "sha256:fc778cf5f15df65e3e32fef953bb512f0017abfdb8486044bf7fd8aa22f62bc9",
@@ -4365,7 +4365,7 @@
         "energetics/scripts/kinetics.py": "sha256:4b5493f612c8ae27a72d5d770d48d42c9379c30bbdf7ed85b7a81429d8b24ea3",
         "energetics/scripts/thermochemistry.py": "sha256:ae3f849988f9baa1803ef35120274c5ddccfec239967e8f87fdd4a5684dd6550",
         "gaussian/scripts/gaussian_cclib.py": "sha256:796d082809ee5e12f238d563aab9e252e60359af03a26fb99a4413740e3f1256",
-        "gaussian/scripts/gaussian_io.py": "sha256:2ecf48eb9446a57a4735985ec663fef131cd05efd4e0fa1e9005347431bf1fad",
+        "gaussian/scripts/gaussian_io.py": "sha256:fa7f56d6388bbf10f4d2466368451ba3b8dc384c1005908e40ee08dad020054b",
         "material-preparation/scripts/diagnostics/diagnostics_cli.py": "sha256:4a955b9ea8268f7f768d909c5215dcc609989d07beb66ee5867c467356850e9f",
         "material-preparation/scripts/diagnostics/diagnostics_job.py": "sha256:432bd164afd4e12b570ca50ab4c6c8662e54afeb3fc11fe60e6b8490e4e29159",
         "material-preparation/scripts/diagnostics/local_diagnostics.py": "sha256:e2b3c721b022060b548e0581594763148cf08fb265fcd92f50e207395301c7b2",
@@ -4381,7 +4381,7 @@
         "material-preparation/scripts/reaction/correspondence.py": "sha256:db52da74e8dc54fb00baaf6b326928596427039bcd0f9e235440981089d0594b",
         "material-preparation/scripts/reaction/prepare.py": "sha256:542858638fe0d130a85f8dfcbcb6def8ae1661daa089436fa984ade51552a5ff",
         "material-preparation/scripts/tensor/tensor_order.py": "sha256:dd0ba1535a28cb8f4afc7178122ec074206c78a297db07f608830a21b14d058b",
-        "xtb/scripts/parser.py": "sha256:5922d0093eddf05b166d11be7b17220dc2da30e5d78a36ce887bfd67c34fc677"
+        "xtb/scripts/parser.py": "sha256:ea76d9e7e07fbd01663437069d6bb086f354f9e383108c90ae64c5737af3beef"
       },
       "module_paths": [
         "_shared",
@@ -4449,8 +4449,8 @@
       },
       "resources": {
         "_shared/chemical_identity.py": "sha256:14160579cc59849209b7a4424accd460aeb051e42df6c5097d2eadcc9a74f6c0",
-        "_shared/gaussian_input.py": "sha256:1d081d3136e957fc37acfae92f785fd264a074106b803ef41f3656eeaa4ae74b",
-        "_shared/geometry_safety.py": "sha256:46b72c00961cf50f83654e40a197e5be3cbb06ee3d78b7a9194283e913655c91",
+        "_shared/gaussian_input.py": "sha256:a0223443cc410a5e609eee7161a745b081ca2562d8319395843147e1ab0f2167",
+        "_shared/geometry_safety.py": "sha256:641ebf0dc98a5a11251b97ed1d50e6ddf57e6258cc64078acfaeb0311312a314",
         "_shared/job_resources.py": "sha256:2394eb206833fa18e60e9edee550f8fb0e3100566edeeaaafe2a6b70f73c1dd9",
         "_shared/xyz.py": "sha256:40144fd8c30dac3b650a89064b49821f22a90e06f2063e5e27f1a49e3df7b1a9",
         "candidate-generation/scripts/backends/gaussian_path.py": "sha256:fc778cf5f15df65e3e32fef953bb512f0017abfdb8486044bf7fd8aa22f62bc9",
@@ -4488,7 +4488,7 @@
         "energetics/scripts/kinetics.py": "sha256:4b5493f612c8ae27a72d5d770d48d42c9379c30bbdf7ed85b7a81429d8b24ea3",
         "energetics/scripts/thermochemistry.py": "sha256:ae3f849988f9baa1803ef35120274c5ddccfec239967e8f87fdd4a5684dd6550",
         "gaussian/scripts/gaussian_cclib.py": "sha256:796d082809ee5e12f238d563aab9e252e60359af03a26fb99a4413740e3f1256",
-        "gaussian/scripts/gaussian_io.py": "sha256:2ecf48eb9446a57a4735985ec663fef131cd05efd4e0fa1e9005347431bf1fad",
+        "gaussian/scripts/gaussian_io.py": "sha256:fa7f56d6388bbf10f4d2466368451ba3b8dc384c1005908e40ee08dad020054b",
         "material-preparation/scripts/diagnostics/diagnostics_cli.py": "sha256:4a955b9ea8268f7f768d909c5215dcc609989d07beb66ee5867c467356850e9f",
         "material-preparation/scripts/diagnostics/diagnostics_job.py": "sha256:432bd164afd4e12b570ca50ab4c6c8662e54afeb3fc11fe60e6b8490e4e29159",
         "material-preparation/scripts/diagnostics/local_diagnostics.py": "sha256:e2b3c721b022060b548e0581594763148cf08fb265fcd92f50e207395301c7b2",
@@ -4504,7 +4504,7 @@
         "material-preparation/scripts/reaction/correspondence.py": "sha256:db52da74e8dc54fb00baaf6b326928596427039bcd0f9e235440981089d0594b",
         "material-preparation/scripts/reaction/prepare.py": "sha256:542858638fe0d130a85f8dfcbcb6def8ae1661daa089436fa984ade51552a5ff",
         "material-preparation/scripts/tensor/tensor_order.py": "sha256:dd0ba1535a28cb8f4afc7178122ec074206c78a297db07f608830a21b14d058b",
-        "xtb/scripts/parser.py": "sha256:5922d0093eddf05b166d11be7b17220dc2da30e5d78a36ce887bfd67c34fc677"
+        "xtb/scripts/parser.py": "sha256:ea76d9e7e07fbd01663437069d6bb086f354f9e383108c90ae64c5737af3beef"
       },
       "module_paths": [
         "_shared",
@@ -4550,7 +4550,7 @@
         "python": ">=3.11"
       },
       "resources": {
-        "_shared/geometry_safety.py": "sha256:46b72c00961cf50f83654e40a197e5be3cbb06ee3d78b7a9194283e913655c91",
+        "_shared/geometry_safety.py": "sha256:641ebf0dc98a5a11251b97ed1d50e6ddf57e6258cc64078acfaeb0311312a314",
         "geometry-preflight/scripts/cli.py": "sha256:4dc2586e76bfb6f31534af7b94043d8c235ea8896a2c1c6f444706e792d2d19a",
         "geometry-preflight/scripts/run.py": "sha256:c7eadd7cf0a30b469fc7414d0fd06a84a71ba32760c4acc2961dc04f7117bfba"
       },
@@ -4601,7 +4601,7 @@
       },
       "resources": {
         "_shared/chemical_identity.py": "sha256:14160579cc59849209b7a4424accd460aeb051e42df6c5097d2eadcc9a74f6c0",
-        "_shared/geometry_safety.py": "sha256:46b72c00961cf50f83654e40a197e5be3cbb06ee3d78b7a9194283e913655c91",
+        "_shared/geometry_safety.py": "sha256:641ebf0dc98a5a11251b97ed1d50e6ddf57e6258cc64078acfaeb0311312a314",
         "_shared/xyz.py": "sha256:40144fd8c30dac3b650a89064b49821f22a90e06f2063e5e27f1a49e3df7b1a9",
         "material-preparation/scripts/diagnostics/diagnostics_cli.py": "sha256:4a955b9ea8268f7f768d909c5215dcc609989d07beb66ee5867c467356850e9f",
         "material-preparation/scripts/diagnostics/diagnostics_job.py": "sha256:432bd164afd4e12b570ca50ab4c6c8662e54afeb3fc11fe60e6b8490e4e29159",
@@ -4687,11 +4687,11 @@
       },
       "resources": {
         "_shared/chemical_identity.py": "sha256:14160579cc59849209b7a4424accd460aeb051e42df6c5097d2eadcc9a74f6c0",
-        "_shared/gaussian_input.py": "sha256:1d081d3136e957fc37acfae92f785fd264a074106b803ef41f3656eeaa4ae74b",
-        "_shared/geometry_safety.py": "sha256:46b72c00961cf50f83654e40a197e5be3cbb06ee3d78b7a9194283e913655c91",
+        "_shared/gaussian_input.py": "sha256:a0223443cc410a5e609eee7161a745b081ca2562d8319395843147e1ab0f2167",
+        "_shared/geometry_safety.py": "sha256:641ebf0dc98a5a11251b97ed1d50e6ddf57e6258cc64078acfaeb0311312a314",
         "_shared/xyz.py": "sha256:40144fd8c30dac3b650a89064b49821f22a90e06f2063e5e27f1a49e3df7b1a9",
         "gaussian/scripts/gaussian_cclib.py": "sha256:796d082809ee5e12f238d563aab9e252e60359af03a26fb99a4413740e3f1256",
-        "gaussian/scripts/gaussian_io.py": "sha256:2ecf48eb9446a57a4735985ec663fef131cd05efd4e0fa1e9005347431bf1fad",
+        "gaussian/scripts/gaussian_io.py": "sha256:fa7f56d6388bbf10f4d2466368451ba3b8dc384c1005908e40ee08dad020054b",
         "material-preparation/scripts/diagnostics/diagnostics_cli.py": "sha256:4a955b9ea8268f7f768d909c5215dcc609989d07beb66ee5867c467356850e9f",
         "material-preparation/scripts/diagnostics/diagnostics_job.py": "sha256:432bd164afd4e12b570ca50ab4c6c8662e54afeb3fc11fe60e6b8490e4e29159",
         "material-preparation/scripts/diagnostics/local_diagnostics.py": "sha256:e2b3c721b022060b548e0581594763148cf08fb265fcd92f50e207395301c7b2",
@@ -4784,11 +4784,11 @@
       },
       "resources": {
         "_shared/chemical_identity.py": "sha256:14160579cc59849209b7a4424accd460aeb051e42df6c5097d2eadcc9a74f6c0",
-        "_shared/gaussian_input.py": "sha256:1d081d3136e957fc37acfae92f785fd264a074106b803ef41f3656eeaa4ae74b",
-        "_shared/geometry_safety.py": "sha256:46b72c00961cf50f83654e40a197e5be3cbb06ee3d78b7a9194283e913655c91",
+        "_shared/gaussian_input.py": "sha256:a0223443cc410a5e609eee7161a745b081ca2562d8319395843147e1ab0f2167",
+        "_shared/geometry_safety.py": "sha256:641ebf0dc98a5a11251b97ed1d50e6ddf57e6258cc64078acfaeb0311312a314",
         "_shared/xyz.py": "sha256:40144fd8c30dac3b650a89064b49821f22a90e06f2063e5e27f1a49e3df7b1a9",
         "gaussian/scripts/gaussian_cclib.py": "sha256:796d082809ee5e12f238d563aab9e252e60359af03a26fb99a4413740e3f1256",
-        "gaussian/scripts/gaussian_io.py": "sha256:2ecf48eb9446a57a4735985ec663fef131cd05efd4e0fa1e9005347431bf1fad",
+        "gaussian/scripts/gaussian_io.py": "sha256:fa7f56d6388bbf10f4d2466368451ba3b8dc384c1005908e40ee08dad020054b",
         "material-preparation/scripts/diagnostics/diagnostics_cli.py": "sha256:4a955b9ea8268f7f768d909c5215dcc609989d07beb66ee5867c467356850e9f",
         "material-preparation/scripts/diagnostics/diagnostics_job.py": "sha256:432bd164afd4e12b570ca50ab4c6c8662e54afeb3fc11fe60e6b8490e4e29159",
         "material-preparation/scripts/diagnostics/local_diagnostics.py": "sha256:e2b3c721b022060b548e0581594763148cf08fb265fcd92f50e207395301c7b2",

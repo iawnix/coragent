@@ -23,6 +23,8 @@ def workspace_path(
     allow_existing: bool = False,
 ) -> tuple[str, Path]:
     ref = bounded_text(value, "workspace ref", 4096).replace("\\", "/")
+    if "\r" in ref or "\n" in ref:
+        raise ValueError("email attachment path must not contain line breaks")
     parts = ref.split("/")
     if not ref.startswith(("reports/", "artifacts/")) or any(part in {"", ".", ".."} for part in parts):
         raise ValueError("email attachments must use a safe workspace-relative path under reports/ or artifacts/")

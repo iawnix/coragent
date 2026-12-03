@@ -208,7 +208,7 @@ def _apply_pose(source, fragments, owners, forming, choices, sampling, rng):
                 mobile_direction = _outward(mobile, xyz, mol, fragments[component])
                 rotation = _align(mobile_direction, -direction)
                 if twist:
-                    rotation = rotation @ _rotation(-direction, math.radians(twist))
+                    rotation = _rotation(-direction, math.radians(twist)) @ rotation
             except ValueError:
                 rotation = np.eye(3)
             pivot = xyz[mobile].copy()

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """PBS/Torque/Slurm command handler for coragent-external-job/1 (stdlib only)."""
-from datetime import datetime
+from datetime import datetime, timedelta
 import fcntl
 import json
 import math
@@ -48,10 +48,22 @@ def save(path, value):
 def pbs_records(scheduler, identity=None):
     args = ["-x", "-f", "-F", "json"] if scheduler == "pbs" else ["-x"]
     result = command("qstat", *args, *([identity] if identity else []))
-    text = checked(result)
+    if result.returncode:
+        stderr = result.stderr.strip()
+        if identity and (result.returncode == 153 or "unknown job id" in stderr.lower()):
+            return []
+        checked(result)
+    text = result.stdout
     if scheduler == "pbs":
-        jobs = json.loads(text)["Jobs"]
+        if not text.strip():
+            return []
+        payload = json.loads(text)
+        jobs = payload.get("Jobs") if isinstance(payload, dict) else None
+        if not isinstance(jobs, dict):
+            return []
         return [{**value, "id": key} for key, value in jobs.items()]
+    if not text.strip():
+        return []
     root = ET.fromstring(text)
     return [{**{child.tag: child.text for child in job}, "id": job.findtext("Job_Id")}
             for job in root.findall("Job")]
@@ -64,12 +76,26 @@ def pbs_request(record):
     return variables.get("CORAGENT_REQUEST_ID")
 
 
+def _skewed_since(since):
+    if not since:
+        return None
+    try:
+        parsed = datetime.strptime(since, "%Y-%m-%dT%H:%M:%S")
+        return (parsed - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%S")
+    except ValueError:
+        return since
+
+
 def slurm_records(identity=None, *, since=None):
-    live = command("squeue", "--noheader", "--format=%i|%k|%T|%R", *(["--jobs", identity] if identity else []))
+    squeue_filter = ["--jobs", identity] if identity else ["--me"]
+    live = command("squeue", "--noheader", "--format=%i|%k|%T|%R", *squeue_filter)
     records = []
     if live.returncode == 0:
         for line in live.stdout.splitlines():
-            fields = line.strip().split("|", 3)
+            stripped = line.strip()
+            if not stripped:
+                continue
+            fields = stripped.split("|", 3)
             if len(fields) != 4:
                 raise ValueError("invalid squeue response")
             records.append(dict(zip(("id", "request_id", "state", "reason"), fields)))
@@ -78,14 +104,17 @@ def slurm_records(identity=None, *, since=None):
     args = ["-X", "-n", "-P", "--format=JobIDRaw,Comment%128,State%64,ExitCode"]
     if identity:
         args += ["--jobs", identity]
-    if since:
-        args += ["--starttime", since]
+    elif since:
+        args += ["--starttime", _skewed_since(since)]
     accounting = command("sacct", *args)
     # Recovery also searches history even when live tasks exist.
     if accounting.returncode:
         raise RuntimeError(accounting.stderr.strip()[:2000] or "Slurm accounting unavailable")
     for line in accounting.stdout.splitlines():
-        fields = line.strip().split("|")
+        stripped = line.strip()
+        if not stripped:
+            continue
+        fields = stripped.split("|")
         if len(fields) < 4:
             raise ValueError("invalid sacct response")
         records.append(dict(zip(("id", "request_id", "state", "exit"), fields[:4])))
@@ -108,9 +137,18 @@ def recover(scheduler, request, journal):
 def submit_arguments(scheduler, request):
     resources = request.get("resources", {})
     timeout = request.get("timeout_seconds")
+    if timeout is not None and (not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or not math.isfinite(timeout) or timeout <= 0):
+        raise ValueError("timeout_seconds must be positive")
     if resources.get("walltime"):
-        h, m, s = map(int, resources["walltime"].split(":"))
+        parts = str(resources["walltime"]).split(":")
+        if len(parts) != 3:
+            raise ValueError("walltime must use HH:MM:SS format")
+        h, m, s = map(int, parts)
+        if h < 0 or not 0 <= m < 60 or not 0 <= s < 60:
+            raise ValueError("walltime must have h >= 0 and 0 <= m, s < 60")
         seconds = h * 3600 + m * 60 + s
+        if seconds <= 0:
+            raise ValueError("walltime must be positive")
         timeout = min(timeout, seconds) if timeout is not None else seconds
     directory = request["cwd"]
     if scheduler == "slurm":
@@ -217,11 +255,16 @@ def handle(scheduler, request):
             raise ValueError("submission journal identity mismatch")
         if action == "recover":
             identity = recover(scheduler, request, journal)
+            if identity and journal and not journal.get("scheduler_id"):
+                journal = {**journal, "scheduler_id": identity}
+                save(path, journal)
             return {"found": bool(identity), **({"scheduler_id": identity} if identity else {})}
         if action == "submit":
             if journal:
                 identity = recover(scheduler, request, journal)
                 if identity:
+                    if not journal.get("scheduler_id"):
+                        save(path, {**journal, "scheduler_id": identity})
                     return {"scheduler_id": identity}
                 raise RuntimeError("submission outcome unresolved; inspect scheduler history before creating another Job")
             name, args = submit_arguments(scheduler, request)
@@ -239,6 +282,9 @@ def handle(scheduler, request):
         recovered = recover(scheduler, request, journal)
         if recovered != identity:
             raise ValueError("scheduler identity does not match submission journal")
+        if journal and not journal.get("scheduler_id"):
+            journal = {**journal, "scheduler_id": identity}
+            save(path, journal)
         if action == "status":
             return status(scheduler, request, journal)
         if action == "cancel":

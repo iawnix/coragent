@@ -535,6 +535,7 @@ IRC_REACTION_COORDINATE_RE = re.compile(
 )
 SCF_ENERGY_RE = re.compile(r"SCF Done:\s+E\([^)]+\)\s*=\s*([-+0-9.DEde]+)", re.I)
 SCAN_STEP_RE = re.compile(r"\bStep number\s+(\d+)\s+out of a maximum of\s+(\d+)", re.I)
+RELAXED_SCAN_POINT_RE = re.compile(r"\bon scan point\s+(\d+)\s+out of\s+(\d+)", re.I)
 
 
 def parse_irc_path(lines: list[str], route: str | None = None) -> dict[str, object]:
@@ -576,11 +577,18 @@ def parse_irc_path(lines: list[str], route: str | None = None) -> dict[str, obje
 
     if not points:
         raise ValueError("Gaussian IRC log contains no coordinate-bearing path points")
+    by_path: dict[int, list[dict[str, object]]] = {}
+    for point in points:
+        by_path.setdefault(int(point["path_number"]), []).append(point)
+    is_restart = bool(re.search(r'\brestart\b', route or '', re.I))
+    for path_id, path_points in by_path.items():
+        seq = [int(point["point_number"]) for point in path_points]
+        if seq != list(range(seq[0], seq[-1] + 1)):
+            raise ValueError(f"Gaussian IRC point sequence is not contiguous for path {path_id}: {seq}")
+        if seq[0] != 1 and not is_restart:
+            raise ValueError('IRC sequence does not start at 1 and is not a declared restart')
     point_numbers = [int(point["point_number"]) for point in points]
-    if point_numbers != list(range(point_numbers[0], point_numbers[-1] + 1)):
-        raise ValueError(f"Gaussian IRC point sequence is not contiguous: {point_numbers}")
-    if point_numbers[0] != 1 and not re.search(r'\brestart\b', route or '', re.I):
-        raise ValueError('IRC sequence does not start at 1 and is not a declared restart')
+    last_path_numbers = [int(point["point_number"]) for point in by_path[max(by_path)]]
     route_values = route_settings(route)
     max_points = route_values.get("maxpoints")
     endpoint_atoms = points[-1]["atoms"]
@@ -592,17 +600,26 @@ def parse_irc_path(lines: list[str], route: str | None = None) -> dict[str, obje
     ]
     text = '\n'.join(lines)
     failure = failure_diagnostics(lines)['primary_failure']
-    reached = isinstance(max_points, int) and point_numbers[-1] >= max_points
+    reached = isinstance(max_points, int) and last_path_numbers[-1] >= max_points
     reason = (failure['kind'] if failure else 'max_points' if reached or 'Maximum number of steps reached' in text
               else 'pes_minimum' if 'PES minimum detected' in text else 'unknown')
     origin_blocks = orientation_blocks(lines, 'orientation:')
+    origin_atoms = origin_blocks[0] if origin_blocks else []
+    expected_elements = [atom[0] for atom in (origin_atoms or points[0]["atoms"])]
+    for point in points:
+        point_elements = [atom[0] for atom in point["atoms"]]
+        if point_elements != expected_elements:
+            raise ValueError(
+                f"Gaussian IRC point {point['point_number']} atom count/elements ({len(point_elements)}) "
+                f"do not match expected structure ({len(expected_elements)})"
+            )
     return {
         "schema_version": "gaussian-irc-path/1",
         "energy_evidence": energy_evidence,
         "direction": direction,
         "point_zero_policy": "coordinate_free_ts_marker_excluded",
         "point_zero_marker_present": point_zero_marker_present,
-        "origin_atoms": origin_blocks[0] if origin_blocks else [],
+        "origin_atoms": origin_atoms,
         "restart_segment": point_numbers[0] != 1 or bool(re.search(r'\brestart\b', route or '', re.I)),
         "stop_reason": reason,
         "scientific_validation": "not_assessed",
@@ -628,20 +645,20 @@ def _parse_irc_current_structure(
     point_line_index: int,
     point_number: int,
 ) -> tuple[list[Coord], float | None]:
+    next_point_index = len(lines)
     structure_index = None
-    scan_end = min(point_line_index + 250, len(lines))
-    for index in range(point_line_index + 1, scan_end):
+    for index in range(point_line_index + 1, len(lines)):
         if IRC_POINT_RE.search(lines[index]):
+            next_point_index = index
             break
-        if "CURRENT STRUCTURE" in lines[index]:
+        if structure_index is None and "CURRENT STRUCTURE" in lines[index]:
             structure_index = index
-            break
     if structure_index is None:
         raise ValueError(f"Gaussian IRC point {point_number} has no CURRENT STRUCTURE block")
 
     atoms: list[Coord] = []
     reaction_coordinate = None
-    for line in lines[structure_index + 1 : scan_end]:
+    for line in lines[structure_index + 1 : next_point_index]:
         match = IRC_COORD_RE.match(line)
         if match:
             center = int(match.group(1))
@@ -937,16 +954,43 @@ def parse_log(
 
 
 def _scan_energy_points(lines: list[str]) -> list[dict[str, object]]:
-    """Collect one final SCF energy for each Gaussian scan step.
+    """Collect one final SCF energy for each Gaussian scan point.
 
-    Gaussian prints several SCF/optimization records while walking a scan.
-    A step marker lets us retain the final energy for each point; when a
-    Gaussian version omits those markers, the SCF records remain a useful,
-    deterministic fallback profile.
+    Relaxed scans print ``Step number <opt> out of a maximum of <MaxCycles> on
+    scan point <k> out of <N>`` on every optimization cycle; retain only the
+    final converged SCF energy per scan point rather than conflating
+    optimization cycles with scan points. Rigid scans fall back to ``Step
+    number`` markers or bare SCF energies.
     """
 
+    relaxed_detected = any(RELAXED_SCAN_POINT_RE.search(line) for line in lines)
+    if relaxed_detected:
+        ordered_points: list[dict[str, object]] = []
+        by_point: dict[int, dict[str, object]] = {}
+        current: dict[str, object] | None = None
+        for line in lines:
+            relaxed = RELAXED_SCAN_POINT_RE.search(line)
+            if relaxed:
+                pt_num = int(relaxed.group(1))
+                max_pts = int(relaxed.group(2))
+                if pt_num not in by_point:
+                    entry: dict[str, object] = {
+                        "point_number": pt_num,
+                        "maximum_point_number": max_pts,
+                        "energy_hartree": None,
+                    }
+                    by_point[pt_num] = entry
+                    ordered_points.append(entry)
+                current = by_point[pt_num]
+                current["maximum_point_number"] = max(int(current["maximum_point_number"]), max_pts)
+                continue
+            match = SCF_ENERGY_RE.search(line)
+            if match and current is not None:
+                current["energy_hartree"] = float(match.group(1).replace("D", "E").replace("d", "e"))
+        return [pt for pt in ordered_points if pt.get("energy_hartree") is not None]
+
     points: list[dict[str, object]] = []
-    current: dict[str, object] | None = None
+    current = None
     fallback: list[float] = []
     for line in lines:
         step = SCAN_STEP_RE.search(line)

@@ -172,13 +172,19 @@ def parse_vibrational_spectrum(path: Path) -> list[float]:
             int(fields[0])
         except ValueError:
             continue
+        has_symmetry = False
         try:
             frequency = _number(fields[1])
         except ValueError:
+            has_symmetry = True
             try:
                 frequency = _number(fields[2])
             except ValueError:
                 continue
+        # xTB writes translational/rotational zero modes without a symmetry
+        # label at exactly 0.00 cm^-1; omit them from vibrational modes.
+        if not has_symmetry and frequency == 0.0:
+            continue
         frequencies.append(frequency)
     if not frequencies:
         raise ValueError(f"xTB vibrational spectrum contains no modes: {path}")

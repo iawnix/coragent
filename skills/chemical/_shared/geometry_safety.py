@@ -43,16 +43,25 @@ _ATOMIC_NUMBER_TO_SYMBOL = {
         "Pa U Np Pu Am Cm Bk Cf Es Fm Md No Lr Rf Db Sg Bh Hs Mt Ds Rg Cn Nh Fl Mc Lv Ts Og".split()
     )
 }
-_ELEMENT = re.compile(r"^[A-Z][a-z]?$")
+_KNOWN_SYMBOLS = {symbol.lower(): symbol for symbol in _ATOMIC_NUMBER_TO_SYMBOL.values()}
+_ELEMENT = re.compile(r"^[A-Za-z]{1,2}$")
 _FLOAT = r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[EeDd][-+]?\d+)?"
+_INTEGER = re.compile(r"^-?\d+$")
 
 
 def _symbol(value):
     if isinstance(value, str) and value.isdigit():
         return _ATOMIC_NUMBER_TO_SYMBOL.get(int(value))
     if isinstance(value, str) and _ELEMENT.fullmatch(value):
-        return value[0].upper() + value[1:].lower()
+        return _KNOWN_SYMBOLS.get(value.lower())
     return None
+
+
+def _gaussian_atom_symbol(token):
+    if not isinstance(token, str) or not token:
+        return None
+    base = re.split(r"[(-]", token, 1)[0]
+    return _symbol(base)
 
 
 def _radii(elements):
@@ -309,12 +318,16 @@ def parse_gaussian_coordinate_blocks(text):
             if not candidate.strip():
                 break
             fields = candidate.split()
-            if len(fields) != 4 or not all(number.fullmatch(value) for value in fields[1:]):
+            if len(fields) == 4 and all(number.fullmatch(value) for value in fields[1:]):
+                coord_fields = fields[1:]
+            elif len(fields) == 5 and _INTEGER.fullmatch(fields[1]) and all(number.fullmatch(value) for value in fields[2:]):
+                coord_fields = fields[2:]
+            else:
                 break
-            symbol = _symbol(fields[0])
+            symbol = _gaussian_atom_symbol(fields[0])
             if symbol is None:
                 break
-            rows.append((symbol, *[float(value.replace('D', 'E').replace('d', 'e')) for value in fields[1:]]))
+            rows.append((symbol, *[float(value.replace('D', 'E').replace('d', 'e')) for value in coord_fields]))
         if rows:
             blocks.append(rows)
     return blocks

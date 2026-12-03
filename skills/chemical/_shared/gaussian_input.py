@@ -136,23 +136,41 @@ def inspect_input(path, method, basis, charge, multiplicity, threads, memory_mb)
         if any((int(c), int(m)) != (charge, multiplicity) for c, m in headers):
             raise ValueError('input charge/multiplicity differs from request')
         inspect_qst_structures(section[route_match.end():], route)
-        for key, value in re.findall(r'(?im)^\s*%(\w+)\s*=\s*(.*?)\s*$', section):
-            key = key.lower()
+        for match in re.finditer(r'(?m)^\s*%([^\r\n]*)$', section):
+            directive = match.group(1).strip()
+            parsed = re.fullmatch(r'(\w+)(?:\s*=\s*(.*))?', directive)
+            if not parsed:
+                raise ValueError('unsupported Link 0 directive; use staged chk/oldchk, mem and nprocshared')
+            key = parsed.group(1).lower()
+            value = parsed.group(2)
+            if key == 'nosave':
+                if value is not None:
+                    raise ValueError('unsupported Link 0 directive %nosave; use bare %NoSave')
+                continue
+            if value is None or key not in {'chk', 'oldchk', 'mem', 'nproc', 'nprocshared'}:
+                raise ValueError(f'unsupported Link 0 directive %{key}; use staged chk/oldchk, mem and nprocshared')
             if key in {'chk', 'oldchk'}:
                 ref = local_reference(value)
                 if key == 'oldchk' and ref not in checkpoints: references.add(ref)
                 if key == 'chk': checkpoints.add(ref)
                 if key == 'chk' and re.search(r'(?:geom|guess)\s*=\s*\(?(?:allcheck|check|read)', route, re.I) and ref not in preceding_checkpoints and not re.search(r'(?im)^\s*%oldchk\s*=', section):
                     references.add(ref)
-            elif key not in {'mem', 'nproc', 'nprocshared', 'nosave'}:
-                raise ValueError(f'unsupported Link 0 directive %{key}; use staged chk/oldchk, mem and nprocshared')
-        for ref in re.findall(r'(?m)^\s*@([^\s]+)\s*$', section): references.add(local_reference(ref))
-        if re.search(r'\b(external|include)\s*=', route, re.I):
+        section_has_include = False
+        for match in re.finditer(r'(?m)^\s*@([^\r\n]*)$', section):
+            tokens = match.group(1).split()
+            if not tokens or len(tokens) > 2 or (len(tokens) == 2 and tokens[1].upper() != '/N'):
+                raise ValueError('Gaussian @ include must reference a single staged relative path (optionally followed by /N)')
+            references.add(local_reference(tokens[0]))
+            section_has_include = True
+        if re.search(r'\b(external|include)\b', route, re.I):
             raise ValueError('external executable and route include directives are unsupported')
         if re.search(r'\birc\b', route, re.I):
             size = re.search(r'\bstepsize\s*=\s*([^,\s)]+)', route, re.I)
             if size and (not re.fullmatch(r'-?[1-9]\d*', size[1])):
                 raise ValueError('Gaussian IRC StepSize must be a nonzero integer; fractional values such as 0.5 are invalid')
+        uses_checkpoint_geom = bool(re.search(r'\bgeom\s*=\s*\(?(?:allcheck|check|modify)\b', route, re.I))
+        if not uses_checkpoint_geom and not section_has_include and not parse_gaussian_coordinate_blocks(section):
+            raise ValueError('Gaussian input coordinates could not be parsed for geometry safety preflight')
     geometry_reports = assess_gaussian_input(text, profile='ts_candidate')
     for report in geometry_reports:
         require_safe(report)

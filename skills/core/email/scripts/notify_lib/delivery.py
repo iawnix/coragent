@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import json
 import mimetypes
 import os
@@ -103,6 +104,8 @@ def _send_email(workspace: Path, request: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("email notifications are disabled by the installation configuration")
     message_id = bounded_text(request.get("message_id"), "message_id", 256)
     subject = bounded_text(request.get("subject"), "email subject", 300)
+    if "\r" in subject or "\n" in subject:
+        raise ValueError("email subject must not contain line breaks")
     body = bounded_content(request.get("body"), "email body", 20_000)
     attachment_refs, attachment_paths, attachment_records = _resolve_attachments(
         workspace, request.get("attachments", []), prepared=True,
@@ -305,7 +308,9 @@ def _validate_message(value: dict[str, Any]) -> None:
     if value.get("schema_version") != REQUEST_SCHEMA:
         raise ValueError(f"email message schema_version must be {REQUEST_SCHEMA}")
     bounded_text(value.get("message_id"), "message_id", 256)
-    bounded_text(value.get("subject"), "email subject", 300)
+    subject_value = bounded_text(value.get("subject"), "email subject", 300)
+    if "\r" in subject_value or "\n" in subject_value:
+        raise ValueError("email subject must not contain line breaks")
     bounded_content(value.get("body"), "email body", 20_000)
     metadata = value.get("metadata")
     if metadata is not None:
@@ -401,7 +406,8 @@ def _run_smtp(
             payload = source.read_bytes()
         except OSError as exc:
             raise _DeliveryNotStarted(f"unable to read email attachment: {source.name}") from exc
-        if sha256_path(source) != record.get("sha256") or len(payload) != record.get("size_bytes"):
+        actual_digest = "sha256:" + hashlib.sha256(payload).hexdigest()
+        if actual_digest != record.get("sha256") or len(payload) != record.get("size_bytes"):
             raise _DeliveryNotStarted(f"email attachment changed while composing: {source.name}")
         mime_type, _ = mimetypes.guess_type(source.name, strict=False)
         maintype, subtype = (mime_type or "application/octet-stream").split("/", 1)
