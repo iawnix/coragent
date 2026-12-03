@@ -80,7 +80,7 @@ export class RelayStore {
       this.database.exec("COMMIT");
       return { hostId, name: hostName, hostToken: token };
     } catch (error) {
-      this.database.exec("ROLLBACK");
+      if (this.database.isTransaction) this.database.exec("ROLLBACK");
       throw error;
     }
   }
@@ -130,7 +130,6 @@ export class RelayStore {
         .get(hash(normalizedCode));
       if (!pairing) throw new RelayStoreError("invalid_pairing", "the pairing code is invalid or expired");
       if (pairing.used_at !== null || Number(pairing.expires_at) < now) {
-        this.database.exec("COMMIT");
         throw new RelayStoreError("invalid_pairing", "the pairing code is invalid or expired");
       }
       const deviceId = randomUUID();

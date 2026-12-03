@@ -1,20 +1,41 @@
 import { fork } from "node:child_process";
+import { appendFileSync, lstatSync } from "node:fs";
 import { join } from "node:path";
 import { piModulePath } from "./source.mjs";
 import { createViewReplica } from "../transport/view-stream.mjs";
+
+const MAX_DIAGNOSTIC_LOG_BYTES = 262_144;
+
+export function appendWorkerDiagnostic(diagnosticFile, chunk) {
+  if (!diagnosticFile) return;
+  try {
+    const info = lstatSync(diagnosticFile, { throwIfNoEntry: false });
+    if (info) {
+      if (!info.isFile() || info.isSymbolicLink() || info.size >= MAX_DIAGNOSTIC_LOG_BYTES) return;
+    }
+    appendFileSync(diagnosticFile, chunk, { mode: 0o600 });
+  } catch { /* Never let diagnostic logging disrupt worker supervision. */ }
+}
 
 /** One supervised process and one in-flight startup per durable session. */
 export function startSessionWorker({ sourceRoot, packageRoot, metadata, producerToken, model, onView, onExit }) {
   const pending = new Map();
   const viewReplica = createViewReplica();
   let nextId = 0, ready = false, stopped = false, exited = false, closePromise;
+  const diagnosticFile = process.env.CORAGENT_PI_DIAGNOSTIC_FILE;
   const child = fork(join(packageRoot, "apps/agent/runtime/worker.mjs"), [], {
     cwd: metadata.cwd,
     execArgv: ["--import", piModulePath("resolver", sourceRoot)],
     env: { ...process.env, CORAGENT_PI_RUNTIME_ROOT: sourceRoot, CORAGENT_PACKAGE_ROOT: packageRoot,
       CORAGENT_INPUT_PRODUCER_TOKEN: producerToken },
-    stdio: ["ignore", "ignore", "inherit", "ipc"],
+    stdio: ["ignore", "ignore", diagnosticFile ? "pipe" : "inherit", "ipc"],
   });
+  if (child.stderr) {
+    child.stderr.on("data", chunk => {
+      process.stderr.write(chunk);
+      appendWorkerDiagnostic(diagnosticFile, chunk);
+    });
+  }
   // `close` also fires when spawning fails and there is no `exit` event.
   const ended = new Promise(resolve => child.once("close", resolve));
   function fail(cause) {

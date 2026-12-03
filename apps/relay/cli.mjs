@@ -24,7 +24,12 @@ if (command === "--version") {
     stopping = true;
     await relay.close();
   };
-  for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => void stop());
+  for (const signal of ["SIGINT", "SIGTERM"]) {
+    process.once(signal, () => void stop().catch((error) => {
+      process.stderr.write(`CoRAgent Link Relay shutdown error: ${error?.message || error}\n`);
+      process.exitCode = 1;
+    }));
+  }
 } else if (command === "enrollment-create") {
   const store = new RelayStore(required(options, "state"));
   try {

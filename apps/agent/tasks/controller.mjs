@@ -557,10 +557,14 @@ export function createTaskController({ harness, conversation, admission, LiveDoc
       const sources = await sourceRecords(params.source_submission_ids, ctx);
       const execution = hasExecutionRequest(params) ? await resolveTaskExecution(kernel, params, sources) : null;
       requireValue(new Set(params.criteria.map(c => c.id)).size === params.criteria.length, "task_criteria_invalid", "Criterion IDs must be unique");
+      const existingBefore = await getCurrent(ctx);
+      requireValue(!existingBefore || terminal.has(existingBefore.state), "task_already_exists", "This conversation already has a nonterminal user task; update it");
+      // Allocate the idempotent task identifier before opening the Pi SQLite commit
+      // so cross-process Python IPC never runs inside a durable transaction.
+      const { identifier: id } = await kernel.execute_command("research_allocate_task", { session_id: sessionId, request_id: requestId });
       return conversation.commit(tx => receipt(tx, requestId, params, async () => {
         const { index, task: existing } = await currentTx(tx);
         requireValue(!existing || terminal.has(existing.state), "task_already_exists", "This conversation already has a nonterminal user task; update it");
-        const { identifier: id } = await kernel.execute_command("research_allocate_task", { session_id: sessionId, request_id: requestId });
         const task = await tx.doc(UserTask, conversation.id, id, null);
         Object.assign(task, { schema_version: "coragent-user-task/6", user_task_id: id,
           workspace_id: workspaceId, session_id: sessionId, conversation_id: conversation.id,
@@ -1021,7 +1025,13 @@ export function createTaskController({ harness, conversation, admission, LiveDoc
       unsubscribe = harness.subscribeCommits(() => schedule());
       timer = setInterval(schedule, intervalMs); timer.unref(); schedule();
     },
-    async close() { stopped = true; clearInterval(timer); clearTimeout(recoveryTimer); unsubscribe?.(); while (running) await new Promise(resolve => setTimeout(resolve, 5)); },
+    async close() {
+      stopped = true;
+      clearInterval(timer);
+      clearTimeout(recoveryTimer);
+      unsubscribe?.();
+      if (activeReconcile) await activeReconcile;
+    },
   };
   function recordExecutionFailure(task, record, phase, superseded = false) {
     const previous = task.execution_recovery;
@@ -1039,23 +1049,27 @@ export function createTaskController({ harness, conversation, admission, LiveDoc
       ? "Agent execution failed; recovery with backoff is scheduled" : "Agent execution needs attention; research has not been marked blocked",
     { ...classifyExecutionFailure(record), submission_id: record.id });
   }
+  let activeReconcile = null;
   function schedule() {
     if (!started || stopped) return;
     if (running) { dirty = true; return; }
     if (scheduled) return;
     scheduled = true;
-    setImmediate(async () => {
+    setImmediate(() => {
       scheduled = false;
       if (stopped || running) return;
       running = true;
       dirty = false;
-      try { lastError = null; await controller.reconcile(); }
-      catch (error) { lastError = { code: error.code || "task_reconcile_failed", message: error.message }; }
-      finally {
-        running = false;
-        lastCheckedAt = stamp();
-        if (dirty && !stopped) { dirty = false; schedule(); }
-      }
+      activeReconcile = (async () => {
+        try { lastError = null; await controller.reconcile(); }
+        catch (error) { lastError = { code: error.code || "task_reconcile_failed", message: error.message }; }
+        finally {
+          running = false;
+          activeReconcile = null;
+          lastCheckedAt = stamp();
+          if (dirty && !stopped) { dirty = false; schedule(); }
+        }
+      })();
     });
   }
   return controller;

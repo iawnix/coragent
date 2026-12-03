@@ -195,7 +195,10 @@ export async function connectHostSsh({
 } = {}) {
   const args = buildSshProxyArgs({ sshHost, remoteSocketPath, remoteProxyPath, sshConfig, connectTimeoutSeconds, sshOptions });
   const child = spawn("ssh", args, { stdio: ["pipe", "pipe", "pipe"] });
-  child.stderr.resume();
+  let stderrTail = "";
+  child.stderr.on("data", (chunk) => {
+    stderrTail = (stderrTail + chunk.toString("utf8")).slice(-4096);
+  });
   const peerPromise = connectHostStream({
     readable: child.stdout,
     writable: child.stdin,
@@ -207,7 +210,11 @@ export async function connectHostSsh({
   });
   child.once("error", (error) => child.stdout.destroy(error));
   child.once("exit", (code, signal) => {
-    if (code !== 0 || signal) child.stdout.destroy(protocolError("ssh_exit", `SSH Host proxy exited (${signal || code})`));
+    if (code !== 0 || signal) {
+      const detail = stderrTail.trim();
+      const suffix = detail ? `: ${detail.replace(/\s+/gu, " ").slice(0, 400)}` : "";
+      child.stdout.destroy(protocolError("ssh_exit", `SSH Host proxy exited (${signal || code})${suffix}`));
+    }
   });
   const peer = await peerPromise;
   peer.process = child;
@@ -256,7 +263,10 @@ export async function createSshUnixProxy({ label = "socket", ...options }) {
     const done = new Promise((resolve) => child.once("close", resolve));
     children.set(child, done);
     void done.then(() => children.delete(child));
-    child.stderr.resume();
+    let stderrTail = "";
+    child.stderr.on("data", (chunk) => {
+      stderrTail = (stderrTail + chunk.toString("utf8")).slice(-2048);
+    });
     client.pipe(child.stdin);
     child.stdout.pipe(client);
     const close = () => { client.destroy(); child.kill(); };
@@ -265,7 +275,13 @@ export async function createSshUnixProxy({ label = "socket", ...options }) {
     child.stdin.once("error", close);
     child.stdout.once("error", close);
     child.once("error", close);
-    child.once("exit", () => client.end());
+    child.once("exit", (code, signal) => {
+      if ((code && code !== 0) || (signal && signal !== "SIGTERM")) {
+        const detail = stderrTail.trim();
+        if (detail) process.stderr.write(`CoRAgent SSH proxy (${label}) exited (${signal || code}): ${detail}\n`);
+      }
+      client.end();
+    });
   });
   try {
     await new Promise((resolve, reject) => {

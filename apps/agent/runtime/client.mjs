@@ -74,17 +74,34 @@ try {
   const socketPath = process.env.CORAGENT_HOST_SOCKET;
   if (!socketPath) throw new Error("Terminal requires CORAGENT_HOST_SOCKET");
   const connect = () => connectHost({ socketPath, expectedReleaseId: process.env.CORAGENT_HOST_RELEASE_ID || undefined });
-  const request = async (method, params) => {
-    const peer = await connect();
-    try { return await peer.request(method, params); } finally { peer.close(); }
+  // Reuse one persistent Host RPC connection across polling and command calls
+  // so SSH-proxied terminals do not spawn a new SSH process per RPC.
+  let sharedPeer = null;
+  let connectingPeer = null;
+  const acquirePeer = () => {
+    if (sharedPeer && !sharedPeer.isClosed?.()) return Promise.resolve(sharedPeer);
+    if (!connectingPeer) {
+      connectingPeer = connect().then((peer) => {
+        sharedPeer = peer;
+        peer.on("close", () => { if (sharedPeer === peer) sharedPeer = null; });
+        return peer;
+      }).finally(() => { connectingPeer = null; });
+    }
+    return connectingPeer;
   };
+  const request = async (method, params) => (await acquirePeer()).request(method, params);
   request.subscribeMonitor = (workspaceId, sessionId, onChange, onError) => subscribeMonitor({ connect, workspaceId, sessionId, onChange, onError });
-  if (command.print || command.prompt !== undefined || !process.stdin.isTTY || !process.stdout.isTTY) await printClient(command, request, workspaceId);
-  else await runTerminalSessions({ command, workspaceId, request,
-    createFacet: async session => session,
-    run: (_selected, options) => runClientTui({ session: options.facetLoader, request, connect,
-      sourceRoot: process.env.CORAGENT_PI_RUNTIME_ROOT }),
-  });
+  try {
+    if (command.print || command.prompt !== undefined || !process.stdin.isTTY || !process.stdout.isTTY) await printClient(command, request, workspaceId);
+    else await runTerminalSessions({ command, workspaceId, request,
+      createFacet: async session => session,
+      run: (_selected, options) => runClientTui({ session: options.facetLoader, request, connect,
+        sourceRoot: process.env.CORAGENT_PI_RUNTIME_ROOT }),
+    });
+  } finally {
+    sharedPeer?.close();
+    sharedPeer = null;
+  }
 } catch (error) {
   console.error(`Error: ${formatTerminalFailure(error, { installRoot: process.env.CORAGENT_INSTALL_ROOT,
     diagnosticFile: process.env.CORAGENT_DIAGNOSTIC_FILE })}`);

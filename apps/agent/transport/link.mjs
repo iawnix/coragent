@@ -136,7 +136,9 @@ function openLocalConnection(relay, connections, connectionId) {
   });
 }
 
-function writeLocalData(relay, connection, payload) {
+function writeLocalData(_relay, connection, payload) {
+  // Never pause the shared multiplexed Relay WebSocket for one slow local
+  // connection; bound per-connection buffering and close only the stalled link.
   if (connection.incoming.length > 0 || connection.local.writableLength + payload.byteLength > MAX_BUFFERED_BYTES) {
     if (connection.incomingBytes + payload.byteLength > MAX_BUFFERED_BYTES) {
       connection.local.destroy(new Error("local App Server backpressure limit exceeded"));
@@ -144,23 +146,18 @@ function writeLocalData(relay, connection, payload) {
     }
     connection.incoming.push(payload);
     connection.incomingBytes += payload.byteLength;
-    holdSocket(relay, connection.incomingPauseOwner);
     return;
   }
-  if (!connection.local.write(payload)) holdSocket(relay, connection.incomingPauseOwner);
+  connection.local.write(payload);
 }
 
-function flushLocalData(relay, connection) {
+function flushLocalData(_relay, connection) {
   if (connection.local.destroyed) return;
   while (connection.incoming.length > 0) {
     const payload = connection.incoming.shift();
     connection.incomingBytes -= payload.byteLength;
-    if (!connection.local.write(payload)) {
-      holdSocket(relay, connection.incomingPauseOwner);
-      return;
-    }
+    if (!connection.local.write(payload)) return;
   }
-  releaseSocket(relay, connection.incomingPauseOwner);
 }
 
 function parseArguments(arguments_) {

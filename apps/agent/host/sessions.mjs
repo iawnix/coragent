@@ -136,6 +136,8 @@ export function createHostSessions({ sessionBackend, workspace, deduplicate, cli
         (client.viewSubscriptions ??= new Map()).set(key, stream);
         return { frame };
       }
+      await workspace(params.workspace_id);
+      validateId(params.session_id, "session_id");
       const requestedCursor = parseSessionCursor(params, epoch);
       const sameEpoch = requestedCursor?.epoch === epoch;
       const afterSequence = sameEpoch ? requestedCursor.sequence : 0;
@@ -157,6 +159,8 @@ export function createHostSessions({ sessionBackend, workspace, deduplicate, cli
       return response;
     }
     if (method === "session/detach") {
+      await workspace(params.workspace_id);
+      validateId(params.session_id, "session_id");
       client.subscriptions.delete(keyFor(params.workspace_id, params.session_id));
       client.viewSubscriptions?.delete(keyFor(params.workspace_id, params.session_id));
       return { accepted: true };

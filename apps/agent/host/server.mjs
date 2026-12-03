@@ -111,6 +111,17 @@ export async function startCoRAgentHost(options) {
   });
   let monitorTimer = null;
   let socketIdentity = null;
+  async function rollbackStartup() {
+    closed = true;
+    for (const client of clients) client.peer.close();
+    await new Promise((resolve) => server.close(resolve)).catch(() => {});
+    await unlinkOwnedSocket(socketPath, socketIdentity).catch(() => {});
+    try { await sessionBackend.close(); } catch { /* cleanup is best effort */ }
+    try { await files.close(); } catch { /* cleanup is best effort */ }
+    if (ownsCatalog) {
+      try { await workspaceCatalog.close(); } catch { /* cleanup is best effort */ }
+    }
+  }
   try {
     await removeStaleSocket(socketPath);
     await new Promise((resolve, reject) => { server.once("error", reject); server.listen(socketPath, () => { server.off("error", reject); resolve(); }); });
@@ -119,11 +130,7 @@ export async function startCoRAgentHost(options) {
     socketIdentity = { dev: socketInfo.dev, ino: socketInfo.ino };
     await chmod(socketPath, 0o600);
   } catch (cause) {
-    closed = true;
-    for (const client of clients) client.peer.close();
-    await new Promise((resolve) => server.close(resolve)).catch(() => {});
-    await unlinkOwnedSocket(socketPath, socketIdentity).catch(() => {});
-    try { await sessionBackend.close(); } catch { /* cleanup is best effort */ }
+    await rollbackStartup();
     throw cause;
   }
 
@@ -139,13 +146,7 @@ export async function startCoRAgentHost(options) {
     monitorTimer = monitorAvailable && monitorPollMs > 0 ? setInterval(() => void pollMonitors().catch(() => {}), monitorPollMs) : null;
     monitorTimer?.unref();
   } catch (cause) {
-    closed = true;
-    for (const client of clients) client.peer.close();
-    await new Promise((resolve) => server.close(resolve)).catch(() => {});
-    await unlinkOwnedSocket(socketPath, socketIdentity).catch(() => {});
-    try { await sessionBackend.close(); } catch { /* cleanup is best effort */ }
-    await files.close();
-    if (ownsCatalog) await workspaceCatalog.close();
+    await rollbackStartup();
     throw cause;
   }
   let closePromise;

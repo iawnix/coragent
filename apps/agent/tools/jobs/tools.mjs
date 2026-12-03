@@ -12,7 +12,7 @@ export function createJobTools({ commandBridge, getTaskBinding = async () => nul
   ].map((name) => ({
     ...TOOL_CONTRACTS[name],
     async execute(params, api, context) {
-      context?.abortSignal.throwIfAborted();
+      context?.abortSignal?.throwIfAborted();
       const toolContext = api.coragent;
       const root = boundWorkspaceRoot(params, toolContext);
       const { root: _root, ...request } = params;

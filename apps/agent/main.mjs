@@ -15,7 +15,7 @@ for (let index = 0; index < args.length; index++) {
   const match = /^--([^=]+)=(.*)$/u.exec(args[index]);
   const key = match?.[1] || args[index].slice(2);
   if (!["workspace", "directory", "server-id", "state-root", "session-dir", "provider", "model"].includes(key)) throw new Error(`Unknown Host option: ${args[index]}`);
-  options[key] = match?.[2] || args[++index];
+  options[key] = match ? match[2] : args[++index];
 }
 const installRoot = process.env.CORAGENT_INSTALL_ROOT;
 if (!installRoot || !options.directory || !options["server-id"]) throw new Error("Host requires an installation, directory and server identity.");
@@ -127,11 +127,9 @@ startupPromise = (async () => {
     mkdirSync(workerDirectory, { recursive: true, mode: 0o700 });
     mkdirSync(stateRoot, { recursive: true, mode: 0o700 });
     const pin = JSON.parse(readFileSync(join(packageRoot, "packaging/coragent_packaging/pi/source.json"), "utf8"));
+    if (!process.env.CORAGENT_PI_RUNTIME_ROOT) throw new Error("CORAGENT_PI_RUNTIME_ROOT is required");
     const sourceRoot = resolve(process.env.CORAGENT_PI_RUNTIME_ROOT);
     if (sourceRoot.split("/").at(-1) !== pin.commit) throw new Error("Pi runtime pin mismatch");
-    if (process.env.CORAGENT_PI_RUNTIME_ROOT && resolve(process.env.CORAGENT_PI_RUNTIME_ROOT) !== sourceRoot) {
-      throw new Error("CORAGENT_PI_RUNTIME_ROOT is installation-managed and cannot be overridden");
-    }
     if (!existsSync(piModulePath("modelRuntime", sourceRoot))) {
       throw new Error(`managed Pi source is unavailable: ${sourceRoot}`);
     }
