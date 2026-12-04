@@ -64,7 +64,7 @@ export async function createCoRAgentHarness(databasePath, options) {
     const transactionCoordinator = createTransactionCoordinator({ bridge: commandBridge, workspaceRoot: cwd });
     const businessTools = createCoreTools({ commandBridge,
       getTaskBinding: context => taskController.binding(context),
-      getResearchTaskId: async context => (await taskController.current(context))?.user_task_id ?? null,
+      getResearchTaskId: async context => (await taskController.current(context, { includeExecution: false }))?.user_task_id ?? null,
       bindResearchNode: (nodeId, context, taskId) => taskController.bindResearchNode(nodeId, context, taskId) });
     const promptManifest = createSystemPromptManifest({
       native: { source: join(loadedSkills.packageRoot, "apps/agent/prompts/coragent.md"), text: `Working directory: ${cwd}\n\n${await readFile(join(loadedSkills.packageRoot, "apps/agent/prompts/coragent.md"), "utf8")}` },
@@ -100,7 +100,7 @@ export async function createCoRAgentHarness(databasePath, options) {
     }));
     let jobAdmission, inputAdmission;
     const recordedUserSources = new Set();
-    async function readControlState(api, context) {
+    async function readControlState(api, context, { includeTask = true } = {}) {
       const live = await api.snapshot(LiveDoc, api.conversationId, context);
       const inputIds = live?.run?.inputs || [];
       const actualUserIds = [], sources = [], inputs = [];
@@ -111,8 +111,9 @@ export async function createCoRAgentHarness(databasePath, options) {
         sources.push({ producer: origin?.producer ?? "unknown", reason: origin?.reason ?? "unknown" });
         inputs.push({ record, origin });
       }
+      if (!includeTask) return { sources, inputs, state: null };
       return { sources, inputs, state: {
-        task: await taskController.current(context), input_ids: inputIds,
+        task: await taskController.current(context, { includeExecution: false }), input_ids: inputIds,
         actual_user_submission_ids: actualUserIds,
         automatic_continuation_enabled: taskController.health().automatic_continuation_enabled,
       } };
@@ -120,7 +121,7 @@ export async function createCoRAgentHarness(databasePath, options) {
     const registry = createRegistry();
     registry.install(defineExtension({ name: "coding-tools", tools:
       await createCodingTools(cwd, async context => {
-        const task = await taskController.current(context);
+        const task = await taskController.current(context, { includeExecution: false });
         return codingExecutionContext(task);
       }),
     }));
@@ -163,7 +164,7 @@ export async function createCoRAgentHarness(databasePath, options) {
               const admitted = await contextManager.admit(request, String(api.taskId));
               // The durable snapshot is fixed. Recheck live permission and state
               // after telemetry IO; a change prepares a new committed snapshot.
-              const current = await readControlState(api, context);
+              const current = await readControlState(api, context, { includeTask: false });
               for (const { record, origin } of current.inputs) {
                 if (origin.producer !== "user") await taskController.assertExecutionAllowed(record, origin, context);
               }
@@ -187,7 +188,6 @@ export async function createCoRAgentHarness(databasePath, options) {
             const tool = durableTools.find(tool => tool.name === call.name);
             if (restriction && !["read", "grep", "find", "ls"].includes(call.name) && tool?.metadata?.effect !== "read") return { block: restriction };
             const packagePolicy = packageReadGuard({ toolName: call.name, args: call.arguments });
-            if (packagePolicy?.arguments) return { arguments: packagePolicy.arguments };
             if (packagePolicy?.block) return { block: packagePolicy.block.reason || String(packagePolicy.block) };
             return undefined;
           },

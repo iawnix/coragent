@@ -29,7 +29,8 @@ export function createHostSessions({ sessionBackend, workspace, deduplicate, cli
 
   function emitSession(record, event = null, type = "event") {
     record.sequence += 1;
-    sessionSequences.set(keyFor(record.session.workspace_id, record.session.session_id), record.sequence);
+    const sessionKey = keyFor(record.session.workspace_id, record.session.session_id);
+    sessionSequences.set(sessionKey, record.sequence);
     record.updatedAt = new Date().toISOString();
     const params = { workspace_id: record.session.workspace_id, session_id: record.session.session_id, cursor: { epoch, sequence: record.sequence }, type, snapshot: { ...record.snapshot, online: true, can_prompt: true }, session: liveSummary(record), event };
     record.history ??= [];
@@ -52,14 +53,14 @@ export function createHostSessions({ sessionBackend, workspace, deduplicate, cli
     while (record.history.length > SESSION_EVENT_HISTORY_LIMIT || record.historyBytes > SESSION_EVENT_HISTORY_BYTES) {
       record.historyBytes -= record.history.shift().bytes;
     }
-    for (const client of clients) if (client.subscriptions.has(keyFor(params.workspace_id, params.session_id))) {
+    for (const client of clients) if (client.subscriptions.has(sessionKey)) {
       try { client.peer.notify("session/event", params); } catch { client.peer.close(); }
     }
     if (record.view) for (const client of clients) {
-      const stream = client.viewSubscriptions?.get(keyFor(params.workspace_id, params.session_id));
+      const stream = client.viewSubscriptions?.get(sessionKey);
       if (!stream) continue;
       const frame = stream.next(record.view);
-      if (frame) try { client.peer.notify("session/view", { workspace_id: params.workspace_id, session_id: params.session_id, frame }); }
+      if (frame) try { client.peer.notify("session/view", { workspace_id: record.session.workspace_id, session_id: record.session.session_id, frame }); }
       catch { client.peer.close(); }
     }
   }
@@ -142,11 +143,12 @@ export function createHostSessions({ sessionBackend, workspace, deduplicate, cli
       const sameEpoch = requestedCursor?.epoch === epoch;
       const afterSequence = sameEpoch ? requestedCursor.sequence : 0;
       const result = await readSession(params.workspace_id, params.session_id);
+      const sessionKey = keyFor(params.workspace_id, params.session_id);
       if (method === "session/attach") {
-        client.viewSubscriptions?.delete(keyFor(params.workspace_id, params.session_id));
-        client.subscriptions.add(keyFor(params.workspace_id, params.session_id));
+        client.viewSubscriptions?.delete(sessionKey);
+        client.subscriptions.add(sessionKey);
       }
-      const liveRecord = live.get(keyFor(params.workspace_id, params.session_id));
+      const liveRecord = live.get(sessionKey);
       const replay = sameEpoch ? (liveRecord?.history || []).map(row => row.item).filter(item => item.cursor.sequence > afterSequence) : [];
       const cursorSequence = liveRecord?.sequence ?? 0;
       const response = sanitizeClientResult({

@@ -495,33 +495,6 @@ def _validate_suite_identity(suite_root: Path, agent_root: Path) -> None:
         raise CoRAgentHostError(f"selected CoRAgent Package identity is invalid: {suite_root}")
 
 
-def _validate_agent_identity(agent_root: Path) -> None:
-    """Validate a standalone ``coragent`` release selected by its launcher."""
-
-    release_path = agent_root / ".coragent-release.json"
-    package_path = agent_root / "package.json"
-    for path, label in ((release_path, "CoRAgent release manifest"), (package_path, "Agent package manifest")):
-        if path.is_symlink() or not path.is_file():
-            raise CoRAgentHostError(f"selected CoRAgent Package has no valid {label}: {path}")
-    try:
-        manifest = json.loads(release_path.read_text(encoding="utf-8"))
-        package = json.loads(package_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise CoRAgentHostError(f"selected CoRAgent Package metadata is invalid: {exc}") from exc
-    package_meta = manifest.get("package") if isinstance(manifest, dict) else None
-    if (
-        not isinstance(manifest, dict)
-        or manifest.get("schema_version") not in {"coragent-release/1"}
-        or manifest.get("release_id") != agent_root.name
-        or not isinstance(package_meta, dict)
-        or package_meta.get("name") != "@iawnix/coragent"
-        or not isinstance(package, dict)
-        or package.get("name") != package_meta.get("name")
-        or package.get("version") != package_meta.get("version")
-    ):
-        raise CoRAgentHostError(f"selected CoRAgent Package identity is invalid: {agent_root}")
-
-
 def configure_runtime_environment(installation: Installation) -> None:
     os.environ.pop(ENV_OVERRIDE, None)
     os.environ.pop(DISABLE_REEXEC, None)
@@ -898,64 +871,6 @@ def bind_workspace_mode(workspace: Path, workspace_name: str) -> dict[str, objec
         raise CoRAgentHostError(f"CoRAgent workspace mode initialization failed: {exc}") from exc
 
 
-def acquire_root_agent_lock(workspace: Path, *, observer_on_contention: bool = False) -> int | None:
-    lock_path = workspace / ".pi" / "root-agent.lock"
-    descriptor = _open_root_agent_lock(lock_path)
-    try:
-        try:
-            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as exc:
-            if observer_on_contention:
-                os.close(descriptor)
-                return None
-            raise CoRAgentHostError(
-                f"another Root Agent already owns workspace {workspace}\n"
-                "CoRAgent: choose another --workspace name or stop the existing Root Agent",
-                code="session_writer_active",
-            ) from exc
-        _validate_root_agent_lock(descriptor, lock_path)
-        payload = f"pid={os.getpid()}\nstarted_at={_local_timestamp()}\n".encode("ascii")
-        os.ftruncate(descriptor, 0)
-        os.lseek(descriptor, 0, os.SEEK_SET)
-        os.write(descriptor, payload)
-        os.fsync(descriptor)
-        os.set_inheritable(descriptor, True)
-        return descriptor
-    except BaseException:
-        os.close(descriptor)
-        raise
-
-
-def _open_root_agent_lock(lock_path: Path) -> int:
-    if lock_path.is_symlink():
-        raise CoRAgentHostError(f"Root Agent lock cannot be a symbolic link: {lock_path}")
-    flags = os.O_RDWR | os.O_CREAT | os.O_NONBLOCK
-    if hasattr(os, "O_NOFOLLOW"):
-        flags |= os.O_NOFOLLOW
-    descriptor = os.open(lock_path, flags, 0o600)
-    try:
-        _validate_root_agent_lock(descriptor, lock_path)
-        return descriptor
-    except BaseException:
-        os.close(descriptor)
-        raise
-
-
-def _validate_root_agent_lock(descriptor: int, lock_path: Path) -> None:
-    opened = os.fstat(descriptor)
-    if not stat.S_ISREG(opened.st_mode):
-        raise CoRAgentHostError(f"Root Agent lock must be a regular file: {lock_path}")
-    current = lock_path.lstat()
-    if lock_path.parent.is_symlink() or (opened.st_dev, opened.st_ino) != (current.st_dev, current.st_ino):
-        raise CoRAgentHostError(f"Root Agent lock changed while opening: {lock_path}")
-
-
-def _local_timestamp() -> str:
-    from datetime import datetime
-
-    return datetime.now().astimezone().isoformat(timespec="seconds")
-
-
 def build_host_server_command(installation: Installation, request: LaunchRequest) -> list[str]:
     """Build the installation Host; its registry scans actual workspaces."""
     for option in ("--directory", "--server-id", "--session-dir", "--workspace"):
@@ -979,7 +894,6 @@ def build_host_server_command(installation: Installation, request: LaunchRequest
         "--state-root",
         str(state_root),
     ]
-    command.extend(request.pi_args)
     return command
 
 

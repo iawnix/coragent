@@ -101,11 +101,6 @@ export function contextInputBudget(contextWindow, { reserveTokens = 16384, maxIn
 export function createContextManager({ bridge, coordinator, sessionId, estimateContextTokens,
   inputTokens, reserveTokens = 16384,
   getCompactionPolicy = () => ({ reserveTokens, maxInputTokens: inputTokens }) }) {
-  // Pin the diagnostic treatment at session startup. Exact IDs limit the probe
-  // to selected sessions; task admission and execution checks still run normally.
-  const omitRuntimeControl = (process.env.CORAGENT_DEBUG_OMIT_RUNTIME_CONTROL_SESSIONS ?? "")
-    .split(/[,\s]+/u).filter(Boolean).includes(sessionId);
-
   async function projection(task, scope, eventIds) {
     const control = { task: projectDecisionTask(task) };
     const taskTokens = estimateContextTokens([envelope("research_context", control)]).tokens;
@@ -136,7 +131,6 @@ export function createContextManager({ bridge, coordinator, sessionId, estimateC
 
   return {
     async prepareControl(view, api, context, state = {}) {
-      if (omitRuntimeControl) return;
       const previous = controlAnchor(view.entries);
       if (controlMatches(previous, view, state) && controlVisible(previous, view.messages)) return;
       const readingGuidance = readingAdvisory(messagesForAdvisory(view.messages, previous));
@@ -153,7 +147,6 @@ export function createContextManager({ bridge, coordinator, sessionId, estimateC
     },
 
     checkControl(request, state) {
-      if (omitRuntimeControl) return;
       if (!request.view) throw new Error("control_context_missing: request admission requires the committed context view");
       const anchor = controlAnchor(request.view.entries);
       if (!controlMatches(anchor, request.view, state, request.messages) || !controlVisible(anchor, request.messages)) {
@@ -241,7 +234,7 @@ export function createContextManager({ bridge, coordinator, sessionId, estimateC
       const blocked = estimate.tokens > limit;
       const telemetry = { schema_version: "research-request-context/5", session_id: sessionId, request_id: requestId,
         input_tokens: estimate.tokens, usage_tokens: estimate.usageTokens, input_budget_tokens: limit,
-        control_mode: omitRuntimeControl ? "omitted" : "persistent", control_injected: false,
+        control_mode: "persistent", control_injected: false,
         control_present: control !== null, control_entry_id: anchor?.entry_id ?? null,
         control_tokens: control ? estimateContextTokens([control]).tokens : 0,
         output_reserve_tokens: request.maxTokens,

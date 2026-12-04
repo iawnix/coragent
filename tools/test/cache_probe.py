@@ -21,13 +21,17 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--live', action='store_true', help='Use the configured provider with synthetic data; incurs model usage.')
     parser.add_argument('--size-k', type=int, choices=[128, 256, 512], default=128, help='Approximate input size; actual tokens come from the response.')
-    parser.add_argument('--installation', type=Path, default=Path('/home/iaw/soft/coragent'))
+    default_install = os.environ.get('CORAGENT_INSTALL_ROOT')
+    parser.add_argument('--installation', type=Path, default=Path(default_install) if default_install else None,
+                        help='CoRAgent installation root (defaults to $CORAGENT_INSTALL_ROOT).')
     parser.add_argument('--pi-runtime', type=Path)
-    parser.add_argument('--provider', default='CPA')
-    parser.add_argument('--model', default='gpt-6-astra')
+    parser.add_argument('--provider', help='Configured provider name (required with --live).')
+    parser.add_argument('--model', help='Configured model ID (required with --live).')
     args = parser.parse_args()
     pi = args.pi_runtime
     if pi is None:
+        if args.installation is None:
+            parser.error('Specify --pi-runtime or --installation (or set CORAGENT_INSTALL_ROOT).')
         candidates = [p for p in (args.installation / 'runtimes/pi').iterdir()
                       if (p / 'packages/coding-agent/src/experimental/source-resolver.ts').is_file()]
         if len(candidates) != 1:
@@ -35,6 +39,8 @@ def main() -> int:
         pi = candidates[0]
     config = {'mode': 'live' if args.live else 'local', 'sizeK': args.size_k, 'piRoot': str(pi.resolve())}
     if args.live:
+        if args.installation is None or not args.provider or not args.model:
+            parser.error('--live requires --installation (or CORAGENT_INSTALL_ROOT), --provider, and --model.')
         root = args.installation / 'config'
         document = tomllib.loads((root / 'config.toml').read_text())
         provider = document['models']['providers'][args.provider]
@@ -57,7 +63,8 @@ def main() -> int:
                        'apiKey': key, 'headers': resolve(provider.get('headers', {})),
                        'compat': selected.get('compat', provider.get('compat'))})
     os.umask(0o077)
-    run = ROOT / 'local_debug/cache-probes' / (time.strftime('%Y%m%d-%H%M%S') + '-' + uuid.uuid4().hex[:8])
+    run = (ROOT / 'local_debug/scratch' / (time.strftime('%Y%m%d') + '-cache-probes')
+           / (time.strftime('%Y%m%d-%H%M%S') + '-' + uuid.uuid4().hex[:8]))
     run.mkdir(parents=True)
     for name in ('tmp', 'cache'):
         (run / name).mkdir()

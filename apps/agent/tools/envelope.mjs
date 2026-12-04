@@ -179,57 +179,5 @@ function isRecord(value) {
   return value && typeof value === "object" && !Array.isArray(value);
 }
 
-/**
- * Post-tool hook: preserve an existing envelope and set isError, or create a
- * minimal envelope for failures that occurred before the tool wrapper ran
- * (for example argument validation or a before-tool policy block).
- */
-export function markToolEnvelopeError(event) {
-  if (event?.details?.envelope?.schema_version === ERROR_SCHEMA) return { isError: true };
-  if (event?.isError !== true) return undefined;
-  const details = isRecord(event.details) ? event.details : {};
-  if (event?.recovery === true && event?.replay === "never") {
-    return {
-      details: {
-        ...details,
-        envelope: {
-          schema_version: ERROR_SCHEMA,
-          ok: false,
-          tool: typeof event.toolName === "string" ? event.toolName : null,
-          tool_call_id: typeof event.toolCallId === "string" && event.toolCallId ? event.toolCallId : null,
-          error: {
-            code: "tool_replay_forbidden",
-            message: `Tool ${event.toolName || "unknown"} cannot be replayed during recovery`,
-            retryable: false,
-            failure_class: "authorization",
-            action_outcome: "not_executed",
-          },
-        },
-      },
-      isError: true,
-    };
-  }
-  const failureClass = classifyToolFailure({ message: toolResultText(event.content), name: "ToolError" });
-  return {
-    details: {
-      ...details,
-      envelope: {
-        schema_version: ERROR_SCHEMA,
-        ok: false,
-        tool: typeof event.toolName === "string" ? event.toolName : null,
-        tool_call_id: typeof event.toolCallId === "string" && event.toolCallId ? event.toolCallId : null,
-        error: {
-          code: "tool_error",
-          message: toolResultText(event.content),
-          retryable: failureClass === "transient",
-          failure_class: failureClass,
-          action_outcome: "not_executed",
-        },
-      },
-    },
-    isError: true,
-  };
-}
-
 export const TOOL_RESULT_SCHEMA_VERSION = RESULT_SCHEMA;
 export const TOOL_ERROR_SCHEMA_VERSION = ERROR_SCHEMA;

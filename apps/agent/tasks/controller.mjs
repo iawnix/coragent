@@ -476,9 +476,9 @@ export function createTaskController({ harness, conversation, admission, LiveDoc
       }
       return { events: eligible, basis: task ? { task_revision: task.revision, control_epoch: task.control_epoch } : {} };
     },
-    async current(ctx) {
+    async current(ctx, { includeExecution = true } = {}) {
       const task = await getCurrent(ctx);
-      if (!task?.execution_selection) return task;
+      if (!includeExecution || !task?.execution_selection) return task;
       let jobs;
       try { jobs = await ownedJobs(task.user_task_id); }
       catch {

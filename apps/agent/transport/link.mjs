@@ -15,7 +15,7 @@ import {
   encodeControl,
   encodeHostData,
 } from "../../../packages/link/protocol.mjs";
-import { createWebSocketForwarder, holdSocket, releaseSocket } from "../../../packages/link/backpressure.mjs";
+import { createWebSocketForwarder } from "../../../packages/link/backpressure.mjs";
 
 const options = parseArguments(process.argv.slice(2));
 const createWebSocket = await resolveWebSocketFactory();
@@ -112,7 +112,7 @@ async function connectOnce() {
 function openLocalConnection(relay, connections, connectionId) {
   if (connections.has(connectionId)) throw new Error("Relay reused a Link connection ID");
   const local = createConnection({ path: options.socketPath });
-  const connection = { local, incoming: [], incomingBytes: 0, incomingPauseOwner: {} };
+  const connection = { local, incoming: [], incomingBytes: 0 };
   connections.set(connectionId, connection);
   const outgoing = createWebSocketForwarder({
     source: local,
@@ -130,7 +130,6 @@ function openLocalConnection(relay, connections, connectionId) {
     outgoing.stop();
     connection.incoming.length = 0;
     connection.incomingBytes = 0;
-    releaseSocket(relay, connection.incomingPauseOwner);
     if (!connections.delete(connectionId) || relay.readyState !== relay.OPEN) return;
     relay.send(encodeControl({ v: 1, type: "close", connectionId, code: 1000 }));
   });

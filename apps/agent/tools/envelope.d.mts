@@ -23,4 +23,3 @@ export function wrapToolForHarness(tool: any, options?: {
   toolContext?: import("./context.mjs").ToolExecutionContext;
   invocation?: (api: any) => { workspaceRoot?: string; sessionId?: string; operationId?: string };
 }): any;
-export function markToolEnvelopeError(event: any): { details: any; isError: true } | { isError: true } | undefined;
