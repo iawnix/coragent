@@ -157,82 +157,36 @@ def observation(task):
                 "resource_failure": resource_kind}}
 
 
-def _nonneg_int(record, *keys):
-    for key in keys:
-        value = record.get(key)
-        if type(value) is int and value >= 0:
-            return value
-    return None
-
-
-def _memory_mb(record, mb_keys, byte_keys):
-    for key in mb_keys:
-        value = record.get(key)
-        if type(value) is int and value >= 0:
-            return value
-    for key in byte_keys:
-        value = record.get(key)
-        if type(value) is int and value >= 0:
-            return value // (1024 * 1024)
-    return None
-
-
-def _node_online(record):
-    if isinstance(record.get("online"), bool):
-        return record["online"]
-    state = str(record.get("status") or record.get("state") or "").lower()
-    return state in {"online", "ready", "active", "idle", "busy", "hold", "held", "quarantined"}
-
-
-def _node_held(record):
-    for key in ("hold", "held", "quarantined", "draining"):
-        if record.get(key) is True:
-            return True
-    state = str(record.get("status") or record.get("state") or "").lower()
-    return state in {"hold", "held", "quarantined", "draining"}
+def _nonneg_int(record, key):
+    value = record.get(key)
+    return value if type(value) is int and value >= 0 else None
 
 
 def _normalize_node(record):
+    """Normalize one TriQueue v4 `tri node --json` record into scheduler capacity."""
     if not isinstance(record, dict):
         return None
-    name = record.get("name") or record.get("node")
+    name = record.get("name")
     if not isinstance(name, str) or not name:
         return None
-    cap_cpus = _nonneg_int(record, "cpus", "total_cpus", "cpu_total")
-    cap_mem = _memory_mb(record, ("memory_mb", "total_memory_mb"), ("memory_bytes", "total_memory_bytes", "mem_bytes", "mem_total_bytes"))
-    if cap_cpus is None or cap_mem is None:
+    cap_cpus = _nonneg_int(record, "cpu_total")
+    res_cpus = _nonneg_int(record, "cpu_used")
+    cap_mem_bytes = _nonneg_int(record, "memory_bytes")
+    res_mem_bytes = _nonneg_int(record, "memory_used")
+    if None in (cap_cpus, res_cpus, cap_mem_bytes, res_mem_bytes):
         return None
-    res_cpus = _nonneg_int(record, "used_cpus", "reserved_cpus", "allocated_cpus")
-    free_cpus = _nonneg_int(record, "free_cpus", "available_cpus")
-    if res_cpus is None and free_cpus is not None:
-        res_cpus = max(0, cap_cpus - free_cpus)
-    elif free_cpus is None and res_cpus is not None:
-        free_cpus = max(0, cap_cpus - res_cpus)
-    elif res_cpus is None and free_cpus is None:
-        return None
-    res_mem = _memory_mb(record, ("used_memory_mb", "reserved_memory_mb", "allocated_memory_mb"),
-                         ("used_memory_bytes", "reserved_memory_bytes", "allocated_memory_bytes", "used_mem_bytes", "reserved_mem_bytes"))
-    free_mem = _memory_mb(record, ("free_memory_mb", "available_memory_mb"),
-                          ("free_memory_bytes", "available_memory_bytes", "free_mem_bytes", "available_mem_bytes"))
-    if res_mem is None and free_mem is not None:
-        res_mem = max(0, cap_mem - free_mem)
-    elif free_mem is None and res_mem is not None:
-        free_mem = max(0, cap_mem - res_mem)
-    elif res_mem is None and free_mem is None:
-        return None
-    cap_gpus = _nonneg_int(record, "gpus", "total_gpus", "gpu_total")
-    res_gpus = _nonneg_int(record, "used_gpus", "reserved_gpus", "allocated_gpus")
-    free_gpus = _nonneg_int(record, "free_gpus", "available_gpus")
-    has_gpus = cap_gpus is not None and (cap_gpus > 0 or res_gpus is not None or free_gpus is not None)
+    cap_mem = cap_mem_bytes // (1024 * 1024)
+    res_mem = res_mem_bytes // (1024 * 1024)
+    free_cpus = max(0, cap_cpus - res_cpus)
+    free_mem = max(0, cap_mem - res_mem)
+    cap_gpus = _nonneg_int(record, "gpu_total")
+    res_gpus = _nonneg_int(record, "gpu_used")
+    has_gpus = cap_gpus is not None and cap_gpus > 0
     if has_gpus:
-        if res_gpus is None and free_gpus is not None:
-            res_gpus = max(0, cap_gpus - free_gpus)
-        elif free_gpus is None and res_gpus is not None:
-            free_gpus = max(0, cap_gpus - res_gpus)
-        elif res_gpus is None and free_gpus is None:
-            res_gpus, free_gpus = 0, cap_gpus
-    online = _node_online(record)
-    held = _node_held(record)
+        res_gpus = 0 if res_gpus is None else res_gpus
+        free_gpus = max(0, cap_gpus - res_gpus)
+    online = record.get("online") is True
+    held = record.get("quarantined") is True
     schedulable = online and not held
     capacity = {"cpus": cap_cpus, "memory_mb": cap_mem, **({"gpus": cap_gpus} if has_gpus else {})}
     reserved = {"cpus": res_cpus, "memory_mb": res_mem, **({"gpus": res_gpus} if has_gpus else {})}

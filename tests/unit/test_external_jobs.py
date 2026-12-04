@@ -868,16 +868,14 @@ def test_existing_submission_evidence_is_never_classified_as_preflight_rejection
 def test_tri_resources_observation_reports_per_node_capacity_and_filters_held_or_pinned_nodes(queue, tmp_path, monkeypatch):
     from research_agent.application.execution import dispatch
     root, _request, state = application_queue(queue, tmp_path, monkeypatch)
-    (state / 'nodes.json').write_text(json.dumps({
-        'nodes': [
-            {'name': 'fed1', 'online': True, 'hold': False, 'cpus': 16, 'used_cpus': 4,
-             'memory_bytes': 32768 * 1024**2, 'used_memory_bytes': 8192 * 1024**2, 'gpus': 2, 'used_gpus': 1},
-            {'name': 'fed2', 'online': True, 'hold': True, 'cpus': 16, 'used_cpus': 0,
-             'memory_bytes': 32768 * 1024**2, 'used_memory_bytes': 0, 'gpus': 2, 'used_gpus': 0},
-            {'name': 'fed3', 'online': False, 'hold': False, 'cpus': 8, 'used_cpus': 0,
-             'memory_bytes': 16384 * 1024**2, 'used_memory_bytes': 0, 'gpus': 0, 'used_gpus': 0},
-        ]
-    }))
+    (state / 'nodes.json').write_text(json.dumps([
+        {'name': 'fed1', 'online': True, 'quarantined': False, 'cpu_total': 16, 'cpu_used': 4,
+         'memory_bytes': 32768 * 1024**2, 'memory_used': 8192 * 1024**2, 'gpu_total': 2, 'gpu_used': 1},
+        {'name': 'fed2', 'online': True, 'quarantined': True, 'cpu_total': 16, 'cpu_used': 0,
+         'memory_bytes': 32768 * 1024**2, 'memory_used': 0, 'gpu_total': 2, 'gpu_used': 0},
+        {'name': 'fed3', 'online': False, 'quarantined': False, 'cpu_total': 8, 'cpu_used': 0,
+         'memory_bytes': 16384 * 1024**2, 'memory_used': 0, 'gpu_total': 0, 'gpu_used': 0},
+    ]))
     observed = dispatch('resources', {'root': str(root)})
     assert observed['available'] is True
     assert observed['executor'] == 'tri'
