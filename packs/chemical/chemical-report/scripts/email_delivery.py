@@ -14,8 +14,30 @@ def _email_scripts() -> Path:
     configured = os.environ.get("CORAGENT_EMAIL_SKILL", "").strip()
     if configured:
         return Path(configured).expanduser().resolve(strict=True)
-    # Source and installed skill trees keep core and chemical under the same skills root.
-    return Path(__file__).resolve().parents[3] / "core" / "email" / "scripts"
+    candidates: list[Path] = []
+    package_root = os.environ.get("CORAGENT_PACKAGE_ROOT", "").strip()
+    if package_root:
+        candidates.append(Path(package_root).expanduser() / "skills" / "core" / "email" / "scripts")
+    install_root = os.environ.get("CORAGENT_INSTALL_ROOT", "").strip()
+    if install_root:
+        root = Path(install_root).expanduser()
+        candidates.append(root / "current" / "agent" / "skills" / "core" / "email" / "scripts")
+        candidates.append(root / "current" / "skills" / "core" / "email" / "scripts")
+    here = Path(__file__).resolve()
+    if len(here.parents) > 4:
+        # Source checkout: packs/chemical/chemical-report/scripts/email_delivery.py -> <repo>/skills/core/email/scripts
+        candidates.append(here.parents[4] / "skills" / "core" / "email" / "scripts")
+        # Installed pack: <install_root>/packs/chemical/chemical-report/scripts/email_delivery.py -> <install_root>/current/agent/...
+        candidates.append(here.parents[4] / "current" / "agent" / "skills" / "core" / "email" / "scripts")
+    if len(here.parents) > 3:
+        # Legacy skills/chemical/ layout fallback.
+        candidates.append(here.parents[3] / "core" / "email" / "scripts")
+    for candidate in candidates:
+        if (candidate / "notify_lib").is_dir():
+            return candidate.resolve()
+    raise FileNotFoundError(
+        "Core email skill scripts (notify_lib) not found; set CORAGENT_EMAIL_SKILL or CORAGENT_PACKAGE_ROOT"
+    )
 
 
 EMAIL_SCRIPTS = _email_scripts()

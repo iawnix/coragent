@@ -91,3 +91,21 @@ def test_delivery_evidence_recovers_projection_without_changing_delivery(tmp_pat
     assert len(list((tmp_path / "operations/events").glob("*.json"))) == 1
     assert len(list((tmp_path / "operations/event-projections").glob("*.json"))) == 1
     assert receipt.read_text() == original
+
+
+def test_email_delivery_resolves_core_email_scripts_standalone():
+    import os
+    import subprocess
+    import sys
+
+    repo_root = Path(__file__).resolve().parents[2]
+    script = repo_root / "packs/chemical/chemical-report/scripts/email_delivery.py"
+    clean_env = {k: v for k, v in os.environ.items() if k not in {
+        "CORAGENT_EMAIL_SKILL", "CORAGENT_PACKAGE_ROOT", "CORAGENT_INSTALL_ROOT", "PYTHONPATH",
+    }}
+    clean_env["PYTHONPATH"] = str(repo_root / "backend/src")
+    completed = subprocess.run(
+        [sys.executable, "-B", str(script), "--help"],
+        env=clean_env, capture_output=True, text=True, check=True,
+    )
+    assert "usage" in completed.stdout.lower()
