@@ -50,8 +50,11 @@ export async function createCoRAgentHarnessBackend(options = {}) {
   }
   function publish(binding) {
     if (closed || binding.closed || removals.has(binding.key)) return;
+    const lane = binding.snapshot;
+    const failure = lane.operation === null ? normalizeOperationFailure(lane.lastResult) : null;
     eventHandler({ workspace_id: binding.summary.workspaceId, session_id: binding.summary.id,
-      session: summaryFor(binding.summary, binding), snapshot: hostSnapshot(binding.snapshot), view: binding.view, event: null });
+      session: summaryFor(binding.summary, binding), getSnapshot: () => hostSnapshot(lane),
+      failure, view: binding.view, event: null });
   }
   async function serviceCall(binding, service, method, ...args) {
     return binding.worker.request("service", { service, method, hasArgs: args.length > 0, ...(args.length > 0 ? { args: args[0] } : {}) });

@@ -27,34 +27,44 @@ export function createHostSessions({ sessionBackend, workspace, deduplicate, cli
     return sessionBackend.readSession(workspaceId, sessionId);
   }
 
+  const eventConsumers = new Set();
+
+  function hasEventSubscribers(sessionKey) {
+    for (const client of clients) if (client.subscriptions.has(sessionKey)) return true;
+    return false;
+  }
+
   function emitSession(record, event = null, type = "event") {
     record.sequence += 1;
     const sessionKey = keyFor(record.session.workspace_id, record.session.session_id);
     sessionSequences.set(sessionKey, record.sequence);
     record.updatedAt = new Date().toISOString();
-    const params = { workspace_id: record.session.workspace_id, session_id: record.session.session_id, cursor: { epoch, sequence: record.sequence }, type, snapshot: { ...record.snapshot, online: true, can_prompt: true }, session: liveSummary(record), event };
-    record.history ??= [];
-    const item = Object.freeze({
-      cursor: params.cursor,
-      type: params.type,
-      snapshot: params.snapshot,
-      session: params.session,
-      event: params.event,
-    });
-    const messages = params.snapshot.messages;
-    let messageBytes = messageSizes.get(messages);
-    if (messageBytes === undefined) {
-      messageBytes = Buffer.byteLength(JSON.stringify(messages)); messageSizes.set(messages, messageBytes);
-    }
-    // Historical messages are immutable and shared across token updates.
-    const bytes = Buffer.byteLength(JSON.stringify({ ...item, snapshot: { ...item.snapshot, messages: [] } })) - 2 + messageBytes;
-    record.history.push({ item, bytes });
-    record.historyBytes = (record.historyBytes || 0) + bytes;
-    while (record.history.length > SESSION_EVENT_HISTORY_LIMIT || record.historyBytes > SESSION_EVENT_HISTORY_BYTES) {
-      record.historyBytes -= record.history.shift().bytes;
-    }
-    for (const client of clients) if (client.subscriptions.has(sessionKey)) {
-      try { client.peer.notify("session/event", params); } catch { client.peer.close(); }
+    const subscribed = hasEventSubscribers(sessionKey);
+    if ((eventConsumers.has(sessionKey) || subscribed) && record.snapshot) {
+      const params = { workspace_id: record.session.workspace_id, session_id: record.session.session_id, cursor: { epoch, sequence: record.sequence }, type, snapshot: { ...record.snapshot, online: true, can_prompt: true }, session: liveSummary(record), event };
+      record.history ??= [];
+      const item = Object.freeze({
+        cursor: params.cursor,
+        type: params.type,
+        snapshot: params.snapshot,
+        session: params.session,
+        event: params.event,
+      });
+      const messages = params.snapshot.messages;
+      let messageBytes = messageSizes.get(messages);
+      if (messageBytes === undefined) {
+        messageBytes = Buffer.byteLength(JSON.stringify(messages)); messageSizes.set(messages, messageBytes);
+      }
+      // Historical messages are immutable and shared across token updates.
+      const bytes = Buffer.byteLength(JSON.stringify({ ...item, snapshot: { ...item.snapshot, messages: [] } })) - 2 + messageBytes;
+      record.history.push({ item, bytes });
+      record.historyBytes = (record.historyBytes || 0) + bytes;
+      while (record.history.length > SESSION_EVENT_HISTORY_LIMIT || record.historyBytes > SESSION_EVENT_HISTORY_BYTES) {
+        record.historyBytes -= record.history.shift().bytes;
+      }
+      if (subscribed) for (const client of clients) if (client.subscriptions.has(sessionKey)) {
+        try { client.peer.notify("session/event", params); } catch { client.peer.close(); }
+      }
     }
     if (record.view) for (const client of clients) {
       const stream = client.viewSubscriptions?.get(sessionKey);
@@ -72,22 +82,27 @@ export function createHostSessions({ sessionBackend, workspace, deduplicate, cli
     if (typeof workspaceId !== "string" || typeof sessionId !== "string") return;
     const key = keyFor(workspaceId, sessionId);
     let record = live.get(key);
+    const wantsSnapshot = Boolean(eventConsumers.has(key) || hasEventSubscribers(key) || value.snapshot !== undefined);
+    const snapshot = wantsSnapshot
+      ? sanitizeSnapshot(value.snapshot !== undefined ? value.snapshot : value.getSnapshot?.())
+      : null;
     if (!record) {
       record = {
         peer: { isClosed: () => false },
         sequence: sessionSequences.get(key) || 0,
         updatedAt: new Date().toISOString(),
         history: [],
-        snapshot: sanitizeSnapshot(value.snapshot),
+        snapshot,
         session: { ...(value.session || {}), workspace_id: workspaceId, session_id: sessionId, online: true },
       };
       live.set(key, record);
     } else {
-      record.snapshot = sanitizeSnapshot(value.snapshot);
+      if (snapshot !== null) record.snapshot = snapshot;
       record.session = { ...record.session, ...(value.session || {}), workspace_id: workspaceId, session_id: sessionId, online: true };
     }
-    if (value.view) record.view = { ...value.view, failure: record.snapshot.runtime_error ?? null };
-    else if (record.view) record.view = { ...record.view, failure: record.snapshot.runtime_error ?? null };
+    const failure = "failure" in value ? (value.failure ?? null) : (record.snapshot?.runtime_error ?? null);
+    if (value.view) record.view = { ...value.view, failure };
+    else if (record.view) record.view = { ...record.view, failure };
     emitSession(record, value.event ?? null, value.event === null ? "snapshot" : "event");
   }
 
@@ -144,6 +159,7 @@ export function createHostSessions({ sessionBackend, workspace, deduplicate, cli
       const afterSequence = sameEpoch ? requestedCursor.sequence : 0;
       const result = await readSession(params.workspace_id, params.session_id);
       const sessionKey = keyFor(params.workspace_id, params.session_id);
+      eventConsumers.add(sessionKey);
       if (method === "session/attach") {
         client.viewSubscriptions?.delete(sessionKey);
         client.subscriptions.add(sessionKey);
@@ -174,8 +190,11 @@ export function createHostSessions({ sessionBackend, workspace, deduplicate, cli
         const result = method === "session/create"
           ? await sessionBackend.createSession({ workspace_id: params.workspace_id, session_id: params.session_id, model: params.model })
           : await sessionBackend.resumeSession({ workspace_id: params.workspace_id, session_id: params.session_id, model: params.model });
+        const sessionKey = keyFor(params.workspace_id, result.session.session_id);
+        if (params.presentation !== "terminal") eventConsumers.add(sessionKey);
         acceptBackendEvent({ workspace_id: params.workspace_id, session_id: result.session.session_id, snapshot: result.snapshot, session: result.session, event: null });
-        return sanitizeClientResult({ ...result, cursor: { epoch, sequence: live.get(keyFor(params.workspace_id, result.session.session_id)).sequence } }, params.presentation === "terminal");
+        const createdRecord = live.get(sessionKey);
+        return sanitizeClientResult({ ...result, cursor: { epoch, sequence: createdRecord.sequence } }, params.presentation === "terminal");
       });
     }
     if (method === "session/remove") {
@@ -185,6 +204,7 @@ export function createHostSessions({ sessionBackend, workspace, deduplicate, cli
         const removed = await sessionBackend.removeSession(params.workspace_id, params.session_id);
         live.delete(key);
         sessionSequences.delete(key);
+        eventConsumers.delete(key);
         for (const peerClient of clients) {
           peerClient.subscriptions.delete(key);
           peerClient.viewSubscriptions?.delete(key);
