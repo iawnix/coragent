@@ -131,6 +131,7 @@ broker, or alternate session owner.
 3. Build the optional Web component when requested by the release plan.
 4. Build the suite package with `npm run release:build` and inspect its manifest.
 5. Test installation into a fresh private directory and start one installation Host.
+6. Update version strings with `python3 tools/version.py set <version>`, commit, and push a matching `v<version>` tag (for example `v0.20.0` on `main`, or `v0.20.0-rc.1` on `dev` for a prerelease). Pushing a `v*` tag triggers `.github/workflows/release.yml` to verify version consistency, build the suite package, generate `SHA256SUMS.txt`, and publish a GitHub Release (tags containing `-` are automatically marked as prereleases). Pushes to `main` and `dev` as well as pull requests run `.github/workflows/ci.yml`.
 
 The package manifest, archive digest, selected Agent component, and Pi source
 commit must agree. Never publish a dirty source tree or modify a release after

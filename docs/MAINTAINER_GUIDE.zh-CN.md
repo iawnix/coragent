@@ -113,6 +113,7 @@ session owner。
 3. 按发布计划构建可选 Web component。
 4. 使用 `npm run release:build` 构建 suite 并检查 manifest。
 5. 在新的私有目录安装并启动一个安装级 Host。
+6. 使用 `python3 tools/version.py set <version>` 同步版本号并提交后，推送匹配的 `v<version>` Tag（例如正式版在 `main` 上打 `v0.20.0`，预发布可在 `dev` 上打 `v0.20.0-rc.1`）；推送 `v*` Tag 会自动触发 `.github/workflows/release.yml` 校验版本、构建完整发布包、生成 `SHA256SUMS.txt` 并创建 GitHub Release（含 `-` 的 Tag 自动标记为 Pre-release）。`main` 与 `dev` 分支的推送及 Pull Request 均会触发 `.github/workflows/ci.yml`。
 
 package manifest、archive digest、Agent component 和 Pi source commit 必须一致。不要
 发布 dirty source，也不要修改已 content-addressed 的 release。回滚只切换已验证的

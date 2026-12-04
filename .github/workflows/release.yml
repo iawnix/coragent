@@ -1,0 +1,120 @@
+name: Release
+on:
+  push:
+    tags:
+      - 'v*'
+permissions:
+  contents: write
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  release:
+    name: Build and publish release
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install release build dependencies
+        shell: bash
+        run: python3 -m pip install --upgrade "setuptools>=77" wheel "jsonschema>=4.23,<5" "packaging>=24,<27"
+      - name: Verify release tag matches package version
+        id: meta
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          pkg_version="$(python3 -B -c 'import json; print(json.load(open("package.json", encoding="utf-8"))["version"])')"
+          expected_tag="v${pkg_version}"
+          if [ "$TAG" != "$expected_tag" ]; then
+            echo "Release tag '$TAG' does not match package.json version '$pkg_version' (expected '$expected_tag')." >&2
+            echo "Run 'python3 tools/version.py set <version>' and commit before tagging." >&2
+            exit 1
+          fi
+          if [[ "$TAG" == *-* ]]; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Run pre-release static checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PYTHONDONTWRITEBYTECODE=1
+          export PYTHONPATH="$PWD/backend/src:$PWD/packaging"
+          python3 -B tools/version.py check
+          python3 -B tools/layout.py --check
+          python3 -B tools/generate_contracts.py --check
+          python3 -B tools/update_resources.py --check
+          python3 -B tools/lint_architecture.py
+          python3 -B tools/lint_skills.py
+          python3 -B tools/lint_public_surface.py
+          python3 -B packaging/coragent_packaging/build/check_package.py
+      - name: Build validated CoRAgent suite package
+        id: build
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PYTHONDONTWRITEBYTECODE=1
+          dist_dir="$RUNNER_TEMP/release-dist"
+          rm -rf "$dist_dir"
+          mkdir -p "$dist_dir"
+          python3 -B packaging/coragent_packaging/build/build_package.py \
+            --output-dir "$dist_dir" \
+            --json > "$RUNNER_TEMP/build-package.json"
+          cat "$RUNNER_TEMP/build-package.json"
+
+          archive_path="$(python3 -B -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["archive"])' "$RUNNER_TEMP/build-package.json")"
+          manifest_path="$(python3 -B -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["manifest"])' "$RUNNER_TEMP/build-package.json")"
+          test -f "$archive_path"
+          test -f "$manifest_path"
+
+          (
+            cd "$dist_dir"
+            sha256sum "$(basename "$archive_path")" "$(basename "$manifest_path")" > SHA256SUMS.txt
+            sha256sum -c SHA256SUMS.txt
+          )
+
+          {
+            echo "archive=$archive_path"
+            echo "manifest=$manifest_path"
+            echo "checksums=$dist_dir/SHA256SUMS.txt"
+          } >> "$GITHUB_OUTPUT"
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          IS_PRERELEASE: ${{ steps.meta.outputs.prerelease }}
+          ARCHIVE_PATH: ${{ steps.build.outputs.archive }}
+          MANIFEST_PATH: ${{ steps.build.outputs.manifest }}
+          CHECKSUMS_PATH: ${{ steps.build.outputs.checksums }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "GitHub Release '$TAG' already exists; refusing to overwrite an immutable release." >&2
+            exit 1
+          fi
+          args=(
+            "$TAG"
+            "$ARCHIVE_PATH"
+            "$MANIFEST_PATH"
+            "$CHECKSUMS_PATH"
+            --verify-tag
+            --title "CoRAgent $TAG"
+            --generate-notes
+          )
+          if [ "$IS_PRERELEASE" = "true" ]; then
+            args+=(--prerelease)
+          fi
+          gh release create "${args[@]}"
+      # Only validated release archives, manifests and checksums are published; private test roots and logs are never uploaded.
