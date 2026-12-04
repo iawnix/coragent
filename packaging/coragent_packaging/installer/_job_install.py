@@ -168,7 +168,7 @@ def plan(args, package=ROOT):
             raise ValueError('execution configuration required: the requested target is not configured')
         return {'schema_version': 'coragent-job-install/1', 'settings': None, 'qrun': [],
                 'environments': [], 'targets': [], 'inputs': inputs, 'resolver': resolver.decode() if resolver else None,
-                'resolver_bindings': [], 'remote_resolvers': {}, 'configuration_source': 'not_configured',
+                'resolver_bindings': [], 'pack_env_bindings': [], 'remote_resolvers': {}, 'configuration_source': 'not_configured',
                 'profiles': {}, 'install_root': str(root)}
     settings = contract().validate_job_config(tomllib.loads(raw.decode()))
     settings = copy.deepcopy(settings)
@@ -249,34 +249,67 @@ def plan(args, package=ROOT):
     selected_targets.update(name for name, target in settings['targets'].items() if target['kind'] == 'local')
     if selected_targets - settings['targets'].keys():
         raise ValueError('verification target is not configured')
-    resolver_path = app_paths(root).resolver_config
-    resolver_bindings, remote_resolvers = [], {}
-    for name, target in settings['targets'].items():
-        structure = target.get('backends', {}).get('structure')
-        if structure is None or resolver is None:
+    resolver_bindings, pack_env_bindings, remote_resolvers = [], [], {}
+    from research_agent.foundation.packs import discover_pack_config_sections
+    pack_sections = discover_pack_config_sections(package_root=package, install_root=root, pack_dirs=pack_dirs)
+    pack_config_injections = []
+    if resolver is not None and 'name_resolver' in pack_sections:
+        pack_config_injections.append((pack_sections['name_resolver'], resolver, app_paths(root).resolver_config))
+    for section_name, section_spec in pack_sections.items():
+        if section_name == 'name_resolver':
             continue
-        variables = structure.setdefault('environment', {})
-        if {'CORAGENT_NAME_RESOLVER_CONFIG', 'CORAGENT_INSTALL_ROOT'} & variables.keys():
+        pack_table = document.get('packs', {}).get(section_spec['pack_id'], {})
+        if isinstance(pack_table, dict) and section_name in pack_table and isinstance(pack_table[section_name], dict):
+            filename = section_spec.get('generated_filename') or f"{section_name}.toml"
+            pack_config_injections.append((
+                section_spec,
+                toml_bytes(pack_table[section_name]),
+                app_paths(root).generated / 'packs' / section_spec['pack_id'] / filename,
+            ))
+    for section_spec, raw_bytes, local_path in pack_config_injections:
+        env_var = section_spec.get('env_var')
+        inject_backends = section_spec.get('inject_backends') or []
+        if not env_var or not inject_backends:
             continue
-        row = next((item for item in rows if item['target'] == name and item['store'] and item.get('prepare')), None)
-        if target['kind'] == 'local':
-            variables['CORAGENT_NAME_RESOLVER_CONFIG'] = str(resolver_path)
-            resolver_bindings.append(name)
-        elif row:
-            remote_configuration = tomllib.loads(resolver.decode())
-            for backend, backend_settings in remote_configuration.get('backends', {}).items():
-                backend_settings['cache_dir'] = str(PurePosixPath(row['store']) / 'cache/name-resolver' / backend)
-            remote_content = toml_bytes(remote_configuration)
-            variables['CORAGENT_NAME_RESOLVER_CONFIG'] = str(PurePosixPath(row['store']) / 'resolver' /
-                digest(remote_content) / 'name-resolver.toml')
-            remote_resolvers[name] = {'path': variables['CORAGENT_NAME_RESOLVER_CONFIG'], 'content': remote_content.decode()}
-            resolver_bindings.append(name)
+        cache_subdir = section_spec.get('remote_cache_subdir')
+        filename = section_spec.get('generated_filename') or local_path.name
+        for name, target in settings['targets'].items():
+            for backend_name in inject_backends:
+                backend_cfg = target.get('backends', {}).get(backend_name)
+                if backend_cfg is None:
+                    continue
+                variables = backend_cfg.setdefault('environment', {})
+                if {env_var, 'CORAGENT_INSTALL_ROOT'} & variables.keys():
+                    continue
+                row = next((item for item in rows if item['target'] == name and item['store'] and item.get('prepare')), None)
+                if target['kind'] == 'local':
+                    variables[env_var] = str(local_path)
+                    resolver_bindings.append(name)
+                    pack_env_bindings.append({
+                        'target': name,
+                        'backend': backend_name,
+                        'env_var': env_var,
+                        'filename': filename,
+                        'content': raw_bytes.decode(),
+                    })
+                elif row:
+                    remote_configuration = tomllib.loads(raw_bytes.decode())
+                    if cache_subdir and isinstance(remote_configuration.get('backends'), dict):
+                        for backend, backend_settings in remote_configuration['backends'].items():
+                            if isinstance(backend_settings, dict):
+                                backend_settings['cache_dir'] = str(PurePosixPath(row['store']) / cache_subdir / backend)
+                    remote_content = toml_bytes(remote_configuration)
+                    variables[env_var] = str(PurePosixPath(row['store']) / section_spec['section'] /
+                        digest(remote_content) / filename)
+                    remote_resolvers[name] = {'path': variables[env_var], 'content': remote_content.decode()}
+                    resolver_bindings.append(name)
     contract().validate_job_config(settings)
     from coragent_packaging.installer import _qrun_install
     pools = _qrun_install.plan(args, settings)
     return {'schema_version': 'coragent-job-install/1', 'settings': settings, 'qrun': pools,
             'environments': rows, 'targets': sorted(selected_targets), 'inputs': inputs,
-            'resolver': resolver.decode() if resolver is not None else None, 'resolver_bindings': resolver_bindings, 'remote_resolvers': remote_resolvers,
+            'resolver': resolver.decode() if resolver is not None else None, 'resolver_bindings': resolver_bindings,
+            'pack_env_bindings': pack_env_bindings, 'remote_resolvers': remote_resolvers,
             'configuration_source': 'supplied' if args.job_config else 'preserved' if raw else 'generated',
             'profiles': available, 'install_root': str(root),
             'previous_execution_sha256': execution_digest(document['execution']) if 'execution' in document else None}
@@ -386,12 +419,14 @@ def prepare(value, args, package, python):
     resolver = stage / 'name-resolver.toml'
     if value['resolver'] is not None:
         write_private(resolver, value['resolver'].encode())
-    # Candidate Jobs read the candidate resolver; publication uses the final
+    # Candidate Jobs read staged Domain Pack configs; publication uses the final
     # installation path and is checked again before any service activation.
-    for name in value['resolver_bindings']:
-        target = candidate['targets'][name]
-        if target['kind'] == 'local':
-            target['backends']['structure']['environment']['CORAGENT_NAME_RESOLVER_CONFIG'] = str(resolver)
+    for entry in value.get('pack_env_bindings', []):
+        target = candidate['targets'].get(entry['target'])
+        if target and target['kind'] == 'local':
+            staged_cfg = stage / entry['filename']
+            write_private(staged_cfg, entry['content'].encode())
+            target['backends'][entry['backend']]['environment'][entry['env_var']] = str(staged_cfg)
     config = stage / 'job.toml'
     write_private(config, toml_bytes(contract().configuration_document(candidate)))
     report = stage / 'readiness.json'

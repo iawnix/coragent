@@ -82,8 +82,22 @@ def resolve_preview_pack_dirs(
     *,
     install_root: Path | None = None,
     source_root: Path | None = None,
-) -> list[Path]:
+) -> list[Path] | None:
     """Collect physical pack directories for pre-install planning (dry-run / job profiles)."""
+    has_explicit = bool(specs)
+    installed_dir = app_paths(install_root).packs if install_root is not None else None
+    installed_exists = bool(installed_dir is not None and installed_dir.is_dir())
+    install_initialized = bool(
+        install_root is not None
+        and (
+            (Path(install_root) / "installation.json").exists()
+            or (Path(install_root) / "current").exists()
+            or installed_exists
+        )
+    )
+    if not has_explicit and not install_initialized:
+        # Allow source-checkout development/unit-test fallback unless CORAGENT_PACK_DIRS is set.
+        return None
     dirs: list[Path] = []
     seen_ids: set[str] = set()
     for spec in specs or []:
@@ -98,13 +112,11 @@ def resolve_preview_pack_dirs(
         finally:
             if tmp is not None:
                 tmp.cleanup()
-    if install_root is not None:
-        installed_dir = app_paths(install_root).packs
-        if installed_dir.is_dir():
-            for existing in discover_packs(pack_dirs=[installed_dir]):
-                if existing["id"] not in seen_ids:
-                    seen_ids.add(existing["id"])
-                    dirs.append(existing["root"])
+    if installed_exists and installed_dir is not None:
+        for existing in discover_packs(pack_dirs=[installed_dir]):
+            if existing["id"] not in seen_ids:
+                seen_ids.add(existing["id"])
+                dirs.append(existing["root"])
     return dirs
 
 

@@ -14,5 +14,17 @@
     "environments/manifest.json"
   ],
   "name_resolver_config": "material-preparation/scripts/materials/name_resolver_config.py",
+  "config_sections": {
+    "name_resolver": {
+      "validator": "material-preparation/scripts/materials/name_resolver_config.py",
+      "validator_function": "parse_name_resolver_config",
+      "generated_filename": "name-resolver.toml",
+      "env_var": "CORAGENT_NAME_RESOLVER_CONFIG",
+      "inject_backends": [
+        "structure"
+      ],
+      "remote_cache_subdir": "cache/name-resolver"
+    }
+  },
   "resources": "resources.json"
 }

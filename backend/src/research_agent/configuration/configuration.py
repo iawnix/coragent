@@ -10,7 +10,7 @@ import tomllib
 
 SCHEMA = 1
 SECTIONS = {'schema_version', 'paths', 'service', 'models', 'execution', 'notifications',
-            'name_resolver', 'web', 'remote_host', 'phone', 'runtime'}
+            'name_resolver', 'packs', 'web', 'remote_host', 'phone', 'runtime'}
 
 
 def _thinking_levels(value, *, encode):
@@ -201,3 +201,10 @@ def validate_settings(document):
         for key in keys:
             if key in document.get(section, {}) and type(document[section][key]) is not bool:
                 raise ValueError(f'{section}.{key} must be a boolean')
+    packs_table = document.get('packs')
+    if packs_table is not None:
+        if not isinstance(packs_table, dict):
+            raise ValueError('packs must be a table')
+        for pack_id, pack_cfg in packs_table.items():
+            if not isinstance(pack_id, str) or not pack_id.strip() or not isinstance(pack_cfg, dict):
+                raise ValueError(f'packs.{pack_id} must be a table')

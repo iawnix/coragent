@@ -9,6 +9,7 @@ integrity rules.
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -22,6 +23,9 @@ RESOURCES_SCHEMA = "coragent-resources/1"
 PACK_DIRS_ENV = "CORAGENT_PACK_DIRS"
 INSTALL_ROOT_ENV = "CORAGENT_INSTALL_ROOT"
 PACK_ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+SECTION_NAME_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+ENV_VAR_PATTERN = re.compile(r"^[A-Z][A-Z0-9_]{0,127}$")
+IDENTIFIER_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
 def _owned_relative(root: Path, value: str, *, allow_dot: bool = False) -> Path:
@@ -141,6 +145,51 @@ def verify_pack(pack_root: str | Path, *, verify_resources: bool = True) -> dict
         if not name_resolver_path.is_file():
             raise ValueError(f"domain pack {pack_id} name_resolver_config is missing: {name_resolver_rel}")
 
+    raw_sections = manifest.get("config_sections", {})
+    if not isinstance(raw_sections, dict):
+        raise ValueError(f"domain pack {pack_id} config_sections must be an object")
+    config_sections: dict[str, dict[str, Any]] = {}
+    for sec_name, spec in raw_sections.items():
+        if not isinstance(sec_name, str) or not SECTION_NAME_PATTERN.fullmatch(sec_name):
+            raise ValueError(f"domain pack {pack_id} has invalid config section name: {sec_name!r}")
+        if not isinstance(spec, dict):
+            raise ValueError(f"domain pack {pack_id} config_sections.{sec_name} must be an object")
+        validator_rel = spec.get("validator")
+        validator_fn = spec.get("validator_function")
+        if not isinstance(validator_rel, str) or not validator_rel:
+            raise ValueError(f"domain pack {pack_id} config_sections.{sec_name}.validator is required")
+        if not isinstance(validator_fn, str) or not IDENTIFIER_PATTERN.fullmatch(validator_fn):
+            raise ValueError(f"domain pack {pack_id} config_sections.{sec_name}.validator_function is invalid")
+        validator_path = _owned_relative(root, validator_rel)
+        if not validator_path.is_file():
+            raise ValueError(f"domain pack {pack_id} config_sections.{sec_name}.validator is missing: {validator_rel}")
+        env_var = spec.get("env_var")
+        if env_var is not None and (not isinstance(env_var, str) or not ENV_VAR_PATTERN.fullmatch(env_var)):
+            raise ValueError(f"domain pack {pack_id} config_sections.{sec_name}.env_var is invalid: {env_var!r}")
+        inject_backends = _string_list(spec, "inject_backends")
+        generated_filename = spec.get("generated_filename")
+        if generated_filename is not None:
+            if not isinstance(generated_filename, str) or "/" in generated_filename or "\\" in generated_filename or generated_filename in {"", ".", ".."}:
+                raise ValueError(f"domain pack {pack_id} config_sections.{sec_name}.generated_filename is invalid")
+        remote_cache_subdir = spec.get("remote_cache_subdir")
+        if remote_cache_subdir is not None:
+            if not isinstance(remote_cache_subdir, str) or not remote_cache_subdir or "\\" in remote_cache_subdir:
+                raise ValueError(f"domain pack {pack_id} config_sections.{sec_name}.remote_cache_subdir is invalid")
+            rel_sub = PurePosixPath(remote_cache_subdir)
+            if rel_sub.is_absolute() or ".." in rel_sub.parts or rel_sub.as_posix() != remote_cache_subdir:
+                raise ValueError(f"domain pack {pack_id} config_sections.{sec_name}.remote_cache_subdir must be relative")
+        config_sections[sec_name] = {
+            "pack_id": pack_id,
+            "section": sec_name,
+            "validator": validator_rel,
+            "validator_path": validator_path,
+            "validator_function": validator_fn,
+            "env_var": env_var,
+            "inject_backends": inject_backends,
+            "generated_filename": generated_filename,
+            "remote_cache_subdir": remote_cache_subdir,
+        }
+
     resources_rel = manifest.get("resources", "resources.json")
     if not isinstance(resources_rel, str) or not resources_rel:
         raise ValueError(f"domain pack {pack_id} resources manifest path is invalid")
@@ -183,6 +232,7 @@ def verify_pack(pack_root: str | Path, *, verify_resources: bool = True) -> dict
         "execution": execution_paths,
         "environments": environment_paths,
         "name_resolver_config": name_resolver_path,
+        "config_sections": config_sections,
     }
 
 
@@ -268,13 +318,81 @@ def discover_packs(
     return packs
 
 
+def discover_pack_config_sections(
+    *,
+    package_root: str | Path | None = None,
+    install_root: str | Path | None = None,
+    pack_dirs: Iterable[str | Path] | None = None,
+    verify_resources: bool = True,
+) -> dict[str, dict[str, Any]]:
+    """Return declarative config section contracts owned by installed Domain Packs."""
+    sections: dict[str, dict[str, Any]] = {}
+    for pack in discover_packs(
+        package_root=package_root,
+        install_root=install_root,
+        pack_dirs=pack_dirs,
+        verify_resources=verify_resources,
+    ):
+        pack_sections = dict(pack.get("config_sections") or {})
+        if "name_resolver" not in pack_sections and pack.get("name_resolver_config") is not None:
+            pack_sections["name_resolver"] = {
+                "pack_id": pack["id"],
+                "section": "name_resolver",
+                "validator_path": pack["name_resolver_config"],
+                "validator_function": "parse_name_resolver_config",
+                "env_var": "CORAGENT_NAME_RESOLVER_CONFIG",
+                "inject_backends": ["structure"],
+                "generated_filename": "name-resolver.toml",
+                "remote_cache_subdir": "cache/name-resolver",
+            }
+        for name, spec in pack_sections.items():
+            if name in sections:
+                raise ValueError(
+                    f"duplicate domain pack config section {name!r}: {sections[name]['pack_id']} and {pack['id']}"
+                )
+            sections[name] = spec
+    return sections
+
+
+def validate_pack_config_section(
+    section_name: str,
+    value: Any,
+    *,
+    package_root: str | Path | None = None,
+    install_root: str | Path | None = None,
+    pack_dirs: Iterable[str | Path] | None = None,
+) -> Any:
+    """Validate a pack-owned configuration section using its declaring Domain Pack."""
+    sections = discover_pack_config_sections(
+        package_root=package_root,
+        install_root=install_root,
+        pack_dirs=pack_dirs,
+    )
+    spec = sections.get(section_name)
+    if spec is None:
+        if not value:
+            return {}
+        raise ValueError(
+            f"{section_name} configuration requires an installed Domain Pack declaring config_sections.{section_name}"
+        )
+    source = Path(spec["validator_path"])
+    module_name = f"coragent_pack_config_{spec['pack_id']}_{section_name}"
+    mod_spec = importlib.util.spec_from_file_location(module_name, source)
+    module = importlib.util.module_from_spec(mod_spec)
+    mod_spec.loader.exec_module(module)
+    validator = getattr(module, spec["validator_function"])
+    return validator(value)
+
+
 __all__ = [
     "INSTALL_ROOT_ENV",
     "PACK_DIRS_ENV",
     "PACK_ID_PATTERN",
     "PACK_SCHEMA",
     "RESOURCES_SCHEMA",
+    "discover_pack_config_sections",
     "discover_pack_roots",
     "discover_packs",
+    "validate_pack_config_section",
     "verify_pack",
 ]
