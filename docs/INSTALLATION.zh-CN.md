@@ -108,10 +108,18 @@ CoRAgent 核心、领域包（Domain Pack）、Qrun 队列与计算节点软件�
 ./install.sh qrun status --install-root /absolute/coragent
 ./install.sh qrun install --install-root /absolute/coragent --manage-qrun local/main
 ./install.sh qrun export --output /absolute/path/qrun
+./install.sh compute attach ./com30.toml --install-root /absolute/coragent --verify
+./install.sh compute list --install-root /absolute/coragent
+./install.sh compute detach com30 --install-root /absolute/coragent
 ./install.sh compute prepare --install-root /absolute/coragent --pack chemical --job-profile local/main:structure
 ./install.sh compute verify --install-root /absolute/coragent
 ./install.sh compute verify-tri --config /absolute/path/config.toml --platform cluster --nodes '["node1"]' --directory /absolute/verify-dir
 ```
+
+计算环境**无需在安装 CoRAgent 核心时提前配好**。可先使用 `--core-only` 安装并启动核心，
+后续随时通过 `install.sh compute attach|detach|list` 以插件方式向 `<config_dir>/execution.d/`
+挂载、替换（`--replace`）或卸载独立的计算平台 TOML。校验通过后会自动合并并原子更新
+`generated/job.toml`，运行中的 CoRAgent 在下一次准备或提交作业时立即热加载生效，**无需重启核心服务**。
 
 科学计算环境独立准备后在 `execution.platforms.<platform>.bindings` 或入口覆盖中绑定。
 主安装器不创建科学环境；平台与 Qrun 参数采用 `PLATFORM/ENTRY`，见

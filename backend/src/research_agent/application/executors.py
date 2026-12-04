@@ -16,7 +16,9 @@ import json
 import os
 from pathlib import Path
 
-from research_agent.jobs.config_contract import binding_digest, configured_targets, load_job_config, bound_target, target_identity
+from research_agent.jobs.config_contract import (
+    binding_digest, configured_targets, load_job_config, bound_target, resolve_job_config_path, target_identity,
+)
 from research_agent.jobs.environment import probe_binding, guarded_command
 from research_agent.jobs.inputs import content_digest
 from research_agent.application.execution_catalog import installed_catalogs
@@ -332,13 +334,16 @@ def main():
             parser.print_help()
         return
     if args.list:
+        resolved_config = resolve_job_config_path(args.config, required=bool(args.config)) if args.config is not None else None
         print(json.dumps(list_recipes(executor=args.executor, version=args.version, backend=args.backend,
-            skill=args.skill, details=args.details, config=args.config, target=selection), indent=2))
+            skill=args.skill, details=args.details, config=resolved_config, target=selection), indent=2))
         return
     if args.details or args.skill:
         parser.error("--details and --skill require --list")
-    if not args.config:
-        parser.error("--config is required")
+    try:
+        config_path = resolve_job_config_path(args.config, required=True)
+    except ValueError as exc:
+        parser.error(str(exc))
     if args.script:
         if not args.backend or args.executor or args.version or args.input:
             parser.error("--script requires --backend; do not combine it with executor/version/input")
@@ -356,9 +361,9 @@ def main():
         'cpus': args.cpus, 'memory_mb': args.job_memory_mb, 'gpus': args.gpus, 'walltime': args.walltime}.items() if value is not None},
         **{key: value for key, value in {'queue': args.queue, 'queue_wait_seconds': args.queue_wait_seconds}.items() if value is not None}}
     try:
-        target = preparation_target(load_job_config(args.config), selection)
-        request = (prepare_script(args.config, target_identity(target), args.backend, args.script, arguments, **options)
-                   if args.script else prepare(args.config, target_identity(target), args.executor, args.version, inputs, arguments, **options))
+        target = preparation_target(load_job_config(config_path), selection)
+        request = (prepare_script(config_path, target_identity(target), args.backend, args.script, arguments, **options)
+                   if args.script else prepare(config_path, target_identity(target), args.executor, args.version, inputs, arguments, **options))
     except (RunnerArgumentsError, ValueError) as exc:
         parser.exit(2, str(exc) + '\n')
     encoded = (json.dumps(request, indent=2) + "\n").encode()

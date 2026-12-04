@@ -196,3 +196,202 @@ def test_compute_cli_prepare_dry_run_and_core_only_guard(tmp_path: Path):
             ["--install-root", str(inst_root), "--core-only", "--manage-qrun", "local/main"],
             use_environment=False,
         )
+
+
+def test_pluggable_compute_attach_detach_list_and_zero_restart_hot_reload(tmp_path: Path, monkeypatch):
+    from research_agent.application import execution
+    from research_agent.jobs import platforms_from_config
+    from research_agent.jobs.config_contract import resolve_job_config_path
+
+    inst_root = tmp_path / "inst"
+    layout = app_paths(inst_root).initialize()
+    layout.materialize(strict=True)
+    assert not layout.job_config.exists()
+
+    # Simulate a running CoRAgent Core process started with --core-only (no CORAGENT_JOB_CONFIG).
+    monkeypatch.delenv("CORAGENT_JOB_CONFIG", raising=False)
+    monkeypatch.setenv("CORAGENT_INSTALL_ROOT", str(layout.root))
+    monkeypatch.setenv("CORAGENT_JOB_CONFIG_DEFAULT", str(layout.job_config))
+
+    with pytest.raises(ValueError, match="job_config_required"):
+        resolve_job_config_path(required=True)
+
+    listed_empty = json.loads(subprocess.run(
+        [sys.executable, "-B", str(INSTALLER_CLI), "install", "compute", "list", "--install-root", str(inst_root), "--json"],
+        capture_output=True, text=True, check=True,
+    ).stdout)
+    assert listed_empty["plugins"] == []
+    assert listed_empty["targets"] == []
+    assert listed_empty["job_config_active"] is False
+
+    # Plugin 1: concise [platforms.*] syntax.
+    node_a = tmp_path / "node_a.toml"
+    node_a.write_text(
+        '[platforms.node_a]\n'
+        'default_scheduler = "main"\n'
+        'transport = "local"\n'
+        'storage.work_root = "/fixture/node_a_jobs"\n'
+        'schedulers.main.executor = "external"\n'
+        'schedulers.main.handler = ["/bin/true"]\n'
+        'submission = {resources = {cpus = 2, memory_mb = 1024}}\n'
+        '[platforms.node_a.bindings.xtb]\n'
+        'command = "/usr/bin/true"\n',
+        encoding="utf-8",
+    )
+
+    attached_a = json.loads(subprocess.run(
+        [sys.executable, "-B", str(INSTALLER_CLI), "install", "compute", "attach", str(node_a),
+         "--install-root", str(inst_root), "--json"],
+        capture_output=True, text=True, check=True,
+    ).stdout)
+    assert attached_a["ok"] is True
+    assert attached_a["name"] == "node_a"
+    assert attached_a["targets"] == ["node_a/main"]
+    assert attached_a["hot_reloaded"] is True
+    assert (layout.execution_dir / "node_a.toml").is_file()
+    assert layout.job_config.is_file()
+    status_doc = json.loads((layout.generated / "configuration-status.json").read_text(encoding="utf-8"))
+    assert status_doc["execution"] == {"state": "configured", "dropins": ["node_a.toml"]}
+
+    # Zero-restart check: running process sees node_a/main immediately with CORAGENT_JOB_CONFIG still unset.
+    assert resolve_job_config_path(required=True) == layout.job_config
+    platforms, default_name = platforms_from_config()
+    assert sorted(platforms) == ["node_a/main"]
+    assert default_name == "node_a/main"
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    mgr = execution._job_manager(workspace)
+    assert sorted(mgr.platforms) == ["node_a/main"]
+
+    # Shell invocation passing empty --config "" (e.g. expanded unset $CORAGENT_JOB_CONFIG) also hot-resolves.
+    env_for_cli = {
+        **os.environ,
+        "PYTHONPATH": str(ROOT / "backend/src"),
+        "CORAGENT_INSTALL_ROOT": str(layout.root),
+        "CORAGENT_JOB_CONFIG_DEFAULT": str(layout.job_config),
+    }
+    env_for_cli.pop("CORAGENT_JOB_CONFIG", None)
+    exec_list = subprocess.run(
+        [sys.executable, "-m", "research_agent.application.executors", "--list", "--config", ""],
+        env=env_for_cli, capture_output=True, text=True, check=True,
+    )
+    assert json.loads(exec_list.stdout)["target"]["platform"] == "node_a"
+
+    # Duplicate platform from a differently named plugin is rejected without corrupting live job.toml.
+    dup_node_a = tmp_path / "dup_a.toml"
+    dup_node_a.write_text(node_a.read_text(encoding="utf-8"), encoding="utf-8")
+    dup_res = subprocess.run(
+        [sys.executable, "-B", str(INSTALLER_CLI), "install", "compute", "attach", str(dup_node_a),
+         "--install-root", str(inst_root)],
+        capture_output=True, text=True, check=False,
+    )
+    assert dup_res.returncode == 1
+    assert "duplicate execution platform" in dup_res.stderr
+    assert not (layout.execution_dir / "dup_a.toml").exists()
+
+    # Plugin 2: full [execution] syntax, dry-run then attach.
+    node_b = tmp_path / "node_b.toml"
+    node_b.write_text(
+        '[execution]\nschema_version = 2\n'
+        '[execution.platforms.node_b]\n'
+        'default_scheduler = "gpu"\n'
+        'transport = "ssh"\n'
+        'ssh_host = "gpu.example.test"\n'
+        'storage.work_root = "/remote/node_b_jobs"\n'
+        'schedulers.gpu.executor = "external"\n'
+        'schedulers.gpu.handler = ["/bin/true"]\n'
+        'submission = {resources = {cpus = 4, memory_mb = 4096}}\n',
+        encoding="utf-8",
+    )
+    dry = json.loads(subprocess.run(
+        [sys.executable, "-B", str(INSTALLER_CLI), "install", "compute", "attach", str(node_b),
+         "--install-root", str(inst_root), "--dry-run", "--json"],
+        capture_output=True, text=True, check=True,
+    ).stdout)
+    assert dry["dry_run"] is True and dry["targets"] == ["node_b/gpu"]
+    assert not (layout.execution_dir / "node_b.toml").exists()
+
+    subprocess.run(
+        [sys.executable, "-B", str(INSTALLER_CLI), "install", "compute", "attach", str(node_b),
+         "--install-root", str(inst_root), "--json"],
+        capture_output=True, text=True, check=True,
+    )
+    # Hot reload immediately exposes both node_a/main and node_b/gpu.
+    mgr2 = execution._job_manager(workspace)
+    assert sorted(mgr2.platforms) == ["node_a/main", "node_b/gpu"]
+    assert mgr2.platforms["node_b/gpu"].config["work_root"] == "/remote/node_b_jobs"
+
+    # Replace plugin 2 in place -> updated work_root is hot-reloaded immediately.
+    node_b.write_text(node_b.read_text(encoding="utf-8").replace("/remote/node_b_jobs", "/remote/node_b_v2"), encoding="utf-8")
+    subprocess.run(
+        [sys.executable, "-B", str(INSTALLER_CLI), "install", "compute", "attach", str(node_b),
+         "--install-root", str(inst_root), "--replace", "--json"],
+        capture_output=True, text=True, check=True,
+    )
+    mgr3 = execution._job_manager(workspace)
+    assert mgr3.platforms["node_b/gpu"].config["work_root"] == "/remote/node_b_v2"
+
+    listed_both = json.loads(subprocess.run(
+        [sys.executable, "-B", str(INSTALLER_CLI), "install", "compute", "list", "--install-root", str(inst_root), "--json"],
+        capture_output=True, text=True, check=True,
+    ).stdout)
+    assert [p["name"] for p in listed_both["plugins"]] == ["node_a", "node_b"]
+    assert [t["target"] for t in listed_both["targets"]] == ["node_a/main", "node_b/gpu"]
+
+    # Detach node_a -> node_b/gpu remains active and becomes default.
+    detached_a = json.loads(subprocess.run(
+        [sys.executable, "-B", str(INSTALLER_CLI), "install", "compute", "detach", "node_a",
+         "--install-root", str(inst_root), "--json"],
+        capture_output=True, text=True, check=True,
+    ).stdout)
+    assert detached_a["ok"] is True
+    assert detached_a["remaining_targets"] == ["node_b/gpu"]
+    platforms_after_a, default_after_a = platforms_from_config()
+    assert sorted(platforms_after_a) == ["node_b/gpu"]
+    assert default_after_a == "node_b/gpu"
+
+    # Detach last plugin node_b -> job.toml is cleanly removed and runtime returns job_config_required.
+    detached_b = json.loads(subprocess.run(
+        [sys.executable, "-B", str(INSTALLER_CLI), "install", "compute", "detach", "node_b",
+         "--install-root", str(inst_root), "--json"],
+        capture_output=True, text=True, check=True,
+    ).stdout)
+    assert detached_b["ok"] is True
+    assert detached_b["job_config_active"] is False
+    assert not layout.job_config.exists()
+    with pytest.raises(ValueError, match="job_config_required"):
+        resolve_job_config_path(required=True)
+
+
+def test_compute_attach_verify_failure_rolls_back_and_symlinks_rejected(tmp_path: Path, monkeypatch):
+    inst_root = tmp_path / "inst"
+    layout = app_paths(inst_root).initialize()
+    layout.materialize(strict=True)
+
+    plugin = tmp_path / "bad_verify.toml"
+    plugin.write_text(
+        '[platforms.bad_node]\n'
+        'default_scheduler = "main"\n'
+        'transport = "local"\n'
+        'storage.work_root = "/fixture/bad_jobs"\n'
+        'schedulers.main.executor = "external"\n'
+        'schedulers.main.handler = ["/bin/true"]\n'
+        'submission = {resources = {cpus = 1, memory_mb = 512}}\n',
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(
+        install_compute._job_acceptance,
+        "accept",
+        lambda *_args, **_kwargs: {"targets": {"bad_node/main": {"status": "failed"}}},
+    )
+    with pytest.raises(ValueError, match="compute environment verification failed"):
+        install_compute.main(["attach", str(plugin), "--install-root", str(inst_root), "--verify"])
+    assert not (layout.execution_dir / "bad_verify.toml").exists()
+    assert not layout.job_config.exists()
+
+    # Symlink inside execution.d/ is rejected by materialize(strict=True).
+    layout.execution_dir.mkdir(parents=True, exist_ok=True)
+    (layout.execution_dir / "link.toml").symlink_to(plugin)
+    with pytest.raises(ValueError, match="must be a regular file"):
+        layout.materialize(strict=True)

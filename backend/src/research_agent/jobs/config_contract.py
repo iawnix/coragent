@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import tomllib
@@ -406,6 +407,34 @@ def validate_job_config(value):
     if isinstance(value, ExecutionConfig):
         return value
     return _validate_execution_config(value)
+
+
+def resolve_job_config_path(path=None, *, required=True):
+    """Resolve the active execution job.toml, supporting zero-restart drop-in attachment."""
+    configured = path if (isinstance(path, Path) or (isinstance(path, str) and path.strip())) else None
+    if configured is None:
+        env_configured = (os.environ.get("CORAGENT_JOB_CONFIG") or "").strip()
+        if env_configured:
+            configured = env_configured
+    if configured is not None:
+        candidate = Path(configured).expanduser()
+        if not candidate.is_file():
+            if required:
+                raise ValueError(f"explicit job configuration is missing: {candidate}")
+            return None
+        return candidate
+    for fallback in (
+        (os.environ.get("CORAGENT_JOB_CONFIG_DEFAULT") or "").strip(),
+        str(Path(os.environ["CORAGENT_INSTALL_ROOT"]).expanduser() / "generated" / "job.toml")
+        if (os.environ.get("CORAGENT_INSTALL_ROOT") or "").strip() else "",
+    ):
+        if fallback:
+            candidate = Path(fallback).expanduser()
+            if candidate.is_file():
+                return candidate
+    if required:
+        raise ValueError("job_config_required: configure the installation job.toml explicitly")
+    return None
 
 
 def load_job_config(path):

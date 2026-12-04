@@ -22,11 +22,9 @@ def prepare(root, params):
     script, script_digest = _registered_file(base, descriptor['entry'], descriptor['sha256'])
     if any(k in params for k in ('command', 'inputs', 'outputs', 'environment', 'env', 'metadata', 'cwd', 'platform')):
         raise ValueError('validator_request_invalid: use validator identity, inputs, Job identity and an execution target')
-    from research_agent.jobs.config_contract import load_job_config
+    from research_agent.jobs.config_contract import load_job_config, resolve_job_config_path
     from research_agent.jobs.environment import probe_binding, guarded_command
-    config_path = os.environ.get('CORAGENT_JOB_CONFIG')
-    if not config_path:
-        raise ValueError('job_config_required')
+    config_path = resolve_job_config_path(required=True)
     settings = load_job_config(config_path)
     from .execution_resources import resolve
     from research_agent.jobs.config_contract import resolve_target, target_identity

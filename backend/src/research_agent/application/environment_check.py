@@ -2,7 +2,10 @@
 import argparse
 import json
 
-from research_agent.jobs.config_contract import binding_digest, configured_targets, load_job_config, resolve_binding, resolve_target, target_identity, validate_job_config
+from research_agent.jobs.config_contract import (
+    binding_digest, configured_targets, load_job_config, resolve_binding, resolve_job_config_path,
+    resolve_target, target_identity, validate_job_config,
+)
 from research_agent.jobs.environment import probe_binding, validate_requirements
 from research_agent.application.execution_catalog import installed_catalogs
 
@@ -108,7 +111,8 @@ def check_environments(settings, *, catalogs=None, probe=True, targets=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--config', required=True)
+    parser.add_argument('--config', default=None,
+                        help='Execution job.toml path (defaults to CORAGENT_JOB_CONFIG or installation generated/job.toml)')
     parser.add_argument('--platform', help='Named execution platform')
     parser.add_argument('--scheduler-entry', help='Scheduler entry within the platform')
     selection = parser.add_mutually_exclusive_group()
@@ -128,7 +132,7 @@ def main():
     if args.details and not selection:
         parser.error('--details requires a targeted check; the full installation check already includes evidence')
     try:
-        settings = load_job_config(args.config)
+        settings = load_job_config(resolve_job_config_path(args.config, required=True))
         result = (check_target(settings, selection, backend=args.backend, executor=args.executor,
                               version=args.version, runtime=args.runtime, details=args.details)
                   if selection else check_environments(settings))

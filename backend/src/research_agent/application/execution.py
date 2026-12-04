@@ -21,13 +21,8 @@ _JOB_ID = re.compile(r"^job_[1-9][0-9]*$")
 _JOB_MANAGERS: dict[tuple[str, str], JobManager] = {}
 
 def _job_config_path() -> Path:
-    configured = os.environ.get("CORAGENT_JOB_CONFIG")
-    if not configured:
-        raise ValueError("job_config_required: configure the installation job.toml explicitly")
-    config = Path(configured).expanduser()
-    if not config.is_file():
-        raise ValueError(f"explicit job configuration is missing: {config}")
-    return config
+    from research_agent.jobs.config_contract import resolve_job_config_path
+    return resolve_job_config_path(required=True)
 
 
 def _job_manager(root: Path) -> JobManager:
@@ -518,7 +513,7 @@ def _stage_start(root, runtime, params, job_id, preparation=None, prepared_param
             if requested:
                 raise ValueError('job_submission_ambiguous: use submission or metadata resource fields, not both')
             requested = prepared_params['submission']
-        submission = resolve_submission(load_job_config(os.environ['CORAGENT_JOB_CONFIG']),
+        submission = resolve_submission(load_job_config(_job_config_path()),
             _platform_name(prepared_params) or runtime.default,
             requested=requested)
         metadata.update(submission)
@@ -603,7 +598,7 @@ def _stage_start(root, runtime, params, job_id, preparation=None, prepared_param
                 "recovery": "Reuse job_status/collect or submit repeat with predecessor_job_id, reason and budget"}
 
     from research_agent.jobs.config_contract import load_job_config
-    limit = load_job_config(os.environ["CORAGENT_JOB_CONFIG"])["targets"][target_name].get("limits", {}).get("max_in_flight")
+    limit = load_job_config(_job_config_path())["targets"][target_name].get("limits", {}).get("max_in_flight")
     entry_active = [row for row in prior_intents if row["platform"] == target_name and active(row)]
     if limit is not None and len(entry_active) >= limit:
         return declined("execution_entry_capacity_reached", "entry", len(entry_active), limit, entry_active,

@@ -112,10 +112,21 @@ manage Qrun or compute environments independently:
 ./install.sh qrun status --install-root /absolute/coragent
 ./install.sh qrun install --install-root /absolute/coragent --manage-qrun local/main
 ./install.sh qrun export --output /absolute/path/qrun
+./install.sh compute attach ./com30.toml --install-root /absolute/coragent --verify
+./install.sh compute list --install-root /absolute/coragent
+./install.sh compute detach com30 --install-root /absolute/coragent
 ./install.sh compute prepare --install-root /absolute/coragent --pack chemical --job-profile local/main:structure
 ./install.sh compute verify --install-root /absolute/coragent
 ./install.sh compute verify-tri --config /absolute/path/config.toml --platform cluster --nodes '["node1"]' --directory /absolute/verify-dir
 ```
+
+Compute environments do **not** have to be configured when CoRAgent Core is
+installed. You can start with `--core-only` and attach, update (`--replace`),
+or detach individual platform TOML files under `<config_dir>/execution.d/` at
+any time via `install.sh compute attach|detach|list`. Changes are validated and
+merged into `generated/job.toml` atomically, and running CoRAgent processes hot-
+reload the updated compute targets on the next job preparation or submission
+without restarting Core.
 
 Prepare scientific environments
 separately and bind their paths in `execution.platforms.<platform>.bindings`

@@ -1,7 +1,9 @@
 """Validate prepared environment evidence at the managed submission boundary."""
 import os
 
-from research_agent.jobs.config_contract import SUBMISSION_FIELDS, target_identity, binding_digest, load_job_config, resolve_binding
+from research_agent.jobs.config_contract import (
+    SUBMISSION_FIELDS, target_identity, binding_digest, load_job_config, resolve_binding, resolve_job_config_path,
+)
 from research_agent.jobs.environment import guarded_command, probe_binding
 
 
@@ -14,7 +16,7 @@ def check_configuration(params):
         if evidence_fields & metadata.keys():
             raise ValueError("execution_binding_required")
         return
-    settings = load_job_config(os.environ["CORAGENT_JOB_CONFIG"])
+    settings = load_job_config(resolve_job_config_path(required=True))
     configured = resolve_binding(settings, selected["environment"], selected["backend"], runtime=selected["runtime"])
     expected = resolve_binding(settings, selected["environment"], selected["backend"], runtime=selected["runtime"],
                                requested=metadata.get('submission_request'))

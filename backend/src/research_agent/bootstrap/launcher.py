@@ -803,6 +803,8 @@ def configure_process_environment(installation: Installation, workspace: Path, w
     os.environ["CORAGENT_INSTALL_ROOT"] = str(installation.root)
     os.environ["CORAGENT_CONFIG"] = str(paths(installation.root).config_file)
     os.environ["CORAGENT_CREDENTIALS_FILE"] = str(paths(installation.root).credentials)
+    if installation.job_config_default:
+        os.environ["CORAGENT_JOB_CONFIG_DEFAULT"] = str(installation.job_config_default)
     os.environ["CORAGENT_WORKSPACE_ROOT"] = str(workspace)
     os.environ["PI_CODING_AGENT_DIR"] = str(app_paths(installation.root).pi_config)
     # Keep the Native Pi client on the package's standard presentation path.
@@ -836,6 +838,8 @@ def configure_host_process_environment(installation: Installation) -> None:
     os.environ["CORAGENT_INSTALL_ROOT"] = str(installation.root)
     os.environ["CORAGENT_CONFIG"] = str(paths(installation.root).config_file)
     os.environ["CORAGENT_CREDENTIALS_FILE"] = str(paths(installation.root).credentials)
+    if installation.job_config_default:
+        os.environ["CORAGENT_JOB_CONFIG_DEFAULT"] = str(installation.job_config_default)
     # The Host's Pi App Server and every SessionWorker must resolve the pinned
     # Pi SDK from the installation-owned checkout.  Client launches set this
     # in their terminal path; the systemd Host has no terminal bootstrap, so
@@ -1491,6 +1495,8 @@ def launch(argv: list[str], *, package_root: str | Path, install_root: str | Pat
     os.environ["CORAGENT_INSTALL_ROOT"] = str(installation.root)
     os.environ["CORAGENT_CONFIG"] = str(paths(installation.root).config_file)
     os.environ["CORAGENT_CREDENTIALS_FILE"] = str(paths(installation.root).credentials)
+    if installation.job_config_default:
+        os.environ["CORAGENT_JOB_CONFIG_DEFAULT"] = str(installation.job_config_default)
     try:
         require_guarded_installation(installation.root)
     except SessionGuardError as exc:

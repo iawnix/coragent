@@ -12,21 +12,105 @@ if __name__ == "__main__":
 import argparse
 import json
 import os
+import re
 import tempfile
+import tomllib
 
-from research_agent.bootstrap.layout import paths as app_paths
-from research_agent.jobs.config_contract import configured_targets, load_job_config
+from research_agent.bootstrap.layout import (
+    load_execution_dropins,
+    merge_execution_config,
+    parse_execution_dropin,
+    paths as app_paths,
+)
+from research_agent.configuration.configuration import atomic_write, toml_text
+from research_agent.jobs.config_contract import (
+    configured_targets,
+    default_target,
+    load_job_config,
+    validate_job_config,
+)
 from coragent_packaging.installer import _job_acceptance, _job_install, verify_tri_nodes
 
 ROOT = Path(__file__).resolve().parents[3]
+_PLUGIN_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+
+
+def _validate_plugin_name(raw: str) -> str:
+    name = raw[:-5] if raw.endswith(".toml") else raw
+    if not _PLUGIN_NAME_RE.fullmatch(name) or ".." in name:
+        raise ValueError(f"invalid compute environment name: {raw!r}")
+    return name
+
+
+def _read_plugin_file(path: Path) -> tuple[dict, str]:
+    resolved = path.expanduser().resolve()
+    if not resolved.is_file() or resolved.is_symlink():
+        raise ValueError(f"compute environment file is missing or not a regular file: {path}")
+    raw_text = resolved.read_text(encoding="utf-8")
+    try:
+        parsed_raw = tomllib.loads(raw_text)
+    except tomllib.TOMLDecodeError as exc:
+        raise ValueError(f"compute environment TOML is invalid ({resolved}): {exc}") from exc
+    fragment = parse_execution_dropin(parsed_raw, resolved.name)
+    return fragment, raw_text
+
+
+def _preview_merged_execution(layout, dropin_name: str, fragment: dict | None):
+    document = layout.configuration.read(required=False)
+    existing = [
+        (filename, frag)
+        for filename, frag in load_execution_dropins(layout.execution_dir)
+        if filename != dropin_name
+    ]
+    if fragment is not None:
+        existing.append((dropin_name, fragment))
+        existing.sort(key=lambda item: item[0])
+    merged = merge_execution_config(document.get("execution"), existing)
+    if merged is None:
+        return None, None
+    resolved = layout.configuration.resolve_credentials(merged)
+    validated = validate_job_config({"execution": resolved})
+    return merged, validated
 
 
 def parse_args(argv: list[str] | None = None) -> tuple[argparse.Namespace, list[str]]:
     parser = argparse.ArgumentParser(
         prog="install.sh compute",
-        description="Prepare scientific compute environments and verify execution targets independently of CoRAgent Core.",
+        description="Attach, detach, list, prepare, and verify compute environments independently of CoRAgent Core.",
     )
     sub = parser.add_subparsers(dest="action", required=True)
+
+    attach = sub.add_parser(
+        "attach",
+        help="Attach a pluggable compute-environment TOML under config/execution.d/ and hot-reload generated/job.toml.",
+    )
+    attach.add_argument("source", help="Path to a compute-environment TOML file ([execution] or [platforms.*]).")
+    attach.add_argument("--name", help="Plugin name inside execution.d/ (defaults to source filename stem).")
+    attach.add_argument("--install-root", default=os.environ.get("CORAGENT_INSTALL_ROOT"))
+    attach.add_argument("--config", help="CoRAgent config.toml.")
+    attach.add_argument("--replace", action="store_true", help="Replace an existing attached compute environment of the same name.")
+    attach.add_argument("--verify", action="store_true", help="Run offline acceptance Jobs on newly attached targets; roll back on failure.")
+    attach.add_argument("--timeout", type=int, default=180, help="Timeout in seconds when --verify is used.")
+    attach.add_argument("--dry-run", action="store_true")
+    attach.add_argument("--json", action="store_true")
+
+    detach = sub.add_parser(
+        "detach",
+        help="Detach a compute-environment plugin from config/execution.d/ and hot-reload generated/job.toml.",
+    )
+    detach.add_argument("name", help="Attached compute environment name (with or without .toml).")
+    detach.add_argument("--install-root", default=os.environ.get("CORAGENT_INSTALL_ROOT"))
+    detach.add_argument("--config", help="CoRAgent config.toml.")
+    detach.add_argument("--dry-run", action="store_true")
+    detach.add_argument("--json", action="store_true")
+
+    listing = sub.add_parser(
+        "list",
+        help="List attached compute-environment plugins and active execution targets.",
+    )
+    listing.add_argument("--install-root", default=os.environ.get("CORAGENT_INSTALL_ROOT"))
+    listing.add_argument("--config", help="CoRAgent config.toml.")
+    listing.add_argument("--json", action="store_true")
 
     prep = sub.add_parser("prepare", help="Prepare compute target Conda environments and update execution bindings.")
     prep.add_argument("--install-root", default=os.environ.get("CORAGENT_INSTALL_ROOT"))
@@ -61,6 +145,193 @@ def parse_args(argv: list[str] | None = None) -> tuple[argparse.Namespace, list[
     return parser.parse_args(argv), []
 
 
+def _attach_compute(args: argparse.Namespace) -> int:
+    layout = app_paths(args.install_root, config_file=args.config)
+    source = Path(args.source)
+    plugin_name = _validate_plugin_name(args.name or source.stem)
+    dropin_filename = f"{plugin_name}.toml"
+    destination = layout.execution_dir / dropin_filename
+    fragment, _ = _read_plugin_file(source)
+    if destination.exists() and not args.replace:
+        raise ValueError(f"compute environment {plugin_name!r} is already attached at {destination}; pass --replace to update it")
+    if destination.is_symlink():
+        raise ValueError(f"compute environment destination cannot be a symlink: {destination}")
+
+    _, validated = _preview_merged_execution(layout, dropin_filename, fragment)
+    attached_platforms = sorted(fragment["platforms"])
+    all_targets = configured_targets(validated)
+    attached_targets = sorted(
+        target_name
+        for target_name, target in all_targets.items()
+        if target.get("platform") in attached_platforms or target_name.split("/", 1)[0] in attached_platforms
+    )
+
+    if args.dry_run:
+        payload = {
+            "dry_run": True,
+            "action": "compute_attach",
+            "install_root": str(layout.root),
+            "name": plugin_name,
+            "destination": str(destination),
+            "platforms": attached_platforms,
+            "targets": attached_targets,
+            "default_target": default_target(validated),
+        }
+        print(json.dumps(payload, indent=2))
+        return 0
+
+    layout.initialize()
+    previous_bytes = destination.read_bytes() if destination.is_file() else None
+    layout.execution_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chmod(layout.execution_dir, 0o700)
+    normalized_content = toml_text({"execution": fragment})
+    verification_report = None
+    try:
+        atomic_write(destination, normalized_content)
+        layout.materialize(strict=True)
+        if args.verify:
+            with tempfile.TemporaryDirectory(prefix="coragent-compute-attach-verify-") as tmpdir:
+                verification_report = _job_acceptance.accept(
+                    layout.job_config, ROOT, Path(tmpdir) / "jobs", attached_targets, args.timeout,
+                )
+            failed = [
+                name for name, row in verification_report.get("targets", {}).items()
+                if row.get("status") != "execution_verified"
+            ]
+            if failed:
+                raise ValueError(f"compute environment verification failed for targets: {', '.join(failed)}")
+    except Exception:
+        if previous_bytes is not None:
+            atomic_write(destination, previous_bytes.decode("utf-8"))
+        else:
+            destination.unlink(missing_ok=True)
+        layout.materialize(strict=False)
+        raise
+
+    payload = {
+        "ok": True,
+        "action": "compute_attach",
+        "install_root": str(layout.root),
+        "name": plugin_name,
+        "destination": str(destination),
+        "job_config": str(layout.job_config),
+        "platforms": attached_platforms,
+        "targets": attached_targets,
+        "default_target": default_target(validated),
+        "hot_reloaded": True,
+        **({"verification": verification_report} if verification_report is not None else {}),
+    }
+    if args.json:
+        print(json.dumps(payload, indent=2))
+    else:
+        print(
+            f"Attached compute environment '{plugin_name}' ({', '.join(attached_targets)}) -> {destination}\n"
+            f"Hot-reloaded {layout.job_config} (no CoRAgent restart required)."
+        )
+    return 0
+
+
+def _detach_compute(args: argparse.Namespace) -> int:
+    layout = app_paths(args.install_root, config_file=args.config)
+    plugin_name = _validate_plugin_name(args.name)
+    dropin_filename = f"{plugin_name}.toml"
+    destination = layout.execution_dir / dropin_filename
+    if destination.is_symlink() or not destination.is_file():
+        raise ValueError(f"attached compute environment not found: {plugin_name!r} ({destination})")
+
+    _, remaining_validated = _preview_merged_execution(layout, dropin_filename, None)
+    remaining_targets = sorted(configured_targets(remaining_validated)) if remaining_validated else []
+
+    if args.dry_run:
+        payload = {
+            "dry_run": True,
+            "action": "compute_detach",
+            "install_root": str(layout.root),
+            "name": plugin_name,
+            "destination": str(destination),
+            "remaining_targets": remaining_targets,
+        }
+        print(json.dumps(payload, indent=2))
+        return 0
+
+    previous_bytes = destination.read_bytes()
+    try:
+        destination.unlink()
+        layout.materialize(strict=True)
+    except Exception:
+        atomic_write(destination, previous_bytes.decode("utf-8"))
+        layout.materialize(strict=False)
+        raise
+
+    payload = {
+        "ok": True,
+        "action": "compute_detach",
+        "install_root": str(layout.root),
+        "name": plugin_name,
+        "removed": str(destination),
+        "job_config_active": layout.job_config.is_file(),
+        "remaining_targets": remaining_targets,
+        "hot_reloaded": True,
+    }
+    if args.json:
+        print(json.dumps(payload, indent=2))
+    else:
+        state_msg = f"remaining targets: {', '.join(remaining_targets)}" if remaining_targets else "no active compute targets"
+        print(f"Detached compute environment '{plugin_name}' ({state_msg}; no CoRAgent restart required).")
+    return 0
+
+
+def _list_compute(args: argparse.Namespace) -> int:
+    layout = app_paths(args.install_root, config_file=args.config)
+    document = layout.configuration.read(required=False)
+    dropins = []
+    if layout.execution_dir.exists():
+        for filename, fragment in load_execution_dropins(layout.execution_dir):
+            dropins.append({
+                "name": filename[:-5],
+                "path": str(layout.execution_dir / filename),
+                "platforms": sorted(fragment["platforms"]),
+            })
+    active_targets = []
+    active_default = None
+    if layout.job_config.is_file():
+        settings = load_job_config(layout.job_config)
+        active_default = default_target(settings)
+        for name, target in sorted(configured_targets(settings).items()):
+            active_targets.append({
+                "target": name,
+                "transport": target.get("transport"),
+                "executor": target.get("executor"),
+                "default": name == active_default,
+            })
+    payload = {
+        "install_root": str(layout.root),
+        "execution_dir": str(layout.execution_dir),
+        "config_toml_has_execution": "execution" in document,
+        "job_config": str(layout.job_config),
+        "job_config_active": layout.job_config.is_file(),
+        "default_target": active_default,
+        "plugins": dropins,
+        "targets": active_targets,
+    }
+    if args.json:
+        print(json.dumps(payload, indent=2))
+    else:
+        print(f"Install root: {layout.root}")
+        print(f"Attached compute plugins ({len(dropins)}):")
+        for plugin in dropins:
+            print(f"  - {plugin['name']}: platforms={', '.join(plugin['platforms'])} ({plugin['path']})")
+        if not dropins:
+            print("  (none)")
+        print(f"Active execution targets ({len(active_targets)}):")
+        for item in active_targets:
+            marker = " [default]" if item["default"] else ""
+            print(f"  - {item['target']} ({item['transport']}/{item['executor']}){marker}")
+        if not active_targets:
+            print("  (none)")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args, remainder = parse_args(argv)
     if args.action == "verify-tri":
@@ -74,6 +345,15 @@ def main(argv: list[str] | None = None) -> int:
             return int(verify_tri_nodes.main())
         finally:
             sys.argv = old_argv
+
+    if args.action == "attach":
+        return _attach_compute(args)
+
+    if args.action == "detach":
+        return _detach_compute(args)
+
+    if args.action == "list":
+        return _list_compute(args)
 
     if args.action == "prepare":
         layout = app_paths(args.install_root, config_file=args.config)

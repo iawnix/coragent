@@ -1,13 +1,92 @@
 """Canonical software, configuration, local state and workspace layout."""
 from __future__ import annotations
+import copy
 import hashlib
 import json
 import os
 from pathlib import Path
+import tomllib
 import uuid
 from research_agent.configuration.configuration import Configuration, atomic_write, toml_text
 
 SCHEMA = 'coragent-installation/3'
+
+
+def parse_execution_dropin(raw, source):
+    """Normalize a standalone compute-environment plugin TOML into an execution fragment."""
+    if not isinstance(raw, dict):
+        raise ValueError(f'execution drop-in {source} must be a TOML table')
+    if 'execution' in raw:
+        extra = set(raw) - {'execution'}
+        if extra:
+            raise ValueError(f'execution drop-in {source} has unsupported top-level sections: {sorted(extra)}')
+        body = raw['execution']
+        if not isinstance(body, dict):
+            raise ValueError(f'execution drop-in {source} [execution] must be a table')
+    else:
+        extra = set(raw) - {'schema_version', 'default_platform', 'platforms'}
+        if extra:
+            raise ValueError(f'execution drop-in {source} has unsupported top-level keys: {sorted(extra)}')
+        body = raw
+    schema_version = body.get('schema_version', 2)
+    if schema_version != 2:
+        raise ValueError(f'execution drop-in {source} requires schema_version = 2')
+    platforms = body.get('platforms')
+    if not isinstance(platforms, dict) or not platforms:
+        raise ValueError(f'execution drop-in {source} must declare at least one platform under [platforms.*] or [execution.platforms.*]')
+    fragment = {'schema_version': 2, 'platforms': copy.deepcopy(platforms)}
+    if 'default_platform' in body:
+        fragment['default_platform'] = body['default_platform']
+    return fragment
+
+
+def load_execution_dropins(directory: Path):
+    """Load drop-in compute-environment TOML files from `<config>/execution.d/`."""
+    if not directory.exists():
+        return []
+    if directory.is_symlink() or not directory.is_dir():
+        raise ValueError(f'execution drop-in directory is invalid: {directory}')
+    loaded = []
+    for item in sorted(directory.iterdir(), key=lambda p: p.name):
+        if item.suffix != '.toml':
+            continue
+        if item.is_symlink() or not item.is_file():
+            raise ValueError(f'execution drop-in must be a regular file: {item}')
+        try:
+            with item.open('rb') as handle:
+                raw = tomllib.load(handle)
+        except (OSError, tomllib.TOMLDecodeError) as exc:
+            raise ValueError(f'execution drop-in {item.name} is unreadable: {exc}') from exc
+        loaded.append((item.name, parse_execution_dropin(raw, item.name)))
+    return loaded
+
+
+def merge_execution_config(base_execution, dropins):
+    """Merge config.toml `[execution]` with pluggable `execution.d/*.toml` fragments."""
+    if base_execution is None and not dropins:
+        return None
+    if base_execution is not None:
+        if not isinstance(base_execution, dict):
+            raise ValueError('execution section must be a table')
+        merged = copy.deepcopy(base_execution)
+    else:
+        merged = {'schema_version': 2, 'platforms': {}}
+    merged.setdefault('schema_version', 2)
+    platforms = dict(merged.get('platforms') or {})
+    for filename, fragment in dropins:
+        for name, body in fragment['platforms'].items():
+            if name in platforms:
+                raise ValueError(f'duplicate execution platform {name!r} in {filename}')
+            platforms[name] = copy.deepcopy(body)
+        if not merged.get('default_platform') and fragment.get('default_platform'):
+            merged['default_platform'] = fragment['default_platform']
+    merged['platforms'] = platforms
+    if not merged.get('default_platform') and platforms:
+        merged['default_platform'] = next(
+            (name for name, body in platforms.items() if isinstance(body, dict) and body.get('enabled', True)),
+            next(iter(platforms)),
+        )
+    return merged
 
 
 def _dedicated(value, label):
@@ -68,6 +147,8 @@ class AppLayout:
 
     @property
     def config(self): return self.config_file.parent.resolve()
+    @property
+    def execution_dir(self): return self.config / 'execution.d'
     @property
     def marker(self): return self.state / 'installation/installation.json'
     @property
@@ -212,14 +293,24 @@ class AppLayout:
                 ('execution', 'execution', self.job_config),
                 ('name_resolver', 'name_resolver', self.resolver_config),
                 ('email', 'notifications', self.email_config)):
-            if section not in document:
+            if component != 'execution' and section not in document:
                 projections[target] = None
                 status[component] = {'state': 'not_configured'}
                 if component == 'email':
                     projections[secret_path] = None
                 continue
             try:
-                raw = document[section]
+                dropin_names = []
+                if component == 'execution':
+                    dropins = load_execution_dropins(self.execution_dir)
+                    if section not in document and not dropins:
+                        projections[target] = None
+                        status[component] = {'state': 'not_configured'}
+                        continue
+                    dropin_names = [name for name, _ in dropins]
+                    raw = merge_execution_config(document.get(section), dropins)
+                else:
+                    raw = document[section]
                 if component == 'email':
                     # Disabled email never reads a password reference.
                     from research_agent.integrations.email_config import parse_notification_config
@@ -239,7 +330,7 @@ class AppLayout:
                         parse_config(value)
                     state = 'configured'
                 projections[target] = toml_text(value)
-                status[component] = {'state': state}
+                status[component] = {'state': state, **({'dropins': dropin_names} if dropin_names else {})}
             except ValueError as error:
                 if strict:
                     raise ValueError(f'{component} configuration is invalid: {error}') from error
