@@ -1,4 +1,5 @@
 {
+  "schema_version": "coragent-resources/1",
   "files": {
     "_shared/chemical_identity.py": "sha256:14160579cc59849209b7a4424accd460aeb051e42df6c5097d2eadcc9a74f6c0",
     "_shared/gaussian_input.py": "sha256:a0223443cc410a5e609eee7161a745b081ca2562d8319395843147e1ab0f2167",
@@ -313,6 +314,5 @@
     "xtb/scripts/cli.py": "sha256:c1dec3cb29f2e30a5bcc66180efc793e9f3dd30fa542bc215fd7ef850decc016",
     "xtb/scripts/parser.py": "sha256:ea76d9e7e07fbd01663437069d6bb086f354f9e383108c90ae64c5737af3beef",
     "xtb/scripts/run.py": "sha256:271e48da30a057f66024c6f6a86bc4eb180a15ca336133436fbf7bc3086adf0c"
-  },
-  "schema_version": "coragent-resources/1"
+  }
 }
