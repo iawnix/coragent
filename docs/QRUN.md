@@ -175,9 +175,21 @@ on a persistent local filesystem outside the allowed work roots.
 
 ## Scheduling and recovery
 
-- Both CPU and memory must fit before dispatch; over-capacity requests fail.
-  FIFO is strict: there is no backfill, preemption, GPU allocation, named queue,
-  or PBS `select`. CPU quota limits time, not exclusive core ownership.
+- CPU, memory and (when configured) GPU budgets must all fit before dispatch;
+  over-capacity requests fail. Supported scheduling policies are `fifo` (strict
+  FIFO, default), `fifo-skip-unfit` (skip jobs exceeding a shrunk pool budget),
+  and `backfill` (dispatch smaller queued jobs into idle slots).
+- Under `backfill`, `--reserve-after-seconds N` enables anti-starvation
+  reservation: once the oldest blocked job waits at least `N` seconds, Qrun
+  reserves its CPU/memory/GPU budget so smaller jobs can only backfill into the
+  remaining capacity outside that reservation.
+- GPU-enabled pools (`--gpus N`, optional `--gpu-ids 0,1`) probe local GPU
+  devices (`detect_gpus`, exposed as `gpu_probe` in `probe`/`status`/`resources`)
+  and inject both `CUDA_VISIBLE_DEVICES` and `ROCR_VISIBLE_DEVICES` per job
+  (empty string for CPU-only jobs in a GPU pool).
+- Optional CPU core pinning (`--pin-cpus` on `init`/`install`/`config`) assigns
+  disjoint logical CPU sets per active job (`AllowedCPUs` under systemd cgroup
+  v2, or `sched_setaffinity` under portable runtime).
 - The host's queue dispatches independently of SSH and CoRAgent. Daemon stop
   leaves separate calculation services running; restart reconciles first.
 - SQLite commits identities/reservations before launch. Repeated requests return
@@ -198,6 +210,9 @@ Use the installed `qrun` wrapper, or the installed program with its `--state-dir
 Local and SSH operations use exactly the same commands:
 
 ```sh
+qrun sub --cpus 4 --mem 8G --chdir /home/USER/jobs -- ./run.sh
+qrun sub --cpus 2 --mem 4G --chdir /home/USER/jobs --wait -- python3 calc.py
+qrun wait 4 --timeout 3600
 qrun status
 qrun resources
 qrun jobs
@@ -211,10 +226,12 @@ qrun logs 4 --stream stderr --follow
 qrun watch
 qrun pause
 qrun resume
-qrun config --cpus 112 --memory-mb 377221
+qrun config --cpus 112 --memory-mb 377221 --policy backfill --reserve-after-seconds 600 --pin-cpus
 qrun cancel 4
 ssh agent.com30 /home/agent/soft/Qrun/qrun resources
 ```
+
+`qrun sub` submits an existing `--script` or an inline `-- COMMAND [ARGS...]` through the exact same idempotent queue protocol used by CoRAgent, accepting human-friendly `--mem` sizes (`512M`, `4G`, etc.) and optional `--wait`. `qrun wait <id>` blocks until a job reaches a terminal state (exit `0` on `succeeded`, `124` on `--timeout`, or the job's non-zero exit code on failure).
 
 The operator commands above support `--json`. Query responses identify `qrun-view/1`. Job IDs are persistent, increasing numbers local to the pool (for example, `4`).
 Submit/recover receipts expose the same number as a string in `scheduler_id`. Keep the target/pool with the ID.

@@ -153,8 +153,16 @@ python3 -B /absolute/path/qrun.py \
 
 ## 排队与恢复
 
-- CPU 和内存同时足够才启动；超过总容量的请求直接失败。严格 FIFO，不回填、不抢占，
-  不支持 GPU、命名队列或 PBS select。CPU quota 限制时间，不代表独占绑核。
+- CPU、内存及（配置 GPU 时）GPU 预算同时足够才启动；超过总容量的请求直接失败。
+  调度策略支持 `fifo`（默认严格 FIFO）、`fifo-skip-unfit`（跳过超过缩容预算的作业）
+  和 `backfill`（小作业回填空闲槽位）。
+- 在 `backfill` 策略下，可通过 `--reserve-after-seconds N` 启用大作业防饿死预留：
+  队首受阻作业等待达到 `N` 秒后锁定其所需 CPU／内存／GPU 预算，后续小作业仅能回填预留之外的空闲容量。
+- 启用 GPU 池（`--gpus N`，可选 `--gpu-ids 0,1`）时，`probe`/`status`/`resources`
+  会附带本机 GPU 硬件探测结果 `gpu_probe`，并在作业启动时同时注入 `CUDA_VISIBLE_DEVICES`
+  与 `ROCR_VISIBLE_DEVICES`（GPU 池中的纯 CPU 作业设为 `""` 隔离显卡可见性）。
+- 可选 `--pin-cpus`（用于 `init`/`install`/`config`）为每个活动作业分配不重叠的独占逻辑核
+  （systemd 下通过 `AllowedCPUs` 实施，portable 下通过 `sched_setaffinity` 实施）。
 - 队列不依赖 SSH 或 CoRAgent 持续在线。停止队列服务不停止独立计算服务，重启先恢复。
 - 启动前通过 SQLite 提交身份与预留；重复请求返回原编号。响应丢失不自动重跑。
 - 取消意图持久化并阻止迟到的启动。已受理不等于已终止；取消前已保存的完成结果保留。
@@ -170,6 +178,9 @@ python3 -B /absolute/path/qrun.py \
 `--state-dir /实际状态目录`。本机与 SSH 远端命令完全相同：
 
 ```sh
+qrun sub --cpus 4 --mem 8G --chdir /home/USER/jobs -- ./run.sh
+qrun sub --cpus 2 --mem 4G --chdir /home/USER/jobs --wait -- python3 calc.py
+qrun wait 4 --timeout 3600
 qrun status                           # 队列总览、服务在线情况
 qrun resources                        # 总预算、预留、可派发、主机实际可用内存
 qrun jobs                             # 未完成作业，按 FIFO 顺序
@@ -183,9 +194,11 @@ qrun logs 4 --stream stderr --follow   # 跟随错误输出，作业结束后退
 qrun watch                            # 每两秒刷新资源和作业
 qrun pause                            # 持久暂停派发，已有作业继续运行
 qrun resume
-qrun config --cpus 112 --memory-mb 377221
+qrun config --cpus 112 --memory-mb 377221 --policy backfill --reserve-after-seconds 600 --pin-cpus
 qrun cancel 4
 ```
+
+`qrun sub` 允许人工通过 `--script` 或 `-- COMMAND [ARGS...]` 直接提交作业（底层复用与 CoRAgent 相同的幂等提交协议），支持人类友好内存写法 `--mem 4G` 及 `--wait` 阻塞等待；`qrun wait <id>` 阻塞等待作业进入终态（成功退出 `0`，`--timeout` 超时退出 `124`，失败返回作业非零退出码）。
 
 在 com30 上：
 

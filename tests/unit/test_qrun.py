@@ -2,11 +2,13 @@
 
 from tests.support.platforms import execution_config
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
+import threading
 import time
 import shlex
 import socket
@@ -648,3 +650,211 @@ def test_standalone_install_creates_stable_wrappers_and_upgrade_preserves_config
     assert upgraded['handler'] == installed['handler']
     config = json.loads((root / 'config.json').read_text())
     assert config['gpus'] == 1 and config['scheduling_policy'] == 'backfill'
+
+
+def test_backfill_reserve_after_seconds_prevents_large_job_starvation(tmp_path):
+    root, work = tmp_path / 'reserve-queue', tmp_path / 'work'
+    qrun.initialize(root, 4, 4096, [str(work)], scheduling_policy='backfill', reserve_after_seconds=60)
+    runtime = Runtime(root)
+    queue = qrun.Queue(root, runtime=runtime)
+    try:
+        j1 = queue.handle(request(work, 'j1', cpus=2, memory=1024))
+        queue.tick()
+        assert queue.rows()[0]['state'] == 'starting'
+
+        j2 = queue.handle(request(work, 'j2-large', cpus=4, memory=1024))
+        j3 = queue.handle(request(work, 'j3-small', cpus=2, memory=1024))
+        old_ts = (datetime.now(timezone.utc) - timedelta(seconds=120)).isoformat()
+        with queue.connection:
+            queue.connection.execute('UPDATE jobs SET created_at=? WHERE seq=?', (old_ts, int(j2['scheduler_id'])))
+
+        view = queue.view()
+        rows = queue.rows()
+        assert view.waiting[rows[1]['id']].get('reserving') is True
+        assert view.waiting[rows[2]['id']] == {'code': 'reserved_for_starving', 'blocked_by': str(j2['scheduler_id'])}
+        assert view.overview()['reserve_after_seconds'] == 60
+
+        queue.tick()
+        rows = queue.rows()
+        assert rows[1]['state'] == 'queued'
+        assert rows[2]['state'] == 'queued'
+
+        # Disabling reservation lets the smaller job backfill immediately.
+        queue.handle({'schema_version': qrun.PROTOCOL, 'action': 'configure', 'reserve_after_seconds': 0})
+        queue.tick()
+        rows = queue.rows()
+        assert rows[1]['state'] == 'queued'
+        assert rows[2]['state'] == 'starting'
+
+        with pytest.raises(qrun.RequestError):
+            queue.handle({'schema_version': qrun.PROTOCOL, 'action': 'configure', 'reserve_after_seconds': -5})
+    finally:
+        queue.close()
+
+
+def test_gpu_dual_env_probe_and_systemd_allowed_cpus_pinning(tmp_path, monkeypatch):
+    # Verify detect_gpus returns structured probe without failing on any host.
+    probe_result = qrun.detect_gpus(configured_ids=['999'])
+    assert set(probe_result) >= {'vendor', 'detected_count', 'nvidia_devices', 'amd_render_devices', 'gpu_ids_valid', 'warnings'}
+    assert isinstance(probe_result['detected_count'], int)
+
+    # Verify spawn_script injects both CUDA_VISIBLE_DEVICES and ROCR_VISIBLE_DEVICES.
+    for assigned, expected in ((['0', '1'], '0,1|0,1'), ([], '|')):
+        job_dir = tmp_path / f'gpu-env-{len(assigned)}'
+        work_dir = tmp_path / f'gpu-work-{len(assigned)}'
+        job_dir.mkdir()
+        work_dir.mkdir()
+        script = work_dir / 'env.sh'
+        script.write_text('#!/bin/sh\nprintf "%s|%s\\n" "$CUDA_VISIBLE_DEVICES" "$ROCR_VISIBLE_DEVICES"\n')
+        script.chmod(0o700)
+        proc = qrun.spawn_script(job_dir, {
+            'cwd': str(work_dir),
+            'script': str(script),
+            '_assigned_gpu_ids': assigned,
+        })
+        assert proc.wait(timeout=10) == 0
+        assert (job_dir / 'stdout.log').read_text().strip() == expected
+
+    # Verify pin_cpus allocates disjoint CPU sets and Systemd emits AllowedCPUs.
+    allowed_cpus = sorted(os.sched_getaffinity(0))
+    pool_cpus = min(2, len(allowed_cpus))
+    root, work = tmp_path / 'pin-queue', tmp_path / 'pin-work'
+    qrun.initialize(root, pool_cpus, 2048, [str(work)], gpus=2, pin_cpus=True)
+    runtime = Runtime(root)
+    queue = qrun.Queue(root, runtime=runtime)
+    try:
+        queue.handle(request(work, 'pin-a', cpus=1, memory=512))
+        if pool_cpus >= 2:
+            queue.handle(request(work, 'pin-b', cpus=1, memory=512))
+        queue.tick()
+        rows = queue.rows()
+        assigned_sets = []
+        for row in rows:
+            detail = queue.view().job(row, detail=True)
+            assert detail['cpu_ids'] and len(detail['cpu_ids']) == 1
+            assigned_sets.append(set(detail['cpu_ids']))
+        if len(assigned_sets) == 2:
+            assert assigned_sets[0].isdisjoint(assigned_sets[1])
+        overview = queue.view().overview()
+        assert overview['pin_cpus'] is True
+        assert 'gpu_probe' in overview
+
+        captured = []
+        sd = qrun.Systemd(root)
+        def fake_command(args):
+            captured.append(args)
+            return subprocess.CompletedProcess(args, 0, '', '')
+        monkeypatch.setattr(sd, 'command', fake_command)
+        sd.start(rows[0])
+        assert captured
+        expected_cpu_prop = '--property=AllowedCPUs=' + ','.join(str(c) for c in json.loads(rows[0]['cpu_ids']))
+        assert expected_cpu_prop in captured[0]
+    finally:
+        queue.close()
+
+
+def test_human_qrun_sub_and_wait_end_to_end(tmp_path, monkeypatch, capsys):
+    assert qrun.parse_memory_mb(256) == 256
+    assert qrun.parse_memory_mb('512M') == 512
+    assert qrun.parse_memory_mb('4G') == 4096
+    with pytest.raises(ValueError):
+        qrun.parse_memory_mb('not-a-size')
+
+    root, work = tmp_path / 'cli-queue', tmp_path / 'cli-work'
+    work.mkdir()
+    qrun.initialize(root, 2, 1024, [str(work)], runtime='portable')
+
+    address = qrun.socket_path(root)
+    stop_event = threading.Event()
+    ready_event = threading.Event()
+    server_errors = []
+
+    def serve_loop():
+        queue = qrun.Queue(root)
+        if isinstance(address, Path):
+            address.unlink(missing_ok=True)
+        server = qrun.socketserver.UnixStreamServer(str(address), _make_test_handler(queue))
+        server.timeout = 0.05
+        ready_event.set()
+        try:
+            while not stop_event.is_set():
+                queue.tick()
+                server.handle_request()
+        except Exception as exc:  # pragma: no cover - surfaced in test assertion
+            server_errors.append(exc)
+        finally:
+            server.server_close()
+            if isinstance(address, Path):
+                address.unlink(missing_ok=True)
+            queue.close()
+
+    thread = threading.Thread(target=serve_loop, daemon=True)
+    thread.start()
+    assert ready_event.wait(timeout=5)
+    try:
+        rc = qrun.main([
+            '--state-dir', str(root),
+            'sub', '--cpus', '1', '--mem', '128M',
+            '--chdir', str(work), '--wait', '--wait-timeout', '20', '--interval', '0.2',
+            '--json', '--', '/bin/echo', 'qrun-sub-ok',
+        ])
+        assert rc == 0
+        payload = json.loads(capsys.readouterr().out)
+        assert payload['ok'] is True
+        assert payload['command'] == 'sub'
+        assert payload['timed_out'] is False
+        assert payload['job']['state'] == 'succeeded'
+
+        # Check logs contain stdout from the submitted command.
+        rc_logs = qrun.main(['--state-dir', str(root), 'logs', payload['scheduler_id'], '--json'])
+        assert rc_logs == 0
+        logs_payload = json.loads(capsys.readouterr().out)
+        assert 'qrun-sub-ok' in logs_payload['text']
+
+        # Failing command propagates non-zero exit code via qrun sub --wait.
+        rc_fail = qrun.main([
+            '--state-dir', str(root),
+            'sub', '--cpus', '1', '--memory-mb', '128',
+            '--chdir', str(work), '--wait', '--wait-timeout', '20', '--interval', '0.2',
+            '--json', '--', '/bin/sh', '-c', 'exit 7',
+        ])
+        assert rc_fail == 7
+        fail_payload = json.loads(capsys.readouterr().out)
+        assert fail_payload['job']['state'] == 'failed'
+
+        # Pause queue, submit without --wait, and confirm qrun wait returns 124 on timeout.
+        assert qrun.main(['--state-dir', str(root), 'pause', '--json']) == 0
+        capsys.readouterr()
+        assert qrun.main([
+            '--state-dir', str(root),
+            'sub', '--cpus', '1', '--mem', '128M', '--chdir', str(work),
+            '--json', '--', '/bin/echo', 'held',
+        ]) == 0
+        sub_only = json.loads(capsys.readouterr().out)
+        rc_timeout = qrun.main([
+            '--state-dir', str(root),
+            'wait', sub_only['scheduler_id'], '--timeout', '0.5', '--interval', '0.2', '--json',
+        ])
+        assert rc_timeout == 124
+        wait_payload = json.loads(capsys.readouterr().out)
+        assert wait_payload['timed_out'] is True
+        assert wait_payload['job']['state'] == 'queued'
+    finally:
+        stop_event.set()
+        thread.join(timeout=5)
+    assert not server_errors
+
+
+def _make_test_handler(queue):
+    class Handler(qrun.socketserver.StreamRequestHandler):
+        def handle(self):
+            raw = self.rfile.readline(qrun.MAX_MESSAGE + 1)
+            if not raw:
+                return
+            try:
+                answer = queue.handle(json.loads(raw))
+                queue.tick()
+            except qrun.RequestError as exc:
+                answer = {'schema_version': qrun.PROTOCOL, 'error': exc.payload}
+            self.wfile.write(json.dumps(answer).encode() + b'\n')
+    return Handler
