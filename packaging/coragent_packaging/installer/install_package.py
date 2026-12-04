@@ -220,6 +220,8 @@ def _install_captured_package(
     }
     if "web" in manifest["components"]:
         expected_suite_files.add(manifest["components"]["web"]["archive"]["path"])
+    if "pi_runtime" in manifest["components"]:
+        expected_suite_files.add(manifest["components"]["pi_runtime"]["archive"]["path"])
     if suite_files != expected_suite_files:
         raise SuiteReleaseError("CoRAgent Package archive does not contain the exact declared component set")
 
@@ -250,6 +252,20 @@ def _install_captured_package(
 
         if activate:
             ensure_name_resolver_config(install_root, target)
+
+        if "pi_runtime" in manifest["components"]:
+            pi_descriptor = manifest["components"]["pi_runtime"]
+            pi_archive = verify_archive_descriptor(
+                target.joinpath(*PurePosixPath(pi_descriptor["archive"]["path"]).parts),
+                pi_descriptor["archive"],
+                "embedded Pi runtime archive",
+            )
+            from coragent_packaging.pi import prepare as pi_prepare
+            pi_prepare.install_from_archive(
+                pi_archive,
+                install_root,
+                expected_sha256=pi_descriptor["archive"]["sha256"],
+            )
 
         prepare = runtime_preparer or prepare_runtime
         publish = runtime_publisher or publish_runtime
@@ -506,6 +522,13 @@ def validate_installed_suite(root: Path, manifest: dict[str, Any]) -> None:
     if "web" in manifest["components"]:
         inspect_embedded_web(root, manifest["components"]["web"])
         validate_web_runtime(root / "web", manifest["components"]["web"])
+    if "pi_runtime" in manifest["components"]:
+        pi_descriptor = manifest["components"]["pi_runtime"]
+        verify_archive_descriptor(
+            root.joinpath(*PurePosixPath(pi_descriptor["archive"]["path"]).parts),
+            pi_descriptor["archive"],
+            "embedded Pi runtime archive",
+        )
 
 
 def inspect_embedded_agent(

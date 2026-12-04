@@ -41,8 +41,14 @@ export function createSessionCatalog(root) {
         if (!workspace.isDirectory() || !ID.test(workspace.name)) continue;
         for (const entry of await readdir(join(root, workspace.name), { withFileTypes: true })) {
           if (!entry.isDirectory() || !ID.test(entry.name)) continue;
-          const metadata = await read(workspace.name, entry.name);
-          if (metadata) sessions.push(metadata);
+          try {
+            const metadata = await read(workspace.name, entry.name);
+            if (metadata) sessions.push(metadata);
+          } catch (cause) {
+            process.stderr.write(
+              `coragent: skipping corrupt session metadata ${workspace.name}/${entry.name}: ${cause?.message || cause}\n`,
+            );
+          }
         }
       }
       return sessions;

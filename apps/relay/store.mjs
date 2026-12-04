@@ -170,6 +170,55 @@ export class RelayStore {
       .run(Date.now(), hostId, deviceId);
     if (Number(result.changes) !== 1) throw new RelayStoreError("device_not_found", "device is not authorized");
   }
+
+  listHosts() {
+    return this.database
+      .prepare("SELECT host_id, name, created_at FROM hosts ORDER BY created_at DESC")
+      .all()
+      .map((row) => ({
+        hostId: row.host_id,
+        name: row.name,
+        createdAt: Number(row.created_at),
+      }));
+  }
+
+  revokeHost(hostId) {
+    requireHost(this.database, hostId);
+    this.database.exec("BEGIN IMMEDIATE");
+    try {
+      this.database.prepare("DELETE FROM devices WHERE host_id = ?").run(hostId);
+      this.database.prepare("DELETE FROM pairings WHERE host_id = ?").run(hostId);
+      this.database.prepare("DELETE FROM hosts WHERE host_id = ?").run(hostId);
+      this.database.exec("COMMIT");
+    } catch (error) {
+      if (this.database.isTransaction) this.database.exec("ROLLBACK");
+      throw error;
+    }
+    return { hostId, revoked: true };
+  }
+
+  rotateHostToken(hostId) {
+    requireHost(this.database, hostId);
+    const token = randomToken(HOST_TOKEN_PREFIX);
+    const rotatedAt = Date.now();
+    this.database
+      .prepare("UPDATE hosts SET token_hash = ? WHERE host_id = ?")
+      .run(hash(token), hostId);
+    return { hostId, hostToken: token, rotatedAt };
+  }
+
+  prune({ now = Date.now() } = {}) {
+    const expiredEnrollments = Number(
+      this.database.prepare("DELETE FROM enrollments WHERE expires_at <= ? OR used_at IS NOT NULL").run(now).changes,
+    );
+    const expiredPairings = Number(
+      this.database.prepare("DELETE FROM pairings WHERE expires_at <= ? OR used_at IS NOT NULL").run(now).changes,
+    );
+    const revokedDevices = Number(
+      this.database.prepare("DELETE FROM devices WHERE revoked_at IS NOT NULL").run().changes,
+    );
+    return { expiredEnrollments, expiredPairings, revokedDevices };
+  }
 }
 
 export class RelayStoreError extends Error {

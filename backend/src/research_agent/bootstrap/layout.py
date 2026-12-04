@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import uuid
 from research_agent.configuration.configuration import Configuration, atomic_write, toml_text
 
 SCHEMA = 'coragent-installation/3'
@@ -30,7 +31,7 @@ class AppLayout:
                 selected = str(legacy)
             root = Configuration(initial).read(required=False).get('paths', {}).get('software_root')
         self.root = _dedicated(root or Path.home() / 'soft/coragent', 'software root')
-        for name in ('config', 'state', 'generated', 'jobs', 'backups'):
+        for name in ('config', 'state', 'generated', 'jobs', 'backups', 'packs'):
             if (self.root / name).is_symlink():
                 raise ValueError(f'installation directory cannot be a symlink: {self.root / name}')
         self.locator = self.root / 'installation.json'
@@ -73,6 +74,8 @@ class AppLayout:
     def releases(self): return self.root / 'releases'
     @property
     def current(self): return self.root / 'current'
+    @property
+    def packs(self): return self.root / 'packs'
     @property
     def state(self): return self._state
     @property
@@ -118,7 +121,15 @@ class AppLayout:
         base = service.get('runtime_dir') or str(Path(runtime_dir) / 'coragent')
         return Path(base) / self.identity / 'guards'
     @property
-    def identity(self): return hashlib.sha256(os.fsencode(self.root)).hexdigest()[:16]
+    def identity(self):
+        if self.marker.is_file() and not self.marker.is_symlink():
+            try:
+                recorded = json.loads(self.marker.read_text(encoding='utf-8')).get('installation_id')
+                if isinstance(recorded, str) and recorded.strip():
+                    return recorded.strip()
+            except (OSError, ValueError):
+                pass
+        return hashlib.sha256(os.fsencode(self.root)).hexdigest()[:16]
 
     def read_config(self):
         if self.marker.exists():
@@ -153,7 +164,7 @@ class AppLayout:
         value = _dedicated(configured or os.environ.get('CORAGENT_HOST_ENV_ROOT', self.root / 'host-envs'), 'Host environment store')
         if value == self.root or self.root.is_relative_to(value):
             raise ValueError('Host environment store must be a dedicated directory')
-        for protected in (self.config, self.state, self.generated, self.jobs, self.backups, self.workspace_root):
+        for protected in (self.config, self.state, self.generated, self.jobs, self.backups, self.packs, self.workspace_root):
             if value == protected or value.is_relative_to(protected) or protected.is_relative_to(value):
                 raise ValueError('Host environment store must be separate from configuration, state and workspaces')
         return value
@@ -161,6 +172,7 @@ class AppLayout:
     def initialize(self):
         if any((self.root / name).exists() or (self.root / name).is_symlink() for name in ('.pi', '.agents', 'etc', 'var')):
             raise ValueError('old installation layout is unsupported; use a fresh installation directory')
+        shared_parents = {Path('/'), Path.home().resolve(), Path('/tmp').resolve(), Path('/etc').resolve(), (Path.home() / '.config').resolve()}
         for directory in (self.root, self.config, self.state, self.state/'installation', self.runtime_home,
                           self.host_state, self.sessions, self.log, self.cache, self.pi_runtime, self.pi_config,
                           self.generated/'secrets', self.jobs, self.backups):
@@ -170,14 +182,15 @@ class AppLayout:
                 current = current / part
                 if current.is_symlink(): raise ValueError(f'installation directory cannot be a symlink: {current}')
                 current.mkdir(mode=0o700, parents=True, exist_ok=True)
-                current.chmod(0o700)
+                if current.resolve() not in shared_parents:
+                    current.chmod(0o700)
         document = self.configuration.read(required=False)
         document['paths'] = {'software_root': str(self.root), 'state_root': str(self.state), 'workspace_root': str(self.workspace_root)}
         self.configuration.write(document)
         locator = {'schema_version': SCHEMA, 'install_root': str(self.root), 'config_file': str(self.config_file), 'state_root': str(self.state)}
         atomic_write(self.locator, json.dumps(locator, indent=2)+'\n')
         if not self.marker.exists():
-            atomic_write(self.marker, json.dumps({**locator, 'installation_id': self.identity, 'env_root': str(self.env_root), 'workspace_root': str(self.workspace_root)}, indent=2)+'\n')
+            atomic_write(self.marker, json.dumps({**locator, 'installation_id': uuid.uuid4().hex[:16], 'env_root': str(self.env_root), 'workspace_root': str(self.workspace_root)}, indent=2)+'\n')
         if not self.credentials.exists(): atomic_write(self.credentials, '{"models": {}, "secrets": {}}\n')
         return self
 
@@ -237,8 +250,37 @@ class AppLayout:
                     'error': f'{component} configuration is invalid; check config.toml and its credential references'}
         # Core model configuration remains a startup requirement when present.
         models = document.get('models')
-        projections[self.pi_config / 'models.json'] = (json.dumps(self.configuration.resolve_credentials(models), indent=2)
-                                                       + '\n' if models is not None else None)
+        if models is not None:
+            pi_models = {k: v for k, v in models.items() if k not in {'default_provider', 'default_model', 'default_thinking_level'}}
+            projections[self.pi_config / 'models.json'] = (
+                json.dumps(self.configuration.resolve_credentials(pi_models), indent=2) + '\n'
+            )
+        else:
+            projections[self.pi_config / 'models.json'] = None
+        # Project declarative default model & proxy preferences into Pi settings.json when configured.
+        settings_updates = {}
+        if isinstance(models, dict):
+            if isinstance(models.get('default_provider'), str) and models['default_provider'].strip():
+                settings_updates['defaultProvider'] = models['default_provider'].strip()
+            if isinstance(models.get('default_model'), str) and models['default_model'].strip():
+                settings_updates['defaultModel'] = models['default_model'].strip()
+            if isinstance(models.get('default_thinking_level'), str) and models['default_thinking_level'].strip():
+                settings_updates['defaultThinkingLevel'] = models['default_thinking_level'].strip()
+        runtime_section = document.get('runtime')
+        if isinstance(runtime_section, dict) and isinstance(runtime_section.get('http_proxy'), str) and runtime_section['http_proxy'].strip():
+            settings_updates['httpProxy'] = runtime_section['http_proxy'].strip()
+        if settings_updates:
+            settings_path = self.pi_config / 'settings.json'
+            existing_settings = {}
+            if settings_path.is_file() and not settings_path.is_symlink():
+                try:
+                    loaded = json.loads(settings_path.read_text(encoding='utf-8'))
+                    if isinstance(loaded, dict):
+                        existing_settings = loaded
+                except (OSError, ValueError):
+                    pass
+            existing_settings.update(settings_updates)
+            projections[settings_path] = json.dumps(existing_settings, indent=2) + '\n'
         remote = document.get('remote_host')
         projections[self.remote_config] = json.dumps(remote, indent=2) + '\n' if remote is not None else None
         web_token = self.configuration.credentials().get('secrets', {}).get('web_token')
@@ -255,10 +297,52 @@ class AppLayout:
 def paths(root=None, *, config_file=None): return AppLayout(root, config_file=config_file)
 
 
+def _detect_network_filesystem(path: Path) -> str | None:
+    """Detect whether path resides on NFS/Lustre/GPFS where SQLite WAL locking is unsafe."""
+    mounts = Path('/proc/mounts')
+    if not mounts.is_file():
+        return None
+    target = str(path.resolve())
+    best_mount, best_fs = '', None
+    try:
+        for line in mounts.read_text(encoding='utf-8').splitlines():
+            parts = line.split()
+            if len(parts) < 3:
+                continue
+            mount_point, fs_type = parts[1], parts[2].lower()
+            if target == mount_point or target.startswith(mount_point.rstrip('/') + '/'):
+                if len(mount_point) > len(best_mount):
+                    best_mount, best_fs = mount_point, fs_type
+    except OSError:
+        return None
+    if best_fs and (best_fs.startswith(('nfs', 'lustre', 'gpfs', 'ceph', 'cifs', 'smb', 'fuse.sshfs'))):
+        return best_fs
+    return None
+
+
 def inspect_installation(root):
-    findings=[]; release=None
+    findings=[]; warnings=[]; release=None; resolved_paths={}
     try:
         layout=paths(root)
+        resolved_paths = {
+            'software_root': str(layout.root),
+            'config_file': str(layout.config_file),
+            'credentials_file': str(layout.credentials),
+            'state_root': str(layout.state),
+            'data_root': str(layout.data_root),
+            'workspace_root': str(layout.workspace_root),
+            'generated': str(layout.generated),
+            'jobs': str(layout.jobs),
+            'backups': str(layout.backups),
+            'sessions': str(layout.sessions),
+            'pi_runtime': str(layout.pi_runtime),
+            'pi_config': str(layout.pi_config),
+            'env_root': str(layout.env_root),
+        }
+        net_fs = _detect_network_filesystem(layout.state)
+        if net_fs:
+            warnings.append({'code': 'state_on_network_fs',
+                             'message': f'state_root resides on network filesystem ({net_fs}); move paths.state_root to node-local storage to protect SQLite WAL databases'})
         if not layout.marker.is_file(): raise ValueError('installation configuration is missing')
         layout.read_config()
         selected=layout.current.resolve(strict=True)
@@ -268,4 +352,5 @@ def inspect_installation(root):
         if state.get('current_release_id')!=release or state.get('package_root')!=str(selected):
             raise ValueError('current and installation receipt disagree')
     except (OSError,ValueError,RuntimeError) as error: findings.append({'code':'invalid_layout','message':str(error)})
-    return {'schema_version':SCHEMA,'root':str(root),'layout':'standalone','ok':not findings,'release_id':release,'findings':findings}
+    return {'schema_version':SCHEMA,'root':str(root),'layout':'standalone','ok':not findings,
+            'release_id':release,'paths':resolved_paths,'warnings':warnings,'findings':findings}

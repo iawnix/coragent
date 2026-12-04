@@ -98,7 +98,14 @@ export async function createCoRAgentHarnessBackend(options = {}) {
     const opening = (async () => {
       const root = await workspace(workspaceId, { attach: true });
       const summary = findSummary(workspaceId, sessionId);
-      if (await realpath(summary.cwd) !== await realpath(root)) throw error("workspace_mismatch", "Session directory does not match its workspace");
+      const resolvedCwd = await realpath(summary.cwd);
+      const resolvedRoot = await realpath(root);
+      if (resolvedCwd !== resolvedRoot) {
+        throw error(
+          "workspace_mismatch",
+          `Session directory does not match its workspace (session cwd: ${resolvedCwd}, workspace root: ${resolvedRoot}; run coragent migrate rebind if this workspace moved)`,
+        );
+      }
       const binding = { key, summary, snapshot: normalizeLane(null), sequence: 0, closed: false, view: null };
       const update = view => {
         if (binding.closed || closed) return;

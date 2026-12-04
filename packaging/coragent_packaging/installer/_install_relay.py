@@ -106,12 +106,21 @@ def install(args: argparse.Namespace, install_root: Path) -> tuple[dict[str, obj
                 "ok": True, "service_root": str(service_root), "state_dir": str(state_db.parent),
                 "public_url": discovered["relay_url"], "reused": True, "host_enrollment_preserved": True,
             }, False
+        run_kwargs: dict[str, object] = {
+            "text": True,
+            "stdout": subprocess.PIPE,
+            "stderr": subprocess.PIPE,
+            "check": True,
+        }
+        if os.geteuid() == 0 and state_db.parent.exists():
+            owner_uid = state_db.parent.stat().st_uid
+            owner_gid = state_db.parent.stat().st_gid
+            if owner_uid != 0:
+                run_kwargs["user"] = owner_uid
+                run_kwargs["group"] = owner_gid
         completed = subprocess.run(
             ["node", str(service_root / "cli.mjs"), "enrollment", "create", "--state", str(state_db)],
-            text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            check=True,
+            **run_kwargs,
         )
         enrollment = json.loads(completed.stdout)
         if not isinstance(enrollment, dict) or not isinstance(enrollment.get("code"), str):

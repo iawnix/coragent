@@ -38,9 +38,19 @@ def serve(
     loaded_entrypoint: str | Path | None = None,
     release_poll_interval: float = 1.0,
     auth_token: str | None = None,
+    base_path: str = "",
+    access_log: bool = False,
 ) -> bool:
     client = ProviderClient(provider_command, state_dir, workspace_roots=workspace_roots)
-    server = create_server(host, port, state_dir, provider=client, auth_token=auth_token)
+    server = create_server(
+        host,
+        port,
+        state_dir,
+        provider=client,
+        auth_token=auth_token,
+        base_path=base_path,
+        access_log=access_log,
+    )
     watcher = None
     if release_entrypoint is not None:
         watcher = ReleaseWatcher(
@@ -101,6 +111,15 @@ def _host_allowed_for_loopback(header: str, bound_host: str) -> bool:
         return False
 
 
+def _normalize_base_path(value: str) -> str:
+    cleaned = (value or "").strip()
+    if not cleaned or cleaned == "/":
+        return ""
+    if not cleaned.startswith("/"):
+        cleaned = "/" + cleaned
+    return cleaned.rstrip("/")
+
+
 def create_server(
     host: str,
     port: int,
@@ -108,6 +127,8 @@ def create_server(
     *,
     provider: ProviderClient,
     auth_token: str | None = None,
+    base_path: str = "",
+    access_log: bool = False,
 ) -> ThreadingHTTPServer:
     # The provider owns state directory validation and all workspace locations.
     client = provider
@@ -117,34 +138,47 @@ def create_server(
             server_cls = _IPv6ThreadingHTTPServer
     except ValueError:
         pass
-    return server_cls((host, port), _make_handler(client, auth_token=auth_token, bound_host=host))
+    return server_cls(
+        (host, port),
+        _make_handler(
+            client,
+            auth_token=auth_token,
+            bound_host=host,
+            base_path=_normalize_base_path(base_path),
+            access_log=access_log,
+        ),
+    )
 
 
-def _make_handler(provider: ProviderClient, *, auth_token: str | None = None, bound_host: str = "127.0.0.1"):
+def _make_handler(
+    provider: ProviderClient,
+    *,
+    auth_token: str | None = None,
+    bound_host: str = "127.0.0.1",
+    base_path: str = "",
+    access_log: bool = False,
+):
     class ExplorerHandler(BaseHTTPRequestHandler):
         server_version = "coragent-web/1.0"
 
         def do_GET(self) -> None:  # noqa: N802
             parsed = urlparse(self.path)
+            route_path = parsed.path
+            if base_path:
+                if route_path == base_path:
+                    route_path = "/"
+                elif route_path.startswith(base_path + "/"):
+                    route_path = route_path[len(base_path):]
+                else:
+                    self._send_error("unknown route", status=HTTPStatus.NOT_FOUND)
+                    return
             try:
                 if not auth_token and _is_loopback_host(bound_host):
                     host_header = self.headers.get("Host", "")
                     if not _host_allowed_for_loopback(host_header, bound_host):
                         self._send_error("Host header is not allowed", status=HTTPStatus.FORBIDDEN)
                         return
-                if auth_token and parsed.path.startswith("/api/"):
-                    authorization = self.headers.get("Authorization", "")
-                    expected = f"Bearer {auth_token}"
-                    if not secrets.compare_digest(authorization, expected):
-                        self._send_error("authentication required", status=HTTPStatus.UNAUTHORIZED)
-                        return
-                if parsed.path in {"/", "/index.html"}:
-                    self._send_static("index.html")
-                    return
-                if parsed.path in {f"/{name}" for name in STATIC_FILES if name != "index.html"}:
-                    self._send_static(parsed.path.removeprefix("/"))
-                    return
-                if parsed.path == "/api/health":
+                if route_path == "/api/health":
                     self._send_json(
                         {
                             "ok": True,
@@ -155,11 +189,23 @@ def _make_handler(provider: ProviderClient, *, auth_token: str | None = None, bo
                         }
                     )
                     return
-                if parsed.path == "/api/workspaces":
+                if auth_token and route_path.startswith("/api/"):
+                    authorization = self.headers.get("Authorization", "")
+                    expected = f"Bearer {auth_token}"
+                    if not secrets.compare_digest(authorization, expected):
+                        self._send_error("authentication required", status=HTTPStatus.UNAUTHORIZED)
+                        return
+                if route_path in {"/", "/index.html"}:
+                    self._send_static("index.html")
+                    return
+                if route_path in {f"/{name}" for name in STATIC_FILES if name != "index.html"}:
+                    self._send_static(route_path.removeprefix("/"))
+                    return
+                if route_path == "/api/workspaces":
                     self._send_json(provider.request("catalog"))
                     return
-                if parsed.path.startswith("/api/workspace/"):
-                    workspace_id, route = _parse_workspace_path(parsed.path)
+                if route_path.startswith("/api/workspace/"):
+                    workspace_id, route = _parse_workspace_path(route_path)
                     query = {key: values[0] for key, values in parse_qs(parsed.query).items() if values}
                     self._send_json(
                         provider.request("route", workspace_id=workspace_id, route=route, query=query)
@@ -176,7 +222,8 @@ def _make_handler(provider: ProviderClient, *, auth_token: str | None = None, bo
                 self._send_error("Research memory request failed", status=HTTPStatus.INTERNAL_SERVER_ERROR, retryable=True)
 
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
-            return
+            if access_log:
+                print(f"coragent-web {self.address_string()} - {format % args}", file=sys.stderr, flush=True)
 
         def _send_static(self, name: str) -> None:
             if name not in STATIC_FILES:

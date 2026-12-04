@@ -1,0 +1,519 @@
+"""Installation backup, path-rebind migration, and garbage collection (stdlib)."""
+from __future__ import annotations
+
+import argparse
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import sqlite3
+import stat
+import sys
+import tempfile
+
+from research_agent.bootstrap.layout import SCHEMA, paths as app_paths
+from research_agent.configuration.configuration import atomic_write
+
+
+BACKUP_SCHEMA = "coragent-backup/1"
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return "sha256:" + digest.hexdigest()
+
+
+def _copy_private(source: Path, destination: Path) -> None:
+    destination.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{destination.name}.", dir=destination.parent)
+    os.close(fd)
+    tmp_path = Path(tmp_name)
+    try:
+        shutil.copyfile(source, tmp_path)
+        tmp_path.chmod(0o600)
+        os.replace(tmp_path, destination)
+    finally:
+        tmp_path.unlink(missing_ok=True)
+
+
+def _sqlite_online_backup(source: Path, destination: Path) -> None:
+    """Safely snapshot a WAL-mode SQLite database using SQLite's online backup API."""
+    destination.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{destination.name}.", dir=destination.parent)
+    os.close(fd)
+    tmp_path = Path(tmp_name)
+    tmp_path.chmod(0o600)
+    try:
+        src = sqlite3.connect(str(source), timeout=15)
+        try:
+            dst = sqlite3.connect(str(tmp_path))
+            try:
+                src.backup(dst)
+                dst.commit()
+            finally:
+                dst.close()
+        finally:
+            src.close()
+        tmp_path.chmod(0o600)
+        os.replace(tmp_path, destination)
+    finally:
+        tmp_path.unlink(missing_ok=True)
+
+
+def _remove_readonly_tree(path: Path) -> int:
+    """Remove a directory tree that may contain read-only (0400/0500) release files, returning reclaimed bytes."""
+    reclaimed = 0
+    if not path.exists() and not path.is_symlink():
+        return 0
+    if path.is_symlink() or path.is_file():
+        try:
+            reclaimed = path.lstat().st_size
+        except OSError:
+            pass
+        path.unlink(missing_ok=True)
+        return reclaimed
+    for current, dirs, files in os.walk(path, topdown=False, followlinks=False):
+        current_path = Path(current)
+        try:
+            current_path.chmod(0o700)
+        except OSError:
+            pass
+        for name in files:
+            target = current_path / name
+            try:
+                reclaimed += target.lstat().st_size
+                if not target.is_symlink():
+                    target.chmod(0o600)
+                target.unlink()
+            except OSError:
+                pass
+        for name in dirs:
+            target = current_path / name
+            try:
+                if target.is_symlink():
+                    target.unlink()
+                else:
+                    target.chmod(0o700)
+                    target.rmdir()
+            except OSError:
+                pass
+    try:
+        path.rmdir()
+    except OSError:
+        shutil.rmtree(path, ignore_errors=True)
+    return reclaimed
+
+
+def backup_installation(
+    install_root: str | Path,
+    *,
+    output_dir: str | Path | None = None,
+    include_workspaces: bool = True,
+) -> dict[str, object]:
+    """Create a consistent backup of config, credentials, SQLite sessions, and workspace metadata."""
+    layout = app_paths(install_root)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    if output_dir is None:
+        layout.backups.mkdir(parents=True, exist_ok=True, mode=0o700)
+        destination = layout.backups / f"backup-{stamp}"
+    else:
+        destination = Path(output_dir).expanduser().resolve()
+    if destination.exists():
+        raise ValueError(f"backup destination already exists: {destination}")
+    destination.mkdir(parents=True, mode=0o700)
+
+    files_manifest: list[dict[str, object]] = []
+    sessions_backed_up: list[dict[str, str]] = []
+
+    def record_file(src: Path, rel: str) -> None:
+        if not src.is_file() or src.is_symlink():
+            return
+        dst = destination / rel
+        _copy_private(src, dst)
+        files_manifest.append({"path": rel, "sha256": _sha256_file(dst), "size_bytes": dst.stat().st_size})
+
+    record_file(layout.config_file, "config/config.toml")
+    record_file(layout.credentials, "config/credentials.json")
+    record_file(layout.marker, "state/installation/installation.json")
+    record_file(layout.pi_config / "settings.json", "state/pi/agent/settings.json")
+    for host_name in ("server-id", "link.json", "host.token"):
+        record_file(layout.host_state / host_name, f"state/host/{host_name}")
+
+    if layout.sessions.is_dir():
+        for ws_dir in sorted(layout.sessions.iterdir()):
+            if not ws_dir.is_dir() or ws_dir.is_symlink():
+                continue
+            for sess_dir in sorted(ws_dir.iterdir()):
+                if not sess_dir.is_dir() or sess_dir.is_symlink():
+                    continue
+                rel_prefix = f"state/pi/sessions/{ws_dir.name}/{sess_dir.name}"
+                meta = sess_dir / "meta.json"
+                if meta.is_file() and not meta.is_symlink():
+                    record_file(meta, f"{rel_prefix}/meta.json")
+                db = sess_dir / "session.sqlite"
+                if db.is_file() and not db.is_symlink():
+                    dst_db = destination / f"{rel_prefix}/session.sqlite"
+                    _sqlite_online_backup(db, dst_db)
+                    files_manifest.append({
+                        "path": f"{rel_prefix}/session.sqlite",
+                        "sha256": _sha256_file(dst_db),
+                        "size_bytes": dst_db.stat().st_size,
+                    })
+                    sessions_backed_up.append({"workspace_id": ws_dir.name, "session_id": sess_dir.name})
+
+    workspaces_backed_up: list[str] = []
+    if include_workspaces and layout.workspace_root.is_dir():
+        catalog_file = layout.workspace_root / ".coragent-catalog/workspaces.json"
+        record_file(catalog_file, "workspaces/.coragent-catalog/workspaces.json")
+        for ws_dir in sorted(layout.workspace_root.iterdir()):
+            if not ws_dir.is_dir() or ws_dir.is_symlink() or ws_dir.name.startswith("."):
+                continue
+            manifest_file = ws_dir / "workspace_manifest.json"
+            if manifest_file.is_file() and not manifest_file.is_symlink():
+                record_file(manifest_file, f"workspaces/{ws_dir.name}/workspace_manifest.json")
+                workspaces_backed_up.append(ws_dir.name)
+            for subdir_name in ("research", "operations"):
+                subdir = ws_dir / subdir_name
+                if not subdir.is_dir() or subdir.is_symlink():
+                    continue
+                for item in sorted(subdir.rglob("*")):
+                    if not item.is_file() or item.is_symlink():
+                        continue
+                    rel = f"workspaces/{ws_dir.name}/{item.relative_to(ws_dir).as_posix()}"
+                    record_file(item, rel)
+
+    manifest = {
+        "schema_version": BACKUP_SCHEMA,
+        "created_at_utc": datetime.now(timezone.utc).isoformat(),
+        "source_paths": {
+            "software_root": str(layout.root),
+            "state_root": str(layout.state),
+            "workspace_root": str(layout.workspace_root),
+            "config_file": str(layout.config_file),
+        },
+        "sessions": sessions_backed_up,
+        "workspaces": workspaces_backed_up,
+        "files": files_manifest,
+    }
+    atomic_write(destination / "backup-manifest.json", json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+    return {
+        "ok": True,
+        "backup_dir": str(destination),
+        "sessions_count": len(sessions_backed_up),
+        "workspaces_count": len(workspaces_backed_up),
+        "files_count": len(files_manifest),
+    }
+
+
+def _rebind_sqlite_cwd(db_path: Path, old_cwd: str, new_cwd: str, *, dry_run: bool) -> int:
+    """Update persisted workspace cwd strings inside a Pi 1.4 durable SQLite database."""
+    if not db_path.is_file() or db_path.is_symlink() or old_cwd == new_cwd:
+        return 0
+    conn = sqlite3.connect(str(db_path), timeout=15)
+    updated_rows = 0
+    try:
+        tables = [row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")]
+        updates: list[tuple[str, str, list[tuple[int, str]]]] = []
+        for table in tables:
+            columns = [row[1] for row in conn.execute(f'PRAGMA table_info("{table}")')]
+            text_cols = [col for col in columns if col.lower() in {"cwd", "data", "payload", "body", "value", "doc", "json", "state", "content", "meta"}]
+            if not text_cols:
+                continue
+            for col in text_cols:
+                try:
+                    rows = conn.execute(f'SELECT rowid, "{col}" FROM "{table}" WHERE typeof("{col}") = "text" AND instr("{col}", ?) > 0', (old_cwd,)).fetchall()
+                except sqlite3.Error:
+                    continue
+                if rows:
+                    replaced = [(rowid, text.replace(old_cwd, new_cwd)) for rowid, text in rows]
+                    updates.append((table, col, replaced))
+                    updated_rows += len(replaced)
+        if updates and not dry_run:
+            backup = db_path.with_name(db_path.name + ".pre-rebind")
+            if not backup.exists():
+                _sqlite_online_backup(db_path, backup)
+            with conn:
+                for table, col, replaced in updates:
+                    for rowid, new_text in replaced:
+                        conn.execute(f'UPDATE "{table}" SET "{col}" = ? WHERE rowid = ?', (new_text, rowid))
+    finally:
+        conn.close()
+    return updated_rows
+
+
+def rebind_installation(
+    install_root: str | Path,
+    *,
+    new_workspace_root: str | Path | None = None,
+    old_workspace_root: str | Path | None = None,
+    dry_run: bool = False,
+) -> dict[str, object]:
+    """Rebind installation metadata, workspace manifests, catalog, and Pi sessions to new paths."""
+    layout = app_paths(install_root)
+    doc = layout.configuration.read(required=False)
+    prior_ws_root = (
+        Path(old_workspace_root).expanduser().resolve()
+        if old_workspace_root
+        else Path(doc.get("paths", {}).get("workspace_root") or layout.workspace_root).expanduser().resolve()
+    )
+    target_ws_root = (
+        Path(new_workspace_root).expanduser().resolve()
+        if new_workspace_root
+        else layout.workspace_root.resolve()
+    )
+    changes: dict[str, list[str]] = {
+        "manifests": [],
+        "catalog": [],
+        "sessions_meta": [],
+        "sessions_sqlite": [],
+        "config": [],
+    }
+    workspace_map: dict[str, tuple[str, str]] = {}
+
+    if target_ws_root.is_dir():
+        for ws_dir in sorted(target_ws_root.iterdir()):
+            if not ws_dir.is_dir() or ws_dir.is_symlink() or ws_dir.name.startswith("."):
+                continue
+            manifest_path = ws_dir / "workspace_manifest.json"
+            if not manifest_path.is_file() or manifest_path.is_symlink():
+                continue
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            old_path = manifest.get("workspace_root")
+            new_path = str(ws_dir.resolve())
+            if isinstance(old_path, str):
+                workspace_map[ws_dir.name] = (old_path, new_path)
+            if old_path != new_path:
+                changes["manifests"].append(f"{manifest_path}: {old_path} -> {new_path}")
+                if not dry_run:
+                    manifest["workspace_root"] = new_path
+                    atomic_write(manifest_path, json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+
+        catalog_path = target_ws_root / ".coragent-catalog/workspaces.json"
+        if catalog_path.is_file() and not catalog_path.is_symlink():
+            catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
+            catalog_dirty = False
+            entries = catalog.get("workspaces", []) if isinstance(catalog, dict) else []
+            for entry in entries:
+                if not isinstance(entry, dict):
+                    continue
+                ws_id = entry.get("workspace_id")
+                src = entry.get("source_root")
+                if not isinstance(src, str):
+                    continue
+                candidate = None
+                if ws_id in workspace_map:
+                    candidate = workspace_map[ws_id][1]
+                elif src == str(prior_ws_root) or src.startswith(str(prior_ws_root) + "/"):
+                    suffix = src.removeprefix(str(prior_ws_root)).lstrip("/")
+                    candidate = str((target_ws_root / suffix).resolve())
+                if candidate and candidate != src:
+                    changes["catalog"].append(f"{ws_id}: {src} -> {candidate}")
+                    entry["source_root"] = candidate
+                    catalog_dirty = True
+            if catalog_dirty and not dry_run:
+                atomic_write(catalog_path, json.dumps(catalog, indent=2, sort_keys=True) + "\n")
+
+    if layout.sessions.is_dir():
+        for ws_dir in sorted(layout.sessions.iterdir()):
+            if not ws_dir.is_dir() or ws_dir.is_symlink():
+                continue
+            for sess_dir in sorted(ws_dir.iterdir()):
+                if not sess_dir.is_dir() or sess_dir.is_symlink():
+                    continue
+                meta_path = sess_dir / "meta.json"
+                if not meta_path.is_file() or meta_path.is_symlink():
+                    continue
+                meta = json.loads(meta_path.read_text(encoding="utf-8"))
+                old_cwd = meta.get("cwd")
+                if not isinstance(old_cwd, str):
+                    continue
+                new_cwd = None
+                if ws_dir.name in workspace_map:
+                    new_cwd = workspace_map[ws_dir.name][1]
+                elif old_cwd == str(prior_ws_root) or old_cwd.startswith(str(prior_ws_root) + "/"):
+                    suffix = old_cwd.removeprefix(str(prior_ws_root)).lstrip("/")
+                    new_cwd = str((target_ws_root / suffix).resolve())
+                if new_cwd and new_cwd != old_cwd:
+                    changes["sessions_meta"].append(f"{meta_path}: {old_cwd} -> {new_cwd}")
+                    if not dry_run:
+                        meta["cwd"] = new_cwd
+                        atomic_write(meta_path, json.dumps(meta) + "\n")
+                    db_path = sess_dir / "session.sqlite"
+                    rows_updated = _rebind_sqlite_cwd(db_path, old_cwd, new_cwd, dry_run=dry_run)
+                    if rows_updated:
+                        changes["sessions_sqlite"].append(f"{db_path}: {rows_updated} row(s)")
+
+    # Rebind installation locator, marker, and config.toml paths.
+    locator_payload = {
+        "schema_version": SCHEMA,
+        "install_root": str(layout.root),
+        "config_file": str(layout.config_file),
+        "state_root": str(layout.state),
+    }
+    if doc.get("paths", {}).get("workspace_root") != str(target_ws_root) or doc.get("paths", {}).get("software_root") != str(layout.root):
+        changes["config"].append(f"{layout.config_file}: workspace_root -> {target_ws_root}")
+        if not dry_run:
+            doc.setdefault("paths", {})
+            doc["paths"]["software_root"] = str(layout.root)
+            doc["paths"]["state_root"] = str(layout.state)
+            doc["paths"]["workspace_root"] = str(target_ws_root)
+            layout.configuration.write(doc)
+    if not dry_run:
+        atomic_write(layout.locator, json.dumps(locator_payload, indent=2) + "\n")
+        existing_marker = json.loads(layout.marker.read_text(encoding="utf-8")) if layout.marker.is_file() else {}
+        existing_marker.update({
+            **locator_payload,
+            "installation_id": existing_marker.get("installation_id") or layout.identity,
+            "env_root": str(layout.env_root),
+            "workspace_root": str(target_ws_root),
+        })
+        atomic_write(layout.marker, json.dumps(existing_marker, indent=2) + "\n")
+
+    return {
+        "ok": True,
+        "dry_run": dry_run,
+        "old_workspace_root": str(prior_ws_root),
+        "new_workspace_root": str(target_ws_root),
+        "changes": changes,
+    }
+
+
+def gc_installation(
+    install_root: str | Path,
+    *,
+    keep_releases: int = 2,
+    dry_run: bool = False,
+) -> dict[str, object]:
+    """Remove unreferenced old releases, Pi runtimes, and Python kernel overlays."""
+    if keep_releases < 1:
+        raise ValueError("keep_releases must be >= 1")
+    layout = app_paths(install_root)
+    active_release: str | None = None
+    if layout.current.is_symlink():
+        active_release = layout.current.resolve().name
+    active_pi_commits: set[str] = set()
+    active_kernels: set[str] = set()
+
+    if layout.install_state.is_file():
+        try:
+            state = json.loads(layout.install_state.read_text(encoding="utf-8"))
+            if isinstance(state.get("current_release_id"), str):
+                active_release = active_release or state["current_release_id"]
+            manifest_path = state.get("runtime_manifest")
+            if isinstance(manifest_path, str) and Path(manifest_path).is_file():
+                env_doc = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
+                kernel = env_doc.get("kernel_env_prefix")
+                if isinstance(kernel, str):
+                    active_kernels.add(Path(kernel).name)
+        except (OSError, ValueError):
+            pass
+
+    removed_releases: list[str] = []
+    removed_pi: list[str] = []
+    removed_kernels: list[str] = []
+    reclaimed_bytes = 0
+
+    kept_releases: set[str] = set()
+    if active_release:
+        kept_releases.add(active_release)
+    if layout.releases.is_dir():
+        candidates = sorted(
+            (p for p in layout.releases.iterdir() if p.is_dir() and not p.is_symlink() and not p.name.startswith(".")),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+        for rel in candidates:
+            if len(kept_releases) < keep_releases:
+                kept_releases.add(rel.name)
+        for rel in candidates:
+            if rel.name in kept_releases:
+                pin_file = rel / "agent/packaging/coragent_packaging/pi/source.json"
+                if pin_file.is_file():
+                    try:
+                        commit = json.loads(pin_file.read_text(encoding="utf-8")).get("commit")
+                        if isinstance(commit, str):
+                            active_pi_commits.add(commit)
+                    except (OSError, ValueError):
+                        pass
+                continue
+            removed_releases.append(rel.name)
+            if not dry_run:
+                reclaimed_bytes += _remove_readonly_tree(rel)
+
+    if layout.pi_runtime.is_dir() and active_pi_commits:
+        for entry in sorted(layout.pi_runtime.iterdir()):
+            if not entry.is_dir() or entry.is_symlink() or entry.name.startswith("."):
+                continue
+            if entry.name in active_pi_commits:
+                continue
+            removed_pi.append(entry.name)
+            if not dry_run:
+                reclaimed_bytes += _remove_readonly_tree(entry)
+
+    kernels_dir = layout.env_root / "kernels"
+    if kernels_dir.is_dir() and active_kernels:
+        for entry in sorted(kernels_dir.iterdir()):
+            if not entry.is_dir() or entry.is_symlink() or entry.name.startswith("."):
+                continue
+            if entry.name in active_kernels:
+                continue
+            removed_kernels.append(entry.name)
+            if not dry_run:
+                reclaimed_bytes += _remove_readonly_tree(entry)
+
+    return {
+        "ok": True,
+        "dry_run": dry_run,
+        "kept_releases": sorted(kept_releases),
+        "removed_releases": removed_releases,
+        "removed_pi_runtimes": removed_pi,
+        "removed_kernels": removed_kernels,
+        "reclaimed_bytes": reclaimed_bytes,
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="coragent-migration", description="Backup, rebind, and GC a CoRAgent installation.")
+    parser.add_argument("--install-root", required=True)
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    bkp = sub.add_parser("backup", help="Create a consistent SQLite + config + workspace backup.")
+    bkp.add_argument("--output", help="Output backup directory (defaults under backups/).")
+    bkp.add_argument("--without-workspaces", action="store_true")
+
+    reb = sub.add_parser("rebind", help="Rebind workspace manifests, catalog, and Pi 1.4 sessions to moved paths.")
+    reb.add_argument("--workspace-root", help="New workspace root path.")
+    reb.add_argument("--old-workspace-root", help="Previous workspace root path (optional).")
+    reb.add_argument("--dry-run", action="store_true")
+
+    gc_cmd = sub.add_parser("gc", help="Remove unreferenced old releases, Pi runtimes, and kernel overlays.")
+    gc_cmd.add_argument("--keep-releases", type=int, default=2)
+    gc_cmd.add_argument("--dry-run", action="store_true")
+
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "backup":
+            result = backup_installation(args.install_root, output_dir=args.output, include_workspaces=not args.without_workspaces)
+        elif args.command == "rebind":
+            result = rebind_installation(
+                args.install_root,
+                new_workspace_root=args.workspace_root,
+                old_workspace_root=args.old_workspace_root,
+                dry_run=args.dry_run,
+            )
+        else:
+            result = gc_installation(args.install_root, keep_releases=args.keep_releases, dry_run=args.dry_run)
+        print(json.dumps(result, indent=2, sort_keys=True))
+        return 0
+    except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}), file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

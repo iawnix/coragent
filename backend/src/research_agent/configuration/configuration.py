@@ -104,17 +104,23 @@ class Configuration:
             value = tomllib.loads(self.path.read_text())
         except tomllib.TOMLDecodeError as exc:
             raise ValueError(f'invalid configuration: {self.path}') from exc
-        if value.get('schema_version') != SCHEMA or set(value) - SECTIONS:
-            raise ValueError('unsupported configuration schema or section')
+        if value.get('schema_version') != SCHEMA:
+            raise ValueError(f"unsupported configuration schema_version: {value.get('schema_version')!r} (expected {SCHEMA})")
+        unknown_sections = sorted(set(value) - SECTIONS)
+        if unknown_sections:
+            raise ValueError(f"unsupported configuration section(s): {', '.join(unknown_sections)}")
         for key in set(value) - {'schema_version'}:
             if not isinstance(value[key], dict): raise ValueError(f'{key} must be a table')
         path_keys = set(value.get('paths', {}))
-        if path_keys - {'software_root', 'state_root', 'workspace_root'}:
-            raise ValueError('unsupported paths setting')
+        unknown_paths = sorted(path_keys - {'software_root', 'state_root', 'workspace_root'})
+        if unknown_paths:
+            raise ValueError(f"unsupported paths setting(s): {', '.join(unknown_paths)}")
         for name, path in value.get('paths', {}).items():
             if not isinstance(path, str) or not Path(path).expanduser().is_absolute():
                 raise ValueError(f'paths.{name} must be absolute')
         validate_settings(value)
+        if _contains_plaintext_secret(value) and self.path.stat().st_mode & 0o077:
+            raise ValueError(f'config.toml contains plaintext secret(s) and must have mode 0600: {self.path}')
         if 'models' in value:
             value['models'] = _thinking_levels(value['models'], encode=False)
         return value
@@ -156,19 +162,41 @@ class Configuration:
         return resolve(copy.deepcopy(value))
 
 
+_SECRET_KEYS = frozenset({'apiKey', 'password', 'TRI_AUTH_TOKEN', 'TRI_NODE_TOKEN'})
+
+
+def _contains_plaintext_secret(value) -> bool:
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if key in _SECRET_KEYS and isinstance(item, str) and item.strip() and not item.startswith('credential:'):
+                return True
+            if _contains_plaintext_secret(item):
+                return True
+    elif isinstance(value, list):
+        return any(_contains_plaintext_secret(item) for item in value)
+    return False
+
+
 def validate_settings(document):
     """Reject malformed operator settings before any installation mutation."""
     fields = {
-        'service': {'scope', 'user', 'runtime_dir', 'schema_version'},
-        'web': {'enabled', 'host', 'port', 'allow_remote'},
-        'runtime': {'env_root', 'conda_root'},
+        'service': {'scope', 'user', 'runtime_dir', 'schema_version', 'pass_environment'},
+        'web': {'enabled', 'host', 'port', 'allow_remote', 'base_path'},
+        'runtime': {'env_root', 'conda_root', 'http_proxy'},
         'phone': {'access', 'relay_url'},
     }
     for section, allowed in fields.items():
-        if set(document.get(section, {})) - allowed:
-            raise ValueError(f'unsupported {section} setting')
+        unknown = sorted(set(document.get(section, {})) - allowed)
+        if unknown:
+            raise ValueError(f"unsupported {section} setting(s): {', '.join(unknown)}")
     if document.get('service', {}).get('scope', 'user') not in {'none', 'user', 'system'}:
         raise ValueError('service.scope must be none, user or system')
+    pass_env = document.get('service', {}).get('pass_environment')
+    if pass_env is not None and (not isinstance(pass_env, list) or any(not isinstance(item, str) or not item.strip() for item in pass_env)):
+        raise ValueError('service.pass_environment must be an array of environment variable names')
+    http_proxy = document.get('runtime', {}).get('http_proxy')
+    if http_proxy is not None and not isinstance(http_proxy, str):
+        raise ValueError('runtime.http_proxy must be a string')
     for section, keys in {'web': ('enabled', 'allow_remote')}.items():
         for key in keys:
             if key in document.get(section, {}) and type(document[section][key]) is not bool:

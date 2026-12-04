@@ -11,7 +11,12 @@ export function formatTerminalFailure(error, {
   readFile = readFileSync,
 } = {}) {
   const message = formatError(error);
-  if (!hasErrorMessage(error, "Internal server error") || typeof installRoot !== "string" || installRoot.length === 0) {
+  const workerFailure = hasErrorMessage(error, "Internal server error")
+    || error?.code === "worker_error"
+    || error?.code === "worker_exited"
+    || message.includes("Pi runtime pin mismatch")
+    || message.includes("CORAGENT_PI_RUNTIME_ROOT");
+  if (!workerFailure || typeof installRoot !== "string" || installRoot.length === 0) {
     return message;
   }
   const diagnostic = readDiagnosticTail(diagnosticFile, readFile);
@@ -64,7 +69,9 @@ function readDiagnosticTail(path, readFile) {
 /** Preserve concise outer context while exposing nested aggregate/cause messages. */
 export function formatError(error) {
   const message = collectErrorMessages(error).join(": ");
-  if (message.includes("Remote service pi.agent-controller binding is closed")) {
+  if (message.includes("Harness backend is closed")
+      || message.includes("Host connection closed")
+      || message.includes("Remote service pi.agent-controller binding is closed")) {
     return `${message}. The Host was restarted or upgraded; close and relaunch coragent`;
   }
   return message;

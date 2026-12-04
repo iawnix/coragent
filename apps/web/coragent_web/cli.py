@@ -45,6 +45,8 @@ def main(argv: list[str] | None = None) -> int:
     serve_cmd.add_argument("--source-root", action="append", default=[])
     serve_cmd.add_argument("--label", action="append", default=[])
     serve_cmd.add_argument("--workspace-root", action="append", default=None)
+    serve_cmd.add_argument("--base-path", default="", help="Optional reverse-proxy URL subpath prefix (e.g. /coragent).")
+    serve_cmd.add_argument("--access-log", action="store_true", help="Emit HTTP access log lines to stderr.")
     serve_cmd.add_argument("--no-watch-release", action="store_true")
 
     list_cmd = sub.add_parser("list")
@@ -97,6 +99,8 @@ def main(argv: list[str] | None = None) -> int:
         release_entrypoint=None if args.no_watch_release else _entrypoint(),
         loaded_entrypoint=_entrypoint(),
         auth_token=auth_token,
+        base_path=args.base_path,
+        access_log=args.access_log,
     )
     return 75 if restart else 0
 
@@ -140,8 +144,8 @@ def _read_auth_token_file(value: str) -> str:
             raise SystemExit("--auth-token-file must be a regular file without hard links")
         if info.st_uid != os.getuid():
             raise SystemExit("--auth-token-file must be owned by the current user")
-        if stat.S_IMODE(info.st_mode) != 0o600:
-            raise SystemExit("--auth-token-file must have mode 0600")
+        if stat.S_IMODE(info.st_mode) not in {0o400, 0o600}:
+            raise SystemExit("--auth-token-file must have mode 0400 or 0600")
         raw = os.read(descriptor, 257)
         if len(raw) > 256:
             raise SystemExit("--auth-token-file is too large")

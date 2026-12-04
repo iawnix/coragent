@@ -11,6 +11,7 @@ if __name__ == "__main__":
 
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import copy
 import json
 import os
@@ -32,7 +33,7 @@ def settings_from_config(config):
     return validate_job_config(document)
 
 
-def verify(config, package, directory, target, nodes, timeout):
+def verify(config, package, directory, target, nodes, timeout, *, workers=4):
     settings = settings_from_config(config)
     selected = settings['targets'].get(target)
     if not selected or selected.get('executor') != 'tri':
@@ -49,25 +50,34 @@ def verify(config, package, directory, target, nodes, timeout):
               'configuration_sha256': binding_digest(settings), 'coverage': 'selected_nodes_only',
               'unselected_nodes': 'not_verified', 'nodes': {}}
     previous = {key: os.environ.get(key) for key in ('CORAGENT_JOB_CONFIG', 'CORAGENT_PACKAGE_ROOT')}
+
+    def verify_one(node):
+        node_dir = directory / node
+        pinned = copy.deepcopy(selected)
+        pinned['handler_environment'] = {**pinned.get('handler_environment', {}), 'CORAGENT_TRI_NODE': node}
+        candidate_settings = copy.deepcopy(settings)
+        candidate_settings['targets'][target] = pinned
+        document = configuration_document(candidate_settings)
+        candidate = node_dir / 'config.toml'
+        write_private(candidate, toml_bytes(document))
+        result = accept(candidate, package, node_dir / 'jobs', [target], timeout, expected_node=node)
+        row = result['targets'][target]
+        row['configuration_sha256'] = result['configuration_sha256']
+        if row['status'] == 'failed':
+            row['retained_config'] = str(candidate)
+        else:
+            candidate.unlink()
+        return node, row
+
     try:
-        for node in nodes:
-            node_dir = directory / node
-            pinned = copy.deepcopy(selected)
-            pinned['handler_environment'] = {**pinned.get('handler_environment', {}), 'CORAGENT_TRI_NODE': node}
-            candidate_settings = copy.deepcopy(settings)
-            candidate_settings['targets'][target] = pinned
-            document = configuration_document(candidate_settings)
-            candidate = node_dir / 'config.toml'
-            write_private(candidate, toml_bytes(document))
-            # Retain the pinned configuration on failure for reconciliation.
-            # Its digest is part of each Job's identity, including pending cancels.
-            result = accept(candidate, package, node_dir / 'jobs', [target], timeout, expected_node=node)
-            row = report['nodes'][node] = result['targets'][target]
-            row['configuration_sha256'] = result['configuration_sha256']
-            if row['status'] == 'failed':
-                row['retained_config'] = str(candidate)
-            else:
-                candidate.unlink()
+        max_workers = max(1, min(int(workers), len(nodes)))
+        if max_workers == 1:
+            results = [verify_one(node) for node in nodes]
+        else:
+            with ThreadPoolExecutor(max_workers=max_workers) as pool:
+                results = list(pool.map(verify_one, nodes))
+        for node, row in results:
+            report['nodes'][node] = row
     finally:
         for key, value in previous.items():
             if value is None:
@@ -87,14 +97,16 @@ def main():
     parser.add_argument('--scheduler-entry', help='TRI scheduler entry in the selected platform')
     parser.add_argument('--nodes', type=json.loads, required=True, help='JSON array of exact TRI node names')
     parser.add_argument('--timeout', type=int, default=180)
+    parser.add_argument('--workers', type=int, default=4, help='Concurrent node verification workers')
+    parser.add_argument('--allow-untested-backends', action='store_true',
+                        help='Do not fail when custom backends without built-in profile checks are present')
     args = parser.parse_args()
     from research_agent.jobs.config_contract import resolve_target
     selected = resolve_target(settings_from_config(args.config), {"platform": args.platform,
         **({"scheduler_entry": args.scheduler_entry} if args.scheduler_entry else {})}, scheduler="tri")
     report = verify(args.config.resolve(), args.package_root.resolve(), args.directory.resolve(),
-                    selected, args.nodes, args.timeout)
-    # Incomplete backend coverage is not a successful cluster acceptance.
-    return int(any(row['status'] != 'execution_verified' or row['untested_backends']
+                    selected, args.nodes, args.timeout, workers=args.workers)
+    return int(any(row['status'] != 'execution_verified' or (not args.allow_untested_backends and row['untested_backends'])
                    for row in report['nodes'].values()))
 
 

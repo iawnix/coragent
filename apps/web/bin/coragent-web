@@ -9,7 +9,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+import os
 from coragent_web.cli import main  # noqa: E402
+from coragent_web.reloader import exec_selected_release  # noqa: E402
 
-
-raise SystemExit(main())
+code = main()
+if code == 75 and not os.environ.get("INVOCATION_ID") and not os.environ.get("CORAGENT_WEB_NO_EXEC_RELOAD"):
+    exec_selected_release(os.path.abspath(sys.argv[0]), sys.argv[1:])
+raise SystemExit(code)

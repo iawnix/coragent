@@ -8,9 +8,10 @@ if __name__ == "__main__":
     package_root = Path(__file__).resolve().parents[3]
     sys.path[:0] = [str(package_root / "packaging"), str(package_root / "backend/src"), str(package_root)]
 
-import argparse, fcntl, json, os, re, shutil, subprocess, sys, tempfile
-from pathlib import Path
+import argparse, fcntl, hashlib, json, os, re, shutil, subprocess, sys, tarfile, tempfile
+from pathlib import Path, PurePosixPath
 ROOT = Path(__file__).resolve().parents[3]
+HERE = Path(__file__).resolve().parent
 PIN_PATH = ROOT / "packaging/coragent_packaging/pi/source.json"
 PATCH_ROOT = ROOT / "packaging/coragent_packaging/pi/patches"
 PATCH_NAMES = ("001-durable-policy.patch", "003-proxy-cache-affinity.patch", "004-terminal-input.patch")
@@ -128,11 +129,181 @@ def apply_patch(source):
         raise PiSourceError("Pi checkout differs from the managed patch stack")
     return applied
 
+def _offline_mode():
+    return os.environ.get("CORAGENT_OFFLINE", "").lower() in {"1", "true", "yes"}
+
+
+def _model_catalog_path():
+    override = (os.environ.get("CORAGENT_PI_MODEL_CATALOG") or "").strip()
+    if override:
+        path = Path(override).expanduser().resolve()
+        if not path.is_file():
+            raise PiSourceError(f"CORAGENT_PI_MODEL_CATALOG does not exist: {path}")
+        return path
+    bundled = HERE / "models.all.json"
+    return bundled if bundled.is_file() else None
+
+
+def is_prebuilt_runtime(source):
+    """Return True if a directory is a complete pre-built Pi 1.4 runtime (even without .git)."""
+    source = Path(source)
+    p = pin()
+    if not source.is_dir():
+        return False
+    marker = source / ".coragent-pi-runtime.json"
+    if not marker.is_file():
+        return False
+    try:
+        meta = json.loads(marker.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if meta.get("commit") != p["commit"] or meta.get("version") != p.get("tag"):
+        return False
+    required = (
+        source / "packages/durable/src/index.ts",
+        source / "packages/durable/dist/index.js",
+        source / "packages/tui/dist/index.js",
+        source / "packages/coding-agent/dist/bundle/cli.js",
+        source / "packages/ai/src/providers/data/manifest.json",
+        source / "node_modules",
+    )
+    return all(item.exists() for item in required)
+
+
+def _write_prebuilt_marker(source):
+    p = pin()
+    marker = Path(source) / ".coragent-pi-runtime.json"
+    marker.write_text(json.dumps({
+        "schema_version": "coragent-pi-runtime/1",
+        "commit": p["commit"],
+        "version": p.get("tag", "unknown"),
+        "patches": list(PATCH_NAMES),
+    }, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
 def clone(destination):
     p=pin(); destination.parent.mkdir(parents=True,exist_ok=True)
-    subprocess.run(["git","clone","--no-checkout",p["repository"],str(destination)],check=True)
+    repo = (os.environ.get("CORAGENT_PI_SOURCE") or "").strip() or p["repository"]
+    shallow = subprocess.run(["git","clone","--depth","1","--no-checkout",repo,str(destination)],check=False)
+    if shallow.returncode != 0:
+        if destination.exists():
+            shutil.rmtree(destination)
+        subprocess.run(["git","clone","--no-checkout",repo,str(destination)],check=True)
     git(destination,"fetch","--depth","1","origin",p["commit"]); git(destination,"checkout","--detach",p["commit"])
     apply_patch(destination); verify(destination); return destination
+
+
+def pack_runtime_archive(source, destination):
+    """Pack a verified, built Pi 1.4 runtime tree (including node_modules & hydrated data) into a .tgz archive."""
+    source = Path(source).expanduser().resolve()
+    if (source / ".git").exists():
+        verify(source)
+        hydrate_model_data(source)
+        prepare_build(source)
+        _write_prebuilt_marker(source)
+    elif not is_prebuilt_runtime(source):
+        raise PiSourceError(f"Pi runtime source is neither a verified checkout nor a pre-built runtime: {source}")
+    destination = Path(destination)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{destination.name}.", suffix=".tmp", dir=destination.parent)
+    os.close(fd)
+    tmp_path = Path(tmp_name)
+    try:
+        with tarfile.open(tmp_path, "w:gz") as archive:
+            for root_dir, dirs, files in os.walk(source, followlinks=False):
+                dirs[:] = sorted(d for d in dirs if d != ".git")
+                rel_dir = Path(root_dir).relative_to(source)
+                arc_dir = (PurePosixPath("pi-runtime") / rel_dir.as_posix()).as_posix() if rel_dir.parts else "pi-runtime"
+                info = tarfile.TarInfo(arc_dir + "/")
+                info.type = tarfile.DIRTYPE
+                info.mode = 0o755
+                info.mtime = 0
+                archive.addfile(info)
+                for name in sorted(files):
+                    full = Path(root_dir) / name
+                    rel_file = (PurePosixPath("pi-runtime") / (rel_dir / name).as_posix()).as_posix()
+                    st = os.lstat(full)
+                    finfo = tarfile.TarInfo(rel_file)
+                    finfo.mtime = 0
+                    if os.path.islink(full):
+                        finfo.type = tarfile.SYMTYPE
+                        finfo.linkname = os.readlink(full)
+                        finfo.mode = 0o777
+                        archive.addfile(finfo)
+                    elif os.path.isfile(full):
+                        finfo.size = st.st_size
+                        finfo.mode = st.st_mode & 0o777
+                        with full.open("rb") as handle:
+                            archive.addfile(finfo, handle)
+        os.chmod(tmp_path, 0o600)
+        os.replace(tmp_path, destination)
+    finally:
+        tmp_path.unlink(missing_ok=True)
+    digest = hashlib.sha256(destination.read_bytes()).hexdigest()
+    p = pin()
+    return {
+        "commit": p["commit"],
+        "version": p.get("tag", "unknown"),
+        "archive": str(destination),
+        "sha256": digest,
+        "size_bytes": destination.stat().st_size,
+    }
+
+
+def install_from_archive(archive_path, root, *, expected_sha256=None):
+    """Install a pre-built Pi 1.4 runtime archive offline without git, npm, or TS compilation."""
+    archive_path = Path(archive_path).expanduser().resolve()
+    if expected_sha256 is not None:
+        actual = hashlib.sha256(archive_path.read_bytes()).hexdigest()
+        if actual != expected_sha256:
+            raise PiSourceError("bundled Pi runtime archive SHA-256 mismatch")
+    commit = pin()["commit"]
+    from research_agent.bootstrap.layout import paths
+    destination = paths(Path(root).resolve()).pi_runtime / commit
+    destination.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with (destination.parent / (commit + ".install.lock")).open("a") as guard:
+        fcntl.flock(guard, fcntl.LOCK_EX)
+        if destination.exists() and is_prebuilt_runtime(destination):
+            return destination
+        with tempfile.TemporaryDirectory(prefix=".pi-archive-", dir=destination.parent) as temp:
+            staged = Path(temp) / commit
+            staged.mkdir(mode=0o700)
+            with tarfile.open(archive_path, "r:gz") as archive:
+                for member in archive.getmembers():
+                    rel = PurePosixPath(member.name)
+                    if rel.is_absolute() or not rel.parts or rel.parts[0] != "pi-runtime" or ".." in rel.parts:
+                        raise PiSourceError(f"Pi runtime archive member escapes root: {member.name}")
+                    sub = PurePosixPath(*rel.parts[1:])
+                    if not sub.parts:
+                        continue
+                    target = staged.joinpath(*sub.parts)
+                    if member.isdir():
+                        target.mkdir(parents=True, exist_ok=True)
+                    elif member.issym():
+                        if Path(member.linkname).is_absolute():
+                            raise PiSourceError(f"Pi runtime archive contains absolute symlink: {member.name}")
+                        resolved_link = (target.parent / member.linkname).resolve()
+                        if not resolved_link.is_relative_to(staged.resolve()):
+                            raise PiSourceError(f"Pi runtime archive symlink escapes root: {member.name}")
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        os.symlink(member.linkname, target)
+                    elif member.isreg():
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        stream = archive.extractfile(member)
+                        if stream is None:
+                            raise PiSourceError(f"could not read Pi runtime member: {member.name}")
+                        with stream, target.open("xb") as out:
+                            shutil.copyfileobj(stream, out)
+                        target.chmod(member.mode & 0o777)
+                    else:
+                        raise PiSourceError(f"unsupported Pi runtime archive member type: {member.name}")
+            if not is_prebuilt_runtime(staged):
+                raise PiSourceError("extracted Pi runtime archive failed verification")
+            if destination.exists():
+                shutil.rmtree(destination)
+            os.replace(staged, destination)
+        return destination
+
 
 def install(root):
     commit=pin()["commit"]
@@ -147,6 +318,8 @@ def install(root):
 def _install_locked(destination, commit):
     patches_changed = False
     if destination.exists():
+        if is_prebuilt_runtime(destination) and not (destination / ".git").exists():
+            return destination
         if not (destination/"packages/durable/src/index.ts").is_file(): raise PiSourceError(f"invalid managed Pi source: {destination}")
         try:
             patches_changed = bool(apply_patch(destination))
@@ -164,26 +337,43 @@ def _install_locked(destination, commit):
         verify(destination)
     else:
         with tempfile.TemporaryDirectory(prefix=".pi-source-",dir=destination.parent) as temp:
-            staged=Path(temp)/commit; clone(staged); install_deps(staged); hydrate_model_data(staged); prepare_build(staged); os.replace(staged,destination)
+            staged=Path(temp)/commit; clone(staged); install_deps(staged); hydrate_model_data(staged); prepare_build(staged); _write_prebuilt_marker(staged); os.replace(staged,destination)
     if not (destination/"node_modules").is_dir(): install_deps(destination)
     hydrate_model_data(destination)
-    prepare_build(destination, force=patches_changed); verify(destination); return destination
+    prepare_build(destination, force=patches_changed)
+    _write_prebuilt_marker(destination)
+    verify(destination); return destination
 
 def install_deps(source):
     npm=shutil.which("npm")
     if not npm: raise PiSourceError("npm is required")
-    subprocess.run([npm,"ci","--ignore-scripts"],cwd=source,check=True,stdout=sys.stderr)
+    cmd = [npm, "ci", "--ignore-scripts", "--no-audit", "--no-fund", "--prefer-offline"]
+    if _offline_mode():
+        cmd.append("--offline")
+    subprocess.run(cmd,cwd=source,check=True,stdout=sys.stderr)
 
 def hydrate_model_data(source):
     """Generate Pi provider model metadata before the offline build.
 
-    The pinned Pi checkout does not commit generated provider data. Its
-    offline build validates files such as ``amazon-bedrock.json`` and fails
-    without this preparation step.
+    Prefers an offline deterministic catalog (CORAGENT_PI_MODEL_CATALOG or
+    bundled models.all.json) via Pi's hydrate-model-catalog.ts so builds never
+    depend on live third-party model APIs.
     """
     data = source / "packages/ai/src/providers/data"
-    if (data / "amazon-bedrock.json").is_file():
+    if (data / "manifest.json").is_file() and (data / "amazon-bedrock.json").is_file():
         return
+    catalog = _model_catalog_path()
+    if catalog is not None:
+        node = shutil.which("node")
+        if not node:
+            raise PiSourceError("node is required to hydrate offline Pi model catalog")
+        hydrator = source / "packages/ai/scripts/hydrate-model-catalog.ts"
+        if not hydrator.is_file():
+            raise PiSourceError(f"Pi offline catalog hydrator is missing: {hydrator}")
+        subprocess.run([node, str(hydrator), str(catalog)], cwd=source, check=True, stdout=sys.stderr)
+        return
+    if _offline_mode():
+        raise PiSourceError("offline mode requires bundled Pi runtime or CORAGENT_PI_MODEL_CATALOG")
     npm=shutil.which("npm")
     if not npm: raise PiSourceError("npm is required")
     subprocess.run([npm,"run","hydrate:model-data"],cwd=source,check=True,stdout=sys.stderr)
@@ -192,7 +382,13 @@ def hydrate_model_data(source):
 def prepare_build(source, *, force=False):
     npm=shutil.which("npm")
     if not npm: raise PiSourceError("npm is required")
-    if force or not (source/"packages/chord/dist/index.js").exists() or not (source/"packages/coding-agent/dist/bundle").exists():
+    required = (
+        source / "packages/chord/dist/index.js",
+        source / "packages/durable/dist/index.js",
+        source / "packages/tui/dist/index.js",
+        source / "packages/coding-agent/dist/bundle/cli.js",
+    )
+    if force or not all(item.is_file() for item in required):
         subprocess.run([npm,"run","build:offline"],cwd=source,check=True,stdout=sys.stderr)
 
 def main():

@@ -46,6 +46,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--without-web", action="store_true", help="Omit the optional CoRAgent Web component.")
     parser.add_argument("--web-manifest", help="Existing validated coragent-web-component-release.json.")
     parser.add_argument("--agent-manifest", help="Existing Agent component manifest; otherwise build from this checkout.")
+    parser.add_argument("--pi-runtime", help="Prepared Pi 1.4 runtime directory to embed directly into the suite package.")
     parser.add_argument("--output-dir", default="dist/package", help="Directory for the suite archive and manifest.")
     parser.add_argument("--allow-dirty", action="store_true", help="Allow dirty component sources for local validation only.")
     parser.add_argument("--json", action="store_true", help="Print machine-readable output.")
@@ -53,11 +54,13 @@ def main(argv: list[str] | None = None) -> int:
     output_dir = Path(args.output_dir).expanduser()
     if not output_dir.is_absolute():
         output_dir = ROOT / output_dir
+    pi_source = args.pi_runtime or (os.environ.get("CORAGENT_PI_RUNTIME_SOURCE") or "").strip() or None
     try:
         result = build_package(
             output_dir=output_dir.resolve(),
             agent_manifest_path=(Path(args.agent_manifest).expanduser().resolve() if args.agent_manifest else None),
             web_manifest_path=(Path(args.web_manifest).expanduser().resolve() if args.web_manifest else None),
+            pi_runtime_path=(Path(pi_source).expanduser().resolve() if pi_source else None),
             allow_dirty=args.allow_dirty,
             include_web=not args.without_web,
         )
@@ -78,6 +81,7 @@ def build_package(
     output_dir: Path,
     agent_manifest_path: Path | None,
     web_manifest_path: Path | None = None,
+    pi_runtime_path: Path | None = None,
     allow_dirty: bool,
     include_web: bool = True,
 ) -> dict[str, object]:
@@ -149,10 +153,22 @@ def build_package(
             )
             if web_manifest["component"]["version"] != agent_manifest["package"]["version"]:
                 raise SuiteReleaseError("Web component version must match the Agent component version")
-        components = suite_components(agent_manifest, include_web=include_web, web=web_manifest)
+        pi_runtime_descriptor = None
+        pi_runtime_archive = None
+        if pi_runtime_path is not None:
+            from coragent_packaging.pi import prepare as pi_prepare
+            pi_archive_target = temporary_root / "pi-runtime.tgz"
+            pi_runtime_descriptor = pi_prepare.pack_runtime_archive(pi_runtime_path, pi_archive_target)
+            pi_runtime_archive = pi_archive_target
+        components = suite_components(
+            agent_manifest,
+            include_web=include_web,
+            web=web_manifest,
+            pi_runtime=pi_runtime_descriptor,
+        )
         output_dir.mkdir(parents=True, exist_ok=True)
         temporary_archive = temporary_root / "coragent-package.tgz"
-        write_suite_archive(temporary_archive, components, agent_archive, web_archive)
+        write_suite_archive(temporary_archive, components, agent_archive, web_archive, pi_runtime_archive)
         archive_sha256 = sha256_file(temporary_archive)
         version = agent_manifest["package"]["version"]
         release_id = f"{version}-sha256-{archive_sha256[:16]}"

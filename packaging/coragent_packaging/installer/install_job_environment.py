@@ -23,6 +23,7 @@ import subprocess
 import sys
 import shutil
 from urllib.parse import urlsplit
+from coragent_packaging.installer._conda_repair import run_conda_with_pycache_repair
 
 contract_path = Path(__file__).resolve().parents[3] / "backend/src/research_agent/jobs/config_contract.py"
 spec = importlib.util.spec_from_file_location("job_config_contract", contract_path)
@@ -71,8 +72,14 @@ def _install_locked(binding, *, adopt=False, package_cache=None, offline=False):
     else:
         conda_lock = _offline_conda_lock(lock) if offline else None
         try:
-            subprocess.run([binding["conda_executable"], "create", "--yes", "--prefix", str(prefix), "--file",
-                            str(conda_lock or lock), *(['--offline'] if offline else [])], check=True)
+            completed = run_conda_with_pycache_repair(
+                [binding["conda_executable"], "create", "--yes", "--prefix", str(prefix), "--file",
+                 str(conda_lock or lock)],
+                conda_executable=binding["conda_executable"],
+                offline=offline,
+            )
+            if completed.returncode != 0:
+                raise subprocess.CalledProcessError(completed.returncode, completed.args)
         finally:
             if conda_lock is not None:
                 conda_lock.unlink(missing_ok=True)

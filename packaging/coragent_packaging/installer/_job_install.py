@@ -84,11 +84,15 @@ def resource(root, relative):
     return source
 
 
-def profiles(package):
+def profiles(package, *, pack_dirs=None, install_root=None):
+    from research_agent.foundation.packs import discover_packs
+
     metadata = json.loads((package / 'package.json').read_text())
+    sources = [resource(package, relative) for relative in metadata.get('coragent', {}).get('environments', [])]
+    for pack in discover_packs(package_root=package, install_root=install_root, pack_dirs=pack_dirs):
+        sources.extend(pack['environments'])
     result = {}
-    for relative in metadata.get('coragent', {}).get('environments', []):
-        path = resource(package, relative)
+    for path in sources:
         document = json.loads(path.read_text())
         if document.get('schema_version') != 'coragent-environments/1':
             raise ValueError('unsupported environment profile schema')
@@ -146,6 +150,9 @@ def plan(args, package=ROOT):
     layout = app_paths(root)
     read_input(layout.config_file, inputs)
     document = layout.configuration.read(required=False)
+    source_root = Path(args.source_root).expanduser().resolve() if getattr(args, 'source_root', None) else ROOT
+    from coragent_packaging.installer._packs import resolve_preview_pack_dirs
+    pack_dirs = resolve_preview_pack_dirs(getattr(args, 'pack', None), install_root=root, source_root=source_root)
     raw = (read_input(args.job_config, inputs, required=True) if args.job_config else
            toml_bytes({'execution': layout.configuration.resolve_credentials(document['execution'])})
            if 'execution' in document else None)
@@ -153,7 +160,7 @@ def plan(args, package=ROOT):
                 else toml_bytes(document['name_resolver']) if 'name_resolver' in document else None)
     if resolver is not None:
         from research_agent.bootstrap.name_resolver_config import parse_config
-        parse_config(tomllib.loads(resolver.decode()), package_root=package)
+        parse_config(tomllib.loads(resolver.decode()), package_root=package, pack_dirs=pack_dirs, install_root=root)
     if raw is None:
         if any(getattr(args, option, None) for option in (
                 'job_profile', 'manage_qrun', 'job_conda', 'verify_job_target', 'job_software_root',
@@ -174,7 +181,7 @@ def plan(args, package=ROOT):
         if not isinstance(row, dict) or not {'target', 'kind', 'profile', 'backends', 'binding', 'managed', 'store'} <= row.keys():
             raise ValueError('incomplete managed environment record: ' + str(app_paths(root).state / RECORD))
         contract().validate_python(row['binding'])
-    available = profiles(package)
+    available = profiles(package, pack_dirs=pack_dirs, install_root=root)
     selections = list(getattr(args, 'job_profile', None) or [])
     # Scientific environments are provisioned only by an explicit maintenance request.
     # A managed selection persists across upgrades, provided its bindings have
@@ -303,6 +310,7 @@ def invoke_target(target, request, package, *, timeout=3600, log_path=None):
         payload = request
     else:
         files = ['packaging/coragent_packaging/installer/_job_target.py', 'packaging/coragent_packaging/installer/install_job_environment.py',
+                 'packaging/coragent_packaging/installer/_conda_repair.py',
                  'backend/src/research_agent/jobs/config_contract.py', 'backend/src/research_agent/jobs/environment_probe.py']
         bundle = {name: base64.b64encode((package / name).read_bytes()).decode() for name in files}
         # The bootstrap only materializes the fixed helper bundle in the target's
@@ -319,7 +327,7 @@ def invoke_target(target, request, package, *, timeout=3600, log_path=None):
         if target.get('ssh_config'):
             command += ['-F', target['ssh_config']]
         shell = 'umask 077; mkdir -p -- ' + shlex.quote(store) + ' && timeout --kill-after=5 ' + str(timeout) + ' python3 -B -c ' + shlex.quote(bootstrap)
-        command += [target['ssh_host'], shell]
+        command += [target['ssh_host'], '/bin/sh -c ' + shlex.quote(shell)]
         payload = {'request': request, 'bundle': bundle}
     environment = dict(os.environ) if target['kind'] == 'local' else {
         key: os.environ[key] for key in ('PATH', 'HOME', 'LANG', 'USER', 'SSH_AUTH_SOCK') if key in os.environ}

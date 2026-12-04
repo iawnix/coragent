@@ -38,6 +38,37 @@ if (command === "--version") {
   } finally {
     store.close();
   }
+} else if (command === "host-list") {
+  const store = new RelayStore(required(options, "state"));
+  try {
+    process.stdout.write(`${JSON.stringify({ ok: true, hosts: store.listHosts() })}\n`);
+  } finally {
+    store.close();
+  }
+} else if (command === "host-revoke") {
+  const store = new RelayStore(required(options, "state"));
+  try {
+    const result = store.revokeHost(required(options, "host-id"));
+    process.stdout.write(`${JSON.stringify({ ok: true, ...result })}\n`);
+  } finally {
+    store.close();
+  }
+} else if (command === "host-rotate") {
+  const store = new RelayStore(required(options, "state"));
+  try {
+    const result = store.rotateHostToken(required(options, "host-id"));
+    process.stdout.write(`${JSON.stringify({ ok: true, ...result })}\n`);
+  } finally {
+    store.close();
+  }
+} else if (command === "prune") {
+  const store = new RelayStore(required(options, "state"));
+  try {
+    const result = store.prune();
+    process.stdout.write(`${JSON.stringify({ ok: true, ...result })}\n`);
+  } finally {
+    store.close();
+  }
 } else {
   usage();
   process.exitCode = 2;
@@ -46,7 +77,13 @@ if (command === "--version") {
 function parseArguments(arguments_) {
   const words = [...arguments_];
   const command = words.shift();
-  const normalized = command === "enrollment" && words.shift() === "create" ? "enrollment-create" : command;
+  let normalized = command;
+  if (command === "enrollment" && words[0] === "create") {
+    words.shift();
+    normalized = "enrollment-create";
+  } else if (command === "host" && ["list", "revoke", "rotate"].includes(words[0])) {
+    normalized = `host-${words.shift()}`;
+  }
   const options = {};
   while (words.length > 0) {
     const option = words.shift();

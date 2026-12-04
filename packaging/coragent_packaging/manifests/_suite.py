@@ -123,6 +123,7 @@ def suite_components(
     *,
     include_web: bool = True,
     web: dict[str, Any] | None = None,
+    pi_runtime: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     agent_archive = agent["archive"]
     components: dict[str, Any] = {
@@ -153,6 +154,17 @@ def suite_components(
             },
             "source": web["source"],
         }
+    if pi_runtime is not None:
+        commit = pi_runtime["commit"]
+        components["pi_runtime"] = {
+            "commit": commit,
+            "version": pi_runtime["version"],
+            "archive": {
+                "path": f"components/pi-runtime/pi-runtime-{commit[:16]}.tgz",
+                "sha256": pi_runtime["sha256"],
+                "size_bytes": pi_runtime["size_bytes"],
+            },
+        }
     return components
 
 
@@ -172,9 +184,9 @@ def validate_components(
     if (
         not isinstance(value, dict)
         or "agent" not in value
-        or not set(value).issubset({"agent", "web"})
+        or not set(value).issubset({"agent", "web", "pi_runtime"})
     ):
-        raise SuiteReleaseError("suite components must contain Agent and only optional Web")
+        raise SuiteReleaseError("suite components must contain Agent and only optional Web / Pi runtime")
     components = value
     agent = exact_object(
         components.get("agent"),
@@ -196,7 +208,25 @@ def validate_components(
     validate_source(agent.get("source"), "suite agent source")
     if "web" in components:
         _validate_suite_web_component(components["web"])
+    if "pi_runtime" in components:
+        _validate_suite_pi_runtime_component(components["pi_runtime"])
     return components
+
+
+def _validate_suite_pi_runtime_component(value: object) -> None:
+    runtime = exact_object(
+        value,
+        "suite pi_runtime component",
+        {"commit", "version", "archive"},
+    )
+    commit = require_string(runtime.get("commit"), "suite pi_runtime commit")
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise SuiteReleaseError("suite pi_runtime commit must be a 40-character lowercase SHA")
+    require_string(runtime.get("version"), "suite pi_runtime version")
+    archive = validate_file_descriptor(runtime.get("archive"), "suite pi_runtime archive", key="path")
+    expected_archive = f"components/pi-runtime/pi-runtime-{commit[:16]}.tgz"
+    if archive["path"] != expected_archive:
+        raise SuiteReleaseError(f"suite pi_runtime archive path must be {expected_archive}")
 
 
 def _validate_suite_web_component(value: object) -> None:
@@ -259,6 +289,7 @@ def write_suite_archive(
     components: dict[str, Any],
     agent_archive: Path,
     web_archive: Path | None = None,
+    pi_runtime_archive: Path | None = None,
 ) -> None:
     records = [
         (PurePosixPath("components.json"), canonical_json({"schema_version": SUITE_COMPONENTS_SCHEMA_VERSION, "components": components}) + b"\n", 0o644),
@@ -283,6 +314,21 @@ def write_suite_archive(
                     web_archive,
                     components["web"]["archive"],
                     "CoRAgent Web component archive",
+                    max_bytes=MAX_COMPONENT_ARCHIVE_BYTES,
+                ),
+                0o644,
+            )
+        )
+    if "pi_runtime" in components:
+        if pi_runtime_archive is None:
+            raise SuiteReleaseError("Pi runtime archive is required when pi_runtime is selected")
+        records.append(
+            (
+                PurePosixPath(components["pi_runtime"]["archive"]["path"]),
+                read_verified_file_snapshot(
+                    pi_runtime_archive,
+                    components["pi_runtime"]["archive"],
+                    "Pi runtime component archive",
                     max_bytes=MAX_COMPONENT_ARCHIVE_BYTES,
                 ),
                 0o644,

@@ -88,7 +88,7 @@ def validate_root(path: Path) -> Path:
     resolved = path.expanduser().resolve()
     if resolved == Path("/") or resolved == Path.home() or resolved == Path.home().parent:
         raise ValueError(f"refusing to remove broad path: {resolved}")
-    for relative in ("releases", "runtimes", "libexec"):
+    for relative in ("releases", "runtimes", "libexec", "packs"):
         if (resolved / relative).is_symlink():
             raise ValueError(f"installation state directory cannot be a symbolic link: {resolved / relative}")
     installation_identity(resolved)
@@ -411,7 +411,7 @@ def uninstall(args: argparse.Namespace, *, show_progress: bool = False) -> dict[
         service_units = remove_service_units(args, root)
         activity.update("Removing installed application files")
         removed = remove_entrypoints(root)
-        managed = [root / "releases", root / "runtimes/pi", app_paths(root).cache,
+        managed = [root / "releases", root / "runtimes/pi", root / "packs", app_paths(root).cache,
                    app_paths(root).install_state,
                    app_paths(root).state / 'installation/source-provenance.json']
         retained_job_environments = []
@@ -447,10 +447,22 @@ def uninstall(args: argparse.Namespace, *, show_progress: bool = False) -> dict[
                 app_paths(root).state / 'pi/sessions',
                 app_paths(root).state / 'host',
             ])
+        if args.purge_config and args.purge_runtime and args.purge_workspaces:
+            managed.extend([
+                app_paths(root).log,
+                app_paths(root).state / 'web',
+                app_paths(root).state / 'installation/job-environments.json',
+                app_paths(root).state / 'installation/job-readiness.json',
+                app_paths(root).state / 'installation/qrun-pools.json',
+                app_paths(root).state / 'installation/job-environment-stores.json',
+                app_paths(root).state / 'installation/maintenance.json',
+            ])
         removed.extend(remove_paths(managed))
         prune_empty_parents(root)
         if args.remove_root:
             activity.update("Removing the installation directory")
+            # Release maintenance.lock before removing root so NFS does not fail on .nfs* files.
+            guards.close()
             removed.extend(remove_paths([root]))
         removed.extend(service_units)
         activity.succeed("CoRAgent application files removed")
@@ -495,8 +507,8 @@ def main(argv: list[str] | None = None) -> int:
             if not sys.stdin.isatty() or not sys.stdout.isatty():
                 raise RuntimeError("interactive uninstall requires a TTY; use --non-interactive --yes")
             title("CoRAgent Uninstaller", "Remove CoRAgent while keeping research data by default.", tone="warning")
-        if not args.install_root and not args.non_interactive:
-            args.install_root = ask("CoRAgent installation directory", str(Path.home() / "soft/coragent"))
+        if (not args.install_root or getattr(args, "_install_root_from_default", False)) and not args.non_interactive:
+            args.install_root = ask("CoRAgent installation directory", args.install_root or str(Path.home() / "soft/coragent"))
         if not args.install_root:
             raise ValueError("--install-root is required")
         result = uninstall(args, show_progress=not args.json)

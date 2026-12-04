@@ -1083,7 +1083,8 @@ def ensure_host_running(installation: Installation) -> Path:
 
     if installation.service_scope == "none":
         raise CoRAgentHostError(
-            "CoRAgent Host service is disabled; configure a systemd service before opening a workspace"
+            "CoRAgent Host is not running (service.scope = none); start it in the foreground with:\n"
+            f"  {installation.root / 'coragent'} --host"
         )
 
     systemctl = shutil.which("systemctl")
@@ -1356,6 +1357,9 @@ def _private_socket_directory(
         bases = []
         if candidate.is_dir():
             bases.append(candidate / "coragent")
+        state_run = identity_root.resolve().parent / "run"
+        if state_run.parent.is_dir():
+            bases.append(state_run)
         bases.append(Path(tempfile.gettempdir()) / f"coragent-{os.getuid()}")
     key = hashlib.sha256(os.fsencode(identity_root.resolve())).hexdigest()[:12]
     last_error: OSError | None = None
@@ -1461,13 +1465,14 @@ def launch(argv: list[str], *, package_root: str | Path, install_root: str | Pat
             service_scope, _runtime_dir = _configured_service(Path(install_root).expanduser().resolve())
         except CoRAgentHostError:
             service_scope = "user"
-        scope = [] if service_scope == "system" else ["--user"]
-        raise CoRAgentHostError(
-            "CoRAgent Host is managed by systemd; use:\n"
-            f"  systemctl {' '.join(scope + ['start', APP_SERVER_SERVICE])}\n"
-            f"  systemctl {' '.join(scope + ['status', APP_SERVER_SERVICE])}",
-            exit_code=2,
-        )
+        if service_scope != "none":
+            scope = [] if service_scope == "system" else ["--user"]
+            raise CoRAgentHostError(
+                "CoRAgent Host is managed by systemd; use:\n"
+                f"  systemctl {' '.join(scope + ['start', APP_SERVER_SERVICE])}\n"
+                f"  systemctl {' '.join(scope + ['status', APP_SERVER_SERVICE])}",
+                exit_code=2,
+            )
     normalize_proxy_environment()
     if request.host and request.gateway:
         raise CoRAgentHostError("--host and --gateway cannot be combined", exit_code=2)

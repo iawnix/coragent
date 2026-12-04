@@ -17,7 +17,7 @@ export function protocolError(code, message, retryable = false) {
 const MAX_IN_FLIGHT_RPC = 64;
 
 /** Bidirectional, transport-independent NDJSON RPC. IDs correlate replies only. */
-export function createRpcPeer(socket, { requestTimeoutMs = 30_000, onRequest } = {}) {
+export function createRpcPeer(socket, { requestTimeoutMs = 45_000, onRequest } = {}) {
   const peer = new EventEmitter();
   const pending = new Map();
   let chunks = [];
@@ -252,7 +252,11 @@ export function buildSshProxyArgs({
 /** Local socket forwarding to a remote private socket, owned by one terminal. */
 export async function createSshUnixProxy({ label = "socket", ...options }) {
   const args = buildSshProxyArgs(options);
-  const directory = await mkdtemp(join(tmpdir(), "coragent-ssh-"));
+  let baseDir = tmpdir();
+  if (Buffer.byteLength(join(baseDir, `coragent-ssh-XXXXXX/${label}.sock`)) >= 104) {
+    baseDir = "/tmp";
+  }
+  const directory = await mkdtemp(join(baseDir, "coragent-ssh-"));
   const socketPath = join(directory, `${label}.sock`);
   const clients = new Set();
   const children = new Map();

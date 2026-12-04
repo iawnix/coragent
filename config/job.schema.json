@@ -24,34 +24,101 @@
             "type": "object",
             "properties": {
               "python": {
-                "type": "object",
-                "properties": {
-                  "manager": {
-                    "const": "conda"
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "manager": {
+                        "const": "conda"
+                      },
+                      "verification": {
+                        "const": "strict"
+                      },
+                      "conda_executable": {
+                        "type": "string",
+                        "minLength": 1,
+                        "pattern": "^/(?!$)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\n\\r\\u0000]+$"
+                      },
+                      "prefix": {
+                        "type": "string",
+                        "minLength": 1,
+                        "pattern": "^/(?!$)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\n\\r\\u0000]+$"
+                      },
+                      "lock_ref": {
+                        "type": "string",
+                        "minLength": 1,
+                        "pattern": "^/(?!$)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\n\\r\\u0000]+$"
+                      }
+                    },
+                    "required": [
+                      "manager",
+                      "conda_executable",
+                      "prefix",
+                      "lock_ref"
+                    ],
+                    "additionalProperties": false
                   },
-                  "conda_executable": {
-                    "type": "string",
-                    "minLength": 1,
-                    "pattern": "^/(?!$)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\n\\r\\u0000]+$"
+                  {
+                    "type": "object",
+                    "properties": {
+                      "manager": {
+                        "const": "conda"
+                      },
+                      "verification": {
+                        "const": "requirements"
+                      },
+                      "conda_executable": {
+                        "type": "string",
+                        "minLength": 1,
+                        "pattern": "^/(?!$)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\n\\r\\u0000]+$"
+                      },
+                      "prefix": {
+                        "type": "string",
+                        "minLength": 1,
+                        "pattern": "^/(?!$)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\n\\r\\u0000]+$"
+                      },
+                      "lock_ref": {
+                        "type": "string",
+                        "minLength": 1,
+                        "pattern": "^/(?!$)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\n\\r\\u0000]+$"
+                      }
+                    },
+                    "required": [
+                      "manager",
+                      "conda_executable",
+                      "prefix",
+                      "verification"
+                    ],
+                    "additionalProperties": false
                   },
-                  "prefix": {
-                    "type": "string",
-                    "minLength": 1,
-                    "pattern": "^/(?!$)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\n\\r\\u0000]+$"
-                  },
-                  "lock_ref": {
-                    "type": "string",
-                    "minLength": 1,
-                    "pattern": "^/(?!$)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\n\\r\\u0000]+$"
+                  {
+                    "type": "object",
+                    "properties": {
+                      "manager": {
+                        "const": "custom"
+                      },
+                      "verification": {
+                        "const": "requirements"
+                      },
+                      "executable": {
+                        "type": "string",
+                        "minLength": 1,
+                        "pattern": "^/(?!$)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\n\\r\\u0000]+$"
+                      },
+                      "prefix": {
+                        "type": "string",
+                        "minLength": 1,
+                        "pattern": "^/(?!$)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\n\\r\\u0000]+$"
+                      }
+                    },
+                    "required": [
+                      "manager",
+                      "executable",
+                      "verification"
+                    ],
+                    "additionalProperties": false
                   }
-                },
-                "required": [
-                  "manager",
-                  "conda_executable",
-                  "prefix",
-                  "lock_ref"
-                ],
-                "additionalProperties": false
+                ]
               },
               "bindings": {
                 "type": "object",
@@ -78,34 +145,101 @@
                       ]
                     },
                     "python": {
-                      "type": "object",
-                      "properties": {
-                        "manager": {
-                          "const": "conda"
+                      "oneOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "manager": {
+                              "const": "conda"
+                            },
+                            "verification": {
+                              "const": "strict"
+                            },
+                            "conda_executable": {
+                              "type": "string",
+                              "minLength": 1,
+                              "pattern": "^/(?!$)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\n\\r\\u0000]+$"
+                            },
+                            "prefix": {
+                              "type": "string",
+                              "minLength": 1,
+                              "pattern": "^/(?!$)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\n\\r\\u0000]+$"
+                            },
+                            "lock_ref": {
+                              "type": "string",
+                              "minLength": 1,
+                              "pattern": "^/(?!$)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\n\\r\\u0000]+$"
+                            }
+                          },
+                          "required": [
+                            "manager",
+                            "conda_executable",
+                            "prefix",
+                            "lock_ref"
+                          ],
+                          "additionalProperties": false
                         },
-                        "conda_executable": {
-                          "type": "string",
-                          "minLength": 1,
-                          "pattern": "^/(?!$)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\n\\r\\u0000]+$"
+                        {
+                          "type": "object",
+                          "properties": {
+                            "manager": {
+                              "const": "conda"
+                            },
+                            "verification": {
+                              "const": "requirements"
+                            },
+                            "conda_executable": {
+                              "type": "string",
+                              "minLength": 1,
+                              "pattern": "^/(?!$)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\n\\r\\u0000]+$"
+                            },
+                            "prefix": {
+                              "type": "string",
+                              "minLength": 1,
+                              "pattern": "^/(?!$)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\n\\r\\u0000]+$"
+                            },
+                            "lock_ref": {
+                              "type": "string",
+                              "minLength": 1,
+                              "pattern": "^/(?!$)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\n\\r\\u0000]+$"
+                            }
+                          },
+                          "required": [
+                            "manager",
+                            "conda_executable",
+                            "prefix",
+                            "verification"
+                          ],
+                          "additionalProperties": false
                         },
-                        "prefix": {
-                          "type": "string",
-                          "minLength": 1,
-                          "pattern": "^/(?!$)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\n\\r\\u0000]+$"
-                        },
-                        "lock_ref": {
-                          "type": "string",
-                          "minLength": 1,
-                          "pattern": "^/(?!$)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\n\\r\\u0000]+$"
+                        {
+                          "type": "object",
+                          "properties": {
+                            "manager": {
+                              "const": "custom"
+                            },
+                            "verification": {
+                              "const": "requirements"
+                            },
+                            "executable": {
+                              "type": "string",
+                              "minLength": 1,
+                              "pattern": "^/(?!$)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\n\\r\\u0000]+$"
+                            },
+                            "prefix": {
+                              "type": "string",
+                              "minLength": 1,
+                              "pattern": "^/(?!$)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\n\\r\\u0000]+$"
+                            }
+                          },
+                          "required": [
+                            "manager",
+                            "executable",
+                            "verification"
+                          ],
+                          "additionalProperties": false
                         }
-                      },
-                      "required": [
-                        "manager",
-                        "conda_executable",
-                        "prefix",
-                        "lock_ref"
-                      ],
-                      "additionalProperties": false
+                      ]
                     },
                     "activation_script": {
                       "type": "string",
@@ -341,34 +475,101 @@
                   "type": "object",
                   "properties": {
                     "python": {
-                      "type": "object",
-                      "properties": {
-                        "manager": {
-                          "const": "conda"
+                      "oneOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "manager": {
+                              "const": "conda"
+                            },
+                            "verification": {
+                              "const": "strict"
+                            },
+                            "conda_executable": {
+                              "type": "string",
+                              "minLength": 1,
+                              "pattern": "^/(?!$)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\n\\r\\u0000]+$"
+                            },
+                            "prefix": {
+                              "type": "string",
+                              "minLength": 1,
+                              "pattern": "^/(?!$)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\n\\r\\u0000]+$"
+                            },
+                            "lock_ref": {
+                              "type": "string",
+                              "minLength": 1,
+                              "pattern": "^/(?!$)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\n\\r\\u0000]+$"
+                            }
+                          },
+                          "required": [
+                            "manager",
+                            "conda_executable",
+                            "prefix",
+                            "lock_ref"
+                          ],
+                          "additionalProperties": false
                         },
-                        "conda_executable": {
-                          "type": "string",
-                          "minLength": 1,
-                          "pattern": "^/(?!$)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\n\\r\\u0000]+$"
+                        {
+                          "type": "object",
+                          "properties": {
+                            "manager": {
+                              "const": "conda"
+                            },
+                            "verification": {
+                              "const": "requirements"
+                            },
+                            "conda_executable": {
+                              "type": "string",
+                              "minLength": 1,
+                              "pattern": "^/(?!$)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\n\\r\\u0000]+$"
+                            },
+                            "prefix": {
+                              "type": "string",
+                              "minLength": 1,
+                              "pattern": "^/(?!$)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\n\\r\\u0000]+$"
+                            },
+                            "lock_ref": {
+                              "type": "string",
+                              "minLength": 1,
+                              "pattern": "^/(?!$)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\n\\r\\u0000]+$"
+                            }
+                          },
+                          "required": [
+                            "manager",
+                            "conda_executable",
+                            "prefix",
+                            "verification"
+                          ],
+                          "additionalProperties": false
                         },
-                        "prefix": {
-                          "type": "string",
-                          "minLength": 1,
-                          "pattern": "^/(?!$)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\n\\r\\u0000]+$"
-                        },
-                        "lock_ref": {
-                          "type": "string",
-                          "minLength": 1,
-                          "pattern": "^/(?!$)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\n\\r\\u0000]+$"
+                        {
+                          "type": "object",
+                          "properties": {
+                            "manager": {
+                              "const": "custom"
+                            },
+                            "verification": {
+                              "const": "requirements"
+                            },
+                            "executable": {
+                              "type": "string",
+                              "minLength": 1,
+                              "pattern": "^/(?!$)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\n\\r\\u0000]+$"
+                            },
+                            "prefix": {
+                              "type": "string",
+                              "minLength": 1,
+                              "pattern": "^/(?!$)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\n\\r\\u0000]+$"
+                            }
+                          },
+                          "required": [
+                            "manager",
+                            "executable",
+                            "verification"
+                          ],
+                          "additionalProperties": false
                         }
-                      },
-                      "required": [
-                        "manager",
-                        "conda_executable",
-                        "prefix",
-                        "lock_ref"
-                      ],
-                      "additionalProperties": false
+                      ]
                     },
                     "bindings": {
                       "type": "object",
@@ -395,34 +596,101 @@
                             ]
                           },
                           "python": {
-                            "type": "object",
-                            "properties": {
-                              "manager": {
-                                "const": "conda"
+                            "oneOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "manager": {
+                                    "const": "conda"
+                                  },
+                                  "verification": {
+                                    "const": "strict"
+                                  },
+                                  "conda_executable": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "pattern": "^/(?!$)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\n\\r\\u0000]+$"
+                                  },
+                                  "prefix": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "pattern": "^/(?!$)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\n\\r\\u0000]+$"
+                                  },
+                                  "lock_ref": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "pattern": "^/(?!$)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\n\\r\\u0000]+$"
+                                  }
+                                },
+                                "required": [
+                                  "manager",
+                                  "conda_executable",
+                                  "prefix",
+                                  "lock_ref"
+                                ],
+                                "additionalProperties": false
                               },
-                              "conda_executable": {
-                                "type": "string",
-                                "minLength": 1,
-                                "pattern": "^/(?!$)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\n\\r\\u0000]+$"
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "manager": {
+                                    "const": "conda"
+                                  },
+                                  "verification": {
+                                    "const": "requirements"
+                                  },
+                                  "conda_executable": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "pattern": "^/(?!$)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\n\\r\\u0000]+$"
+                                  },
+                                  "prefix": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "pattern": "^/(?!$)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\n\\r\\u0000]+$"
+                                  },
+                                  "lock_ref": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "pattern": "^/(?!$)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\n\\r\\u0000]+$"
+                                  }
+                                },
+                                "required": [
+                                  "manager",
+                                  "conda_executable",
+                                  "prefix",
+                                  "verification"
+                                ],
+                                "additionalProperties": false
                               },
-                              "prefix": {
-                                "type": "string",
-                                "minLength": 1,
-                                "pattern": "^/(?!$)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\n\\r\\u0000]+$"
-                              },
-                              "lock_ref": {
-                                "type": "string",
-                                "minLength": 1,
-                                "pattern": "^/(?!$)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\n\\r\\u0000]+$"
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "manager": {
+                                    "const": "custom"
+                                  },
+                                  "verification": {
+                                    "const": "requirements"
+                                  },
+                                  "executable": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "pattern": "^/(?!$)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\n\\r\\u0000]+$"
+                                  },
+                                  "prefix": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "pattern": "^/(?!$)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\n\\r\\u0000]+$"
+                                  }
+                                },
+                                "required": [
+                                  "manager",
+                                  "executable",
+                                  "verification"
+                                ],
+                                "additionalProperties": false
                               }
-                            },
-                            "required": [
-                              "manager",
-                              "conda_executable",
-                              "prefix",
-                              "lock_ref"
-                            ],
-                            "additionalProperties": false
+                            ]
                           },
                           "activation_script": {
                             "type": "string",
@@ -705,11 +973,6 @@
                                   "anyOf": [
                                     {
                                       "required": [
-                                        "gpus"
-                                      ]
-                                    },
-                                    {
-                                      "required": [
                                         "select"
                                       ]
                                     }
@@ -735,11 +998,6 @@
                                     "resources": {
                                       "not": {
                                         "anyOf": [
-                                          {
-                                            "required": [
-                                              "gpus"
-                                            ]
-                                          },
                                           {
                                             "required": [
                                               "select"

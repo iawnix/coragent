@@ -13,11 +13,14 @@ def apply(args, *, validate_credentials=True):
     if selected:
         selected = str(Path(selected).expanduser().absolute())
         os.environ['CORAGENT_CONFIG'] = selected
+    explicit_install_root = bool(getattr(args, 'install_root', None))
     layout = paths(getattr(args, 'install_root', None), config_file=selected)
     args.config = str(layout.config_file)
     args.install_root = str(layout.root)
     os.environ['CORAGENT_CONFIG'] = args.config
     document = layout.configuration.read(required=False)
+    config_specified_root = bool(document.get('paths', {}).get('software_root'))
+    args._install_root_from_default = not explicit_install_root and not config_specified_root and not selected
     if validate_credentials and "models" in document:
         layout.configuration.resolve_credentials(document["models"])
     if hasattr(args, 'workspace_root') and not args.workspace_root: args.workspace_root = str(layout.workspace_root)

@@ -319,13 +319,22 @@ def test_unified_configuration_normalizes_qrun(transport):
     assert binding_digest(restored['targets']) == binding_digest(settings['targets'])
 
 
-@pytest.mark.parametrize('field', [{'queue': 'batch'}, {'resources': {'gpus': 1}}, {'resources': {'select': '1:ncpus=1'}}])
+@pytest.mark.parametrize('field', [{'queue': 'batch'}, {'resources': {'select': '1:ncpus=1'}}])
 def test_qrun_resource_capabilities_match_schema(field):
     document = {'execution': execution_config('compute', {'compute': {
         'executor': 'qrun', 'transport': 'local', 'work_root': '/srv/jobs', 'submission': field}})}
     assert not Draft202012Validator(job_config_schema()).is_valid(document)
     with pytest.raises(ValueError, match='Qrun'):
         validate_job_config(document)
+
+
+def test_qrun_gpu_configuration_is_accepted_by_schema():
+    document = {'execution': execution_config('compute', {'compute': {
+        'executor': 'qrun', 'transport': 'local', 'work_root': '/srv/jobs',
+        'submission': {'resources': {'cpus': 2, 'memory_mb': 1024, 'gpus': 1}}}})}
+    Draft202012Validator(job_config_schema()).validate(document)
+    settings = validate_job_config(document)
+    assert settings['targets']['compute/main']['submission']['resources']['gpus'] == 1
 
 
 @pytest.mark.parametrize('fields', [
@@ -507,3 +516,135 @@ def test_ssh_qrun_stages_inputs_and_uses_same_handler_contract(pool, tmp_path, m
     assert platform.collect(receipt)['output_validation']['complete']
     assert (cwd / 'output').read_text() == 'transport fixture'
     assert {'ssh', 'rsync'} <= set(calls)
+
+
+def test_unknown_started_job_cancel_does_not_loop_and_resolve_releases_budget(pool):
+    queue, runtime, work = pool
+    first, second = request(work, 'first', cpus=4), request(work, 'second', cpus=2)
+    queue.handle(first)
+    queue.handle(second)
+    queue.tick()
+    job = queue.rows()[0]
+    qrun.atomic_json(queue.directory(job) / 'started.json', {'boot': qrun.boot_id(), 'started_at': qrun.now()})
+    runtime.units.clear()
+    queue.handle({**first, 'action': 'cancel'})
+    queue.tick()
+    assert status(queue, first)['state'] == 'unknown'
+    assert runtime.stops == []
+    assert status(queue, second)['state'] == 'queued'
+    # Repeated ticks must stay in unknown without calling stop().
+    queue.tick()
+    assert status(queue, first)['state'] == 'unknown'
+    assert runtime.stops == []
+    resolved = queue.handle({'schema_version': qrun.PROTOCOL, 'action': 'resolve_job',
+                             'identifier': '1', 'state': 'failed', 'reason': 'verified gone'})
+    assert resolved['resolved'] is True
+    assert resolved['job']['state'] == 'failed'
+    assert resolved['job']['error'] == 'verified gone'
+    queue.tick()
+    assert len(runtime.starts) == 2
+
+
+def test_gpu_pool_allocates_cuda_visible_devices_and_enforces_slots(tmp_path):
+    root, work = tmp_path / 'gpu-queue', tmp_path / 'work'
+    qrun.initialize(root, 4, 4096, [str(work)], gpus=2, gpu_ids=['0', '2'])
+    runtime = Runtime(root)
+    queue = qrun.Queue(root, runtime=runtime)
+    try:
+        r1 = {**request(work, 'g1', cpus=1, memory=512, script='echo "$CUDA_VISIBLE_DEVICES" > gpu.txt'),
+              'resources': {'cpus': 1, 'memory_mb': 512, 'gpus': 1}}
+        r2 = {**request(work, 'g2', cpus=1, memory=512),
+              'resources': {'cpus': 1, 'memory_mb': 512, 'gpus': 2}}
+        queue.handle(r1)
+        queue.handle(r2)
+        queue.tick()
+        assert len(runtime.starts) == 1
+        job1 = queue.rows()[0]
+        assert json.loads(job1['gpu_ids']) == ['0']
+        subprocess.run([sys.executable, '-B', qrun.__file__, '--state-dir', str(root), '_run', job1['id']], check=True)
+        assert (work / 'g1/gpu.txt').read_text().strip() == '0'
+        runtime.units[job1['id']] = {'state': 'finished', 'result': 'success'}
+        queue.tick()
+        assert len(runtime.starts) == 2
+        assert json.loads(queue.rows()[1]['gpu_ids']) == ['0', '2']
+    finally:
+        queue.close()
+
+
+def test_backfill_and_fifo_skip_unfit_policies(tmp_path):
+    root, work = tmp_path / 'bf-queue', tmp_path / 'work'
+    qrun.initialize(root, 4, 4096, [str(work)], scheduling_policy='backfill')
+    runtime = Runtime(root)
+    queue = qrun.Queue(root, runtime=runtime)
+    try:
+        queue.handle(request(work, 'a', cpus=2))
+        queue.handle(request(work, 'b', cpus=3))
+        queue.handle(request(work, 'c', cpus=2))
+        queue.tick()
+        assert len(runtime.starts) == 2
+        rows = queue.rows()
+        assert rows[0]['state'] == 'starting' and rows[1]['state'] == 'queued' and rows[2]['state'] == 'starting'
+    finally:
+        queue.close()
+
+    root2, work2 = tmp_path / 'skip-queue', tmp_path / 'work2'
+    qrun.initialize(root2, 4, 4096, [str(work2)], scheduling_policy='fifo-skip-unfit')
+    runtime2 = Runtime(root2)
+    queue2 = qrun.Queue(root2, runtime=runtime2)
+    try:
+        queue2.handle(request(work2, 'big', cpus=4))
+        queue2.handle(request(work2, 'small', cpus=1))
+        queue2.handle({'schema_version': qrun.PROTOCOL, 'action': 'configure', 'cpus': 2})
+        queue2.tick()
+        rows = queue2.rows()
+        assert rows[0]['state'] == 'queued' and rows[1]['state'] == 'starting'
+    finally:
+        queue2.close()
+
+
+def test_prune_removes_old_cleaned_terminal_jobs(pool):
+    queue, runtime, work = pool
+    for idx in range(4):
+        req = request(work, f'j{idx}', cpus=1, memory=128)
+        queue.handle(req)
+        queue.tick()
+        runtime.finish(queue.rows()[-1])
+        queue.tick()
+    res = queue.handle({'schema_version': qrun.PROTOCOL, 'action': 'prune', 'keep_last': 1})
+    assert res == {'pruned': 3, 'retained': 1}
+    assert len(queue.rows()) == 1
+
+
+def test_portable_sigterm_grace_runs_trap_before_exit(tmp_path):
+    root, work = tmp_path / 'p-queue', tmp_path / 'work'
+    qrun.initialize(root, 2, 1024, [str(work)], runtime='portable')
+    runtime = Runtime(root)
+    queue = qrun.Queue(root, runtime=runtime)
+    try:
+        marker = work / 'trapped'
+        req = request(work, 'sig', cpus=1, memory=256,
+                      script=f'trap "echo ok > {marker}; exit 0" TERM; sleep 30', timeout=0.3)
+        queue.handle(req)
+        queue.tick()
+        job = queue.rows()[0]
+        qrun.atomic_json(queue.directory(job) / 'allocation.json',
+                         {'affinity': list(os.sched_getaffinity(0))[:1], 'boot': qrun.boot_id()})
+        subprocess.run([sys.executable, '-B', qrun.__file__, '--state-dir', str(root), '_portable-run', job['id']],
+                       check=False, timeout=10)
+        assert marker.read_text().strip() == 'ok'
+        result = json.loads((queue.directory(job) / 'result.json').read_text())
+        assert result['state'] == 'timed_out' and result['descendants_reaped'] is True
+    finally:
+        queue.close()
+
+
+def test_standalone_install_creates_stable_wrappers_and_upgrade_preserves_config(tmp_path, monkeypatch):
+    monkeypatch.setenv('XDG_CONFIG_HOME', str(tmp_path / 'config'))
+    root, work = tmp_path / 'queue', tmp_path / 'jobs'
+    installed = qrun.install(root, 4, 4096, [str(work)], start=False, gpus=1, scheduling_policy='backfill')
+    assert Path(installed['cli']).is_file()
+    assert 'handler.py' in installed['handler'][2]
+    upgraded = qrun.upgrade(root, start=False)
+    assert upgraded['handler'] == installed['handler']
+    config = json.loads((root / 'config.json').read_text())
+    assert config['gpus'] == 1 and config['scheduling_policy'] == 'backfill'

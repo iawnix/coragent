@@ -113,6 +113,10 @@ def validate_options(args: argparse.Namespace) -> None:
     for command in ("node", "npm", "git"):
         if shutil.which(command) is None:
             raise ValueError(f"{command} is required to install CoRAgent Link Relay")
+    node_out = subprocess.run(["node", "-p", "process.versions.node"], capture_output=True, text=True, check=False)
+    match = re.match(r"^(\d+)\.(\d+)\.(\d+)", (node_out.stdout or "").strip())
+    if node_out.returncode != 0 or not match or tuple(int(p) for p in match.groups()) < (22, 19, 0):
+        raise ValueError(f"CoRAgent Link Relay requires Node.js >= 22.19.0 (found: {(node_out.stdout or 'unknown').strip()})")
 
 
 def ensure_service_user(name: str) -> pwd.struct_passwd:
@@ -146,7 +150,8 @@ def install_release(args: argparse.Namespace) -> tuple[Path, str]:
     releases = install_root / "releases"
     ensure_directory(releases, 0o755)
     commit = git_revision(Path(args.source_root), allow_dirty=args.allow_dirty)
-    release = releases / commit
+    release_name = f"{commit}-dirty-{os.getpid()}" if args.allow_dirty else commit
+    release = releases / release_name
     if not release.exists():
         staging = Path(tempfile.mkdtemp(prefix=".install-", dir=releases))
         try:

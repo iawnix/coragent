@@ -67,11 +67,13 @@ def validate_commit(commit: str) -> None:
 
 
 def validate_repo(repo: str) -> None:
-    if repo.startswith("git@github.com:") and repo.split(":", 1)[1].strip("/"):
+    if re.fullmatch(r"git@[A-Za-z0-9._-]+:[^\s]+", repo) and repo.split(":", 1)[1].strip("/"):
         return
     parsed = urlparse(repo)
-    if parsed.scheme not in {"https", "ssh", "git"} or parsed.hostname not in {"github.com", "www.github.com"}:
-        raise ValueError("--repo must point to github.com")
+    if parsed.scheme == "file" and parsed.path.strip("/"):
+        return
+    if parsed.scheme not in {"https", "ssh", "git"} or not parsed.hostname:
+        raise ValueError("--repo must be a valid https://, ssh://, git://, git@host:path, or file:// Git URL")
     if not parsed.path.strip("/"):
         raise ValueError("--repo must include an owner and repository")
 
@@ -156,12 +158,14 @@ def install_uninstaller(install_root: Path, source_root: Path) -> Path:
         "backend/src/research_agent/bootstrap/layout.py",
         "backend/src/research_agent/bootstrap/env.py",
         "backend/src/research_agent/bootstrap/name_resolver_config.py",
+        "backend/src/research_agent/foundation/__init__.py",
+        "backend/src/research_agent/foundation/packs.py",
+        "backend/src/research_agent/foundation/path_safety.py",
         "backend/src/research_agent/configuration/__init__.py",
         "backend/src/research_agent/configuration/configuration.py",
         "backend/src/research_agent/integrations/__init__.py",
         "backend/src/research_agent/integrations/email_config.py",
         "backend/src/research_agent/jobs/qrun.py",
-        "skills/chemical/material-preparation/scripts/materials/name_resolver_config.py",
     )
     copies = [(source_root / relative, private / relative, 0o600) for relative in members]
     # Publish the entrypoint only after its complete recovery bundle is available.

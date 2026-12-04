@@ -34,6 +34,17 @@ def main(argv: list[str] | None = None) -> int:
     # execution mode. A thin UI must not initialize the scientific environment.
     # Native Pi, Worker, and lifecycle paths still require it inside launch().
     activate_source_package(ROOT)
+    if forwarded[:1] in (["backup"], ["gc"]):
+        from research_agent.bootstrap.migration import main as migration_main
+        return migration_main(["--install-root", args.install_root, *forwarded])
+    if forwarded[:1] == ["migrate"]:
+        from research_agent.bootstrap.migration import main as migration_main
+        return migration_main(["--install-root", args.install_root, *forwarded[1:]])
+    if forwarded == ["reload-config"]:
+        from research_agent.bootstrap.layout import paths as app_paths
+        app_paths(args.install_root).materialize(strict=True)
+        print(json.dumps({"ok": True, "reloaded": True}))
+        return 0
     from research_agent.bootstrap.launcher import main as launcher_main
 
     return launcher_main(forwarded, package_root=ROOT, install_root=args.install_root)

@@ -7,7 +7,12 @@ import { loadPi } from "./source.mjs";
  */
 export async function createCoRAgentCredentialStore({ sourceRoot, path = process.env.CORAGENT_CREDENTIALS_FILE } = {}) {
   const { AuthStorage, FileAuthStorageBackend } = await loadPi("authStorage", sourceRoot);
-  if (!path) return AuthStorage.create();
+  if (!path) {
+    if (process.env.CORAGENT_INSTALL_ROOT) {
+      throw new Error("CORAGENT_CREDENTIALS_FILE is required for an installed CoRAgent Host");
+    }
+    return AuthStorage.create();
+  }
   const file = new FileAuthStorageBackend(path);
   const unpack = current => {
     const document = JSON.parse(current ?? '{"models":{},"secrets":{}}');

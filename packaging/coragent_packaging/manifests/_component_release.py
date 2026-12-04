@@ -92,9 +92,12 @@ def load_manifest(path: Path) -> dict[str, Any]:
     ):
         raise ComponentArchiveError("archive.size_bytes must be a positive integer")
     expected_release_id = f"{version}-sha256-{digest[:16]}"
-    release_suffix = release_id.removeprefix(expected_release_id).removeprefix("-")
-    if release_id != expected_release_id and not re.fullmatch(r"[0-9a-f]{12,40}", release_suffix):
-        raise ComponentArchiveError("release_id does not match package version and archive SHA-256")
+    if release_id != expected_release_id:
+        if not release_id.startswith(expected_release_id + "-"):
+            raise ComponentArchiveError("release_id does not match package version and archive SHA-256")
+        release_suffix = release_id.removeprefix(expected_release_id + "-")
+        if not re.fullmatch(r"[0-9a-f]{12,40}", release_suffix):
+            raise ComponentArchiveError("release_id does not match package version and archive SHA-256")
     if filename != f"coragent-{release_id}.tgz":
         raise ComponentArchiveError("archive.filename does not match release_id")
     source = require_object(value.get("source"), "source", {"git_commit", "dirty"})

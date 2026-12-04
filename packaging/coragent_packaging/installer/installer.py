@@ -73,13 +73,15 @@ def run_selected(root: Path, commit: str, options, component: str, remaining: li
 
 
 def install(argv: list[str]) -> int:
+    if argv[:1] == ["pack"]:
+        return module("_packs").main(argv[1:])
     component = "relay" if argv[:1] == ["relay"] else "agent"
     if component == "relay":
         argv = argv[1:]
     options, remaining = source_options(argv)
     implementation = module("install_link_relay" if component == "relay" else "install_wizard")
     if "--help" in remaining or "-h" in remaining:
-        print("Usage: install.sh [relay] [options]\n"
+        print("Usage: install.sh [relay | pack <list|install|remove>] [options]\n"
               "Source: --source {local,github,package} (default: github), --source-root PATH,\n"
               "        --coragent-repo URL, --coragent-ref REF\n"
               "Use --dry-run to preview without downloading or installing.\n", flush=True)
@@ -92,24 +94,26 @@ def install(argv: list[str]) -> int:
     if component == 'agent' and args.package_manifest and options.source != 'package':
         raise ValueError('--package-manifest requires --source package')
     source = module("install_from_github")
-    source.validate_repo(options.coragent_repo)
-    source.validate_ref(options.coragent_ref)
+    if options.source == "github":
+        source.validate_repo(options.coragent_repo)
+        source.validate_ref(options.coragent_ref)
     if component == "agent":
         # Validate configuration inputs before a download; no secrets are copied here.
         module("_install_inputs").apply_config_directory(args)
         module("_install_relay").prepare(args)
         if args.job_config:
             import tomllib
-            implementation._validate_job_config(module('_job_install').plan(args)['settings'] if args.job_profile else
-                tomllib.loads(Path(args.job_config).expanduser().read_text()))
+            implementation._validate_job_config(tomllib.loads(Path(args.job_config).expanduser().read_text()))
         implementation.validate_email_options(args)
     if dry_run:
         if component == "agent":
             args.coragent_repo = options.coragent_repo
             args.coragent_ref = options.coragent_ref
             args.source_root = str(Path(options.source_root or ROOT).expanduser().resolve()) if options.source == "local" else None
+            implementation.validate_options(args)
             implementation.show_dry_run(args)
         else:
+            implementation.validate_options(args)
             print(json.dumps({"dry_run": True, "component": "relay", "source": options.source,
                               "install_root": args.install_root, "state_dir": args.state_dir}, indent=2))
         return 0

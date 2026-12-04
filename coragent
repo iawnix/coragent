@@ -6,6 +6,8 @@ readonly PACKAGE_ROOT="$(dirname -- "$LAUNCHER_PATH")"
 readonly LAUNCHER_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 if [[ -n "${CORAGENT_INSTALL_ROOT:-}" ]]; then
   readonly INSTALL_ROOT="$CORAGENT_INSTALL_ROOT"
+elif [[ "$(basename -- "$PACKAGE_ROOT")" == "agent" && "$(basename -- "$(dirname -- "$(dirname -- "$PACKAGE_ROOT")")")" == "releases" ]]; then
+  readonly INSTALL_ROOT="$(dirname -- "$(dirname -- "$(dirname -- "$PACKAGE_ROOT")")")"
 else
   readonly INSTALL_ROOT="$LAUNCHER_DIR"
 fi

@@ -1,22 +1,42 @@
-# Copy to ~/soft/coragent/config/config.toml. Credentials live beside it in credentials.json.
+# Copy to ~/soft/coragent/config/config.toml (mode 0600 if containing literals).
+# Credentials live beside it in credentials.json (mode 0600).
 schema_version = 1
 
 [paths]
-software_root = "/home/iaw/soft/coragent"
-state_root = "/home/iaw/soft/coragent/state"
-workspace_root = "/home/iaw/DATA/coragent/workspaces"
+software_root = "/path/to/coragent"
+state_root = "/path/to/coragent/state"
+workspace_root = "/path/to/coragent/workspaces"
 
 [service]
+# "user" (systemd --user), "system" (systemd system unit), or "none" (foreground `coragent --host`)
 scope = "user"
+# pass_environment = ["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY"]
+
+[runtime]
+# http_proxy = "http://127.0.0.1:7890"
+# conda_root = "/path/to/miniconda3"
 
 [web]
 enabled = true
 host = "127.0.0.1"
 port = 8766
 
+[models]
+# default_provider = "openai-proxy"
+# default_model = "gpt-5"
+# default_thinking_level = "high"
+
 [models.providers]
-# Provider definitions use the Pi models format. For a secret field, use
+# Provider definitions use the Pi models format. For secrets, use
 # apiKey = "credential:provider_key" and store the value in credentials.json.
+# Example:
+# [models.providers.openai-proxy]
+# baseUrl = "https://api.example.com/v1"
+# apiKey = "credential:openai_proxy_key"
+# api = "openai-completions"
+# models = [
+#   { id = "gpt-5", name = "GPT-5", reasoning = true, input = ["text", "image"], contextWindow = 200000, maxTokens = 16384 }
+# ]
 # For proxy prompt-cache keys and independent retention/affinity settings,
 # see docs/MODEL_COMPATIBILITY.md.
 

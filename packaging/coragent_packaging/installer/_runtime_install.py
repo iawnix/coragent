@@ -18,6 +18,7 @@ from typing import Any, Iterator
 from urllib.parse import urlsplit
 
 from apps.cli._bootstrap import load_runtime_environment
+from coragent_packaging.installer._conda_repair import run_conda_with_pycache_repair
 from coragent_packaging.manifests._wheel import release_wheel
 
 
@@ -318,13 +319,14 @@ def _prepare_base(
         if conda is None:
             raise RuntimeInstallError("Conda is required to create or update the control base")
         local_lock = _offline_conda_lock(lock_path, work_dir=prefix.parent)
+        offline_mode = os.environ.get("CONDA_OFFLINE", "").lower() in {"1", "true", "yes"} or os.environ.get("CORAGENT_OFFLINE", "").lower() in {"1", "true", "yes"}
         try:
-            completed = subprocess.run(
+            completed = run_conda_with_pycache_repair(
                 _conda_env_command(conda, effective_action, prefix, local_lock or lock_path),
-                text=True,
+                conda_executable=conda,
+                offline=offline_mode,
                 stdout=sys.stderr,
                 stderr=sys.stderr,
-                check=False,
             )
         finally:
             if local_lock is not None:

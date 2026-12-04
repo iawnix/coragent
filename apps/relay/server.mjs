@@ -303,7 +303,7 @@ function rejectUpgrade(socket, status, message) {
 
 function normalizePublicUrl(value) {
   const url = new URL(value);
-  const loopback = ["127.0.0.1", "::1", "localhost"].includes(url.hostname);
+  const loopback = ["127.0.0.1", "::1", "[::1]", "localhost"].includes(url.hostname);
   if (url.protocol !== "https:" && !(loopback && url.protocol === "http:")) {
     throw new Error("CoRAgent Link Relay public URL must use HTTPS except on loopback");
   }

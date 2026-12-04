@@ -52,16 +52,25 @@ def _inspect_root(root: Path) -> dict[str, str] | None:
     if not cli.is_file() or cli.is_symlink():
         return None
 
+    xdg_config = Path((os.environ.get("XDG_CONFIG_HOME") or "").strip() or (Path.home() / ".config"))
     unit_paths = (
         root / "coragent-relay.service",
-        Path.home() / ".config/systemd/user/coragent-relay.service",
+        xdg_config / "systemd/user/coragent-relay.service",
         Path("/etc/systemd/system/coragent-relay.service"),
     )
     unit_text = ""
+    resolved_root = str(root.resolve())
     for unit in unit_paths:
         try:
             if unit.is_file() and not unit.is_symlink():
-                unit_text = unit.read_text(encoding="utf-8")
+                candidate = unit.read_text(encoding="utf-8")
+                working_dir = next(
+                    (line.split("=", 1)[1].strip() for line in candidate.splitlines() if line.startswith("WorkingDirectory=")),
+                    None,
+                )
+                if working_dir and str(Path(working_dir).expanduser().resolve()) != resolved_root:
+                    continue
+                unit_text = candidate
                 break
         except (OSError, UnicodeDecodeError):
             continue

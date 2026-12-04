@@ -35,6 +35,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"layout: {report['layout']}")
         print(f"release: {report['release_id'] or 'unknown'}")
         print(f"status: {'ok' if report['ok'] else 'attention required'}")
+        for key, value in sorted(report.get("paths", {}).items()):
+            print(f"  {key}: {value}")
+        for warning in report.get("warnings", []):
+            print(f"! {warning['code']}: {warning['message']}")
         for finding in report["findings"]:
             print(f"- {finding['code']}: {finding['message']}")
     return 0 if report["ok"] else 1

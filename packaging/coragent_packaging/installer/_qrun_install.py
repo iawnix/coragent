@@ -8,7 +8,9 @@ import json
 import os
 from pathlib import Path
 import shlex
+import shutil
 import subprocess
+import sys
 
 from research_agent.bootstrap.layout import paths as app_paths
 from coragent_packaging.installer._job_install import write_private
@@ -24,6 +26,11 @@ def options(parser):
                         help='Dedicated queue state directory on the execution host; required for new managed SSH pools.')
     parser.add_argument('--qrun-cpus', action='append', metavar='PLATFORM/ENTRY=N', help='CPU capacity of a managed Qrun pool.')
     parser.add_argument('--qrun-memory-mb', action='append', metavar='PLATFORM/ENTRY=N', help='Memory capacity of a managed Qrun pool in MiB.')
+    parser.add_argument('--qrun-gpus', action='append', metavar='PLATFORM/ENTRY=N', help='GPU slot capacity of a managed Qrun pool.')
+    parser.add_argument('--qrun-policy', action='append', metavar='PLATFORM/ENTRY=POLICY',
+                        help='Qrun scheduling policy: fifo, fifo-skip-unfit or backfill.')
+    parser.add_argument('--qrun-python', action='append', metavar='PLATFORM/ENTRY=/abs/python3',
+                        help='Explicit Python 3.11+ interpreter path on the Qrun execution host.')
     parser.add_argument('--qrun-runtime', action='append', metavar='PLATFORM/ENTRY=MODE',
                         help='Qrun internal runtime: auto, systemd or portable (CentOS 7).')
     parser.add_argument('--without-managed-qrun', action='store_true', help='Use separately managed Qrun pools; do not provision them.')
@@ -80,6 +87,19 @@ def plan(args, settings):
     states = assignments(getattr(args, 'qrun_state_dir', None), targets)
     cpus = assignments(getattr(args, 'qrun_cpus', None), targets, numeric=True)
     memory = assignments(getattr(args, 'qrun_memory_mb', None), targets, numeric=True)
+    gpus = {}
+    for value in getattr(args, 'qrun_gpus', None) or []:
+        name, separator, item = value.partition('=')
+        if not separator or name not in targets or name in gpus or not item.isdecimal():
+            raise ValueError('--qrun-gpus requires unique PLATFORM/ENTRY=N (nonnegative integer) assignments')
+        gpus[name] = int(item)
+    policies = {}
+    for value in getattr(args, 'qrun_policy', None) or []:
+        name, separator, policy = value.partition('=')
+        if not separator or name not in targets or name in policies or policy not in {'fifo', 'fifo-skip-unfit', 'backfill'}:
+            raise ValueError('--qrun-policy requires unique PLATFORM/ENTRY=fifo|fifo-skip-unfit|backfill assignments')
+        policies[name] = policy
+    pythons = assignments(getattr(args, 'qrun_python', None), targets)
     modes = {}
     for value in getattr(args, 'qrun_runtime', None) or []:
         name, separator, mode = value.partition('=')
@@ -89,7 +109,7 @@ def plan(args, settings):
     if selected - targets.keys():
         raise ValueError('managed Qrun target is not configured')
     if getattr(args, 'without_managed_qrun', False):
-        if selected or states or cpus or memory or modes:
+        if selected or states or cpus or memory or gpus or policies or pythons or modes:
             raise ValueError('--without-managed-qrun conflicts with Qrun provisioning options')
         return []
     pools = {}
@@ -97,7 +117,8 @@ def plan(args, settings):
         prior = next((p for p in previous['pools'] if name in p['targets']), None)
         default_handler = target.get('handler') == ['qrun', 'handler']
         managed_handler = prior and target.get('handler') == prior.get('handler')
-        requested = name in selected or name in states or name in cpus or name in memory or name in modes
+        requested = (name in selected or name in states or name in cpus or name in memory
+                     or name in gpus or name in policies or name in pythons or name in modes)
         if target['executor'] != 'qrun':
             if requested:
                 raise ValueError('Qrun provisioning requires executor=qrun: ' + name)
@@ -125,20 +146,23 @@ def plan(args, settings):
         row = pools.setdefault(key, {'route': route, 'state_dir': state, 'targets': [], 'work_roots': [],
             'cpus': prior['cpus'] if prior else max(1, available - 1),
             'runtime': prior.get('runtime', 'auto') if prior else 'auto',
-            'memory_mb': prior['memory_mb'] if prior else max(1, ram * 3 // 4)})
+            'memory_mb': prior['memory_mb'] if prior else max(1, ram * 3 // 4),
+            'gpus': prior.get('gpus', 0) if prior else 0,
+            'scheduling_policy': prior.get('scheduling_policy', 'fifo') if prior else 'fifo',
+            'python': prior.get('python') if prior else None})
         row['targets'].append(name)
         row['work_roots'].append(target['work_root'])
-        for field, values in (('cpus', cpus), ('memory_mb', memory), ('runtime', modes)):
+        for field, values in (('cpus', cpus), ('memory_mb', memory), ('gpus', gpus),
+                              ('scheduling_policy', policies), ('python', pythons), ('runtime', modes)):
             if name in values:
                 if field + '_explicit' in row and row[field] != values[name]:
                     raise ValueError('targets sharing a Qrun pool must use the same capacity')
                 row[field] = values[name]
                 row[field + '_explicit'] = True
     for row in pools.values():
-        row['capacity_overrides'] = [key for key in ('cpus', 'memory_mb') if row.get(key + '_explicit')]
-        row.pop('cpus_explicit', None)
-        row.pop('memory_mb_explicit', None)
-        row.pop('runtime_explicit', None)
+        row['capacity_overrides'] = [key for key in ('cpus', 'memory_mb', 'gpus', 'scheduling_policy') if row.get(key + '_explicit')]
+        for flag in ('cpus_explicit', 'memory_mb_explicit', 'gpus_explicit', 'scheduling_policy_explicit', 'python_explicit', 'runtime_explicit'):
+            row.pop(flag, None)
         row['work_roots'] = sorted(set(row['work_roots']))
         row['targets'].sort()
         if row['route']['transport'] == 'local' and getattr(args, 'service_scope', None) == 'system':
@@ -155,12 +179,37 @@ def program(package):
     return Path(__file__).resolve().parents[3] / SOURCE
 
 
+def _local_qrun_python(configured=None):
+    """Select a Python 3.11+ interpreter for local Qrun without hardcoding /usr/bin/python3."""
+    candidates = [configured] if configured else [
+        '/usr/bin/python3',
+        shutil.which('python3'),
+        sys.executable,
+    ]
+    seen = set()
+    for candidate in candidates:
+        if not candidate or candidate in seen:
+            continue
+        seen.add(candidate)
+        if not Path(candidate).is_file():
+            continue
+        try:
+            probe = subprocess.run([candidate, '-c', 'import sys; print(sys.version_info >= (3, 11))'],
+                                   capture_output=True, text=True, timeout=5)
+            if probe.returncode == 0 and probe.stdout.strip() == 'True':
+                return candidate
+        except (OSError, subprocess.SubprocessError):
+            continue
+    raise RuntimeError('local Qrun requires Python 3.11 or newer; pass --qrun-python PLATFORM/ENTRY=/abs/python3')
+
+
 def invoke(pool, operation, installation, package, **fields):
     request = {'operation': operation, 'owner': owner(installation), **fields}
     route = pool['route']
     if route['transport'] == 'local':
-        # The queue must not depend on the application's replaceable Conda runtime.
-        command = ['/usr/bin/python3', '-B', str(program(package)), '--state-dir', pool['state_dir'], 'maintenance']
+        # Prefer a standalone Python 3.11+ interpreter (supports CentOS 7 / RHEL 8 custom installs).
+        python_exe = _local_qrun_python(pool.get('python'))
+        command = [python_exe, '-B', str(program(package)), '--state-dir', pool['state_dir'], 'maintenance']
         payload = request
     else:
         # Send only the standalone queue program and this explicit pool request.
@@ -173,7 +222,8 @@ def invoke(pool, operation, installation, package, **fields):
         command = ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=' + str(route.get('connect_timeout_seconds', 15))]
         if route.get('ssh_config'):
             command += ['-F', route['ssh_config']]
-        command += [route['ssh_host'], 'python3 -B -c ' + shlex.quote(bootstrap)]
+        remote_python = shlex.quote(pool['python']) if pool.get('python') else 'python3'
+        command += [route['ssh_host'], '/bin/sh -c ' + shlex.quote(remote_python + ' -B -c ' + shlex.quote(bootstrap))]
         payload = {'program': base64.b64encode(program(package).read_bytes()).decode(),
                    'state_dir': pool['state_dir'], 'request': request}
     try:
@@ -208,6 +258,7 @@ def prepare(value, args, package):
             save(root, state)
             changes.append({'pool': pool, 'previous': previous, 'index': index})
             result = invoke(pool, 'install', root, package, cpus=pool['cpus'], memory_mb=pool['memory_mb'],
+                            gpus=pool.get('gpus', 0), scheduling_policy=pool.get('scheduling_policy', 'fifo'),
                             work_roots=pool['work_roots'], runtime=pool.get('runtime', 'auto'),
                             capacity_overrides=pool.get('capacity_overrides', ['cpus', 'memory_mb']),
                             start=getattr(args, 'service_scope', None) != 'none')

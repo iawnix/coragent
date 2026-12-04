@@ -97,39 +97,51 @@ def pip_packages(content):
 
 
 def inspect_python(binding, requirements, command=(), *, require_receipt=True):
-    if Path(sys.prefix).resolve() != Path(binding["prefix"]).resolve():
+    verification = binding.get("verification", "strict")
+    lightweight = verification == "requirements" or binding.get("manager") == "custom"
+    if binding.get("manager") == "custom":
+        if Path(sys.executable).resolve() != Path(binding["executable"]).resolve():
+            raise EnvironmentMismatch("environment_python_executable_mismatch")
+        if "prefix" in binding and Path(sys.prefix).resolve() != Path(binding["prefix"]).resolve():
+            raise EnvironmentMismatch("environment_python_prefix_mismatch")
+    elif Path(sys.prefix).resolve() != Path(binding["prefix"]).resolve():
         raise EnvironmentMismatch("environment_python_prefix_mismatch")
-    lock = Path(binding["lock_ref"])
-    content = lock.read_bytes()
-    pip_path = lock.with_suffix(".requirements.txt")
-    pip_lock = pip_path.read_bytes() if pip_path.is_file() else b""
-    lock_digest = "sha256:" + hashlib.sha256(content + b"\0" + pip_lock).hexdigest()
-    expected = package_lines(content.decode())
-    actual = conda_packages(binding['prefix'])
-    if actual.keys() != expected.keys() or any(checksum and checksum != actual[url] for url, checksum in expected.items()):
-        raise EnvironmentMismatch("environment_conda_inventory_mismatch")
-    for name, version in pip_packages(pip_lock).items():
-        try:
-            installed = importlib.metadata.version(name)
-        except importlib.metadata.PackageNotFoundError:
-            installed = None
-        if installed != version:
-            raise EnvironmentMismatch("environment_pip_inventory_mismatch")
+
     inventory = sorted((re.sub(r"[-_.]+", "-", row.metadata["Name"]).lower(), row.version)
                        for row in importlib.metadata.distributions() if row.metadata["Name"])
     inventory_digest = digest(inventory)
-    receipt_path = Path(binding["prefix"]) / "coragent-environment.json"
+    lock_digest = None
     receipt_digest = None
-    if require_receipt:
-        if not receipt_path.is_file():
-            raise EnvironmentMismatch("environment_receipt_missing")
-        receipt_bytes = receipt_path.read_bytes()
-        receipt = json.loads(receipt_bytes)
-        if receipt.get("lock_sha256") != lock_digest or receipt.get("binding_sha256") != digest(binding):
-            raise EnvironmentMismatch("environment_receipt_mismatch")
-        if receipt.get("inventory_sha256") != inventory_digest:
-            raise EnvironmentMismatch("environment_receipt_inventory_mismatch")
-        receipt_digest = "sha256:" + hashlib.sha256(receipt_bytes).hexdigest()
+
+    if not lightweight:
+        lock = Path(binding["lock_ref"])
+        content = lock.read_bytes()
+        pip_path = lock.with_suffix(".requirements.txt")
+        pip_lock = pip_path.read_bytes() if pip_path.is_file() else b""
+        lock_digest = "sha256:" + hashlib.sha256(content + b"\0" + pip_lock).hexdigest()
+        expected = package_lines(content.decode())
+        actual = conda_packages(binding['prefix'])
+        if actual.keys() != expected.keys() or any(checksum and checksum != actual[url] for url, checksum in expected.items()):
+            raise EnvironmentMismatch("environment_conda_inventory_mismatch")
+        for name, version in pip_packages(pip_lock).items():
+            try:
+                installed = importlib.metadata.version(name)
+            except importlib.metadata.PackageNotFoundError:
+                installed = None
+            if installed != version:
+                raise EnvironmentMismatch("environment_pip_inventory_mismatch")
+        receipt_path = Path(binding["prefix"]) / "coragent-environment.json"
+        if require_receipt:
+            if not receipt_path.is_file():
+                raise EnvironmentMismatch("environment_receipt_missing")
+            receipt_bytes = receipt_path.read_bytes()
+            receipt = json.loads(receipt_bytes)
+            if receipt.get("lock_sha256") != lock_digest or receipt.get("binding_sha256") != digest(binding):
+                raise EnvironmentMismatch("environment_receipt_mismatch")
+            if receipt.get("inventory_sha256") != inventory_digest:
+                raise EnvironmentMismatch("environment_receipt_inventory_mismatch")
+            receipt_digest = "sha256:" + hashlib.sha256(receipt_bytes).hexdigest()
+
     versions = {}
     for name in requirements.get("packages", {}):
         try:
@@ -143,13 +155,16 @@ def inspect_python(binding, requirements, command=(), *, require_receipt=True):
             raise EnvironmentMismatch("environment_dependency_missing") from None
         except Exception:
             raise EnvironmentMismatch("environment_import_failed") from None
-    files = {"python": file_identity(sys.executable), "conda": file_identity(binding["conda_executable"])}
+    files = {"python": file_identity(sys.executable)}
+    if binding.get("conda_executable"):
+        files["conda"] = file_identity(binding["conda_executable"])
     if command:
         path = shutil.which(command[0])
         if path is None:
             raise EnvironmentMismatch("environment_executable_missing")
         files["executable"] = file_identity(path)
     return {"python_version": ".".join(map(str, sys.version_info[:3])), "prefix": str(Path(sys.prefix).resolve()),
+            "verification": "requirements" if lightweight else "strict",
             "lock_sha256": lock_digest, "binding_sha256": digest(binding), "inventory_sha256": inventory_digest,
             "receipt_sha256": receipt_digest, "packages": versions, "files": files}
 

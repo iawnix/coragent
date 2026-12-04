@@ -1,5 +1,5 @@
 import { fork } from "node:child_process";
-import { appendFileSync, lstatSync } from "node:fs";
+import { appendFileSync, lstatSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { piModulePath } from "./source.mjs";
 import { createViewReplica } from "../transport/view-stream.mjs";
@@ -11,7 +11,14 @@ export function appendWorkerDiagnostic(diagnosticFile, chunk) {
   try {
     const info = lstatSync(diagnosticFile, { throwIfNoEntry: false });
     if (info) {
-      if (!info.isFile() || info.isSymbolicLink() || info.size >= MAX_DIAGNOSTIC_LOG_BYTES) return;
+      if (!info.isFile() || info.isSymbolicLink()) return;
+      if (info.size >= MAX_DIAGNOSTIC_LOG_BYTES) {
+        try {
+          renameSync(diagnosticFile, `${diagnosticFile}.1`);
+        } catch {
+          return;
+        }
+      }
     }
     appendFileSync(diagnosticFile, chunk, { mode: 0o600 });
   } catch { /* Never let diagnostic logging disrupt worker supervision. */ }

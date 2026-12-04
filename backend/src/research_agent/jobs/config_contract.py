@@ -32,10 +32,38 @@ def _queues(value, label):
 
 
 def validate_python(binding, label="python"):
-    if not isinstance(binding, dict) or set(binding) != {"manager", "conda_executable", "prefix", "lock_ref"}:
+    if not isinstance(binding, dict):
+        raise ValueError(f"{label} must be a Python environment table; migrate legacy Python strings")
+    manager = binding.get("manager")
+    verification = binding.get("verification", "strict")
+    if verification not in {"strict", "requirements"}:
+        raise ValueError(f"{label}.verification must be strict or requirements")
+    if manager == "custom":
+        allowed = {"manager", "executable", "verification", "prefix"}
+        if set(binding) - allowed or "executable" not in binding:
+            raise ValueError(f"{label} with manager=custom requires executable and optional prefix/verification")
+        if verification != "requirements":
+            raise ValueError(f"{label} with manager=custom requires verification=requirements")
+        _absolute(binding["executable"], f"{label}.executable")
+        if "prefix" in binding:
+            _absolute(binding["prefix"], f"{label}.prefix")
+        return binding
+    if manager != "conda":
+        raise ValueError(f"{label}.manager must be conda or custom")
+    if verification == "requirements":
+        allowed = {"manager", "conda_executable", "prefix", "verification", "lock_ref"}
+        required = {"manager", "conda_executable", "prefix", "verification"}
+        if set(binding) - allowed or not required <= set(binding):
+            raise ValueError(f"{label} with verification=requirements requires manager, conda_executable, prefix and verification")
+        for field in ("conda_executable", "prefix"):
+            _absolute(binding[field], f"{label}.{field}")
+        if "lock_ref" in binding:
+            _absolute(binding["lock_ref"], f"{label}.lock_ref")
+        return binding
+    allowed = {"manager", "conda_executable", "prefix", "lock_ref", "verification"}
+    required = {"manager", "conda_executable", "prefix", "lock_ref"}
+    if set(binding) - allowed or not required <= set(binding):
         raise ValueError(f"{label} requires manager, conda_executable, prefix and lock_ref; migrate legacy Python strings")
-    if binding["manager"] != "conda":
-        raise ValueError(f"{label}.manager must be conda")
     for field in ("conda_executable", "prefix", "lock_ref"):
         _absolute(binding[field], f"{label}.{field}")
     if not isinstance(binding["lock_ref"], str) or not binding["lock_ref"].strip():
@@ -48,7 +76,7 @@ def validate_python(binding, label="python"):
 # share one source without importing a scheduler or its runtime dependencies.
 SCHEDULERS = {
     "qrun": {"default_handler": ("qrun", "handler"),
-             "unsupported_submission": ("queue",), "unsupported_resources": ("gpus", "select")},
+             "unsupported_submission": ("queue",), "unsupported_resources": ("select",)},
     "pbs": {},
     "torque": {},
     "slurm": {},
@@ -419,6 +447,8 @@ def resolve_python(config, environment, backend):
 
 def python_command(binding):
     validate_python(binding)
+    if binding["manager"] == "custom":
+        return ["env", "-u", "PYTHONHOME", "-u", "PYTHONPATH", "PYTHONNOUSERSITE=1", binding["executable"]]
     # env -u applies before Conda itself; inherited host PYTHONPATH must not
     # contaminate either Conda or the selected target interpreter.
     return ["env", "-u", "PYTHONHOME", "-u", "PYTHONPATH", "PYTHONNOUSERSITE=1",
@@ -537,8 +567,22 @@ def job_config_schema():
         return {'type': 'integer', 'minimum': 1, **({'maximum': maximum} if maximum else {})}
     absolute = text(r'^/(?!$)(?!.*(?:^|/)\.\.(?:/|$))[^\n\r\u0000]+$')
     queues = {'type': 'array', 'uniqueItems': True, 'items': text('^' + QUEUE_PATTERN + '$')}
-    python = record({'manager': {'const': 'conda'}, **{key: absolute for key in ('conda_executable', 'prefix', 'lock_ref')}},
-                    ('manager', 'conda_executable', 'prefix', 'lock_ref'))
+    strict_conda_python = record(
+        {'manager': {'const': 'conda'}, 'verification': {'const': 'strict'},
+         **{key: absolute for key in ('conda_executable', 'prefix', 'lock_ref')}},
+        ('manager', 'conda_executable', 'prefix', 'lock_ref'),
+    )
+    requirements_conda_python = record(
+        {'manager': {'const': 'conda'}, 'verification': {'const': 'requirements'},
+         **{key: absolute for key in ('conda_executable', 'prefix', 'lock_ref')}},
+        ('manager', 'conda_executable', 'prefix', 'verification'),
+    )
+    custom_python = record(
+        {'manager': {'const': 'custom'}, 'verification': {'const': 'requirements'},
+         'executable': absolute, 'prefix': absolute},
+        ('manager', 'executable', 'verification'),
+    )
+    python = {'oneOf': [strict_conda_python, requirements_conda_python, custom_python]}
     resources = record({'cpus': integer(), 'memory_mb': integer(), 'gpus': integer(),
                         'walltime': text(r'^(?!0+:00:00$)[0-9]+:[0-5][0-9]:[0-5][0-9]$'), 'select': text(r'^[A-Za-z0-9_=:+.-]+$')})
     resources['not'] = {'anyOf': [{'required': ['select', name]} for name in ('cpus', 'memory_mb')]}

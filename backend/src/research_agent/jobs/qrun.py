@@ -53,10 +53,37 @@ def boot_id():
 
 def clean_environment():
     uid = os.getuid()
+    runtime_dir = (os.environ.get('XDG_RUNTIME_DIR') or '').strip() or f"/run/user/{uid}"
     return {"HOME": pwd.getpwuid(uid).pw_dir, "PATH": os.defpath, "LANG": "C.UTF-8",
             "PYTHONDONTWRITEBYTECODE": "1", "PYTHONNOUSERSITE": "1",
-            "XDG_RUNTIME_DIR": f"/run/user/{uid}",
-            "DBUS_SESSION_BUS_ADDRESS": f"unix:path=/run/user/{uid}/bus"}
+            "XDG_RUNTIME_DIR": runtime_dir,
+            "DBUS_SESSION_BUS_ADDRESS": f"unix:path={runtime_dir}/bus"}
+
+
+def walltime_to_seconds(value):
+    if not isinstance(value, str) or not re.fullmatch(r'(?!0+:00:00$)[0-9]+:[0-5][0-9]:[0-5][0-9]', value):
+        raise RequestError('walltime must be positive HH:MM:SS', outcome='not_submitted')
+    hours, minutes, seconds = map(int, value.split(':'))
+    return hours * 3600 + minutes * 60 + seconds
+
+
+def effective_timeout(request):
+    timeout = request.get('timeout_seconds')
+    walltime = (request.get('resources') or {}).get('walltime')
+    if walltime is None:
+        return timeout
+    seconds = walltime_to_seconds(walltime)
+    return min(timeout, seconds) if timeout is not None else seconds
+
+
+def read_cgroup_oom_kills(group):
+    if not group:
+        return 0
+    try:
+        fields = dict(line.split()[:2] for line in (group / 'memory.events').read_text().splitlines() if line.strip())
+        return int(fields.get('oom_kill', '0'))
+    except (OSError, ValueError):
+        return 0
 
 
 def atomic_json(path, value):
@@ -176,7 +203,7 @@ class Systemd:
 
     def start(self, job):
         # Retain units until the durable terminal record has been committed.
-        timeout = json.loads(job['request']).get('timeout_seconds')
+        timeout = effective_timeout(json.loads(job['request']))
         limits = ['--property=RuntimeMaxSec=' + str(timeout + 5) + 's'] if timeout else []
         args = ['systemd-run', '--user', '--quiet', '--unit=' + job['unit'],
                 '--property=Description=Qrun ' + job['id'], '--property=Type=exec',
@@ -253,11 +280,14 @@ def subreaper():
 
 def spawn_script(directory, request):
     streams = []
+    env = clean_environment()
+    if '_assigned_gpu_ids' in request:
+        env['CUDA_VISIBLE_DEVICES'] = ','.join(str(item) for item in request['_assigned_gpu_ids'])
     try:
         for name in ('stdout', 'stderr'):
             descriptor = os.open(directory / (name + '.log'), os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
             streams.append(os.fdopen(descriptor, 'ab'))
-        return subprocess.Popen(['/bin/sh', request['script']], cwd=request['cwd'], env=clean_environment(),
+        return subprocess.Popen(['/bin/sh', request['script']], cwd=request['cwd'], env=env,
             stdin=subprocess.DEVNULL, stdout=streams[0], stderr=streams[1], start_new_session=True)
     finally:
         for stream in streams:
@@ -319,7 +349,7 @@ class HostSampler:
         percent = None
         if self.previous and total > self.previous[0]:
             percent = round(100 * (1 - (idle - self.previous[1]) / (total - self.previous[0])), 1)
-        memory = {line.split(':', 1)[0]: int(line.split()[1]) / 1024
+        memory = {line.split(':', 1)[0]: round(int(line.split()[1]) / 1024, 1)
                   for line in Path('/proc/meminfo').read_text().splitlines() if line.startswith(('MemTotal:', 'MemAvailable:'))}
         self.value = {'sampled_at': now(), 'logical_cpus': os.cpu_count(),
             'allowed_cpus': len(os.sched_getaffinity(0)), 'cpu_busy_percent': percent,
@@ -358,10 +388,12 @@ class QueueView:
         self.control = read_json(root / 'control.json', {'paused': False})
         self.heartbeat = read_json(root / 'heartbeat.json', {})
         self.host = host if online else self.heartbeat.get('host')
-        self.reserved = {key: sum(row[key] for row in rows if row['state'] in ACTIVE)
-                         for key in ('cpus', 'memory_mb')}
+        self.policy = config.get('scheduling_policy', 'fifo')
+        self.resource_keys = ('cpus', 'memory_mb', 'gpus') if config.get('gpus', 0) > 0 else ('cpus', 'memory_mb')
+        self.reserved = {key: sum(row.get(key, 0) for row in rows if row['state'] in ACTIVE)
+                         for key in self.resource_keys}
         self.waiting = {}
-        remaining = {key: config[key] - self.reserved[key] for key in self.reserved}
+        remaining = {key: config.get(key, 0) - self.reserved[key] for key in self.resource_keys}
         predecessor = None
         for row in rows:
             if row['state'] != 'queued':
@@ -370,20 +402,21 @@ class QueueView:
                 reason = {'code': 'daemon_offline'}
             elif self.control['paused']:
                 reason = {'code': 'paused'}
-            elif predecessor:
+            elif predecessor and self.policy != 'backfill':
                 reason = {'code': 'fifo', 'blocked_by': predecessor}
-            elif any(row[key] > config[key] for key in remaining):
+            elif any(row.get(key, 0) > config.get(key, 0) for key in remaining):
                 reason = {'code': 'exceeds_capacity'}
-            elif any(row[key] > remaining[key] for key in remaining):
+            elif any(row.get(key, 0) > remaining[key] for key in remaining):
                 reason = {'code': 'insufficient_resources', 'shortfall': {
-                    key: max(0, row[key] - remaining[key]) for key in remaining}}
+                    key: max(0, row.get(key, 0) - remaining[key]) for key in remaining}}
             else:
                 reason = {'code': 'ready'}
                 for key in remaining:
-                    remaining[key] -= row[key]
+                    remaining[key] -= row.get(key, 0)
             self.waiting[row['id']] = reason
             if reason['code'] != 'ready' and predecessor is None:
-                predecessor = str(row['seq'])
+                if self.policy == 'fifo' or (self.policy == 'fifo-skip-unfit' and reason['code'] != 'exceeds_capacity'):
+                    predecessor = str(row['seq'])
 
     def usage(self, row):
         value = read_json(self.root / 'jobs' / row['id'] / 'usage.json')
@@ -402,20 +435,23 @@ class QueueView:
             wait_reason=self.waiting.get(row['id']), usage=self.usage(row),
             wait_seconds=age(row['created_at'], row['started_at'] or row['finished_at']),
             elapsed_seconds=age(row['started_at'], row['finished_at']))
+        if 'gpus' in self.resource_keys:
+            value['gpus'] = row.get('gpus', 0)
         if detail:
             request = json.loads(row['request'])
             value.update(cwd=request['cwd'], script=request['script'], timeout_seconds=request.get('timeout_seconds'),
-                         unit=row['unit'])
+                         unit=row['unit'], gpu_ids=json.loads(row['gpu_ids']) if row.get('gpu_ids') else [])
         return value
 
     def overview(self):
-        capacity = {key: self.config[key] for key in self.reserved}
+        capacity = {key: self.config.get(key, 0) for key in self.reserved}
         usage = [self.usage(row) for row in self.rows if row['state'] in ACTIVE]
         fresh = [item for item in usage if item['available'] and not item['stale']]
         complete = self.online and len(fresh) == len(usage)
         cpu = round(sum(item['cpu_cores'] for item in fresh), 3)
         memory = round(sum(item['memory_mb'] for item in fresh), 3)
         return {'runtime': self.config.get('runtime', 'systemd'),
+            'scheduling_policy': self.policy,
             'memory_enforcement': 'sampled-rss' if self.config.get('runtime') == 'portable' else 'cgroup',
             'paused': self.control['paused'], 'capacity': capacity, 'reserved': self.reserved,
             'free': {key: max(0, capacity[key] - self.reserved[key]) for key in capacity},
@@ -562,9 +598,16 @@ class Portable:
                 return {'state': 'running'}
         return {'state': 'missing'}
 
-    def start(self, job):
+    def start(self, job, active_ids=None):
         used = set()
-        for path in (self.root / 'jobs').glob('*/allocation.json'):
+        if active_ids is None:
+            allocation_paths = list((self.root / 'jobs').glob('*/allocation.json'))
+        else:
+            allocation_paths = [self.root / 'jobs' / identifier / 'allocation.json'
+                                for identifier in active_ids if identifier != job['id']]
+        for path in allocation_paths:
+            if not path.is_file():
+                continue
             row = json.loads(path.read_text())
             result = path.with_name('result.json')
             complete = result.exists() and json.loads(result.read_text()).get('descendants_reaped')
@@ -641,7 +684,10 @@ def portable_run(root, identifier):
                 else:
                     atomic_json(directory / 'started.json', {'boot': boot_id(), 'started_at': now()})
                     process = spawn_script(directory, request)
-            deadline = time.monotonic() + request['timeout_seconds'] if request.get('timeout_seconds') else None
+            timeout = effective_timeout(request)
+            deadline = time.monotonic() + timeout if timeout else None
+            last_rss_check = 0.0
+            grace_seconds = 2.0
             while process is not None:
                 observed = os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
                 if observed:
@@ -657,16 +703,33 @@ def portable_run(root, identifier):
                 if deadline and time.monotonic() >= deadline:
                     state = 'timed_out'
                     break
-                children = descendants(os.getpid())
-                sampler.sample(children)
-                if sum(row['rss'] for row in children) > request['resources']['memory_mb'] * 1048576:
-                    error = 'sampled process-tree RSS exceeded memory reservation'
-                    break
-                time.sleep(.1)
+                now_monotonic = time.monotonic()
+                if now_monotonic - last_rss_check >= .5:
+                    last_rss_check = now_monotonic
+                    children = descendants(os.getpid())
+                    sampler.sample(children)
+                    if sum(row['rss'] for row in children) > request['resources']['memory_mb'] * 1048576:
+                        error = 'sampled process-tree RSS exceeded memory reservation'
+                        grace_seconds = 0.5
+                        break
+                time.sleep(.05)
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             error = str(exc)
         finally:
             sampler.sample(force=True)
+            # Send graceful SIGTERM before SIGKILL when terminating an active job.
+            if process is not None and code is None:
+                try:
+                    os.killpg(process.pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+                term_deadline = time.monotonic() + grace_seconds
+                while time.monotonic() < term_deadline:
+                    observed = os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+                    if observed is not None:
+                        code = observed.si_status if observed.si_code == os.CLD_EXITED else -observed.si_status
+                        break
+                    time.sleep(.05)
             # Kill only our unreaped direct children: their PIDs cannot be reused.
             # Detached/double-forked descendants become direct children as their
             # parents exit because this worker is a Linux child subreaper.
@@ -720,10 +783,16 @@ class Queue:
             seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE,
             request_id TEXT NOT NULL UNIQUE, fingerprint TEXT NOT NULL,
             request TEXT NOT NULL, state TEXT NOT NULL, cpus INTEGER NOT NULL,
-            memory_mb INTEGER NOT NULL, unit TEXT NOT NULL UNIQUE, boot TEXT,
+            memory_mb INTEGER NOT NULL, gpus INTEGER NOT NULL DEFAULT 0,
+            gpu_ids TEXT, unit TEXT NOT NULL UNIQUE, boot TEXT,
             cancel INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL,
             started_at TEXT, finished_at TEXT, exit_code INTEGER, error TEXT,
             cleaned INTEGER NOT NULL DEFAULT 0)''')
+        columns = {row[1] for row in self.connection.execute('PRAGMA table_info(jobs)')}
+        if 'gpus' not in columns:
+            self.connection.execute('ALTER TABLE jobs ADD COLUMN gpus INTEGER NOT NULL DEFAULT 0')
+        if 'gpu_ids' not in columns:
+            self.connection.execute('ALTER TABLE jobs ADD COLUMN gpu_ids TEXT')
         self.connection.commit()
         (self.root / 'jobs').mkdir(exist_ok=True, mode=0o700)
 
@@ -732,6 +801,10 @@ class Queue:
 
     def rows(self):
         return [dict(row) for row in self.connection.execute('SELECT * FROM jobs ORDER BY seq')]
+
+    def active_and_queued_rows(self):
+        return [dict(row) for row in self.connection.execute(
+            "SELECT * FROM jobs WHERE state NOT IN ('succeeded','failed','cancelled','timed_out') OR cleaned = 0 ORDER BY seq")]
 
     def update(self, job, **values):
         with self.connection:
@@ -749,11 +822,17 @@ class Queue:
         if request.get('queue') is not None:
             raise RequestError('Qrun has one FIFO queue; queue names are unsupported', outcome='not_submitted')
         resources = request.get('resources', {})
-        if not isinstance(resources, dict) or set(resources) - {'cpus', 'memory_mb', 'walltime'}:
-            raise RequestError('Qrun supports CPU, memory and walltime only', outcome='not_submitted')
+        if not isinstance(resources, dict) or set(resources) - {'cpus', 'memory_mb', 'gpus', 'walltime'}:
+            raise RequestError('Qrun supports CPU, memory, GPU and walltime only', outcome='not_submitted')
         for name in ('cpus', 'memory_mb'):
             if type(resources.get(name)) is not int or not 1 <= resources[name] <= self.config[name]:
                 raise RequestError(name + ' must be explicit and within pool capacity', outcome='not_submitted')
+        if 'gpus' in resources:
+            pool_gpus = self.config.get('gpus', 0)
+            if type(resources['gpus']) is not int or resources['gpus'] < 1 or resources['gpus'] > pool_gpus:
+                raise RequestError('gpus must be positive and within pool GPU capacity', outcome='not_submitted')
+        if 'walltime' in resources:
+            walltime_to_seconds(resources['walltime'])
         timeout = request.get('timeout_seconds')
         if timeout is not None and (type(timeout) not in (int, float) or not 0 < timeout <= 31536000):
             raise RequestError('invalid timeout_seconds', outcome='not_submitted')
@@ -794,27 +873,107 @@ class Queue:
             atomic_json(self.root / 'control.json', {'paused': action == 'pause', 'changed_at': now()})
             return self.view().query({'action': 'overview'})
         if action == 'configure':
-            config = {**self.config, **{key: request[key] for key in ('cpus', 'memory_mb') if key in request}}
+            config = dict(self.config)
+            for key in ('cpus', 'memory_mb', 'gpus', 'gpu_ids', 'scheduling_policy'):
+                if key in request:
+                    config[key] = request[key]
+            if 'gpus' in request and 'gpu_ids' not in request:
+                if config['gpus'] == 0:
+                    config.pop('gpu_ids', None)
+                else:
+                    config['gpu_ids'] = [str(i) for i in range(config['gpus'])]
+            if request.get('add_work_roots') or request.get('remove_work_roots'):
+                roots = list(config.get('work_roots', []))
+                for path in request.get('add_work_roots') or []:
+                    if path not in roots:
+                        roots.append(path)
+                for path in request.get('remove_work_roots') or []:
+                    if path in roots:
+                        roots.remove(path)
+                config['work_roots'] = roots
             try:
                 validate_pool(config)
                 if config.get('runtime') == 'portable' and config['cpus'] > len(os.sched_getaffinity(0)):
                     raise ValueError('CPU capacity exceeds available CPU affinity')
                 if config['memory_mb'] > self.host_sampler.sample()['memory_total_mb']:
                     raise ValueError('memory capacity exceeds host physical memory')
+                for work in config['work_roots']:
+                    directory = Path(work)
+                    if directory.resolve().is_relative_to(self.root) or self.root.is_relative_to(directory.resolve()):
+                        raise ValueError('work roots and queue state must not overlap')
+                    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
             except ValueError as exc:
                 raise RequestError(str(exc), outcome='not_submitted', code='invalid_arguments') from exc
             atomic_json(self.root / 'config.json', config)
             self.config = config
             return self.view().query({'action': 'overview'})
+        if action == 'resolve_job':
+            job = resolve_job(self.rows(), request.get('identifier', ''))
+            target_state = request.get('state', 'failed')
+            force = bool(request.get('force', False))
+            reason = request.get('reason') or 'manually resolved by operator'
+            if target_state not in {'failed', 'cancelled'}:
+                raise RequestError('resolve state must be failed or cancelled', outcome='not_submitted', code='invalid_arguments')
+            if job['state'] in TERMINAL:
+                return {'job': self.view().job(job, detail=True), 'resolved': False}
+            if job['state'] != 'unknown' and not (force and job['state'] == 'stopping'):
+                raise RequestError('only unknown jobs can be resolved (use --force for stopping)', outcome='not_submitted', code='invalid_arguments')
+            if not force:
+                try:
+                    observed = self.runtime.inspect(job)
+                except (OSError, RuntimeError, subprocess.SubprocessError):
+                    observed = {'state': 'missing'}
+                if observed.get('state') == 'running':
+                    raise RequestError('job is still running; stop it first or pass --force', outcome='not_submitted')
+            directory = self.directory(job)
+            directory.mkdir(mode=0o700, exist_ok=True)
+            atomic_json(directory / 'result.json', {
+                'state': target_state, 'exit_code': job.get('exit_code'), 'error': reason,
+                'finished_at': now(), 'descendants_reaped': True, 'resolved': True})
+            self.update(job, state=target_state, error=reason, finished_at=now(), cleaned=1)
+            return {'job': self.view().job(job, detail=True), 'resolved': True}
+        if action == 'prune':
+            keep_days = request.get('keep_days')
+            keep_last = request.get('keep_last')
+            if keep_days is not None and (type(keep_days) not in (int, float) or keep_days < 0):
+                raise RequestError('keep_days must be nonnegative', outcome='not_submitted', code='invalid_arguments')
+            if keep_last is not None and (type(keep_last) is not int or keep_last < 0):
+                raise RequestError('keep_last must be a nonnegative integer', outcome='not_submitted', code='invalid_arguments')
+            if keep_days is None and keep_last is None:
+                raise RequestError('specify keep_days and/or keep_last', outcome='not_submitted', code='invalid_arguments')
+            terminal_rows = [row for row in self.rows() if row['state'] in TERMINAL and row['cleaned']]
+            protected = set()
+            if keep_last is not None and keep_last > 0:
+                protected.update(row['id'] for row in terminal_rows[-keep_last:])
+            to_remove = []
+            for row in terminal_rows:
+                if row['id'] in protected:
+                    continue
+                if keep_days is not None:
+                    finished_age = age(row['finished_at'] or row['created_at'])
+                    if finished_age is not None and finished_age < keep_days * 86400:
+                        continue
+                to_remove.append(row)
+            with self.connection:
+                for row in to_remove:
+                    self.connection.execute('DELETE FROM jobs WHERE id=?', (row['id'],))
+            for row in to_remove:
+                shutil.rmtree(self.directory(row), ignore_errors=True)
+            remaining = self.connection.execute('SELECT COUNT(*) FROM jobs').fetchone()[0]
+            return {'pruned': len(to_remove), 'retained': remaining}
         if action == 'cancel_job':
             job = resolve_job(self.rows(), request.get('identifier', ''))
             return self.handle({**json.loads(job['request']), 'action': 'cancel', 'scheduler_id': str(job['seq'])})
         if action == 'probe':
             self.runtime.probe()
+            cap = {'cpus': self.config['cpus'], 'memory_mb': self.config['memory_mb']}
+            if self.config.get('gpus', 0) > 0:
+                cap['gpus'] = self.config['gpus']
             return {'available': True, 'executor': 'qrun',
                     'runtime': self.config.get('runtime', 'systemd'),
+                    'scheduling_policy': self.config.get('scheduling_policy', 'fifo'),
                     'memory_enforcement': 'sampled-rss' if self.config.get('runtime') == 'portable' else 'cgroup',
-                    'capacity': {key: self.config[key] for key in ('cpus', 'memory_mb')},
+                    'capacity': cap,
                     'queue': self.view().query({'action': 'overview'})}
         if not isinstance(request.get('request_id'), str) or not re.fullmatch(r'[A-Za-z0-9_.-]{1,200}', request['request_id']):
             raise RequestError('invalid request identity', outcome='not_submitted')
@@ -826,10 +985,10 @@ class Queue:
             identifier = 'qr-' + hashlib.sha256((str(self.root) + '\0' + request['request_id']).encode()).hexdigest()
             with self.connection:
                 inserted = self.connection.execute('''INSERT INTO jobs
-                    (id,request_id,fingerprint,request,state,cpus,memory_mb,unit,created_at)
-                    VALUES (?,?,?,?,?,?,?,?,?)''', (identifier, request['request_id'], self.fingerprint(request),
+                    (id,request_id,fingerprint,request,state,cpus,memory_mb,gpus,unit,created_at)
+                    VALUES (?,?,?,?,?,?,?,?,?,?)''', (identifier, request['request_id'], self.fingerprint(request),
                     json.dumps(request), 'queued', resources['cpus'], resources['memory_mb'],
-                    'coragent-qrun-' + identifier[3:] + '.service', now()))
+                    resources.get('gpus', 0), 'coragent-qrun-' + identifier[3:] + '.service', now()))
             return {'scheduler_id': str(inserted.lastrowid)}
         if action == 'recover':
             return {'found': job is not None, **({'scheduler_id': str(job['seq'])} if job else {})}
@@ -844,15 +1003,19 @@ class Queue:
             return {'scheduler_id': request.get('scheduler_id', str(job['seq'])), 'accepted': True}
         if action != 'status':
             raise RequestError('unsupported action')
+        view = self.view()
+        res_info = {'cpus': job['cpus'], 'memory_mb': job['memory_mb']}
+        if job.get('gpus', 0) > 0:
+            res_info['gpus'] = job['gpus']
         return {'scheduler_id': request.get('scheduler_id', str(job['seq'])), 'state': 'submitted' if job['state'] == 'starting' else
                 'running' if job['state'] == 'stopping' else job['state'],
                 'execution_finished': job['state'] in TERMINAL, 'exit_code': job['exit_code'],
                 'started_at': job['started_at'], 'finished_at': job['finished_at'], 'error': job['error'],
                 'diagnostics': {'executor': 'qrun', 'unit': job['unit'], 'cancel_requested': bool(job['cancel']),
-                                'resources': {'cpus': job['cpus'], 'memory_mb': job['memory_mb']},
-                                'usage': self.view().usage(job),
+                                'resources': res_info,
+                                'usage': view.usage(job),
                                 'wait_seconds': age(job['created_at'], job['started_at'] or job['finished_at']),
-                                'wait_reason': self.view().waiting.get(job['id'])}}
+                                'wait_reason': view.waiting.get(job['id'])}}
 
     def view(self):
         return QueueView(self.root, self.config, self.rows(), online=True, host=self.host_sampler.sample())
@@ -898,17 +1061,23 @@ class Queue:
                 return
         if job['cancel']:
             with lock(directory / 'launch.lock'):
-                atomic_json(directory / 'cancel.json', {'requested_at': now()})
+                if not (directory / 'cancel.json').exists():
+                    atomic_json(directory / 'cancel.json', {'requested_at': now()})
                 never_started = not (directory / 'started.json').exists()
-            if native['state'] == 'missing' and never_started:
-                # A late systemd launch must check this fence under the same lock.
-                self.terminal(job, 'cancelled')
+            if native['state'] == 'missing':
+                if never_started:
+                    # A late systemd launch must check this fence under the same lock.
+                    self.terminal(job, 'cancelled')
+                else:
+                    # Do not loop unknown <-> stopping when a started unit/worker is gone.
+                    self.update(job, state='unknown',
+                                error='unit unavailable after start; allocation retained; run qrun resolve after verifying exit')
             else:
                 self.runtime.stop(job)
                 self.update(job, state='stopping')
 
     def tick(self):
-        for job in self.rows():
+        for job in self.active_and_queued_rows():
             if job['state'] in ACTIVE:
                 try:
                     self.reconcile(job)
@@ -920,27 +1089,57 @@ class Queue:
                         self.update(job, cleaned=1)
                 except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
                     pass  # Terminal evidence is already durable; retry cleanup next tick.
-        rows = self.rows()
+        rows = self.active_and_queued_rows()
         if time.monotonic() - self.heartbeat_time >= 1:
             atomic_json(self.root / 'heartbeat.json', {'sampled_at': now(), 'host': self.host_sampler.sample()})
             self.heartbeat_time = time.monotonic()
         if read_json(self.root / 'control.json', {}).get('paused'):
             return
-        used_cpu = sum(job['cpus'] for job in rows if job['state'] in ACTIVE)
-        used_memory = sum(job['memory_mb'] for job in rows if job['state'] in ACTIVE)
+        active_rows = [job for job in rows if job['state'] in ACTIVE]
+        active_ids = {job['id'] for job in active_rows}
+        used_cpu = sum(job['cpus'] for job in active_rows)
+        used_memory = sum(job['memory_mb'] for job in active_rows)
+        pool_gpus = self.config.get('gpus', 0)
+        pool_gpu_ids = list(self.config.get('gpu_ids') or [str(i) for i in range(pool_gpus)])
+        used_gpu_ids = set()
+        for job in active_rows:
+            if job.get('gpu_ids'):
+                used_gpu_ids.update(json.loads(job['gpu_ids']))
+        policy = self.config.get('scheduling_policy', 'fifo')
         for job in rows:
             if job['state'] != 'queued':
                 continue
-            if job['cpus'] + used_cpu > self.config['cpus'] or job['memory_mb'] + used_memory > self.config['memory_mb']:
-                break  # Strict FIFO; no starvation caused by repeated small backfills.
+            job_gpus = job.get('gpus', 0)
+            exceeds = (job['cpus'] > self.config['cpus'] or job['memory_mb'] > self.config['memory_mb']
+                       or job_gpus > pool_gpus)
+            free_gpu_ids = [gid for gid in pool_gpu_ids if gid not in used_gpu_ids]
+            fits = (job['cpus'] + used_cpu <= self.config['cpus']
+                    and job['memory_mb'] + used_memory <= self.config['memory_mb']
+                    and job_gpus <= len(free_gpu_ids))
+            if not fits:
+                if policy == 'backfill':
+                    continue
+                if policy == 'fifo-skip-unfit' and exceeds:
+                    continue
+                break
+            assigned_gpus = free_gpu_ids[:job_gpus] if job_gpus > 0 else []
             directory = self.directory(job)
             directory.mkdir(mode=0o700, exist_ok=True)
-            atomic_json(directory / 'run.json', json.loads(job['request']))
-            self.update(job, state='starting', boot=boot_id())
+            run_payload = json.loads(job['request'])
+            if pool_gpus > 0:
+                run_payload['_assigned_gpu_ids'] = assigned_gpus
+            atomic_json(directory / 'run.json', run_payload)
+            self.update(job, state='starting', boot=boot_id(),
+                        gpu_ids=json.dumps(assigned_gpus) if assigned_gpus else None)
+            active_ids.add(job['id'])
             used_cpu += job['cpus']
             used_memory += job['memory_mb']
+            used_gpu_ids.update(assigned_gpus)
             try:
-                self.runtime.start(job)
+                if isinstance(self.runtime, Portable):
+                    self.runtime.start(job, active_ids=active_ids)
+                else:
+                    self.runtime.start(job)
             except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
                 self.update(job, state='unknown', error=str(exc))
 
@@ -949,9 +1148,20 @@ def validate_pool(config):
     if config.get('schema_version') != 'qrun-pool/1':
         raise ValueError('unsupported Qrun pool configuration')
     select_runtime(config.get('runtime', 'systemd'))
+    policy = config.get('scheduling_policy', 'fifo')
+    if policy not in {'fifo', 'fifo-skip-unfit', 'backfill'}:
+        raise ValueError('scheduling_policy must be fifo, fifo-skip-unfit or backfill')
     for key in ('cpus', 'memory_mb'):
         if type(config.get(key)) is not int or config[key] < 1:
             raise ValueError(key + ' must be a positive integer')
+    gpus = config.get('gpus', 0)
+    if type(gpus) is not int or gpus < 0:
+        raise ValueError('gpus must be a nonnegative integer')
+    if 'gpu_ids' in config and config['gpu_ids'] is not None:
+        gpu_ids = config['gpu_ids']
+        if (not isinstance(gpu_ids, list) or len(gpu_ids) != gpus or len(set(gpu_ids)) != gpus
+                or any(not isinstance(item, str) or not re.fullmatch(r'[A-Za-z0-9_.:-]+', item) for item in gpu_ids)):
+            raise ValueError('gpu_ids must be a list of unique GPU identifiers matching gpus count')
     roots = config.get('work_roots')
     if not isinstance(roots, list) or not roots or any(not isinstance(p, str) or not p.startswith('/') or p == '/' or '..' in Path(p).parts for p in roots):
         raise ValueError('work_roots must contain dedicated absolute directories')
@@ -982,7 +1192,7 @@ def serve(root):
         address = socket_path(root)
         class Handler(socketserver.StreamRequestHandler):
             def handle(self):
-                nonlocal stopped
+                nonlocal stopped, needs_tick
                 if struct.unpack('3i', self.request.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[1] != os.getuid():
                     return
                 self.request.settimeout(5)
@@ -998,6 +1208,8 @@ def serve(root):
                         answer = {'stopped': True}
                     else:
                         answer = response(queue, request)
+                        if request.get('action') not in READ_ACTIONS and request.get('action') != 'status':
+                            needs_tick = True
                     encoded = json.dumps(answer).encode() + b'\n'
                     if len(encoded) > MAX_MESSAGE:
                         encoded = json.dumps({'schema_version': PROTOCOL, 'error': {
@@ -1007,22 +1219,30 @@ def serve(root):
                 except (ValueError, OSError):
                     return
         stopped = False
+        needs_tick = True
         def stop(*_):
             nonlocal stopped
             stopped = True
         previous = {sig: signal.signal(sig, stop) for sig in (signal.SIGTERM, signal.SIGINT)}
         try:
             queue.runtime.probe()
+            atomic_json(root / 'daemon.pid', {**process_info(os.getpid()), 'boot': boot_id()})
             if isinstance(address, Path):
                 address.unlink(missing_ok=True)
             with socketserver.UnixStreamServer(str(address), Handler) as server:
                 if isinstance(address, Path):
                     os.chmod(address, 0o600)
                 server.timeout = 0.25
+                last_tick = 0.0
                 while not stopped:
-                    queue.tick()
+                    now_monotonic = time.monotonic()
+                    if needs_tick or now_monotonic - last_tick >= 0.25:
+                        queue.tick()
+                        last_tick = time.monotonic()
+                        needs_tick = False
                     server.handle_request()
         finally:
+            (root / 'daemon.pid').unlink(missing_ok=True)
             if isinstance(address, Path):
                 address.unlink(missing_ok=True)
             queue.close()
@@ -1058,6 +1278,7 @@ def run_job(root, identifier):
     signal.signal(signal.SIGINT, stop)
     process = None
     sampler = JobSampler(directory, 'systemd')
+    initial_oom_kills = read_cgroup_oom_kills(sampler.group)
     state, code, error = 'failed', None, None
     try:
         with lock(directory / 'launch.lock'):
@@ -1068,7 +1289,7 @@ def run_job(root, identifier):
                 atomic_json(directory / 'started.json', {'boot': boot_id(), 'started_at': now()})
                 process = spawn_script(directory, request)
         if process is not None:
-            timeout = request.get('timeout_seconds')
+            timeout = effective_timeout(request)
             deadline = time.monotonic() + timeout if timeout else None
             kill_at = None
             while True:
@@ -1090,6 +1311,9 @@ def run_job(root, identifier):
                 time.sleep(0.05)
             if state not in {'cancelled', 'timed_out'}:
                 state = 'succeeded' if code == 0 else 'failed'
+                if code != 0 and read_cgroup_oom_kills(sampler.group) > initial_oom_kills:
+                    state = 'failed'
+                    error = 'killed by cgroup memory limit (OOM)'
                 marker = Path(request['cwd']) / 'status.state'
                 if marker.is_file() and marker.read_text().strip() == 'timed_out':
                     state = 'timed_out'
@@ -1108,11 +1332,20 @@ def run_job(root, identifier):
     return 0 if state == 'succeeded' else 1
 
 
-def initialize(root, cpus, memory_mb, work_roots, *, locked=False, runtime=None):
+def initialize(root, cpus, memory_mb, work_roots, *, locked=False, runtime=None,
+               gpus=0, gpu_ids=None, scheduling_policy=None):
     root = private_root(root)
     config = {'schema_version': 'qrun-pool/1', 'cpus': cpus, 'memory_mb': memory_mb, 'work_roots': work_roots}
     if runtime is not None:
         config['runtime'] = select_runtime(runtime)
+    if gpus:
+        config['gpus'] = gpus
+        config['gpu_ids'] = list(gpu_ids) if gpu_ids is not None else [str(i) for i in range(gpus)]
+    elif gpu_ids:
+        config['gpus'] = len(gpu_ids)
+        config['gpu_ids'] = list(gpu_ids)
+    if scheduling_policy is not None:
+        config['scheduling_policy'] = scheduling_policy
     validate_pool(config)
     with (nullcontext() if locked else lock(root / 'daemon.lock', nonblocking=True)):
         path = root / 'config.json'
@@ -1140,26 +1373,59 @@ def unit_text(root, executable):
             '\n[Install]\nWantedBy=default.target\n')
 
 
-def install(root, cpus, memory_mb, work_roots, *, start=True, runtime=None):
+def _write_stable_wrappers(root, *, strict_handler=False):
+    launcher = root / 'handler.py'
+    source = ('import json,os,sys\nfrom pathlib import Path\n'
+              'p=Path(__file__).resolve().parent\n'
+              'r=json.loads((p/"installation.json").read_text())\n'
+              'os.execv(sys.executable,[sys.executable,"-B",r["program"],*sys.argv[1:]])\n')
+    if launcher.is_symlink() or (strict_handler and launcher.exists() and launcher.read_text() != source):
+        raise ValueError('Qrun handler launcher changed outside the installer')
+    launcher.write_text(source)
+    launcher.chmod(0o700)
+    bin_dir = root / 'bin'
+    bin_dir.mkdir(exist_ok=True, mode=0o700)
+    cli = bin_dir / 'qrun'
+    cli_source = ('#!/bin/sh\n'
+                  'exec ' + shlex.quote(sys.executable) + ' -B ' + shlex.quote(str(launcher))
+                  + ' --state-dir ' + shlex.quote(str(root)) + ' "$@"\n')
+    if not cli.is_symlink():
+        cli.write_text(cli_source)
+        cli.chmod(0o700)
+    return launcher, cli
+
+
+def _prune_old_programs(root, current_program):
+    current = Path(current_program).resolve()
+    for path in root.glob('qrun-*.py'):
+        if path.is_file() and not path.is_symlink() and path.resolve() != current:
+            path.unlink(missing_ok=True)
+
+
+def install(root, cpus, memory_mb, work_roots, *, start=True, runtime=None,
+            gpus=0, gpu_ids=None, scheduling_policy=None):
     root = private_root(root)
     mode = select_runtime(runtime) if runtime is not None else 'systemd'
     with lock(root / 'daemon.lock', nonblocking=True):
         if start:
             check_service_manager(root, mode) if mode == 'portable' else check_service_manager(root)
-        record = _install_locked(root, cpus, memory_mb, work_roots, start=False, runtime=runtime)
+        record = _install_locked(root, cpus, memory_mb, work_roots, start=False, runtime=runtime,
+                                 gpus=gpus, gpu_ids=gpu_ids, scheduling_policy=scheduling_policy)
     if start:
         activate(root, record)
     return record
 
 
-def _install_locked(root, cpus, memory_mb, work_roots, *, start=True, owner=None, runtime=None):
+def _install_locked(root, cpus, memory_mb, work_roots, *, start=True, owner=None, runtime=None,
+                    gpus=0, gpu_ids=None, scheduling_policy=None):
     """Explicit target-side installation. Never invoked implicitly by a Job."""
     root = private_root(root)
     manifest = root / 'installation.json'
     previous = json.loads(manifest.read_text()) if manifest.exists() else {}
     if previous.get('owner') and previous['owner'] != owner:
         raise ValueError('managed Qrun must be updated through its owning installer')
-    config = initialize(root, cpus, memory_mb, work_roots, locked=True, runtime=runtime)
+    config = initialize(root, cpus, memory_mb, work_roots, locked=True, runtime=runtime,
+                        gpus=gpus, gpu_ids=gpu_ids, scheduling_policy=scheduling_policy)
     mode = config.get('runtime', 'systemd')
     content = Path(__file__).read_bytes()
     binary = root / ('qrun-' + hashlib.sha256(content).hexdigest()[:20] + '.py')
@@ -1181,13 +1447,101 @@ def _install_locked(root, cpus, memory_mb, work_roots, *, start=True, owner=None
     if destination.is_symlink() or (destination.exists() and previous.get('unit_path') != str(destination)):
         raise ValueError('refusing to overwrite an unowned systemd unit')
     destination.write_text(json.dumps({'runtime': mode, 'program': str(binary)}) if mode == 'portable' else unit_text(root, binary))
+    launcher, cli = _write_stable_wrappers(root, strict_handler=bool(owner))
     record = {'unit': unit, 'unit_path': str(destination), 'program': str(binary),
-              'handler': [sys.executable, '-B', str(binary), '--state-dir', str(root), 'handler'], 'runtime': mode}
+              'cli': str(cli),
+              'handler': [sys.executable, '-B', str(launcher), '--state-dir', str(root), 'handler'], 'runtime': mode}
     if owner:
         record.update(owner=owner, registered=start,
                       unit_sha256=hashlib.sha256(destination.read_bytes()).hexdigest())
     atomic_json(manifest, record)
+    _prune_old_programs(root, binary)
     return record
+
+
+def upgrade(root, *, start=True):
+    """Upgrade a standalone Qrun pool in place while preserving its live config."""
+    root = private_root(root)
+    manifest = root / 'installation.json'
+    if not manifest.exists() or not (root / 'config.json').exists():
+        raise ValueError('no existing Qrun installation found at ' + str(root))
+    previous = json.loads(manifest.read_text())
+    if previous.get('owner'):
+        raise ValueError('managed Qrun must be upgraded through its owning installer')
+    config = json.loads((root / 'config.json').read_text())
+    validate_pool(config)
+    with lock(root / 'maintenance.lock', nonblocking=True):
+        if daemon_locked(root):
+            service_command(root, 'stop', previous['unit'])
+        with lock(root / 'daemon.lock', nonblocking=True):
+            if (root / 'queue.sqlite3').exists():
+                queue = Queue(root)
+                try:
+                    unfinished = [job for job in queue.active_and_queued_rows() if job['state'] not in TERMINAL]
+                    if unfinished:
+                        raise ValueError('Qrun has unfinished jobs; drain before upgrade')
+                    queue.tick()
+                finally:
+                    queue.close()
+            if start:
+                mode = config.get('runtime', 'systemd')
+                check_service_manager(root, mode) if mode == 'portable' else check_service_manager(root)
+            record = _install_locked(root, config['cpus'], config['memory_mb'], config['work_roots'],
+                                     start=False, runtime=config.get('runtime'),
+                                     gpus=config.get('gpus', 0), gpu_ids=config.get('gpu_ids'),
+                                     scheduling_policy=config.get('scheduling_policy'))
+        if start:
+            activate(root, record)
+        return record
+
+
+def migrate_runtime(root, target_runtime, *, start=True):
+    """Switch a drained standalone Qrun pool between portable and systemd."""
+    root = private_root(root)
+    target_mode = select_runtime(target_runtime)
+    manifest = root / 'installation.json'
+    if not manifest.exists() or not (root / 'config.json').exists():
+        raise ValueError('no existing Qrun installation found at ' + str(root))
+    previous = json.loads(manifest.read_text())
+    if previous.get('owner'):
+        raise ValueError('managed Qrun runtime migration must be run after removing or re-provisioning the managed pool')
+    config = json.loads((root / 'config.json').read_text())
+    validate_pool(config)
+    current_mode = config.get('runtime', 'systemd')
+    if current_mode == target_mode:
+        return previous
+    with lock(root / 'maintenance.lock', nonblocking=True):
+        if daemon_locked(root):
+            service_command(root, 'stop', previous['unit'])
+        if current_mode == 'portable':
+            portable_enabled(root, False)
+        else:
+            try:
+                service_command(root, 'disable', previous['unit'])
+            except (OSError, RuntimeError, subprocess.SubprocessError):
+                pass
+        with lock(root / 'daemon.lock', nonblocking=True):
+            if (root / 'queue.sqlite3').exists():
+                queue = Queue(root)
+                try:
+                    unfinished = [job for job in queue.active_and_queued_rows() if job['state'] not in TERMINAL]
+                    if unfinished:
+                        raise ValueError('Qrun has unfinished jobs; drain before runtime migration')
+                    queue.tick()
+                finally:
+                    queue.close()
+            if start:
+                check_service_manager(root, target_mode) if target_mode == 'portable' else check_service_manager(root)
+            Path(previous['unit_path']).unlink(missing_ok=True)
+            config['runtime'] = target_mode
+            atomic_json(root / 'config.json', config)
+            record = _install_locked(root, config['cpus'], config['memory_mb'], config['work_roots'],
+                                     start=False, runtime=target_mode,
+                                     gpus=config.get('gpus', 0), gpu_ids=config.get('gpu_ids'),
+                                     scheduling_policy=config.get('scheduling_policy'))
+        if start:
+            activate(root, record)
+        return record
 
 
 def service_command(root, *arguments):
@@ -1268,6 +1622,22 @@ def daemon_locked(root):
         return True
 
 
+def _rotate_log(path, *, max_bytes=10 * 1024 * 1024, backups=3):
+    path = Path(path)
+    try:
+        if not path.is_file() or path.is_symlink() or path.stat().st_size < max_bytes:
+            return
+    except OSError:
+        return
+    for index in range(backups, 0, -1):
+        source = path.with_name(f'{path.name}.{index}')
+        if index == backups:
+            source.unlink(missing_ok=True)
+        elif source.exists():
+            source.replace(path.with_name(f'{path.name}.{index + 1}'))
+    path.replace(path.with_name(f'{path.name}.1'))
+
+
 def portable_service(root, *arguments):
     operation = arguments[0]
     if operation == 'daemon-reload':
@@ -1285,7 +1655,9 @@ def portable_service(root, *arguments):
             record = json.loads((root / 'installation.json').read_text())
             if record.get('removed'):
                 raise RuntimeError('Qrun installation was removed')
-            with (root / 'daemon.log').open('ab') as output:
+            log_path = root / 'daemon.log'
+            _rotate_log(log_path)
+            with log_path.open('ab') as output:
                 child = subprocess.Popen([record['handler'][0], '-B', record['program'], '--state-dir', str(root), 'serve'],
                     env=clean_environment(), stdin=subprocess.DEVNULL, stdout=output, stderr=output, start_new_session=True)
             DAEMON_CHILDREN[str(root)] = child
@@ -1297,7 +1669,17 @@ def portable_service(root, *arguments):
         return ''
     if operation == 'stop':
         if daemon_locked(root):
-            client(root, {'schema_version': PROTOCOL, 'action': '_shutdown'}, timeout=5)
+            try:
+                client(root, {'schema_version': PROTOCOL, 'action': '_shutdown'}, timeout=5)
+            except (OSError, ValueError):
+                saved = read_json(root / 'daemon.pid')
+                if saved and saved.get('boot') == boot_id():
+                    observed = process_info(saved['pid'])
+                    if observed and observed['start'] == saved['start']:
+                        try:
+                            os.kill(saved['pid'], signal.SIGTERM)
+                        except ProcessLookupError:
+                            pass
             deadline = time.monotonic() + 10
             while daemon_locked(root):
                 if time.monotonic() >= deadline:
@@ -1372,11 +1754,12 @@ def maintain(root, request):
     operation = request.get('operation')
     if operation not in {'install', 'remove', 'restore', 'commit'}:
         raise ValueError('unsupported Qrun maintenance operation')
-    if operation != 'install' and not Path(root).exists():
+    if operation != 'install' and not Path(root).expanduser().exists():
         return {'removed': True, 'restored': False}
     root = private_root(root)
     if root == Path.home() or root in Path.home().parents:
         raise ValueError('Qrun requires a dedicated state directory')
+    purge_root = False
     with lock(root / 'maintenance.lock', nonblocking=True):
         old = owned_record(root, owner)
         if operation != 'install' and old is None:
@@ -1439,9 +1822,14 @@ def maintain(root, request):
                 if operation == 'install':
                     config = {'schema_version': 'qrun-pool/1', 'cpus': request['cpus'],
                               'memory_mb': request['memory_mb'], 'work_roots': request['work_roots'], 'runtime': mode}
+                    if request.get('gpus'):
+                        config['gpus'] = request['gpus']
+                        config['gpu_ids'] = request.get('gpu_ids') or [str(i) for i in range(request['gpus'])]
+                    if request.get('scheduling_policy'):
+                        config['scheduling_policy'] = request['scheduling_policy']
                     if previous_config:
-                        for key in ('cpus', 'memory_mb'):
-                            if key not in request.get('capacity_overrides', ['cpus', 'memory_mb']):
+                        for key in ('cpus', 'memory_mb', 'gpus', 'gpu_ids', 'scheduling_policy'):
+                            if key in previous_config and key not in request.get('capacity_overrides', ['cpus', 'memory_mb']):
                                 config[key] = previous_config[key]
                     validate_pool(config)
                     if mode == 'portable' and config['cpus'] > len(os.sched_getaffinity(0)):
@@ -1450,21 +1838,11 @@ def maintain(root, request):
                     mutated = True
                     # Code upgrades still drain; online budget changes use configure.
                     atomic_json(root / 'config.json', config)
-                    record = _install_locked(root, config['cpus'], config['memory_mb'], config['work_roots'], start=False, owner=owner, runtime=mode)
+                    record = _install_locked(root, config['cpus'], config['memory_mb'], config['work_roots'],
+                                             start=False, owner=owner, runtime=mode,
+                                             gpus=config.get('gpus', 0), gpu_ids=config.get('gpu_ids'),
+                                             scheduling_policy=config.get('scheduling_policy'))
                     record.update(owner=owner, registered=bool(request.get('start')),
-                                  unit_sha256=hashlib.sha256(Path(record['unit_path']).read_bytes()).hexdigest())
-                    atomic_json(root / 'installation.json', record)
-                    launcher = root / 'handler.py'
-                    source = ('import json,os,sys\nfrom pathlib import Path\n'
-                              'p=Path(__file__).resolve().parent\n'
-                              'r=json.loads((p/"installation.json").read_text())\n'
-                              'os.execv(sys.executable,[sys.executable,"-B",r["program"],*sys.argv[1:]])\n')
-                    if launcher.is_symlink() or (launcher.exists() and launcher.read_text() != source):
-                        raise ValueError('Qrun handler launcher changed outside the installer')
-                    launcher.write_text(source)
-                    launcher.chmod(0o700)
-                    record.update(owner=owner, registered=bool(request.get('start')),
-                                  handler=[sys.executable, '-B', str(launcher), '--state-dir', str(root), 'handler'],
                                   unit_sha256=hashlib.sha256(Path(record['unit_path']).read_bytes()).hexdigest())
                     atomic_json(root / 'installation.json', record)
                 elif operation == 'restore':
@@ -1488,7 +1866,10 @@ def maintain(root, request):
                 elif registered:
                     service_command(root, 'disable', old['unit'])
                     service_command(root, 'daemon-reload')
-                return {**record, 'capacity': {key: config[key] for key in ('cpus', 'memory_mb')}, 'snapshot': True}
+                cap = {key: config[key] for key in ('cpus', 'memory_mb')}
+                if config.get('gpus', 0) > 0:
+                    cap['gpus'] = config['gpus']
+                return {**record, 'capacity': cap, 'snapshot': True}
             if registered:
                 service_command(root, 'daemon-reload')
             if operation == 'restore' and record and not record.get('removed'):
@@ -1498,8 +1879,7 @@ def maintain(root, request):
                     service_command(root, 'start', record['unit'])
             pending.unlink(missing_ok=True)
             if operation == 'remove' and request.get('purge'):
-                shutil.rmtree(root)
-            return {'removed': operation == 'remove', 'restored': operation == 'restore', 'state_retained': not request.get('purge')}
+                purge_root = True
         except BaseException:
             if mutated:
                 # Activation can fail after systemd accepted the start request.
@@ -1529,6 +1909,10 @@ def maintain(root, request):
             if mutated and operation == 'install':
                 pending.unlink(missing_ok=True)
             raise
+    # Release maintenance.lock before removing root so NFS does not fail on .nfs* files.
+    if purge_root:
+        shutil.rmtree(root)
+    return {'removed': operation == 'remove', 'restored': operation == 'restore', 'state_retained': not request.get('purge')}
 
 
 def printable(value):
@@ -1624,7 +2008,10 @@ def display(value, *, as_json=False, color=None):
         print('Qrun ' + paint(value['runtime'], ANSI_CYAN, enabled=color) + ' | ' +
               paint(mode, mode_color + (ANSI_BOLD if value['paused'] else ''), enabled=color))
         print(f"{'Resource':<12} {'Budget':>12} {'Reserved':>12} {'Free':>12} {'Over budget':>12}")
-        for key, label in (('cpus', 'CPU'), ('memory_mb', 'Memory MiB')):
+        resource_rows = [('cpus', 'CPU'), ('memory_mb', 'Memory MiB')]
+        if 'gpus' in value['capacity']:
+            resource_rows.append(('gpus', 'GPU'))
+        for key, label in resource_rows:
             columns = []
             for name in ('capacity', 'reserved', 'free', 'overcommitted'):
                 text = f"{value[name][key]:>13}"
@@ -1723,13 +2110,31 @@ def operator_command(root, args):
             if args.count is None or count < args.count:
                 time.sleep(args.interval)
         return
-    request = {'action': {'status': 'overview', 'config': 'configure', 'cancel': 'cancel_job'}.get(action, action)}
+    request = {'action': {'status': 'overview', 'config': 'configure', 'cancel': 'cancel_job',
+                          'resolve': 'resolve_job'}.get(action, action)}
     if action == 'config':
-        request.update({key: getattr(args, key) for key in ('cpus', 'memory_mb') if getattr(args, key) is not None})
+        for key in ('cpus', 'memory_mb', 'gpus'):
+            if getattr(args, key, None) is not None:
+                request[key] = getattr(args, key)
+        if getattr(args, 'gpu_ids', None):
+            request['gpu_ids'] = [item.strip() for item in args.gpu_ids.split(',') if item.strip()]
+        if getattr(args, 'policy', None) is not None:
+            request['scheduling_policy'] = args.policy
+        if getattr(args, 'add_work_root', None):
+            request['add_work_roots'] = args.add_work_root
+        if getattr(args, 'remove_work_root', None):
+            request['remove_work_roots'] = args.remove_work_root
         if len(request) == 1:
             request['action'] = 'overview'
-    if action in {'show', 'cancel'}:
+    if action in {'show', 'cancel', 'resolve'}:
         request['identifier'] = args.identifier
+    if action == 'resolve':
+        request.update(state=args.state, force=args.force, reason=args.reason)
+    if action == 'prune':
+        if args.keep_days is not None:
+            request['keep_days'] = args.keep_days
+        if args.keep_last is not None:
+            request['keep_last'] = args.keep_last
     if action == 'jobs':
         request.update(states=args.state, all=args.all, limit=args.limit, offset=args.offset)
     value = query(root, request)
@@ -1750,10 +2155,14 @@ CLI_COMMANDS = (
         ('pause', 'pause new dispatch; keep running jobs'),
         ('resume', 'resume dispatch'),
         ('cancel', 'request cancellation by numeric job ID'),
-        ('config', 'show or resize budget without stopping jobs'),
+        ('resolve', 'manually resolve an unknown job and release its reservation'),
+        ('prune', 'remove old completed jobs and logs from the ledger'),
+        ('config', 'show or resize budget and scheduling policy without stopping jobs'),
     )),
     ('Installation and service', (
         ('install', 'install Qrun and its queue service on this host'),
+        ('upgrade', 'upgrade a drained standalone Qrun pool in place'),
+        ('migrate-runtime', 'switch a drained standalone pool between portable and systemd'),
         ('service', 'manage the installed queue daemon'),
         ('init', 'create a pool without starting services'),
         ('unit', 'print the systemd service definition'),
@@ -1815,14 +2224,25 @@ def main(argv=None):
     init = command_parser('init')
     init.add_argument('--cpus', type=int, required=True)
     init.add_argument('--memory-mb', type=int, required=True)
+    init.add_argument('--gpus', type=int, default=0)
+    init.add_argument('--gpu-ids', help='comma-separated GPU identifiers for CUDA_VISIBLE_DEVICES')
+    init.add_argument('--policy', choices=('fifo', 'fifo-skip-unfit', 'backfill'), default='fifo')
     init.add_argument('--work-root', action='append', required=True)
     init.add_argument('--runtime', choices=('auto', 'systemd', 'portable'), default='auto')
     installer = command_parser('install')
     installer.add_argument('--cpus', type=int, required=True)
     installer.add_argument('--memory-mb', type=int, required=True)
+    installer.add_argument('--gpus', type=int, default=0)
+    installer.add_argument('--gpu-ids', help='comma-separated GPU identifiers for CUDA_VISIBLE_DEVICES')
+    installer.add_argument('--policy', choices=('fifo', 'fifo-skip-unfit', 'backfill'), default='fifo')
     installer.add_argument('--work-root', action='append', required=True)
     installer.add_argument('--no-start', action='store_true', help='write installation without contacting the service manager')
     installer.add_argument('--runtime', choices=('auto', 'systemd', 'portable'), default='auto')
+    upgrader = command_parser('upgrade')
+    upgrader.add_argument('--no-start', action='store_true', help='upgrade files without restarting the service')
+    migrator = command_parser('migrate-runtime')
+    migrator.add_argument('--to', required=True, choices=('systemd', 'portable'))
+    migrator.add_argument('--no-start', action='store_true', help='migrate files without starting the service')
     service = command_parser('service')
     service.add_argument('operation', choices=('start', 'stop', 'status', 'ensure'))
     commands.add_parser('maintenance', help='installation-owned lifecycle request on stdin')
@@ -1832,7 +2252,7 @@ def main(argv=None):
     command_parser('unit')
     listing = command_parser('list')
     listing.add_argument('--json', action='store_true', help='explicit legacy JSON export (also the default)')
-    for name in ('status', 'resources', 'pause', 'resume', 'config', 'jobs', 'show', 'logs', 'watch'):
+    for name in ('status', 'resources', 'pause', 'resume', 'config', 'jobs', 'show', 'logs', 'watch', 'prune'):
         command = command_parser(name)
         command.add_argument('--json', action='store_true')
         if name in {'show', 'logs'}:
@@ -1840,6 +2260,14 @@ def main(argv=None):
         if name == 'config':
             command.add_argument('--cpus', type=int)
             command.add_argument('--memory-mb', type=int)
+            command.add_argument('--gpus', type=int)
+            command.add_argument('--gpu-ids', help='comma-separated GPU identifiers')
+            command.add_argument('--policy', choices=('fifo', 'fifo-skip-unfit', 'backfill'))
+            command.add_argument('--add-work-root', action='append')
+            command.add_argument('--remove-work-root', action='append')
+        if name == 'prune':
+            command.add_argument('--keep-days', type=float, help='prune terminal cleaned jobs older than N days')
+            command.add_argument('--keep-last', type=int, help='retain at least the N most recent terminal jobs')
         if name == 'jobs':
             command.add_argument('--all', action='store_true', help='include history, newest first')
             command.add_argument('--state', action='append', choices=sorted(ACTIVE | TERMINAL | {'queued'}))
@@ -1858,6 +2286,12 @@ def main(argv=None):
     cancel = command_parser('cancel')
     cancel.add_argument('identifier')
     cancel.add_argument('--json', action='store_true')
+    resolver = command_parser('resolve')
+    resolver.add_argument('identifier')
+    resolver.add_argument('--state', choices=('failed', 'cancelled'), default='failed')
+    resolver.add_argument('--reason', default='manually resolved by operator')
+    resolver.add_argument('--force', action='store_true')
+    resolver.add_argument('--json', action='store_true')
     worker = commands.add_parser('_run', help=argparse.SUPPRESS)
     worker.add_argument('identifier')
     portable_worker = commands.add_parser('_portable-run', help=argparse.SUPPRESS)
@@ -1878,14 +2312,24 @@ def main(argv=None):
             raise ValueError('interval must be between 0.2 and 3600 seconds')
         if args.action == 'watch' and args.count is not None and args.count < 1:
             raise ValueError('count must be positive')
-        if args.action in {'status', 'resources', 'jobs', 'show', 'logs', 'watch', 'pause', 'resume', 'config', 'cancel'}:
+        if args.action in {'status', 'resources', 'jobs', 'show', 'logs', 'watch', 'pause', 'resume', 'config', 'cancel', 'resolve', 'prune'}:
             operator_command(root, args)
         elif args.action == 'maintenance':
             print(json.dumps(maintain(args.state_dir, json.load(sys.stdin))))
         elif args.action == 'init':
-            print(json.dumps(initialize(args.state_dir, args.cpus, args.memory_mb, args.work_root, runtime=args.runtime)))
+            gpu_ids = [item.strip() for item in args.gpu_ids.split(',') if item.strip()] if args.gpu_ids else None
+            print(json.dumps(initialize(args.state_dir, args.cpus, args.memory_mb, args.work_root,
+                                        runtime=args.runtime, gpus=args.gpus, gpu_ids=gpu_ids,
+                                        scheduling_policy=args.policy)))
         elif args.action == 'install':
-            print(json.dumps(install(args.state_dir, args.cpus, args.memory_mb, args.work_root, start=not args.no_start, runtime=args.runtime)))
+            gpu_ids = [item.strip() for item in args.gpu_ids.split(',') if item.strip()] if args.gpu_ids else None
+            print(json.dumps(install(args.state_dir, args.cpus, args.memory_mb, args.work_root,
+                                     start=not args.no_start, runtime=args.runtime, gpus=args.gpus,
+                                     gpu_ids=gpu_ids, scheduling_policy=args.policy)))
+        elif args.action == 'upgrade':
+            print(json.dumps(upgrade(args.state_dir, start=not args.no_start)))
+        elif args.action == 'migrate-runtime':
+            print(json.dumps(migrate_runtime(args.state_dir, args.to, start=not args.no_start)))
         elif args.action == 'service':
             with lock(root / 'maintenance.lock', nonblocking=True):
                 record = json.loads((root / 'installation.json').read_text())

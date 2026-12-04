@@ -55,10 +55,11 @@ from coragent_packaging.installer.install_from_github import install_uninstaller
 from coragent_packaging.manifests._component_release import validate_install_root
 from coragent_packaging.installer.link_relay_discovery import discover_link_relay
 from coragent_packaging.installer import _job_install
+from coragent_packaging.installer import _packs
 
 
 ROOT = Path(__file__).resolve().parents[3]
-DEFAULT_REPO = "git@github.com:iawnix/coragent.git"
+DEFAULT_REPO = "https://github.com/iawnix/coragent.git"
 PROGRESS_PREFIX = "@@coragent-progress@@"
 MINIMUM_NODE_VERSION = (22, 19, 0)
 EMAIL_PROVIDERS = {"smtp"}
@@ -75,11 +76,30 @@ DEFAULT_NAME_RESOLVER_CONFIG = ROOT / "config" / "name-resolver.example.toml"
 
 
 def detect_conda_root() -> str:
-    configured = os.environ.get("CONDA_EXE")
-    if configured:
-        return str(Path(configured).expanduser().resolve().parent.parent)
+    for env_var in ("CORAGENT_CONDA_ROOT",):
+        root = (os.environ.get(env_var) or "").strip()
+        if root and Path(root).expanduser().is_dir():
+            return str(Path(root).expanduser().resolve())
+    for env_var in ("CORAGENT_CONDA_EXE", "CONDA_EXE"):
+        configured = (os.environ.get(env_var) or "").strip()
+        if configured and Path(configured).expanduser().is_file():
+            return str(Path(configured).expanduser().resolve().parent.parent)
     conda = shutil.which("mamba") or shutil.which("conda")
     return str(Path(conda).resolve().parent.parent) if conda else ""
+
+
+def _resolve_preflight_conda() -> str | None:
+    exe = (os.environ.get("CORAGENT_CONDA_EXE") or os.environ.get("CONDA_EXE") or "").strip()
+    if exe and Path(exe).expanduser().is_file():
+        return str(Path(exe).expanduser().resolve())
+    conda_root = (os.environ.get("CORAGENT_CONDA_ROOT") or "").strip()
+    if conda_root:
+        root_path = Path(conda_root).expanduser().resolve()
+        for rel in ("condabin/mamba", "bin/mamba", "condabin/conda", "bin/conda"):
+            candidate = root_path / rel
+            if candidate.is_file():
+                return str(candidate)
+    return shutil.which("mamba") or shutil.which("conda")
 
 
 def _command_output(command: list[str]) -> tuple[bool, str]:
@@ -108,9 +128,10 @@ def collect_preflight() -> list[dict[str, object]]:
 
     node = shutil.which("node")
     node_ok, node_version = _command_output([node, "-p", "process.versions.node"]) if node else (False, "not found")
-    try:
-        node_ok = node_ok and tuple(int(part) for part in node_version.split(".")) >= MINIMUM_NODE_VERSION
-    except ValueError:
+    match = re.match(r"^(\d+)\.(\d+)\.(\d+)", node_version)
+    if node_ok and match:
+        node_ok = tuple(int(part) for part in match.groups()) >= MINIMUM_NODE_VERSION
+    else:
         node_ok = False
     node_detail = node_version if node_ok else f"{node_version} (requires >=22.19.0)"
     checks.append({"key": "node", "label": "Node.js", "ok": node_ok, "required": True, "detail": node_detail})
@@ -125,7 +146,7 @@ def collect_preflight() -> list[dict[str, object]]:
         checks.append({"key": key, "label": key, "ok": ready, "required": True,
                        "detail": f"{executable}: {version}" if executable else version})
 
-    conda = shutil.which("mamba") or shutil.which("conda")
+    conda = _resolve_preflight_conda()
     conda_ok, conda_version = _command_output([conda, "--version"]) if conda else (False, "not found")
     if not conda_ok:
         conda_version += " (needed when the managed base runtime must be created)"
@@ -133,19 +154,34 @@ def collect_preflight() -> list[dict[str, object]]:
     return checks
 
 
-def show_preflight(checks: list[dict[str, object]], *, require_conda: bool = True) -> None:
+def _package_has_bundled_pi_runtime(manifest_path: str | None) -> bool:
+    if not manifest_path:
+        return False
+    try:
+        manifest = json.loads(Path(manifest_path).expanduser().read_text(encoding="utf-8"))
+        return isinstance(manifest, dict) and isinstance(manifest.get("components"), dict) and "pi_runtime" in manifest["components"]
+    except (OSError, json.JSONDecodeError):
+        return False
+
+
+def show_preflight(checks: list[dict[str, object]], *, require_conda: bool = True, require_git: bool = True, require_npm: bool = True) -> None:
     section("System check")
     for check in checks:
-        required = bool(check["required"]) and (require_conda or check["key"] != "conda")
+        key = check["key"]
+        required = bool(check["required"]) and (require_conda or key != "conda") and (require_git or key != "git") and (require_npm or key != "npm")
         tone = "success" if check["ok"] else ("danger" if required else "warning")
         state = "ready" if check["ok"] else "unavailable"
         field(str(check["label"]), f"{state} - {check['detail']}", tone=tone)
 
 
-def require_preflight(checks: list[dict[str, object]], *, require_conda: bool = True) -> None:
+def require_preflight(checks: list[dict[str, object]], *, require_conda: bool = True, require_git: bool = True, require_npm: bool = True) -> None:
     required = {"python", "git", "node", "npm", "conda", "rg", "fd"}
     if not require_conda:
         required.remove("conda")
+    if not require_git:
+        required.remove("git")
+    if not require_npm:
+        required.remove("npm")
     failed = [str(check["label"]) for check in checks if check["key"] in required and not check["ok"]]
     if failed:
         raise RuntimeError("missing or unsupported installation prerequisites: " + ", ".join(failed))
@@ -270,6 +306,12 @@ def parse_args(argv: list[str] | None = None, *, use_environment: bool = True) -
     parser.set_defaults(relay_enable_services=True, relay_start_services=True)
     parser.add_argument("--enable-services", action="store_true")
     parser.add_argument("--start-services", action="store_true")
+    parser.add_argument(
+        "--pack",
+        action="append",
+        default=None,
+        help="Optional Domain Pack ID (e.g. chemical), directory, or .tar.gz archive to install; repeatable. Default installs core only.",
+    )
     email = parser.add_argument_group("email notifications")
     email.add_argument("--email-binding", choices=sorted(EMAIL_PROVIDERS))
     email.add_argument("--email-preset", choices=sorted(SMTP_PRESETS))
@@ -574,7 +616,8 @@ def _initialize_interactive_menu(args: argparse.Namespace) -> None:
         return
     if not sys.stdin.isatty() or not sys.stdout.isatty():
         raise RuntimeError("interactive installation requires a TTY; use --non-interactive")
-    args.install_root = args.install_root or ask("Installation directory", str(Path.home() / "soft/coragent"))
+    if not args.install_root or getattr(args, "_install_root_from_default", False):
+        args.install_root = ask("Installation directory", args.install_root or str(Path.home() / "soft/coragent"))
     args.install_root = str(Path(args.install_root).expanduser())
     _load_existing_menu_defaults(args)
     if args.phone_access == "link" and not _link_host_enrolled_for_url(args):
@@ -609,9 +652,6 @@ def interactive_menu_options(args: argparse.Namespace) -> argparse.Namespace:
                 "Chemical name resolver TOML path (blank preserves an explicit configuration)",
                 args.name_resolver_config or "",
             ).strip() or None
-            args.job_profile = [value.strip() for value in ask(
-                'Environment selections, comma separated (PLATFORM/ENTRY:structure/pyscf/render/wrapper/path; blank preserves defaults)',
-                ','.join(args.job_profile or [])).split(',') if value.strip()]
             args.verify_job_target = [value.strip() for value in ask(
                 'Remote targets to verify through the scheduler, comma separated (blank skips remote verification)',
                 ','.join(args.verify_job_target or [])).split(',') if value.strip()]
@@ -916,8 +956,10 @@ def validate_options(args: argparse.Namespace) -> None:
         if args.web_auth_token_file:
             token_path = Path(args.web_auth_token_file).expanduser()
             root = Path(args.install_root).resolve()
-            if not token_path.is_absolute() or token_path.is_symlink() or app_paths(root).state not in token_path.resolve().parents:
-                raise ValueError("--web-auth-token-file must be an absolute path inside the local state directory")
+            allowed_roots = {app_paths(root).state.resolve(), app_paths(root).generated.resolve()}
+            resolved_parents = set(token_path.resolve().parents)
+            if not token_path.is_absolute() or token_path.is_symlink() or not (allowed_roots & resolved_parents):
+                raise ValueError("--web-auth-token-file must be an absolute path inside the local state or generated directory")
     elif args.allow_remote:
         raise ValueError("--allow-remote requires --with-web")
     args.service_scope = args.service_scope or DEFAULT_SERVICE_SCOPE
@@ -2229,6 +2271,18 @@ def app_server_unit(args: argparse.Namespace) -> str:
     runtime_dir = f"/run/user/{service_uid}" if args.service_scope == "system" else (os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{service_uid}")
     if not Path(runtime_dir).is_absolute():
         raise ValueError("service XDG_RUNTIME_DIR must be an absolute path")
+    extra_env_lines: list[str] = []
+    config_doc = app_paths(root).configuration.read(required=False)
+    pass_vars = config_doc.get("service", {}).get("pass_environment") or []
+    if pass_vars:
+        extra_env_lines.append("PassEnvironment=" + " ".join(_systemd_value(name) for name in pass_vars))
+    http_proxy = (config_doc.get("runtime", {}).get("http_proxy") or "").strip()
+    if http_proxy:
+        extra_env_lines.append(f"Environment={_systemd_quote('HTTP_PROXY=' + http_proxy)}")
+        extra_env_lines.append(f"Environment={_systemd_quote('HTTPS_PROXY=' + http_proxy)}")
+    extra_env_block = "\n".join(extra_env_lines)
+    socket_runtime_dir = Path('/run/coragent') if args.service_scope == 'system' else Path(runtime_dir) / 'coragent'
+    private_tmp_line = "" if str(socket_runtime_dir.resolve()).startswith("/tmp") else "PrivateTmp=yes"
     # Host is an internal service entrypoint. Ordinary users manage this unit
     # through systemctl and never need to invoke the Host process directly.
     command = _systemd_quote(root / "current/agent/libexec/coragent-host")
@@ -2249,17 +2303,18 @@ Environment=CORAGENT_SYSTEMD_HOST=1
 Environment={_systemd_quote("CORAGENT_INSTALL_ROOT=" + str(root))}
 Environment={_systemd_quote("CORAGENT_CONFIG=" + str(app_paths(root).config_file))}
 Environment={_systemd_quote('CORAGENT_WORKSPACE_ROOT=' + str(workspace_root))}
-Environment={_systemd_quote('CORAGENT_APP_SERVER_RUNTIME_DIR=' + ('/run/coragent' if args.service_scope == 'system' else str(Path(runtime_dir) / 'coragent')))}
+Environment={_systemd_quote('CORAGENT_APP_SERVER_RUNTIME_DIR=' + str(socket_runtime_dir))}
 {f'User={_systemd_value(service_user)}' if args.service_scope == 'system' else ''}
 {f'Group={_systemd_value(args.service_group)}' if getattr(args, 'service_group', None) and args.service_scope == 'system' else ''}
 {_notification_environment_directive(args)}
+{extra_env_block}
 RuntimeDirectory=coragent
 RuntimeDirectoryMode=0700
 Restart=on-failure
 RestartSec=3s
 UMask=0077
 NoNewPrivileges=yes
-PrivateTmp=yes
+{private_tmp_line}
 ProtectSystem=strict
 ProtectHome=read-only
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
@@ -2268,7 +2323,7 @@ ReadWritePaths={_systemd_quote(app_paths(root).state)}
 ReadWritePaths={_systemd_quote(app_paths(root).generated)}
 ReadWritePaths={_systemd_quote(app_paths(root).jobs)}
 ReadWritePaths={_systemd_quote(app_paths(root).log)}
-ReadWritePaths={_systemd_quote(Path('/run/coragent') if args.service_scope == 'system' else Path(runtime_dir) / 'coragent')}
+ReadWritePaths={_systemd_quote(socket_runtime_dir)}
 ReadWritePaths={_systemd_quote(app_paths(root).pi_config)}
 ReadWritePaths={_systemd_quote(app_paths(root).config)}
 ReadWritePaths={_systemd_quote(workspace_root)}
@@ -2919,6 +2974,7 @@ def show_dry_run(args: argparse.Namespace) -> None:
     plan["phone_access"] = args.phone_access or "preserve existing or disabled"
     plan["web_auth_token"] = "[REDACTED]" if args.web_auth_token else None
     plan["link_enrollment_code"] = "[REDACTED]" if args.link_enrollment_code else None
+    plan["packs"] = list(args.pack or [])
     plan['scientific_execution'] = _job_install.preview(scientific)
     print(json.dumps({"dry_run": True, "plan": plan}, indent=2, sort_keys=True))
 
@@ -2950,9 +3006,12 @@ def main(argv: list[str] | None = None) -> int:
             if os.environ.get("CORAGENT_INSTALL_BOOTSTRAPPED") != "1":
                 title("CoRAgent Installer", "Configure a reproducible CoRAgent installation.")
         checks = collect_preflight()
+        bundled_pi = _package_has_bundled_pi_runtime(getattr(args, "package_manifest", None))
+        require_git = not bundled_pi
+        require_npm = not bundled_pi
         if interactive:
-            show_preflight(checks, require_conda=False)
-        require_preflight(checks, require_conda=False)
+            show_preflight(checks, require_conda=False, require_git=require_git, require_npm=require_npm)
+        require_preflight(checks, require_conda=False, require_git=require_git, require_npm=require_npm)
         if interactive:
             args, installation = _interactive_prepare_installation(args, checks)
             if installation is None:
@@ -2998,9 +3057,14 @@ def main(argv: list[str] | None = None) -> int:
         backend_configs = _job_install.publish(args._prepared_job_plan)
         from coragent_packaging.installer.install_package import activate_prepared_package
         installed = activate_prepared_package(installation_root, installed, guarded=False)
+        installed_packs = []
+        pack_source_root = Path(args.source_root).expanduser().resolve() if args.source_root else ROOT
+        for pack_spec in list(args.pack or []):
+            installed_packs.append(_packs.install_pack(installation_root, pack_spec, source_root=pack_source_root))
+        installed["packs"] = installed_packs
         if installed.get('provenance_data'):
             _write_private_config_bytes((json.dumps(installed['provenance_data'], indent=2) + '\n').encode(), Path(installed['provenance']))
-        install_uninstaller(installation_root, ROOT)
+        install_uninstaller(installation_root, package)
         if args.with_link_relay:
             relay_result, relay_owned = _install_relay.install(args, installation_root)
             _install_relay.enroll_options(args, relay_result)
