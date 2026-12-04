@@ -4,6 +4,7 @@ This cross-reference is exhaustive for the current `execution.json`: every execu
 
 | Registered ID | Type | Owner Skill | Backend | Entry | CLI |
 | --- | --- | --- | --- | --- | --- |
+| `chemical.attempt-diagnostics` | `executor` | `candidate-generation` | `structure` | `packs/chemical/candidate-generation/scripts/search/attempt_diagnostics.py` | `packs/chemical/candidate-generation/scripts/search/attempt_diagnostics_cli.py` |
 | `chemical.branching` | `executor` | `energetics` | `structure` | `packs/chemical/energetics/scripts/energy.py` | `packs/chemical/energetics/scripts/energy_cli.py` |
 | `chemical.cf22d` | `executor` | `cf22d` | `pyscf` | `packs/chemical/cf22d/scripts/run.py` | `packs/chemical/cf22d/scripts/cli.py` |
 | `chemical.cf22d-doctor` | `executor` | `cf22d` | `pyscf` | `packs/chemical/cf22d/scripts/doctor.py` | `—` |

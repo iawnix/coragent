@@ -21,13 +21,13 @@ Within the owning question's existing plan, notes and Results, retain each relev
 
 ## Closed loop
 
-1. **Define**: state reactants/products, plausible intermediates, bond changes, stereochemical outcome, and competing mechanisms. Write predictions and observations that would distinguish them.
+1. **Define**: state reactants/products, question whether the given step is truly concerted or requires intermediates, explicit solvent/proton shuttles, or alternative spin/protonation states, and write predictions that distinguish competing mechanisms.
 2. **Prepare**: use `material-preparation` to resolve names/SMILES and establish atom identities and reaction mapping on graphs before generating seeds or optimizing species. Preserve supplied coordinates and carry the mapping through subsequent calculations.
 3. **Assess**: use `structure-assessment` and `geometry-preflight` to inspect graph, fragments, state, contacts, and reaction-center geometry.
-4. **Construct**: use `reactive-geometry` for approach poses and `candidate-generation` for QST, scans, direct TS, or NEB. Keep multiple hypotheses when site/face/conformer evidence is unresolved.
+4. **Construct**: use `candidate-generation` (Code-as-Geometry / internal-coordinate synthesis, QST, scans, direct TS, or NEB) and `reactive-geometry` for approach poses; keep 2–4 chemically orthogonal hypotheses and self-critique (plus `chemical.render@1` visual inspection for congested 3D geometries) before DFT refinement.
 5. **Run and validate**: choose a backend with `method-selection`, execute Gaussian/xTB/CF22D, then use `validation` for mode and IRC evidence.
 6. **Compare**: use `energetics` for compatible E/ZPE/H/G values, barriers, ensemble populations, TST, branching, or kinetic networks.
-7. **Recover or conclude**: on failure, change the construction/search action using the observed failure mode. On success, publish a result citing all source Artifacts, competing explanations, uncertainty, and the next experiment.
+7. **Recover or conclude**: on failure, inspect physical trajectory/mode diagnostics (`chemical.attempt-diagnostics@1`) to write a physical attribution and counterfactual revision before changing the construction/search action or mechanism. On success, publish a result citing all source Artifacts, reusable TS construction insights, competing explanations, uncertainty, and the next experiment.
 8. **Deliver**: use `chemical-report` to build tables, figures, trajectories, and a readable evidence package.
 
 Use `chemical.pathway-check@1` for an independent audit of an explicit multistep pathway. The pathway script is `packs/chemical/reaction-investigation/scripts/pathway_job.py`; the scientific loop itself remains the coordinating Skill.

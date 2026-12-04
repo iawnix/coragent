@@ -25,7 +25,7 @@ A nearly linear donor–H–acceptor transfer center can be intentional. It does
 
 Use `chemical.scan-xtb@1` or `chemical.scan-gaussian@1` for a restrained preoptimization around a forming/breaking distance, angle, or dihedral. One-point or short relaxed scans are useful for removing clashes while retaining reaction-center strain. Feed the resulting frames to `candidate-generation` rather than treating the relaxed structure as a TS.
 
-For recovery, choose the source frame using gradient, imaginary-mode, path, and reaction-center evidence. `chemical.reactive-geometry@1` supports directed rigid placement, group distance/angle/dihedral edits, and Cartesian mode displacements. Bind a mode or gradient to the exact material digest, atom order, and coordinate axes before applying it. Reuse the same operation with changed direction, group selection, conformer, or mechanism when the first search collapses.
+For recovery, choose the source frame using gradient, imaginary-mode, path, and reaction-center evidence (use `chemical.attempt-diagnostics@1` to inspect bond drift, mode participation, and spectator shifts first). `chemical.reactive-geometry@1` supports directed rigid placement, group distance/angle/dihedral edits, and Cartesian mode displacements. Bind a mode or gradient to the exact material digest, atom order, and coordinate axes before applying it. When a reaction requires simultaneous multi-contact docking, ring closure, or center pyramidalization beyond sequential edits, author a bounded Code-as-Geometry task script using `packs/chemical/_shared/ts_geometry_primitives.py` (see [LLM TS construction](../candidate-generation/references/llm_ts_construction.md)) and still screen the output with `geometry-preflight`.
 
 ## Registered operations and handoff
 

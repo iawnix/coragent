@@ -2346,6 +2346,58 @@
       ]
     },
     {
+      "id": "chemical.attempt-diagnostics",
+      "version": "1",
+      "skill": "candidate-generation",
+      "backend": "structure",
+      "runtime": "python",
+      "entry": "candidate-generation/scripts/search/attempt_diagnostics.py",
+      "cli": "candidate-generation/scripts/search/attempt_diagnostics_cli.py",
+      "argv": [
+        "{entry}",
+        "--input",
+        "{input:input}",
+        "--output-dir",
+        "results"
+      ],
+      "inputs": {
+        "input": "input.json"
+      },
+      "outputs": [
+        {
+          "path": "results",
+          "recursive": true,
+          "required": false,
+          "min_bytes": 0
+        },
+        {
+          "path": "results/result.json",
+          "required": true,
+          "min_bytes": 2,
+          "media_type": "application/json"
+        }
+      ],
+      "requirements": {
+        "python": ">=3.11",
+        "packages": {
+          "numpy": ">=1.26,<3"
+        },
+        "imports": [
+          "numpy"
+        ]
+      },
+      "resources": {
+        "_shared/geometry_safety.py": "sha256:641ebf0dc98a5a11251b97ed1d50e6ddf57e6258cc64078acfaeb0311312a314",
+        "_shared/ts_geometry_primitives.py": "sha256:8040bb7dfad85b7ea320b686c1aa1603e70e447390ae5ffd41ddf4e59a165396",
+        "candidate-generation/scripts/search/attempt_diagnostics.py": "sha256:4bc0b20c913b21be00086eaa720f1d960ca2fb0f50d2f1f9a4e59fc89e306fa1",
+        "candidate-generation/scripts/search/attempt_diagnostics_cli.py": "sha256:c33fd57e7aa434bd4460d60e612fceaa89c190f073c906533cee6206f259fb70"
+      },
+      "module_paths": [
+        "_shared",
+        "candidate-generation/scripts/search"
+      ]
+    },
+    {
       "id": "chemical.scan-xtb",
       "version": "1",
       "skill": "candidate-generation",

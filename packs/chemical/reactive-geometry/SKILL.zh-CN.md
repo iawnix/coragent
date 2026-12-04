@@ -25,7 +25,7 @@ description: 使用反应中心局部坐标、显式编辑和有来源的模式�
 
 用 `chemical.scan-xtb@1` 或 `chemical.scan-gaussian@1` 围绕成键/断键距离、角度或二面角做受限预优化。一点或短程松弛扫描可消除碰撞并保留反应中心应变；结果帧交给 `candidate-generation`，不直接当作 TS。
 
-恢复失败搜索时，根据梯度、虚频模式、路径和反应中心证据选择来源帧。`chemical.reactive-geometry@1` 支持定向刚性放置、群组距离/角/二面角编辑和 Cartesian 模式位移。应用模式或梯度前绑定精确 material digest、原子顺序和坐标轴。若第一次搜索坍缩，改变方向、群组、构象或机理后重用操作。
+恢复失败搜索时，先用 `chemical.attempt-diagnostics@1` 查看成断键漂移、虚频参与度与旁观键变化，再根据梯度、虚频模式、路径和反应中心证据选择来源帧。`chemical.reactive-geometry@1` 支持定向刚性放置、群组距离/角/二面角编辑和 Cartesian 模式位移；应用模式或梯度前绑定精确 material digest、原子顺序和坐标轴。当多点同时对接、成环或反应中心锥化超出串行编辑能力时，可复用 `packs/chemical/_shared/ts_geometry_primitives.py` 编写有界 Code-as-Geometry 任务脚本（见 [LLM 过渡态构造与反思](../candidate-generation/references/llm_ts_construction.zh-CN.md)），并同样经 `geometry-preflight` 筛查。
 
 ## 已注册操作与交接
 

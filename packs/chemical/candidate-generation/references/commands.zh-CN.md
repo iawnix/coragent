@@ -7,6 +7,7 @@
 | `chemical.path-candidates@1` | `scripts/path/prepare_path.py` | `scripts/path/cli.py` | `spec` | `results/candidates.json` |
 | `chemical.qst-prepare@1` | `scripts/search/search.py` | `scripts/search/search_cli.py` | `input` | `results/result.json`, `results/ts.gjf` |
 | `chemical.search-recovery@1` | `scripts/search/recovery.py` | `scripts/search/recovery_cli.py` | `input` | `results/result.json` |
+| `chemical.attempt-diagnostics@1` | `scripts/search/attempt_diagnostics.py` | `scripts/search/attempt_diagnostics_cli.py` | `input` | `results/result.json` |
 | `chemical.scan-xtb@1` | `scripts/search/search.py` | `scripts/search/search_cli.py` | `input` | `results/result.json` |
 | `chemical.scan-gaussian@1` | `scripts/search/search.py` | `scripts/search/search_cli.py` | `input` | `results/result.json` |
 | `chemical.gradient-xtb@1` | `scripts/search/search.py` | `scripts/search/search_cli.py` | `input` | `results/result.json` |
@@ -18,6 +19,7 @@
 
 - [ase neb executor](ase_neb_executor.zh-CN.md)
 - [candidate generation](candidate_generation.zh-CN.md)
+- [LLM 过渡态构造与反思](llm_ts_construction.zh-CN.md)
 - [path preparation](path_preparation.zh-CN.md)
 - [path search](path_search.zh-CN.md)
 - [reaction task interface](reaction_task_interface.zh-CN.md)

@@ -25,9 +25,12 @@ Reaction labels may explain the hypothesis but are not execution prerequisites.
 For QST2/QST3, prepare explicit Gaussian inputs from compatible endpoints (and a
 candidate TS geometry for QST3), then use chemical.gaussian-input through the existing
 prepare/start/collect workflow. For scans, direct TS optimization or NEB, select the
-appropriate solver interface and declare its actual inputs and outputs. If construction
-or analysis needs custom code, use a bounded task script with the configured scientific
-environment; registering a new executor for each reaction class is not required.
+appropriate solver interface and declare its actual inputs and outputs. When chemically
+informed synthesis needs coupled internal coordinates, multi-anchor fragment docking,
+or reaction-center pyramidalization, treat a bounded Code-as-Geometry Python task script
+(reusing `packs/chemical/_shared/ts_geometry_primitives.py` in the configured scientific
+environment) as a first-class workflow; see [LLM TS construction](llm_ts_construction.md).
+Registering a new executor for each reaction class is not required.
 
 Choose mode-displacement and endpoint checks from the proposed transformation.
 Do not apply a bundled helper's fixed bond count, topology or electronic-state rules
