@@ -24,7 +24,7 @@ work_root 保存 Job 工作目录，scratch_root 保存临时数据。跨平台�
 不能假定远端路径在本机存在。
 
 handler 可达、软件可用和计算节点可执行是不同检查。软件检查命令为
-`"$CORAGENT_PYTHON" -m research_agent.application.environment_check --config "$CORAGENT_JOB_CONFIG" --platform Com30 --scheduler-entry qrun --backend gaussian`。
+`"$CORAGENT_PYTHON" -m research_agent.application.environment_check --config "$CORAGENT_JOB_CONFIG" --platform Com30 --scheduler-entry qrun --backend my_solver`。
 登录端检查成功不代表计算节点可见软件或许可证可用。
 
 改变默认值不迁移已提交 Job；相关配置改变后重新准备尚未提交的请求。

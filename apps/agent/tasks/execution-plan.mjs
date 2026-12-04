@@ -78,14 +78,20 @@ export async function resolveExecutionPlan(kernel, draft, policy, previous, jobs
           if (["cpus", "memory_mb", "gpus"].some(field => entry.limits?.[field] !== undefined
             && item.resources[field] > entry.limits[field])) continue;
           const observation = await kernel.execute_command("job_resources", { execution_target: resolved.target });
-          const allocated = assigned.get(key(resolved.target)) || { cpus: 0, memory_mb: 0 };
+          const allocated = assigned.get(key(resolved.target)) || { cpus: 0, memory_mb: 0, gpus: 0 };
+          const requestedGpus = item.resources.gpus || 0;
+          const freeGpus = Number.isFinite(observation.free?.gpus) ? observation.free.gpus - allocated.gpus : null;
           if (observation.available && !observation.scheduler_observation?.paused
-            && !observation.scheduler_observation?.stale && !item.resources.gpus
+            && !observation.scheduler_observation?.stale
             && observation.free?.cpus - allocated.cpus >= item.resources.cpus
-            && observation.free?.memory_mb - allocated.memory_mb >= item.resources.memory_mb)
-            candidates.push({ resolved, observation, free_cpus: observation.free.cpus - allocated.cpus });
+            && observation.free?.memory_mb - allocated.memory_mb >= item.resources.memory_mb
+            && (requestedGpus === 0 || (freeGpus !== null && freeGpus >= requestedGpus)))
+            candidates.push({ resolved, observation, free_cpus: observation.free.cpus - allocated.cpus,
+              free_gpus: freeGpus ?? 0 });
         }
-        candidates.sort((a, b) => b.free_cpus - a.free_cpus
+        const requestedGpus = item.resources.gpus || 0;
+        candidates.sort((a, b) => (requestedGpus > 0 ? b.free_gpus - a.free_gpus : 0)
+          || b.free_cpus - a.free_cpus
           || key(a.resolved.target).localeCompare(key(b.resolved.target)));
         if (!candidates.length) fail("No permitted candidate has known sufficient resources and the required software binding");
         selection = candidates[0].resolved;
@@ -94,9 +100,10 @@ export async function resolveExecutionPlan(kernel, draft, policy, previous, jobs
     }
     if (!policy.selections.some(allowed => key(allowed.target) === key(selection.target)
       && allowed.route_digest === selection.route_digest)) fail("Item placement is outside the pinned policy");
-    const allocated = assigned.get(key(selection.target)) || { cpus: 0, memory_mb: 0 };
+    const allocated = assigned.get(key(selection.target)) || { cpus: 0, memory_mb: 0, gpus: 0 };
     assigned.set(key(selection.target), { cpus: allocated.cpus + item.resources.cpus,
-      memory_mb: allocated.memory_mb + item.resources.memory_mb });
+      memory_mb: allocated.memory_mb + item.resources.memory_mb,
+      gpus: allocated.gpus + (item.resources.gpus || 0) });
     items.push({ id: item.id, work_id: item.work_id, selection, depends_on: item.depends_on || [],
       input_artifact_ids: item.input_artifact_ids || [], resources: item.resources,
       placement_reason, backend: item.backend ?? null, completion: null });

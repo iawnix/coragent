@@ -361,12 +361,14 @@ def validate_pack_config_section(
     package_root: str | Path | None = None,
     install_root: str | Path | None = None,
     pack_dirs: Iterable[str | Path] | None = None,
+    verify_resources: bool = True,
 ) -> Any:
     """Validate a pack-owned configuration section using its declaring Domain Pack."""
     sections = discover_pack_config_sections(
         package_root=package_root,
         install_root=install_root,
         pack_dirs=pack_dirs,
+        verify_resources=verify_resources,
     )
     spec = sections.get(section_name)
     if spec is None:

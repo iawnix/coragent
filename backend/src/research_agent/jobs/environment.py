@@ -42,7 +42,8 @@ def _python_request(selected, requirements):
     from .process_environment import resource_environment
     command = selected["binding"].get("command", [])
     return {"python": selected["python"], "requirements": requirements,
-            "resource_environment": resource_environment(selected['submission']['resources']),
+            "resource_environment": resource_environment(
+                selected['submission']['resources'], overrides=selected['binding'].get('environment')),
             "command": [command] if isinstance(command, str) else command}
 
 
@@ -176,7 +177,8 @@ def guarded_command(selected, argv, snapshot, *, module_paths=None):
     script = "set -eu\n" + _activation(selected, observation["files"].get("activation"))
     from .process_environment import resource_environment
     script += ''.join('export ' + key + '=' + shlex.quote(value) + '\n'
-                      for key, value in resource_environment(selected['submission']['resources']).items())
+                      for key, value in resource_environment(
+                          selected['submission']['resources'], overrides=selected['binding'].get('environment')).items())
     inputs = []
     if selected["runtime"] == "python":
         import hashlib

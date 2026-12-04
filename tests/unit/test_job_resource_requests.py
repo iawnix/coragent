@@ -258,11 +258,25 @@ def test_serial_path_resources_use_per_process_settings_not_image_count(tmp_path
         prepare(config, {'platform': 'local', 'scheduler_entry': 'main'}, 'chemical.' + operation, version, {'input': source}, submission={'resources': {'cpus': 4}})
 
 
-def test_binding_thread_override_cannot_hide_allocation_mismatch(tmp_path):
+def test_binding_thread_override_allows_bounded_undersubscription_and_rejects_oversubscription(tmp_path, mock_environment_probe):
     config = configured(tmp_path)
-    with config.open('a') as stream:
-        stream.write('\n[execution.platforms.local.bindings.gaussian.environment]\nOMP_NUM_THREADS="4"\n')
+    base_text = config.read_text()
+
+    # Bounded thread override (e.g. MPI+OpenMP or GPU DataLoader) is allowed and preserved.
+    config.write_text(base_text + '\n[execution.platforms.local.bindings.gaussian.environment]\nOMP_NUM_THREADS="2"\n')
+    prepared = gaussian(config, tmp_path, submission={'resources': {'cpus': 12}})
+    assert 'export OMP_NUM_THREADS=2\n' in prepared['command'][2]
+    assert 'export CORAGENT_JOB_CPUS=12\n' in prepared['command'][2]
+    check_binding(prepared, probe=False)
+
+    # Oversubscribing OMP_NUM_THREADS beyond allocated CPUs is rejected.
+    config.write_text(base_text + '\n[execution.platforms.local.bindings.gaussian.environment]\nOMP_NUM_THREADS="24"\n')
     with pytest.raises(ValueError, match='job_resource_conflict: OMP_NUM_THREADS'):
+        gaussian(config, tmp_path, submission={'resources': {'cpus': 12}})
+
+    # Overriding runtime allocation identity CORAGENT_JOB_CPUS is always rejected.
+    config.write_text(base_text + '\n[execution.platforms.local.bindings.gaussian.environment]\nCORAGENT_JOB_CPUS="4"\n')
+    with pytest.raises(ValueError, match='job_resource_conflict: CORAGENT_JOB_CPUS'):
         gaussian(config, tmp_path, submission={'resources': {'cpus': 12}})
 
 
@@ -313,7 +327,7 @@ def test_raw_job_uses_the_same_public_submission_field(tmp_path, queue):
         execute('job_cancel', root, {'job_id': receipt['job_id']})
 
 
-@pytest.mark.parametrize('resource', [{'cpus': 0}, {'cpus': True}, {'memory_mb': -1}, {'gpus': 1}, {'walltime': '00:00:00'}])
+@pytest.mark.parametrize('resource', [{'cpus': 0}, {'cpus': True}, {'memory_mb': -1}, {'gpus': 0}, {'select': '1:ncpus=4'}, {'walltime': '00:00:00'}])
 def test_invalid_or_unsupported_job_resources_fail_during_preparation(tmp_path, resource):
     config = configured(tmp_path)
     with pytest.raises(ValueError):

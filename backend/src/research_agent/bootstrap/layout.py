@@ -291,7 +291,6 @@ class AppLayout:
         secret_path = self.generated / 'secrets/smtp-password'
         for component, section, target in (
                 ('execution', 'execution', self.job_config),
-                ('name_resolver', 'name_resolver', self.resolver_config),
                 ('email', 'notifications', self.email_config)):
             if component != 'execution' and section not in document:
                 projections[target] = None
@@ -321,13 +320,9 @@ class AppLayout:
                     state = 'configured' if parsed['enabled'] else 'disabled'
                 else:
                     resolved = self.configuration.resolve_credentials(raw)
-                    value = {'execution': resolved} if component == 'execution' else resolved
-                    if component == 'execution':
-                        from research_agent.jobs.config_contract import validate_job_config
-                        validate_job_config(value)
-                    else:
-                        from .name_resolver_config import parse_config
-                        parse_config(value)
+                    value = {'execution': resolved}
+                    from research_agent.jobs.config_contract import validate_job_config
+                    validate_job_config(value)
                     state = 'configured'
                 projections[target] = toml_text(value)
                 status[component] = {'state': state, **({'dropins': dropin_names} if dropin_names else {})}
@@ -339,6 +334,56 @@ class AppLayout:
                     projections[secret_path] = None
                 status[component] = {'state': 'invalid',
                     'error': f'{component} configuration is invalid; check config.toml and its credential references'}
+        # Project optional Domain Pack config_sections generically without hardcoding domain schemas in Core.
+        from research_agent.foundation.packs import discover_pack_config_sections, validate_pack_config_section
+        from .env import resolve_package_root
+        package_root = resolve_package_root()
+        bundled_sections = discover_pack_config_sections(package_root=package_root, verify_resources=False)
+        installed_sections = discover_pack_config_sections(
+            package_root=package_root, install_root=self.root, verify_resources=False,
+        )
+        pack_sections = {**bundled_sections, **installed_sections}
+        packs_doc = document.get('packs') if isinstance(document.get('packs'), dict) else {}
+        for section_name, spec in pack_sections.items():
+            pack_id = spec['pack_id']
+            pack_target = self.generated / 'packs' / pack_id / spec['generated_filename']
+            legacy_target = self.generated / spec['generated_filename']
+            pack_table = packs_doc.get(pack_id) if isinstance(packs_doc.get(pack_id), dict) else {}
+            has_pack_raw = section_name in pack_table
+            has_top_raw = section_name in document
+            if not has_pack_raw and not has_top_raw:
+                projections[pack_target] = None
+                if legacy_target.exists() or section_name == 'name_resolver':
+                    projections[legacy_target] = None
+                status[section_name] = {'state': 'not_configured', 'pack_id': pack_id}
+                continue
+            try:
+                raw = pack_table[section_name] if has_pack_raw else document[section_name]
+                resolved = self.configuration.resolve_credentials(raw)
+                validate_pack_config_section(
+                    section_name,
+                    resolved,
+                    package_root=package_root,
+                    install_root=self.root if section_name in installed_sections else None,
+                    verify_resources=False,
+                )
+                rendered = toml_text(resolved)
+                projections[pack_target] = rendered
+                if has_top_raw:
+                    projections[legacy_target] = rendered
+                elif legacy_target.exists():
+                    projections[legacy_target] = None
+                status[section_name] = {'state': 'configured', 'pack_id': pack_id}
+            except ValueError as error:
+                if strict:
+                    raise ValueError(f'{section_name} configuration is invalid: {error}') from error
+                projections[pack_target] = None
+                projections[legacy_target] = None
+                status[section_name] = {
+                    'state': 'invalid',
+                    'pack_id': pack_id,
+                    'error': f'{section_name} configuration is invalid; check config.toml and its credential references',
+                }
         # Core model configuration remains a startup requirement when present.
         models = document.get('models')
         if models is not None:

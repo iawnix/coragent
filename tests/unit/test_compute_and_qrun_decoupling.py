@@ -112,6 +112,23 @@ def test_generic_pack_config_section_validation_and_dynamic_env_injection(tmp_pa
     env = plan["settings"]["targets"]["local/main"]["backends"]["dft_prep"]["environment"]
     assert env["CORAGENT_MATERIALS_DB_CONFIG"].endswith("generated/packs/materials/materials-db.toml")
 
+    # AppLayout.materialize() generically projects & validates any Domain Pack's config_sections.
+    import tomllib
+    layout.materialize(strict=True)
+    projected = layout.generated / "packs" / "materials" / "materials-db.toml"
+    assert projected.is_file()
+    assert tomllib.loads(projected.read_text(encoding="utf-8")) == {"endpoint": "https://db.local"}
+    status_doc = json.loads((layout.generated / "configuration-status.json").read_text(encoding="utf-8"))
+    assert status_doc["materials_db"] == {"state": "configured", "pack_id": "materials"}
+
+    layout.configuration.update(packs={"materials": {"materials_db": {"endpoint": "bad"}}})
+    layout.materialize(strict=False)
+    assert not projected.exists()
+    bad_status = json.loads((layout.generated / "configuration-status.json").read_text(encoding="utf-8"))
+    assert bad_status["materials_db"]["state"] == "invalid"
+    with pytest.raises(ValueError, match="invalid materials endpoint"):
+        layout.materialize(strict=True)
+
 
 def test_qrun_cli_export_status_and_standalone_dry_run(tmp_path: Path):
     exported = tmp_path / "bin" / "qrun"

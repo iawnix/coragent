@@ -9,7 +9,7 @@ Task tools return current facts and a `read_more` index for history or oversized
 When Jobs run, continue any independent authorized work. Follow `job_status` polling guidance; once independent work is exhausted, record the actual task Jobs and what to do when they finish in the same update, then end the turn:
 
 ```json
-{"expected_revision":3,"action":"wait","wait":{"job_ids":["<returned job_id>"],"mode":"all"},"next_action":"Collect the completed Job, inspect the optimized geometry and frequencies, and decide whether the candidate supports the next IRC calculation."}
+{"expected_revision":3,"action":"wait","wait":{"job_ids":["<returned job_id>"],"mode":"all"},"next_action":"Collect the completed Job, inspect the converged outputs and validation metrics, and decide whether the candidate supports the next verification calculation."}
 ```
 
 Choose `all` or `any` according to which completions enable the next action. `next_action` is required for every wait and replaces the previous action atomically with the wait; write the concrete follow-up for these Jobs, including the evidence to inspect and the decision it enables. Monitor supplies execution facts; check the task, relevant Jobs and current instructions after waking. A terminal process still needs collection and scientific inspection. Do not reread unchanged status/logs or send unchanged progress on every wake.

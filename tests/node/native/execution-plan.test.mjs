@@ -99,3 +99,28 @@ test("placement list order never overrides the task default", async () => {
   const plan = await resolveExecutionPlan(kernel, draft, permitted, null, []);
   assert.equal(plan.items[0].selection.target.platform, "Com30");
 });
+
+test("automatic placement supports GPU jobs and tracks per-target unreserved GPU capacity", async () => {
+  const automatic = { ...policy, automatic_placement: true };
+  const capacities = {
+    Com30: { cpus: 16, memory_mb: 32768, gpus: 1 },
+    FEDCluster: { cpus: 8, memory_mb: 16384, gpus: 2 },
+  };
+  const resources = { async execute_command(command, params) {
+    if (command === "job_resolve_target") return selection(params.target.platform);
+    if (command === "job_platforms") return { platforms: Object.fromEntries(Object.keys(capacities).map(name =>
+      [name, { schedulers: { main: { software: ["trainer"] } } }])) };
+    assert.equal(command, "job_resources");
+    return { available: true, free: capacities[params.execution_target.platform], observed_at: "fixture" };
+  } };
+  const gpuItem = id => ({ id, work_id: id, backend: "trainer",
+    candidates: [{ platform: "Com30" }, { platform: "FEDCluster" }],
+    resources: { cpus: 4, memory_mb: 4096, gpus: 1 } });
+  const plan = await resolveExecutionPlan(resources, { items: [gpuItem("g1"), gpuItem("g2"), gpuItem("g3")] }, automatic, null, []);
+  // FEDCluster has 2 free GPUs (picked first), then Com30 & FEDCluster tie on 1 free GPU (Com30 has more free CPUs), then remaining GPU on FEDCluster.
+  assert.deepEqual(plan.items.map(row => row.selection.target.platform), ["FEDCluster", "Com30", "FEDCluster"]);
+  await assert.rejects(
+    resolveExecutionPlan(resources, { items: [gpuItem("g1"), gpuItem("g2"), gpuItem("g3"), gpuItem("g4")] }, automatic, null, []),
+    /No permitted candidate/
+  );
+});

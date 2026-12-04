@@ -122,7 +122,10 @@ class ExternalJobPlatform(StagedJobPlatform):
         execution_id = secrets.token_hex(16)
         directory = self._remote_dir(spec, execution_id)
         wrapper, scratch, timeout = self._wrapper(spec, directory,
-            inherit_environment=("CUDA_VISIBLE_DEVICES", "NVIDIA_VISIBLE_DEVICES"))
+            inherit_environment=(
+                "CUDA_VISIBLE_DEVICES", "NVIDIA_VISIBLE_DEVICES", "ROCR_VISIBLE_DEVICES",
+                "SLURM_JOB_ID", "SLURM_NTASKS", "SLURM_NODELIST", "PBS_NODEFILE",
+            ))
         # In shared mode prepare only private execution controls; the ordinary
         # Job API has already placed immutable inputs in this directory.
         storage = self.stage_inputs(spec, directory) if self.shared else {}
