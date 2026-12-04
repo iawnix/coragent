@@ -30,7 +30,7 @@ Within the owning question's existing plan, notes and Results, retain each relev
 7. **Recover or conclude**: on failure, change the construction/search action using the observed failure mode. On success, publish a result citing all source Artifacts, competing explanations, uncertainty, and the next experiment.
 8. **Deliver**: use `chemical-report` to build tables, figures, trajectories, and a readable evidence package.
 
-Use `chemical.pathway-check@1` for an independent audit of an explicit multistep pathway. The pathway script is `skills/chemical/reaction-investigation/scripts/pathway_job.py`; the scientific loop itself remains the coordinating Skill.
+Use `chemical.pathway-check@1` for an independent audit of an explicit multistep pathway. The pathway script is `packs/chemical/reaction-investigation/scripts/pathway_job.py`; the scientific loop itself remains the coordinating Skill.
 
 ## Decision habits
 

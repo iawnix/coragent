@@ -15,7 +15,7 @@ selects its `executor`, handler, submission defaults and resource limits; it can
 override shared bindings and storage. The generated `job.toml`, exposed through
 `CORAGENT_JOB_CONFIG`, is an input for execution tools, not a file to maintain separately.
 
-Bind a Task through the [execution-platforms Skill](../../../core/execution-platforms/SKILL.md)
+Bind a Task through the [execution-platforms Skill](../../../../skills/core/execution-platforms/SKILL.md)
 before preparation. Its `{platform, scheduler_entry}` selection becomes the Job's
 `execution_target`; science preparation inherits that selection. Resource requests
 must fit the selected entry's limits. A missing scientific binding is reported by

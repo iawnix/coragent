@@ -106,18 +106,39 @@ def _reachable_references(entry: Path, skill_root: Path) -> set[Path]:
     return visited
 
 
+def _declared_skill_bases(root: Path) -> list[Path]:
+    package = json.loads((root / "package.json").read_text())
+    bases = [root / relative for relative in package["pi"]["skills"]]
+    packs_root = root / "packs"
+    if packs_root.is_dir():
+        for pack_dir in sorted(p for p in packs_root.iterdir() if p.is_dir() and (p / "pack.json").is_file()):
+            manifest = json.loads((pack_dir / "pack.json").read_text())
+            bases.extend(pack_dir / relative for relative in manifest.get("skills", []))
+    return bases
+
+
+def _declared_execution_catalogs(root: Path) -> list[Path]:
+    package = json.loads((root / "package.json").read_text())
+    catalogs = [root / declaration for declaration in package.get("coragent", {}).get("execution", [])]
+    packs_root = root / "packs"
+    if packs_root.is_dir():
+        for pack_dir in sorted(p for p in packs_root.iterdir() if p.is_dir() and (p / "pack.json").is_file()):
+            manifest = json.loads((pack_dir / "pack.json").read_text())
+            catalogs.extend(pack_dir / declaration for declaration in manifest.get("execution", []))
+    return catalogs
+
+
 def _check_script_routing(root: Path, skill_roots: list[Path]) -> list[str]:
     """Keep the progressive-disclosure entrypoints tied to the execution registry."""
     errors: list[str] = []
-    package = json.loads((root / "package.json").read_text())
     by_name: dict[str, Path] = {}
     for path in skill_roots:
         try:
             by_name[_frontmatter(path / "SKILL.md")["name"]] = path
         except ValueError:
             continue
-    for declaration in package.get("coragent", {}).get("execution", []):
-        catalog = root / declaration
+    for catalog in _declared_execution_catalogs(root):
+        declaration = catalog.relative_to(root).as_posix()
         for item in json.loads(catalog.read_text()).get("executors", []):
             owner = by_name.get(item["skill"])
             if owner is None:
@@ -145,9 +166,8 @@ def _check_script_routing(root: Path, skill_roots: list[Path]) -> list[str]:
 def validate_skills(root: Path = ROOT) -> list[str]:
     errors: list[str] = []
     skill_roots: list[Path] = []
-    package = json.loads((root / "package.json").read_text())
-    for relative in package["pi"]["skills"]:
-        skill_roots.extend(path.parent for path in (root / relative).rglob("SKILL.md"))
+    for base in _declared_skill_bases(root):
+        skill_roots.extend(path.parent for path in base.rglob("SKILL.md"))
     seen_names: dict[str, Path] = {}
     for skill_root in sorted(skill_roots):
         if (skill_root / "SKILL.md").is_file():
@@ -219,7 +239,7 @@ def main() -> int:
     if errors:
         print("\n".join(errors), file=sys.stderr)
         return 1
-    count = sum(1 for relative in json.loads((ROOT / "package.json").read_text())["pi"]["skills"] for path in (ROOT / relative).rglob("SKILL.md"))
+    count = sum(1 for base in _declared_skill_bases(ROOT) for _ in base.rglob("SKILL.md"))
     print(f"skill contract check passed: {count} skills")
     return 0
 

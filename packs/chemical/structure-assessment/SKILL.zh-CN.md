@@ -21,6 +21,6 @@ description: 将分子或反应候选几何整理成有证据边界的结构描�
 
 ## 已注册执行器
 
-`chemical.structure-cognition@1` 位于 `skills/chemical/structure-assessment/scripts/run.py`，参数为 `--material`、`--context`、`--output`。通过 Job 执行，并把报告附到 material 或 candidate Artifact。坐标筛选配合 `geometry-preflight`，图和映射修复配合 `material-preparation`。
+`chemical.structure-cognition@1` 位于 `packs/chemical/structure-assessment/scripts/run.py`，参数为 `--material`、`--context`、`--output`。通过 Job 执行，并把报告附到 material 或 candidate Artifact。坐标筛选配合 `geometry-preflight`，图和映射修复配合 `material-preparation`。
 
 context schema 和输出字段见[结构评估](references/structure_assessment.zh-CN.md)。报告是观察记录；机理、TS 和能量学决定由对应 Skill 基于它完成。

@@ -10,7 +10,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PUBLIC_PATTERNS = (
-    "README*.md", "skills/**/*.md", "docs/ARCHITECTURE*.md",
+    "README*.md", "skills/**/*.md", "packs/**/*.md", "docs/ARCHITECTURE*.md",
     "docs/TERMINAL*.md", "docs/INSTALLATION*.md", "docs/MAINTAINER_GUIDE*.md",
     "docs/CORAGENT_LINK*.md", "apps/web/README*.md",
 )

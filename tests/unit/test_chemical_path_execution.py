@@ -13,7 +13,7 @@ np = pytest.importorskip('numpy')
 Chem = pytest.importorskip('rdkit.Chem')
 
 ROOT=Path(__file__).resolve().parents[2]
-SKILLS=ROOT/'skills/chemical'
+SKILLS=ROOT/'packs/chemical'
 from tests.unit.chemical_paths import configure
 configure()
 from reaction_checks import reaction, ordered_molecule
@@ -167,11 +167,11 @@ def test_generic_jobs_execute_candidate_gaussian_and_registered_validators(tmp_p
     fixture.write_text(f'#!{sys.executable}\nimport sys,json\nfrom pathlib import Path\nlogs=json.loads({json.dumps(json.dumps(logs))})\ntext=sys.stdin.read()\nassert "IRC=" not in text or any(option in text for option in ("CalcFC", "ReadCartesianFC", "FCCards")), "IRC requires a supported Hessian source"\nkey="forward" if "IRC=(Forward" in text else "reverse" if "IRC=(Reverse" in text else "ts"\nPath(key+".chk").write_bytes(b"synthetic fixture checkpoint")\nprint(logs[key])\n')
     fixture.chmod(0o755)
     def gaussian(gjf,job_id,validation,checkpoint=None):
-        inputs=[{'source':str(SKILLS/'gaussian/scripts'),'destination':'skills/chemical/gaussian/scripts'},
-                {'source':str(SKILLS/'_shared'),'destination':'skills/chemical/_shared'},
+        inputs=[{'source':str(SKILLS/'gaussian/scripts'),'destination':'packs/chemical/gaussian/scripts'},
+                {'source':str(SKILLS/'_shared'),'destination':'packs/chemical/_shared'},
                 {'source':str(gjf),'destination':'input.gjf'}, {'source':str(fixture),'destination':'fixture_solver.py'}]
         if checkpoint:inputs.append({'source':str(checkpoint),'destination':'ts.chk'})
-        command=[sys.executable,'skills/chemical/gaussian/scripts/run.py','--input-gjf','input.gjf','--executable',str(fixture),
+        command=[sys.executable,'packs/chemical/gaussian/scripts/run.py','--input-gjf','input.gjf','--executable',str(fixture),
                  '--output-dir','results','--method','M062X','--basis','6-31G**','--threads','12','--memory-mb','4000','--validation',validation]
         outputs=[{'path':'results/'+name,'required':True} for name in ['gaussian.out','parsed.json','result.json']+(['ts.chk'] if validation=='saddle' else ['irc_path_summary.json','gaussian_endpoint.xyz'])]
         return run_job(tmp_path,{'request_id':job_id,'command':command,'inputs':inputs,'outputs':outputs})

@@ -20,64 +20,64 @@
 
 ## candidate-generation
 
-[candidate-generation](../skills/chemical/candidate-generation/SKILL.zh-CN.md) · [操作入口](../skills/chemical/candidate-generation/references/commands.zh-CN.md)
+[candidate-generation](../packs/chemical/candidate-generation/SKILL.zh-CN.md) · [操作入口](../packs/chemical/candidate-generation/references/commands.zh-CN.md)
 
 ## cf22d
 
-[cf22d](../skills/chemical/cf22d/SKILL.zh-CN.md) · [操作入口](../skills/chemical/cf22d/references/commands.zh-CN.md)
+[cf22d](../packs/chemical/cf22d/SKILL.zh-CN.md) · [操作入口](../packs/chemical/cf22d/references/commands.zh-CN.md)
 
 ## chemical-report
 
-[chemical-report](../skills/chemical/chemical-report/SKILL.zh-CN.md) · [操作入口](../skills/chemical/chemical-report/references/commands.zh-CN.md)
+[chemical-report](../packs/chemical/chemical-report/SKILL.zh-CN.md) · [操作入口](../packs/chemical/chemical-report/references/commands.zh-CN.md)
 
 ## crest
 
-[crest](../skills/chemical/crest/SKILL.zh-CN.md) · [操作入口](../skills/chemical/crest/references/commands.zh-CN.md)
+[crest](../packs/chemical/crest/SKILL.zh-CN.md) · [操作入口](../packs/chemical/crest/references/commands.zh-CN.md)
 
 ## energetics
 
-[energetics](../skills/chemical/energetics/SKILL.zh-CN.md) · [操作入口](../skills/chemical/energetics/references/commands.zh-CN.md)
+[energetics](../packs/chemical/energetics/SKILL.zh-CN.md) · [操作入口](../packs/chemical/energetics/references/commands.zh-CN.md)
 
 ## gaussian
 
-[gaussian](../skills/chemical/gaussian/SKILL.zh-CN.md) · [操作入口](../skills/chemical/gaussian/references/commands.zh-CN.md)
+[gaussian](../packs/chemical/gaussian/SKILL.zh-CN.md) · [操作入口](../packs/chemical/gaussian/references/commands.zh-CN.md)
 
 ## geometry-preflight
 
-[geometry-preflight](../skills/chemical/geometry-preflight/SKILL.zh-CN.md) · [操作入口](../skills/chemical/geometry-preflight/references/commands.zh-CN.md)
+[geometry-preflight](../packs/chemical/geometry-preflight/SKILL.zh-CN.md) · [操作入口](../packs/chemical/geometry-preflight/references/commands.zh-CN.md)
 
 ## material-preparation
 
-[material-preparation](../skills/chemical/material-preparation/SKILL.zh-CN.md) · [操作入口](../skills/chemical/material-preparation/references/commands.zh-CN.md)
+[material-preparation](../packs/chemical/material-preparation/SKILL.zh-CN.md) · [操作入口](../packs/chemical/material-preparation/references/commands.zh-CN.md)
 
 ## method-selection
 
-[method-selection](../skills/chemical/method-selection/SKILL.zh-CN.md)
+[method-selection](../packs/chemical/method-selection/SKILL.zh-CN.md)
 
 ## qbics
 
-[qbics](../skills/chemical/qbics/SKILL.zh-CN.md)
+[qbics](../packs/chemical/qbics/SKILL.zh-CN.md)
 
 ## reaction-investigation
 
-[reaction-investigation](../skills/chemical/reaction-investigation/SKILL.zh-CN.md) · [操作入口](../skills/chemical/reaction-investigation/references/commands.zh-CN.md)
+[reaction-investigation](../packs/chemical/reaction-investigation/SKILL.zh-CN.md) · [操作入口](../packs/chemical/reaction-investigation/references/commands.zh-CN.md)
 
 ## reactive-geometry
 
-[reactive-geometry](../skills/chemical/reactive-geometry/SKILL.zh-CN.md) · [操作入口](../skills/chemical/reactive-geometry/references/commands.zh-CN.md)
+[reactive-geometry](../packs/chemical/reactive-geometry/SKILL.zh-CN.md) · [操作入口](../packs/chemical/reactive-geometry/references/commands.zh-CN.md)
 
 ## structure-assessment
 
-[structure-assessment](../skills/chemical/structure-assessment/SKILL.zh-CN.md) · [操作入口](../skills/chemical/structure-assessment/references/commands.zh-CN.md)
+[structure-assessment](../packs/chemical/structure-assessment/SKILL.zh-CN.md) · [操作入口](../packs/chemical/structure-assessment/references/commands.zh-CN.md)
 
 ## surface-crossing
 
-[surface-crossing](../skills/chemical/surface-crossing/SKILL.zh-CN.md) · [操作入口](../skills/chemical/surface-crossing/references/commands.zh-CN.md)
+[surface-crossing](../packs/chemical/surface-crossing/SKILL.zh-CN.md) · [操作入口](../packs/chemical/surface-crossing/references/commands.zh-CN.md)
 
 ## validation
 
-[validation](../skills/chemical/validation/SKILL.zh-CN.md) · [操作入口](../skills/chemical/validation/references/commands.zh-CN.md)
+[validation](../packs/chemical/validation/SKILL.zh-CN.md) · [操作入口](../packs/chemical/validation/references/commands.zh-CN.md)
 
 ## xtb
 
-[xtb](../skills/chemical/xtb/SKILL.zh-CN.md) · [操作入口](../skills/chemical/xtb/references/commands.zh-CN.md)
+[xtb](../packs/chemical/xtb/SKILL.zh-CN.md) · [操作入口](../packs/chemical/xtb/references/commands.zh-CN.md)

@@ -32,7 +32,7 @@ CREST 可以生成单分子构象集合、刚性片段复合物集合、按能�
 
 ## 已注册操作与脚本
 
-- `chemical.crest@1` -> `skills/chemical/crest/scripts/crest_run.py`；参数包括 `--method gfn1|gfn2`、`--search-level`、`--opt-level`、`--solvent`、`--energy-window`、`--max-members`、`--threads` 和 `--timeout`。
+- `chemical.crest@1` -> `packs/chemical/crest/scripts/crest_run.py`；参数包括 `--method gfn1|gfn2`、`--search-level`、`--opt-level`、`--solvent`、`--energy-window`、`--max-members`、`--threads` 和 `--timeout`。
 - `chemical.crest-ensemble@1` -> `ensemble.py`，导入 material 与 CREST 运行结果。
 - `chemical.ensemble-select@1` -> `ensemble.py`，按规则筛选集合。
 - `chemical.complex-sample@1` -> `ensemble.py`，组装或扰动刚性片段。

@@ -50,7 +50,7 @@ def _valid_gjf(extra_link0: str = "", route: str = "#p M062X/6-31G** Opt", body:
     ],
 )
 def test_gaussian_input_sanitizer_blocks_bypasses(tmp_path: Path, extra_link0: str, route: str, body: str | None):
-    gaussian_input = _load_module("test_gaussian_input_sec", "skills/chemical/_shared/gaussian_input.py")
+    gaussian_input = _load_module("test_gaussian_input_sec", "packs/chemical/_shared/gaussian_input.py")
     path = tmp_path / "bad.gjf"
     path.write_text(_valid_gjf(extra_link0=extra_link0, route=route, body=body))
     with pytest.raises(ValueError):
@@ -58,7 +58,7 @@ def test_gaussian_input_sanitizer_blocks_bypasses(tmp_path: Path, extra_link0: s
 
 
 def test_gaussian_input_allows_bare_nosave_and_local_silent_include(tmp_path: Path):
-    gaussian_input = _load_module("test_gaussian_input_ok", "skills/chemical/_shared/gaussian_input.py")
+    gaussian_input = _load_module("test_gaussian_input_ok", "packs/chemical/_shared/gaussian_input.py")
     path = tmp_path / "ok.gjf"
     path.write_text(
         _valid_gjf(
@@ -81,7 +81,7 @@ def test_gaussian_input_allows_bare_nosave_and_local_silent_include(tmp_path: Pa
     ],
 )
 def test_geometry_safety_catches_case_insensitive_freeze_and_qualified_overlaps(tmp_path: Path, body: str):
-    gaussian_input = _load_module("test_gaussian_input_geom", "skills/chemical/_shared/gaussian_input.py")
+    gaussian_input = _load_module("test_gaussian_input_geom", "packs/chemical/_shared/gaussian_input.py")
     path = tmp_path / "overlap.gjf"
     path.write_text(_valid_gjf(body=body))
     with pytest.raises(ValueError, match="geometry safety failed"):
@@ -89,7 +89,7 @@ def test_geometry_safety_catches_case_insensitive_freeze_and_qualified_overlaps(
 
 
 def test_gaussian_input_fails_closed_when_coordinates_unparseable(tmp_path: Path):
-    gaussian_input = _load_module("test_gaussian_input_unparsed", "skills/chemical/_shared/gaussian_input.py")
+    gaussian_input = _load_module("test_gaussian_input_unparsed", "packs/chemical/_shared/gaussian_input.py")
     path = tmp_path / "zmat.gjf"
     path.write_text(_valid_gjf(body="0 1\nC\nH 1 1.09\n"))
     with pytest.raises(ValueError, match="geometry safety preflight"):
@@ -145,7 +145,7 @@ def test_reactive_pose_nonzero_twist_preserves_alignment():
 # ---------------------------------------------------------------------------
 
 def test_gaussian_irc_parses_over_250_atoms_without_truncation():
-    gaussian_io = _load_module("test_gaussian_io_irc", "skills/chemical/gaussian/scripts/gaussian_io.py")
+    gaussian_io = _load_module("test_gaussian_io_irc", "packs/chemical/gaussian/scripts/gaussian_io.py")
     atom_count = 270
     lines = [
         " #p HF/STO-3G IRC=(Forward,MaxPoints=1)",

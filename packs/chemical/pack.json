@@ -1,0 +1,18 @@
+{
+  "schema_version": "coragent-domain-pack/1",
+  "id": "chemical",
+  "name": "CoRAgent Chemical Research Pack",
+  "version": "0.19.0",
+  "description": "Computational chemistry skills, execution catalogs, validators, and environment profiles.",
+  "skills": [
+    "."
+  ],
+  "execution": [
+    "execution.json"
+  ],
+  "environments": [
+    "environments/manifest.json"
+  ],
+  "name_resolver_config": "material-preparation/scripts/materials/name_resolver_config.py",
+  "resources": "resources.json"
+}

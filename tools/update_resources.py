@@ -14,17 +14,15 @@ def digest(path: Path) -> str:
     return "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def generated(root: Path) -> dict[Path, str]:
-    output = {}
-    package = json.loads((root / "package.json").read_text())
-    for name in package['coragent'].get('environments', []):
-        path = root / name
+def _update_declarations(base: Path, environments: list[str], executions: list[str], output: dict[Path, str]) -> None:
+    for name in environments:
+        path = base / name
         value = json.loads(path.read_text())
         for profile in value['profiles'].values():
             profile['resources'] = {key: digest(path.parent / key) for key in sorted(profile['resources'])}
         output[path] = json.dumps(value, indent=2) + '\n'
-    for name in package["coragent"]["execution"]:
-        path = root / name
+    for name in executions:
+        path = base / name
         value = json.loads(path.read_text())
         for entry in value["executors"]:
             # The declared staging closure belongs to the executor, not a Skill loader.
@@ -34,18 +32,54 @@ def generated(root: Path) -> dict[Path, str]:
             for resource in entry.get("resources", {}).values():
                 resource["sha256"] = digest(path.parent / resource["path"])
         output[path] = json.dumps(value, indent=2) + "\n"
+
+
+def generated(root: Path) -> dict[Path, str]:
+    output: dict[Path, str] = {}
+    package = json.loads((root / "package.json").read_text())
+    _update_declarations(
+        root,
+        package.get("coragent", {}).get("environments", []),
+        package.get("coragent", {}).get("execution", []),
+        output,
+    )
     files = {}
-    for directory in ("skills", "apps/agent/prompts"):
+    core_dirs = [*(entry.removeprefix("./") for entry in package["pi"]["skills"]), "apps/agent/prompts"]
+    for directory in core_dirs:
         if not (root / directory).is_dir():
             raise ValueError(f"required resource directory is missing: {directory}")
         for path in sorted((root / directory).rglob("*")):
-            if not path.is_file() or "__pycache__" in path.parts:
+            if not path.is_file() or "__pycache__" in path.parts or path.suffix in {".pyc", ".pyo"}:
                 continue
             if path.is_symlink():
                 raise ValueError(f"resource symlink: {path.relative_to(root)}")
             content = output[path].encode() if path in output else path.read_bytes()
             files[path.relative_to(root).as_posix()] = "sha256:" + hashlib.sha256(content).hexdigest()
     output[root / "packaging/coragent_packaging/manifests/resources.json"] = json.dumps({"schema_version": "coragent-resources/1", "files": files}, indent=2) + "\n"
+
+    packs_root = root / "packs"
+    if packs_root.is_dir():
+        for pack_dir in sorted(p for p in packs_root.iterdir() if p.is_dir() and (p / "pack.json").is_file()):
+            manifest = json.loads((pack_dir / "pack.json").read_text())
+            _update_declarations(
+                pack_dir,
+                manifest.get("environments", []),
+                manifest.get("execution", []),
+                output,
+            )
+            resources_rel = manifest.get("resources", "resources.json")
+            pack_files = {}
+            for path in sorted(pack_dir.rglob("*")):
+                if not path.is_file() or "__pycache__" in path.parts or path.suffix in {".pyc", ".pyo"}:
+                    continue
+                if path.is_symlink():
+                    raise ValueError(f"resource symlink: {path.relative_to(root)}")
+                rel = path.relative_to(pack_dir).as_posix()
+                if rel == resources_rel:
+                    continue
+                content = output[path].encode() if path in output else path.read_bytes()
+                pack_files[rel] = "sha256:" + hashlib.sha256(content).hexdigest()
+            output[pack_dir / resources_rel] = json.dumps({"schema_version": "coragent-resources/1", "files": pack_files}, indent=2) + "\n"
     return output
 
 

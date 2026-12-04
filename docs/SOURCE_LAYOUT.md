@@ -13,7 +13,7 @@ CoRAgent uses one Pi Harness. This layout separates runtime ownership from insta
 | `apps/relay/` | Independently deployed Link relay |
 | `backend/src/research_agent/` | One Python business package |
 | `packages/link/` | Shared transport library |
-| `skills/core/`, `skills/chemical/` | Workflow and scientific knowledge, scripts and references |
+| `skills/core/`, `packs/chemical/` | Workflow and scientific knowledge, scripts and references |
 | `contracts/` | Shared interface source definitions |
 | `config/` | Operator configuration examples, schemas and documentation |
 | `packaging/coragent_packaging/installer/` | Install, upgrade, environment preparation and uninstall |

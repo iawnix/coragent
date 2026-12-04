@@ -3,7 +3,7 @@ from pathlib import Path
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
-SKILLS = ROOT / "skills" / "chemical"
+SKILLS = ROOT / "packs" / "chemical"
 _RELATIVE_PATHS = (
     "_shared",
     "material-preparation/scripts/materials",

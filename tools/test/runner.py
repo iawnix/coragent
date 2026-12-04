@@ -72,7 +72,7 @@ def select(args) -> tuple[list[str],list[dict]]:
         (('backend/src/research_agent/jobs/','backend/src/research_agent/artifacts/'),['integration','native-pi'],'scientific lifecycle'),
         (('apps/agent/runtime/','apps/agent/tools/'),['integration','native-pi','source'],'Pi and tool boundary'),
         (('apps/agent/','packages/link/','apps/relay/'),['integration','native-pi','source'],'product integration'),
-        (('skills/','apps/agent/prompts/'),['integration','native-pi'],'resources and execution declarations'),
+        (('skills/','packs/','apps/agent/prompts/'),['integration','native-pi'],'resources and execution declarations'),
     ]
     scope_rules={
         'research': (['integration','native-pi'], 'research behavior'),

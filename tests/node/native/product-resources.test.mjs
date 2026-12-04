@@ -8,30 +8,31 @@ import { TEST_ROOT } from "./test-environment.mjs";
 import { loadProductSkills } from "../../../apps/agent/resources/skills.mjs";
 import { createSystemPromptManifest } from "../../../apps/agent/runtime/prompt.mjs";
 
-test("installed core works alone and chemical uses the same discovery without duplicate Skills", async t => {
+test("installed core works alone and chemical Domain Pack uses the same discovery without duplicate Skills", async t => {
   const source = fileURLToPath(new URL("../../../", import.meta.url));
-  for (const groups of [["core"], ["core", "chemical"]]) {
+  for (const withChemical of [false, true]) {
     const root = await mkdtemp(join(TEST_ROOT, "skill-groups-"));
+    const installRoot = await mkdtemp(join(TEST_ROOT, "install-packs-"));
     t.after(() => rm(root, { recursive: true, force: true }));
+    t.after(() => rm(installRoot, { recursive: true, force: true }));
     await mkdir(join(root, "skills"));
     await mkdir(join(root, "packaging/coragent_packaging/manifests"), { recursive: true });
-    for (const group of groups) await cp(join(source, "skills", group), join(root, "skills", group), { recursive: true });
+    await cp(join(source, "skills/core"), join(root, "skills/core"), { recursive: true });
     await cp(join(source, "apps/agent/prompts"), join(root, "apps/agent/prompts"), { recursive: true });
-    const manifest = JSON.parse(await readFile(join(source, "package.json"), "utf8"));
-    manifest.pi.skills = groups.map(group => `./skills/${group}`);
-    await writeFile(join(root, "package.json"), JSON.stringify(manifest));
-    const inventory = JSON.parse(await readFile(join(source, "packaging/coragent_packaging/manifests/resources.json"), "utf8"));
-    inventory.files = Object.fromEntries(Object.entries(inventory.files).filter(([path]) =>
-      path.startsWith("apps/agent/prompts/") || groups.some(group => path.startsWith(`skills/${group}/`))));
-    await writeFile(join(root, "packaging/coragent_packaging/manifests/resources.json"), JSON.stringify(inventory));
-    const loaded = await loadProductSkills({ packageRoot: root });
+    await cp(join(source, "package.json"), join(root, "package.json"));
+    await cp(join(source, "packaging/coragent_packaging/manifests/resources.json"), join(root, "packaging/coragent_packaging/manifests/resources.json"));
+    if (withChemical) {
+      await mkdir(join(installRoot, "packs"), { recursive: true });
+      await cp(join(source, "packs/chemical"), join(installRoot, "packs/chemical"), { recursive: true });
+    }
+    const loaded = await loadProductSkills({ packageRoot: root, installRoot });
     const names = loaded.skills.map(skill => skill.name);
     assert.equal(new Set(names).size, names.length);
     for (const name of ["research-workflow", "research-memory", "batch-schedulers", "email"]) {
       assert.ok(names.includes(name));
     }
-    assert.equal(names.includes("gaussian"), groups.includes("chemical"));
-    assert.equal(names.includes("chemical-report"), groups.includes("chemical"));
+    assert.equal(names.includes("gaussian"), withChemical);
+    assert.equal(names.includes("chemical-report"), withChemical);
     assert.equal(names.includes("report"), false);
     assert.equal(names.includes("tri-operations"), false);
     assert.equal(names.includes("_shared"), false);

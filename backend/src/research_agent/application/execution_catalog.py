@@ -13,6 +13,7 @@ from pathlib import Path, PurePosixPath
 
 from jsonschema import Draft202012Validator
 
+from research_agent.foundation.packs import discover_packs
 from research_agent.foundation.path_safety import resolve_package_root
 from research_agent.jobs.environment import validate_requirements
 
@@ -110,16 +111,19 @@ def _module_paths(entry, resources):
             raise ValueError('execution_module_path_unstaged')
 
 
-def installed_catalogs(package_root=None):
+def installed_catalogs(package_root=None, *, pack_dirs=None, install_root=None):
     package = resolve_package_root(package_root)
     metadata = json.loads((package / 'package.json').read_text())
-    declarations = metadata['coragent']['execution']
+    declarations = metadata.get('coragent', {}).get('execution', [])
     if not isinstance(declarations, list) or any(not isinstance(path, str) for path in declarations) or len(set(declarations)) != len(declarations):
         raise ValueError('execution_catalog_declarations_invalid')
+    sources: list[tuple[Path, str | None]] = [(_owned_file(package, declaration), None) for declaration in declarations]
+    for pack in discover_packs(package_root=package, install_root=install_root, pack_dirs=pack_dirs):
+        for path in pack['execution']:
+            sources.append((path, pack['id']))
     catalogs, names = [], set()
     identities = {kind: set() for kind in ('executors', 'validators', 'acceptance_profiles')}
-    for declaration in declarations:
-        path = _owned_file(package, declaration)
+    for path, pack_id in sources:
         catalog = json.loads(path.read_text())
         _VALIDATOR.validate(catalog)
         if catalog['name'] in names:
@@ -140,7 +144,7 @@ def installed_catalogs(package_root=None):
                     checks = entry['checks']
                     if len({check['id'] for check in checks}) != len(checks):
                         raise ValueError('acceptance_check_duplicate')
-        catalogs.append({**catalog, 'root': str(root)})
+        catalogs.append({**catalog, 'root': str(root), **({'pack_id': pack_id} if pack_id else {})})
     return catalogs
 
 

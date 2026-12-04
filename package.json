@@ -76,6 +76,8 @@
     "!config/email.toml",
     "!config/smtp-password",
     "!config/secrets/**",
+    "!docs/CORHUB_*.md",
+    "!assets/figures/**",
     "!**/__pycache__/**",
     "!**/*.pyc",
     "!**/*.pyo",
@@ -92,7 +94,8 @@
     "@earendil-works/pi-coding-agent": "*",
     "@earendil-works/pi-durable": "*",
     "@earendil-works/pi-tui": "*",
-    "typebox": "*"
+    "typebox": "*",
+    "ws": "*"
   },
   "devDependencies": {
     "@earendil-works/pi-agent-core": "1.4.0",
@@ -105,8 +108,7 @@
   },
   "pi": {
     "skills": [
-      "./skills/core",
-      "./skills/chemical"
+      "./skills/core"
     ],
     "themes": [
       "./apps/agent/terminal/themes/coragent.json"
@@ -114,11 +116,7 @@
     "extensions": []
   },
   "coragent": {
-    "execution": [
-      "skills/chemical/execution.json"
-    ],
-    "environments": [
-      "skills/chemical/environments/manifest.json"
-    ]
+    "execution": [],
+    "environments": []
   }
 }

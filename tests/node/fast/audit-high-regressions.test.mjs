@@ -373,3 +373,59 @@ test("link transport does not hold the shared relay socket for a single slow loc
   const writeSection = source.slice(source.indexOf("function writeLocalData"), source.indexOf("function closeStream"));
   assert.doesNotMatch(writeSection, /holdSocket|releaseSocket/);
 });
+
+test("Domain Pack loader supports core-only mode, external packs, and rejects tampered or duplicate packs", async () => {
+  const { createHash } = await import("node:crypto");
+  const { mkdirSync, writeFileSync } = await import("node:fs");
+  const { loadInstalledPacks, verifyDomainPack } = await import("../../../apps/agent/resources/packs.mjs");
+  const dir = mkdtempSync(join(tmpdir(), "coragent-domain-pack-"));
+  const prevPackDirs = process.env.CORAGENT_PACK_DIRS;
+  try {
+    // 1. Empty CORAGENT_PACK_DIRS means core-only (zero packs)
+    process.env.CORAGENT_PACK_DIRS = "";
+    assert.deepEqual(await loadInstalledPacks({ packageRoot: process.cwd() }), []);
+
+    // 2. Verify in-repo chemical Domain Pack
+    const chem = await verifyDomainPack(join(process.cwd(), "packs/chemical"));
+    assert.equal(chem.id, "chemical");
+    assert.ok(chem.resourceFiles.length > 0);
+
+    // 3. Build an external synthetic pack and load via CORAGENT_PACK_DIRS
+    const packDir = join(dir, "ext-pack");
+    mkdirSync(join(packDir, "demo-skill"), { recursive: true });
+    const skillText = "---\nname: demo-skill\ndescription: External domain pack test skill.\n---\n# Demo\n";
+    writeFileSync(join(packDir, "demo-skill/SKILL.md"), skillText);
+    const packJson = JSON.stringify({
+      schema_version: "coragent-domain-pack/1",
+      id: "ext-pack",
+      name: "External Pack",
+      version: "1.0.0",
+      skills: ["."],
+      execution: [],
+      environments: [],
+      resources: "resources.json",
+    }, null, 2) + "\n";
+    writeFileSync(join(packDir, "pack.json"), packJson);
+    const sha = content => `sha256:${createHash("sha256").update(content).digest("hex")}`;
+    writeFileSync(join(packDir, "resources.json"), JSON.stringify({
+      schema_version: "coragent-resources/1",
+      files: {
+        "demo-skill/SKILL.md": sha(skillText),
+        "pack.json": sha(packJson),
+      },
+    }, null, 2) + "\n");
+
+    process.env.CORAGENT_PACK_DIRS = packDir;
+    const loaded = await loadInstalledPacks({ packageRoot: process.cwd() });
+    assert.equal(loaded.length, 1);
+    assert.equal(loaded[0].id, "ext-pack");
+
+    // 4. Tampered pack is rejected
+    writeFileSync(join(packDir, "demo-skill/SKILL.md"), "tampered\n");
+    await assert.rejects(() => verifyDomainPack(packDir), /digest mismatch/);
+  } finally {
+    if (prevPackDirs === undefined) delete process.env.CORAGENT_PACK_DIRS;
+    else process.env.CORAGENT_PACK_DIRS = prevPackDirs;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -91,6 +91,16 @@ password = "credential:smtp_password"
 无交互安装增加 `--non-interactive --yes`。`--dry-run` 不下载、安装或启动服务，且不输出凭据。
 
 安装器准备 CoRAgent 自身的 Python/Pi 运行环境、生成服务并检查已配置的执行环境。
+默认**仅安装核心**（`skills/core/`，不安装领域包）。如需启用化学等可选领域包（Domain Pack），
+可在安装时传入 `--pack chemical`（或本地领域包目录 / `.tar.gz` 归档），安装到
+`<install_root>/packs/<id>/`；也可在安装后单独管理：
+
+```sh
+./install.sh pack install chemical --install-root /absolute/coragent
+./install.sh pack list --install-root /absolute/coragent
+./install.sh pack remove chemical --install-root /absolute/coragent
+```
+
 科学计算环境独立准备后在 `execution.platforms.<platform>.bindings` 或入口覆盖中绑定。
 主安装器不创建科学环境；平台与 Qrun 参数采用 `PLATFORM/ENTRY`，见
 [计算平台](EXECUTION_PLATFORMS.zh-CN.md)。环境准备详见

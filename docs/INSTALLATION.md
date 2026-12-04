@@ -92,7 +92,18 @@ The default source is GitHub. `--source local` uses a local checkout;
 nor starts services and does not print credentials.
 
 The installer prepares CoRAgent's own Python/Pi runtime and generated services,
-and checks configured execution bindings. Prepare scientific environments
+and checks configured execution bindings. By default it installs **core only**
+(`skills/core/` without domain packs). Pass `--pack chemical` (or a local pack
+directory / `.tar.gz` archive) to install an optional Domain Pack under
+`<install_root>/packs/<id>/`, or manage packs after installation with:
+
+```sh
+./install.sh pack install chemical --install-root /absolute/coragent
+./install.sh pack list --install-root /absolute/coragent
+./install.sh pack remove chemical --install-root /absolute/coragent
+```
+
+Prepare scientific environments
 separately and bind their paths in `execution.platforms.<platform>.bindings`
 (or an entry override). The core installer does not provision scientific environments.
 Platform selection and Qrun options use `PLATFORM/ENTRY`; see [execution platforms](EXECUTION_PLATFORMS.md). See

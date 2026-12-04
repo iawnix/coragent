@@ -127,7 +127,7 @@ def test_email_projection_keeps_secret_out_of_derived_configuration(tmp_path):
 
 def test_name_resolver_contract_loads_without_scientific_runtime():
     root = Path(__file__).resolve().parents[2]
-    path = root / "skills/chemical/material-preparation/scripts/materials/name_resolver_config.py"
+    path = root / "packs/chemical/material-preparation/scripts/materials/name_resolver_config.py"
     spec = importlib.util.spec_from_file_location("standalone_name_resolver_config", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

@@ -11,7 +11,7 @@ CoRAgent 使用唯一的 Pi Harness。目录按运行职责与发行阶段划分
 | `apps/relay/` | 独立运行的 Link 中继服务 |
 | `backend/src/research_agent/` | 单一 Python 业务包 |
 | `packages/link/` | Host 与 Relay 共用的通信库 |
-| `skills/core/`、`skills/chemical/` | 通用研究流程与化学方法、执行脚本及参考资料 |
+| `skills/core/`、`packs/chemical/` | 通用研究流程与化学方法、执行脚本及参考资料 |
 | `contracts/` | 跨模块接口源定义 |
 | `config/` | 操作者配置示例、配置 schema 和使用说明 |
 | `packaging/coragent_packaging/installer/` | 安装、升级、环境准备和卸载 |

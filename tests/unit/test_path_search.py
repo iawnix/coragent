@@ -13,7 +13,7 @@ import pytest
 
 np = pytest.importorskip('numpy')
 
-SKILLS = Path(__file__).resolve().parents[2] / 'skills/chemical'
+SKILLS = Path(__file__).resolve().parents[2] / 'packs/chemical'
 from tests.unit.chemical_paths import configure
 configure()
 import search

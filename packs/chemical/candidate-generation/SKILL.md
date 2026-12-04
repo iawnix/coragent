@@ -54,7 +54,7 @@ distinct, geometry-checked candidates to an expensive Gaussian refinement.
 - `chemical.neb-xtb@2`, `chemical.neb-gaussian@2`: ASE NEB v2 searches.
 - `chemical.search-recovery@1`: evidence-directed next-route decisions after a failed search.
 
-Both QST preparers use the shared Cartesian serializer in `skills/chemical/_shared/gaussian_input.py`. It reads generated blocks back and checks their state, ordered elements and coordinates against the mapped request before producing the input. Supply the explicit atom mapping to the preparer; coordinate serialization preserves that ordering. Pass the generated `.gjf` to `chemical.gaussian-input@1` for checked preparation and submit its prepared request with `job_start`.
+Both QST preparers use the shared Cartesian serializer in `packs/chemical/_shared/gaussian_input.py`. It reads generated blocks back and checks their state, ordered elements and coordinates against the mapped request before producing the input. Supply the explicit atom mapping to the preparer; coordinate serialization preserves that ordering. Pass the generated `.gjf` to `chemical.gaussian-input@1` for checked preparation and submit its prepared request with `job_start`.
 
 Read [candidate-generation criteria](references/candidate_generation.md), [path operations](references/path_search.md), [QST preparation](references/path_preparation.md), and [NEB executor details](references/ase_neb_executor.md). Use [reactive geometry](../reactive-geometry/SKILL.md) for pose construction and [validation](../validation/SKILL.md) for saddle/IRC evidence.
 

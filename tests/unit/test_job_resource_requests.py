@@ -189,7 +189,7 @@ def test_explicit_gaussian_bad_input_fails_before_environment_probe(tmp_path, mo
 def test_explicit_gaussian_preparation_is_stdlib_only_and_matches_runner_check(tmp_path):
     root = Path(__file__).resolve().parents[2]
     source = explicit_gaussian_input(tmp_path / 'input.gjf')
-    contract = root / 'skills/chemical/_shared/job_resources.py'
+    contract = root / 'packs/chemical/_shared/job_resources.py'
     program = '''import importlib.util, json, sys
 from pathlib import Path
 def load(path):

@@ -9,7 +9,7 @@ import sys
 import pytest
 pytest.importorskip('numpy')
 
-SKILLS = Path(__file__).resolve().parents[2] / 'skills/chemical'
+SKILLS = Path(__file__).resolve().parents[2] / 'packs/chemical'
 sys.path[:0] = [str(SKILLS / 'gaussian/scripts'), str(SKILLS / '_shared')]
 from gaussian_io import parse_log
 

@@ -20,7 +20,7 @@ from tests.unit.test_path_search import Analytic, endpoints, fake_xtb, molecule,
 from tests.unit.test_electronic_crossing import config as gaussian_settings, fake_gaussian, h2
 from tests.unit.test_energetics import profile_input
 
-SKILLS = Path(__file__).resolve().parents[2] / 'skills/chemical'
+SKILLS = Path(__file__).resolve().parents[2] / 'packs/chemical'
 sys.path.insert(0, str(SKILLS/'chemical-report/scripts'))
 from ase_neb import EvidenceCalculator, neb
 from ensemble_material import canonical, checked, xyz_text

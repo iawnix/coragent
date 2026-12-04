@@ -3,6 +3,7 @@ import { lstat, readFile, readdir } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { packageRoot as installedRoot } from "../platform/resources.mjs";
 import { loadPi } from "../runtime/source.mjs";
+import { loadInstalledPacks } from "./packs.mjs";
 
 function ownedPath(root, value) {
   const path = resolve(root, value);
@@ -26,11 +27,12 @@ async function regularTree(root, path, files) {
 }
 
 /** Integrity belongs to the installation; parsing and prompt syntax belong to Pi. */
-export async function loadProductSkills({ packageRoot = installedRoot } = {}) {
-  const [manifest, inventory, { loadSkills }] = await Promise.all([
+export async function loadProductSkills({ packageRoot = installedRoot, installRoot = process.env.CORAGENT_INSTALL_ROOT, packDirs } = {}) {
+  const [manifest, inventory, { loadSkills }, packs] = await Promise.all([
     readFile(join(packageRoot, "package.json"), "utf8").then(JSON.parse),
     readFile(join(packageRoot, "packaging/coragent_packaging/manifests/resources.json"), "utf8").then(JSON.parse),
     loadPi("skills"),
+    loadInstalledPacks({ packageRoot, installRoot, packDirs }),
   ]);
   if (inventory.schema_version !== "coragent-resources/1") throw new Error("Invalid resource inventory");
   const skillRoots = manifest.pi.skills.map(value => ownedPath(packageRoot, value));
@@ -58,12 +60,38 @@ export async function loadProductSkills({ packageRoot = installedRoot } = {}) {
       throw new Error(`Managed resource is missing: ${key}`);
     }
   }
-  const loaded = loadSkills({ cwd: packageRoot, agentDir: packageRoot, skillPaths: skillRoots, includeDefaults: false });
+
+  const allSkillRoots = [...skillRoots];
+  const digestByFile = new Map();
+  const packIdByFile = new Map();
+  for (const file of resourceFiles) {
+    const key = relative(packageRoot, file).split(sep).join("/");
+    digestByFile.set(resolve(file), inventory.files[key]);
+    packIdByFile.set(resolve(file), null);
+  }
+  for (const pack of packs) {
+    allSkillRoots.push(...pack.skillRoots);
+    for (const file of pack.resourceFiles) {
+      const key = relative(pack.root, file).split(sep).join("/");
+      digestByFile.set(resolve(file), pack.resources[key]);
+      packIdByFile.set(resolve(file), pack.id);
+      resourceFiles.push(file);
+    }
+  }
+
+  const loaded = loadSkills({ cwd: packageRoot, agentDir: packageRoot, skillPaths: allSkillRoots, includeDefaults: false });
   if (loaded.diagnostics.length) throw new Error(`Skill loading failed: ${loaded.diagnostics.map(item => item.message).join("; ")}`);
-  const skills = loaded.skills.map(skill => ({
-    ...skill,
-    digest: inventory.files[relative(packageRoot, skill.filePath).split(sep).join("/")],
-    provenance_schema: "coragent-skill-provenance/1",
-  }));
-  return { packageRoot, skillsRoot: packageRoot, skills, resourceFiles };
+  const seenNames = new Set();
+  const skills = loaded.skills.map(skill => {
+    if (seenNames.has(skill.name)) throw new Error(`Duplicate skill name across core and domain packs: ${skill.name}`);
+    seenNames.add(skill.name);
+    const resolvedPath = resolve(skill.filePath);
+    return {
+      ...skill,
+      digest: digestByFile.get(resolvedPath) ?? null,
+      pack_id: packIdByFile.get(resolvedPath) ?? null,
+      provenance_schema: "coragent-skill-provenance/1",
+    };
+  });
+  return { packageRoot, skillsRoot: packageRoot, skills, resourceFiles, packs };
 }

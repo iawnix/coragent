@@ -202,7 +202,7 @@ test("skill invocations keep attached failures inside one collapsible card", asy
   themes.initTheme("dark");
   const component = createChatView({components:tui,theme:themes.theme,markdownTheme:themes.getMarkdownTheme(),requestRender(){}});
   const text = [
-    '<skill name="material-preparation" location="/package/skills/chemical/material-preparation/SKILL.md">',
+    '<skill name="material-preparation" location="/package/packs/chemical/material-preparation/SKILL.md">',
     "# Material preparation", "</skill>", "", "<harness>\n[error] Tool call blocked\n</harness>",
   ].join("\n");
   component.update({docs:{},entries:[{id:1,kind:"pi.user",model:[{role:"user",content:text}]}]});

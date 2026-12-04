@@ -47,9 +47,14 @@ def _imports(path: Path, *, backend: Path | None = None):
 def _execution_resources():
     """Only catalog-staged science runs remotely; report orchestration stays on the controller."""
     metadata = json.loads((ROOT / 'package.json').read_text())
+    catalog_paths = [ROOT / declaration for declaration in metadata.get('coragent', {}).get('execution', [])]
+    packs_root = ROOT / 'packs'
+    if packs_root.is_dir():
+        for pack_dir in sorted(p for p in packs_root.iterdir() if p.is_dir() and (p / 'pack.json').is_file()):
+            pack_manifest = json.loads((pack_dir / 'pack.json').read_text())
+            catalog_paths.extend(pack_dir / declaration for declaration in pack_manifest.get('execution', []))
     paths = set()
-    for declaration in metadata['coragent']['execution']:
-        catalog_path = ROOT / declaration
+    for catalog_path in catalog_paths:
         catalog = json.loads(catalog_path.read_text())
         for descriptor in catalog['executors']:
             paths.update(catalog_path.parent / resource for resource in descriptor['resources'])

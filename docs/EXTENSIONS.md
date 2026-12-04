@@ -9,11 +9,16 @@ capability list nor prescribe research steps.
 
 ## Skill discovery and language
 
-Root `package.json.pi.skills` declares `skills/core/` and `skills/chemical/`.
-`apps/agent/resources/skills.mjs` verifies release resources and invokes Pi's
-`loadSkills` with default discovery disabled. Pi discovers a skill through its
-`SKILL.md`, which is currently English. Names, descriptions, and paths support
-selection; the Agent reads the body and then references on demand.
+Root `package.json.pi.skills` declares `skills/core/`. Optional Domain Packs
+(such as `packs/chemical/`, each declaring `pack.json` with schema
+`coragent-domain-pack/1` and its own `resources.json`) are installed separately
+under `<install_root>/packs/<id>/` via `--pack <id-or-path>` or
+`./install.sh pack install <id-or-path>` (or pointed to via `CORAGENT_PACK_DIRS`).
+`apps/agent/resources/skills.mjs` verifies core release resources plus all
+installed Domain Packs and invokes Pi's `loadSkills` with default discovery
+disabled. Pi discovers a skill through its `SKILL.md`, which is currently
+English. Names, descriptions, and paths support selection; the Agent reads the
+body and then references on demand.
 
 `SKILL.zh-CN.md` is a Chinese translation for reading and maintenance. A Chinese
 user message or system locale does not replace the English entrypoint, and the
@@ -25,9 +30,9 @@ instructions unchanged. See the [Skill catalog](../skills/README.md).
 
 ## Resource groups
 
-`skills/core/` owns domain-independent task workflow, memory, scheduling and delivery. `skills/chemical/` owns chemistry methods, software adapters, scientific validation and chemical reports. Both use the same Skill loader; grouping changes neither instruction priority nor execution permissions. Core Skills do not require chemical Skills.
+`skills/core/` owns domain-independent task workflow, memory, scheduling and delivery. Optional Domain Packs such as `packs/chemical/` own domain methods, software adapters, scientific validation and reports. Both use the same Skill loader; grouping changes neither instruction priority nor execution permissions. Core CoRAgent installs and runs without any Domain Pack.
 
-The chemical group also owns `execution.json`, `environments/manifest.json` and `_shared/` script dependencies. These are executable/environment resources, not additional Skills. Catalog paths are relative to the catalog directory; environment lock/check paths are relative to the environment manifest. `coragent.environments` declares installation profiles independently of Skill discovery. Installed target bindings decide where and with which software a Job runs; a domain Skill never selects TRI, Slurm or direct execution.
+Each Domain Pack owns its own `pack.json`, `resources.json`, `execution.json`, `environments/manifest.json` and `_shared/` script dependencies. These are self-contained executable/environment resources, not additional Skills. Catalog paths are relative to the catalog directory; environment lock/check paths are relative to the environment manifest. Installed target bindings decide where and with which software a Job runs; a domain Skill never selects TRI, Slurm or direct execution.
 
 Each script-owning Skill links its local operation entrypoints and contracts. [The script index](skill-script-routing.md) provides navigation without duplicating those contracts.
 
@@ -68,8 +73,9 @@ Command catalogs use `coragent-command-catalog/2`; update callers and generated 
 
 ## What execution.json does
 
-Root `package.json.coragent.execution` points to
-`skills/chemical/execution.json`. Python independently loads and validates it in
+Each installed Domain Pack declares its execution catalogs in `pack.json`
+(for example `packs/chemical/execution.json`). Python independently discovers
+and validates installed packs and their catalogs in
 `backend/src/research_agent/application/execution_catalog.py`. It declares:
 
 - `executors`: convenience entry IDs/versions, scripts, argument templates, input roles, outputs, requirements, and resource digests.

@@ -7,7 +7,7 @@ import sys
 import os
 import pytest
 
-SKILLS=Path(__file__).resolve().parents[2]/'skills/chemical'
+SKILLS=Path(__file__).resolve().parents[2]/'packs/chemical'
 
 
 def test_xtb_failure_does_not_start_single_point(tmp_path):

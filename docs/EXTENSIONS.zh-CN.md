@@ -7,8 +7,8 @@
 
 ## Skill 发现与语言
 
-根 `package.json` 的 `pi.skills` 声明 `skills/core/` 和 `skills/chemical/`。
-`apps/agent/resources/skills.mjs` 校验发布资源后调用 Pi 的 `loadSkills`，并关闭默认目录发现。
+根 `package.json` 的 `pi.skills` 仅声明核心技能 `skills/core/`。可选的领域包（Domain Pack，例如 `packs/chemical/`，自带 `coragent-domain-pack/1` 规范的 `pack.json` 与独立 `resources.json`）通过 `--pack <id-or-path>` 或 `./install.sh pack install <id-or-path>` 安装到 `<install_root>/packs/<id>/`（或通过 `CORAGENT_PACK_DIRS` 指定）。
+`apps/agent/resources/skills.mjs` 校验核心发布资源与全部已安装领域包后调用 Pi 的 `loadSkills`，并关闭默认目录发现。
 Pi 从 Skill 目录的 `SKILL.md` 发现技能；当前这些入口使用英文。
 名称、描述和文件位置用于技能选择，正文由 Agent 按需读取，参考资料继续按需展开。
 
@@ -19,9 +19,9 @@ Pi 从 Skill 目录的 `SKILL.md` 发现技能；当前这些入口使用英文�
 
 ## 资源分组
 
-`skills/core/` 负责不依赖领域的任务工作流、记录、调度和交付；`skills/chemical/` 负责化学方法、软件适配、科学验证与化学报告。两者使用同一 Skill 加载器；分组不改变指令优先级或执行权限。Core Skill 不要求安装 chemical Skill。
+`skills/core/` 负责不依赖领域的任务工作流、记录、调度和交付；可选领域包（如 `packs/chemical/`）负责化学方法、软件适配、科学验证与化学报告。两者使用同一 Skill 加载器；分组不改变指令优先级或执行权限。CoRAgent 核心可在不安装任何领域包的情况下独立安装和运行。
 
-化学组同时维护 `execution.json`、`environments/manifest.json` 和 `_shared/` 脚本依赖。这些是执行与环境资源，不是额外的 Skill。执行资源路径相对于执行目录文件所在目录，环境锁文件和检查路径相对于环境清单。`coragent.environments` 独立声明安装环境。实际 target 绑定决定 Job 在哪里执行以及使用什么软件；领域 Skill 不选择 TRI、Slurm 或直接执行。
+每个领域包独立维护自身的 `pack.json`、`resources.json`、`execution.json`、`environments/manifest.json` 和 `_shared/` 脚本依赖。这些是自包含的执行与环境资源，不是额外的 Skill。执行资源路径相对于执行目录文件所在目录，环境锁文件和检查路径相对于环境清单。实际 target 绑定决定 Job 在哪里执行以及使用什么软件；领域 Skill 不选择 TRI、Slurm 或直接执行。
 
 带脚本的 Skill 链接自身的操作入口与合同。[脚本索引](skill-script-routing.zh-CN.md)只提供导航，不重复维护这些合同。
 
@@ -57,8 +57,8 @@ Research Context 在每次 generation 准备时读取有限概览，仅在范围
 
 ## execution.json 的作用
 
-根 `package.json` 的 `coragent.execution` 指向 `skills/chemical/execution.json`。
-Python 的 `backend/src/research_agent/application/execution_catalog.py` 独立读取与验证它。
+已安装领域包在各自的 `pack.json` 中声明执行目录（例如 `packs/chemical/execution.json`）。
+Python 的 `backend/src/research_agent/application/execution_catalog.py` 独立发现、校验并加载它们。
 该文件声明：
 
 - `executors`：便捷执行入口的 ID/版本、脚本、参数模板、输入角色、输出文件、依赖和资源摘要。
