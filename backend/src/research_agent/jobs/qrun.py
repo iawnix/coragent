@@ -1592,6 +1592,29 @@ def _install_locked(root, cpus, memory_mb, work_roots, *, start=True, owner=None
     return record
 
 
+def _assert_drained_and_tick(root, action_label):
+    if (root / 'queue.sqlite3').exists():
+        queue = Queue(root)
+        try:
+            unfinished = [job for job in queue.active_and_queued_rows() if job['state'] not in TERMINAL]
+            if unfinished:
+                raise ValueError(f'Qrun has unfinished jobs; drain before {action_label}')
+            queue.tick()
+        finally:
+            queue.close()
+
+
+def _reinstall_from_config(root, config, *, owner=None, runtime=None):
+    return _install_locked(
+        root, config['cpus'], config['memory_mb'], config['work_roots'],
+        start=False, owner=owner, runtime=runtime if runtime is not None else config.get('runtime'),
+        gpus=config.get('gpus', 0), gpu_ids=config.get('gpu_ids'),
+        scheduling_policy=config.get('scheduling_policy'),
+        reserve_after_seconds=config.get('reserve_after_seconds', 0),
+        pin_cpus=bool(config.get('pin_cpus', False)),
+    )
+
+
 def upgrade(root, *, start=True):
     """Upgrade a standalone Qrun pool in place while preserving its live config."""
     root = private_root(root)
@@ -1607,24 +1630,11 @@ def upgrade(root, *, start=True):
         if daemon_locked(root):
             service_command(root, 'stop', previous['unit'])
         with lock(root / 'daemon.lock', nonblocking=True):
-            if (root / 'queue.sqlite3').exists():
-                queue = Queue(root)
-                try:
-                    unfinished = [job for job in queue.active_and_queued_rows() if job['state'] not in TERMINAL]
-                    if unfinished:
-                        raise ValueError('Qrun has unfinished jobs; drain before upgrade')
-                    queue.tick()
-                finally:
-                    queue.close()
+            _assert_drained_and_tick(root, 'upgrade')
             if start:
                 mode = config.get('runtime', 'systemd')
                 check_service_manager(root, mode) if mode == 'portable' else check_service_manager(root)
-            record = _install_locked(root, config['cpus'], config['memory_mb'], config['work_roots'],
-                                     start=False, runtime=config.get('runtime'),
-                                     gpus=config.get('gpus', 0), gpu_ids=config.get('gpu_ids'),
-                                     scheduling_policy=config.get('scheduling_policy'),
-                                     reserve_after_seconds=config.get('reserve_after_seconds', 0),
-                                     pin_cpus=bool(config.get('pin_cpus', False)))
+            record = _reinstall_from_config(root, config)
         if start:
             activate(root, record)
         return record
@@ -1656,26 +1666,13 @@ def migrate_runtime(root, target_runtime, *, start=True):
             except (OSError, RuntimeError, subprocess.SubprocessError):
                 pass
         with lock(root / 'daemon.lock', nonblocking=True):
-            if (root / 'queue.sqlite3').exists():
-                queue = Queue(root)
-                try:
-                    unfinished = [job for job in queue.active_and_queued_rows() if job['state'] not in TERMINAL]
-                    if unfinished:
-                        raise ValueError('Qrun has unfinished jobs; drain before runtime migration')
-                    queue.tick()
-                finally:
-                    queue.close()
+            _assert_drained_and_tick(root, 'runtime migration')
             if start:
                 check_service_manager(root, target_mode) if target_mode == 'portable' else check_service_manager(root)
             Path(previous['unit_path']).unlink(missing_ok=True)
             config['runtime'] = target_mode
             atomic_json(root / 'config.json', config)
-            record = _install_locked(root, config['cpus'], config['memory_mb'], config['work_roots'],
-                                     start=False, runtime=target_mode,
-                                     gpus=config.get('gpus', 0), gpu_ids=config.get('gpu_ids'),
-                                     scheduling_policy=config.get('scheduling_policy'),
-                                     reserve_after_seconds=config.get('reserve_after_seconds', 0),
-                                     pin_cpus=bool(config.get('pin_cpus', False)))
+            record = _reinstall_from_config(root, config, runtime=target_mode)
         if start:
             activate(root, record)
         return record
@@ -1979,12 +1976,7 @@ def maintain(root, request):
                     mutated = True
                     # Code upgrades still drain; online budget changes use configure.
                     atomic_json(root / 'config.json', config)
-                    record = _install_locked(root, config['cpus'], config['memory_mb'], config['work_roots'],
-                                             start=False, owner=owner, runtime=mode,
-                                             gpus=config.get('gpus', 0), gpu_ids=config.get('gpu_ids'),
-                                             scheduling_policy=config.get('scheduling_policy'),
-                                             reserve_after_seconds=config.get('reserve_after_seconds', 0),
-                                             pin_cpus=bool(config.get('pin_cpus', False)))
+                    record = _reinstall_from_config(root, config, owner=owner, runtime=mode)
                     record.update(owner=owner, registered=bool(request.get('start')),
                                   unit_sha256=hashlib.sha256(Path(record['unit_path']).read_bytes()).hexdigest())
                     atomic_json(root / 'installation.json', record)

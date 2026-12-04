@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-from research_agent.bootstrap.layout import paths as app_paths
-
 from research_agent.bootstrap.layout import paths
 from research_agent.foundation.protocol import HOST_PROTOCOL, WORKSPACE_ID_PATTERN
+app_paths = paths
 
 import fcntl
 import hashlib
@@ -640,11 +639,7 @@ def configure_remote(installation: Installation) -> None:
         path = _require_config_file(configured, "CORAGENT_JOB_CONFIG")
         with path.open("rb") as handle:
             config = tomllib.load(handle)
-        # Load the stdlib configuration contract without importing the runtime.
-        import importlib.util
-        spec = importlib.util.spec_from_file_location("job_configuration", Path(__file__).parents[1] / "jobs/config_contract.py")
-        contract = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(contract)
+        from research_agent.jobs import config_contract as contract
         config = contract.validate_job_config(config)
         environment_name = contract.default_target(config)
         environments = contract.configured_targets(config)

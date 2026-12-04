@@ -29,6 +29,13 @@ const terminal = new Set(["completed", "partial", "cancelled"]);
 const jobFinished = new Set(["succeeded", "failed", "timed_out", "cancelled", "collected", "unknown"]);
 const hash = value => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const copy = value => JSON.parse(JSON.stringify(value));
+function clearCompletion(task) {
+  task.completion = null;
+  task.completion_outcome = null;
+  task.completion_stop_basis = null;
+  delete task.completion_submission_id;
+  delete task.completion_control_epoch;
+}
 export const taskError = (code, message) => Object.assign(new Error(message), { code });
 const requireValue = (ok, code, message) => { if (!ok) throw taskError(code, message); };
 const stamp = () => new Date().toISOString();
@@ -709,8 +716,7 @@ export function createTaskController({ harness, conversation, admission, LiveDoc
             task.execution_recovery = null; task.continuation.no_progress = 0;
           }
           if (task.state === "completing") {
-            task.state = "active"; task.completion = null; task.completion_outcome = null; task.completion_stop_basis = null;
-            delete task.completion_submission_id; delete task.completion_control_epoch;
+            task.state = "active"; clearCompletion(task);
           }
           if (params.next_action !== undefined) task.next_action = params.next_action;
         } else if (params.action === "refine") {
@@ -734,7 +740,7 @@ export function createTaskController({ harness, conversation, admission, LiveDoc
           if (params.objective !== undefined || params.criteria !== undefined) task.requirements_revision += 1;
           task.execution_recovery = null;
           task.block_details = null;
-          task.completion = null; task.completion_outcome = null; task.completion_stop_basis = null; delete task.completion_submission_id; delete task.completion_control_epoch;
+          clearCompletion(task);
           if (task.state === "completing") task.state = "active";
           task.sources.push(...sources); task.control_epoch += 1;
           if (params.next_action !== undefined) task.next_action = params.next_action;
@@ -743,8 +749,7 @@ export function createTaskController({ harness, conversation, admission, LiveDoc
           task.execution_target = selection.target; task.execution_selection = selection;
           task.execution_policy = policy;
           task.control_epoch += 1;
-          task.completion = null; task.completion_outcome = null; task.completion_stop_basis = null;
-          delete task.completion_submission_id; delete task.completion_control_epoch;
+          clearCompletion(task);
           if (task.state === "completing") task.state = "active";
         } else if (params.action === "bind_execution") {
           task.execution_target = selection.target; task.execution_selection = selection;
@@ -784,7 +789,7 @@ export function createTaskController({ harness, conversation, admission, LiveDoc
             submission_ids: live.run?.inputs ?? [], control_epoch: task.control_epoch });
           task.state = "blocked"; task.reason = params.reason; task.wait = null;
           task.block_details = { kind: blockKind, resume_when: params.resume_when, evidence_refs: params.evidence_refs ?? [], ...failureDetails };
-          task.execution_recovery = null; task.completion = null; task.completion_outcome = null; task.completion_stop_basis = null; delete task.completion_submission_id; delete task.completion_control_epoch;
+          task.execution_recovery = null; clearCompletion(task);
         } else if (params.action === "propose_completion") {
           const live = await tx.doc(LiveDoc, conversation.id);
           requireValue(live.run?.inputs.length, "task_completion_run_required", "Completion must be delivered in an active model run");
@@ -847,8 +852,7 @@ export function createTaskController({ harness, conversation, admission, LiveDoc
           if (task.state === "partial" && action === "resume") {
             task.completion_history = [...(task.completion_history || []), { completion: copy(task.completion), outcome: task.completion_outcome,
               stop_basis: copy(task.completion_stop_basis), closed_at: task.updated_at }];
-            task.completion = null; task.completion_outcome = null; task.completion_stop_basis = null;
-            delete task.completion_submission_id; delete task.completion_control_epoch;
+            clearCompletion(task);
           }
           task.control_epoch += 1;
           task.state = action === "resume" ? "active" : action === "pause" ? "paused" : "cancelled";
@@ -946,8 +950,7 @@ export function createTaskController({ harness, conversation, admission, LiveDoc
           if (current.revision !== task.revision || current.state !== "completing") return;
           if (assessmentError) {
             current.state = "active"; current.reason = "Completion evidence requires reassessment: " + assessmentError.message;
-            current.completion = null; current.completion_outcome = null; current.completion_stop_basis = null;
-            delete current.completion_submission_id; delete current.completion_control_epoch;
+            clearCompletion(current);
             current.next_action = "Reassess the changed or unavailable acceptance evidence; retain existing delivery receipts and do not repeat external delivery.";
             changed(current, "completion_invalidated", "task_controller", current.reason);
           } else if (delivery.status === "done") {
