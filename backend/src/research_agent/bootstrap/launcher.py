@@ -53,8 +53,6 @@ WORKSPACE_ROOT_SCHEMA = "coragent-workspace-root/1"
 SERVICE_CONFIG_SCHEMA = "coragent-service/1"
 REMOTE_HOST_CONFIG_SCHEMA = "coragent-remote-host/1"
 REMOTE_ENVIRONMENT_ENV = "CORAGENT_REMOTE_ENVIRONMENT"
-CORAGENT_THEME_RELATIVE = Path("apps/agent/terminal/themes/coragent.json")
-CORAGENT_THEME_NAME = "coragent"
 PROXY_VARIABLES = (
     "http_proxy",
     "HTTP_PROXY",
@@ -603,61 +601,6 @@ def _configure_workspace_pi_settings(path: Path) -> None:
     _atomic_write_json(path, settings)
 
 
-def _restore_native_pi_settings(installation: Installation) -> None:
-    """Remove appearance settings written by older CoRAgent launchers."""
-    path = paths(installation.root).pi_config / 'settings.json'
-    if path.is_symlink():
-        raise CoRAgentHostError(f"Pi agent settings cannot be a symbolic link: {path}")
-    if not path.exists():
-        return
-    if path.exists() and not path.is_file():
-        raise CoRAgentHostError(f"Pi agent settings must be a regular file: {path}")
-    try:
-        settings = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise CoRAgentHostError(f"invalid Pi agent settings: {path}: {exc}") from exc
-    if not isinstance(settings, dict):
-        raise CoRAgentHostError(f"Pi agent settings must contain a JSON object: {path}")
-
-    changed = False
-    selected_theme = settings.get("theme")
-    if selected_theme is not None and not isinstance(selected_theme, str):
-        raise CoRAgentHostError(f"Pi agent setting 'theme' must be a string: {path}")
-    if selected_theme == CORAGENT_THEME_NAME:
-        settings["theme"] = "dark"
-        changed = True
-
-    themes = settings.get("themes")
-    if themes is not None:
-        if not isinstance(themes, list) or any(not isinstance(theme, str) for theme in themes):
-            raise CoRAgentHostError(f"Pi agent settings themes must be an array of strings: {path}")
-        current_theme_path = str(installation.package_root / CORAGENT_THEME_RELATIVE)
-        package_home = (installation.root).resolve()
-
-        def is_managed_theme(theme: str) -> bool:
-            if theme == current_theme_path:
-                return True
-            candidate = Path(theme).expanduser()
-            if not candidate.is_absolute():
-                return False
-            try:
-                relative = candidate.resolve().relative_to(package_home)
-            except (OSError, ValueError):
-                return False
-            return relative.parts[-5:] == ("apps", "agent", "terminal", "themes", "coragent.json")
-
-        filtered_themes = [theme for theme in themes if not is_managed_theme(theme)]
-        if filtered_themes != themes:
-            if filtered_themes:
-                settings["themes"] = filtered_themes
-            else:
-                settings.pop("themes")
-            changed = True
-
-    if changed:
-        _atomic_write_json(path, settings)
-
-
 def _atomic_write_json(path: Path, value: dict) -> None:
     descriptor, temporary = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
     try:
@@ -780,9 +723,6 @@ def configure_process_environment(installation: Installation, workspace: Path, w
         os.environ["CORAGENT_JOB_CONFIG_DEFAULT"] = str(installation.job_config_default)
     os.environ["CORAGENT_WORKSPACE_ROOT"] = str(workspace)
     os.environ["PI_CODING_AGENT_DIR"] = str(app_paths(installation.root).pi_config)
-    # Keep the Native Pi client on the package's standard presentation path.
-    os.environ.pop("CORAGENT_CUSTOM_UI", None)
-    _restore_native_pi_settings(installation)
     # ``configure_remote`` runs before this function and may have validated a
     # caller-selected job profile. Preserve that path for the terminal and
     # Host instead of silently switching back to the installation default.
@@ -831,7 +771,6 @@ def configure_host_process_environment(installation: Installation) -> None:
     diagnostic_path.write_text("", encoding="utf-8")
     diagnostic_path.chmod(0o600)
     os.environ["CORAGENT_PI_DIAGNOSTIC_FILE"] = str(diagnostic_path)
-    os.environ.pop("CORAGENT_CUSTOM_UI", None)
     from .link import LinkError, configure_link_environment
 
     try:

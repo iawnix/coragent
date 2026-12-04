@@ -242,26 +242,6 @@ class PayloadStore:
             raise ArtifactPayloadError(f"artifact digest mismatch: expected {expected}, got {actual}")
 
     @staticmethod
-    def _copy_atomic(source: Path, destination: Path) -> None:
-        descriptor, temporary = tempfile.mkstemp(prefix=".payload.", suffix=".tmp", dir=destination.parent)
-        try:
-            with source.open("rb") as input_handle, os.fdopen(descriptor, "wb") as output_handle:
-                descriptor = -1
-                shutil.copyfileobj(input_handle, output_handle, length=_CHUNK_SIZE)
-                output_handle.flush()
-                os.fsync(output_handle.fileno())
-            PayloadStore._replace_regular(temporary, destination)
-            temporary = ""
-        finally:
-            if descriptor >= 0:
-                os.close(descriptor)
-            if temporary:
-                try:
-                    os.unlink(temporary)
-                except FileNotFoundError:
-                    pass
-
-    @staticmethod
     def _replace_regular(temporary: str, destination: Path) -> None:
         if destination.is_symlink():
             raise ArtifactPayloadError(f"refusing to replace symbolic link: {destination}")

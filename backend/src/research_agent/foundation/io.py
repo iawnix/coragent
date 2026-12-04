@@ -19,10 +19,6 @@ def now_iso() -> str:
     return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
 
 
-def compnode_id_time() -> str:
-    return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
-
-
 def read_json(path: Path) -> Any:
     path = _safe_io_path(path)
     descriptor = _open_regular(path, os.O_RDONLY)
@@ -42,14 +38,6 @@ def write_json(path: Path, data: Any) -> None:
 
 def write_text_atomic(path: Path, text: str) -> None:
     _write_atomic(path, text.encode("utf-8"))
-
-
-def apply_change(path: Path, value: Any) -> None:
-    """Write one proposed change; strings become UTF-8 text, everything else JSON."""
-    if isinstance(value, str):
-        write_text_atomic(path, value)
-    else:
-        write_json(path, value)
 
 
 def append_jsonl(path: Path, row: dict[str, Any]) -> None:
@@ -93,11 +81,6 @@ def append_markdown(path: Path, title: str, body: str) -> None:
         if descriptor >= 0:
             os.close(descriptor)
         os.close(parent_descriptor)
-
-
-def sha256_json(data: Any) -> str:
-    payload = json.dumps(data, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    return "sha256:" + hashlib.sha256(payload).hexdigest()
 
 
 def _open_regular(path: Path, flags: int, mode: int = 0o600) -> int:

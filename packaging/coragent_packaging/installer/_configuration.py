@@ -41,7 +41,7 @@ def apply(args, *, validate_credentials=True):
     for key, option in {'ssh_host':'remote_host', 'host_socket':'remote_host_socket', 'proxy_path':'remote_proxy_path', 'ssh_config':'ssh_config', 'ssh_options':'ssh_option'}.items():
         if key in remote and hasattr(args, option) and getattr(args, option) is None: setattr(args, option, remote[key])
     if getattr(args, 'job_profile', None):
-        raise ValueError('prepare scientific environments separately with install_job_environment.py, then bind them in config.toml')
+        raise ValueError('prepare scientific environments separately with "./install.sh compute prepare", then bind them in config.toml')
     # Component inputs are generated only after the installer has entered its
     # maintenance boundary. Preview and validation read the document directly.
     return layout

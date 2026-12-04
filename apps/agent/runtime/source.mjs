@@ -18,7 +18,6 @@ const MODULES = Object.freeze({
   grep: "packages/coding-agent/src/core/tools/grep.ts",
   find: "packages/coding-agent/src/core/tools/find.ts",
   ls: "packages/coding-agent/src/core/tools/ls.ts",
-  chord: "packages/chord/src/index.ts",
   context: "packages/chord/src/context/index.ts",
   tui: "packages/tui/src/index.ts",
 });

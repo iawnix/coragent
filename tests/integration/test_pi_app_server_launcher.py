@@ -67,112 +67,6 @@ def _installation(tmp_path: Path) -> launcher.Installation:
     )
 
 
-def test_native_pi_settings_leave_unmanaged_values_unchanged(
-    tmp_path: Path,
-) -> None:
-    installation = _installation(tmp_path)
-    settings = app_paths(installation.root).pi_config / 'settings.json'
-    settings.parent.mkdir(parents=True)
-    settings.write_text(
-        json.dumps({"defaultProvider": "CPA", "defaultModel": "gpt-5.6-sol"}) + "\n",
-        encoding="utf-8",
-    )
-
-    launcher._restore_native_pi_settings(installation)
-
-    assert json.loads(settings.read_text(encoding="utf-8")) == {
-        "defaultProvider": "CPA",
-        "defaultModel": "gpt-5.6-sol",
-    }
-
-
-def test_native_pi_settings_remove_launcher_managed_theme(
-    tmp_path: Path,
-) -> None:
-    installation = _installation(tmp_path)
-    settings = app_paths(installation.root).pi_config / 'settings.json'
-    settings.parent.mkdir(parents=True)
-    settings.write_text(
-        json.dumps(
-            {
-                "theme": "coragent",
-                "themes": [str(installation.package_root / launcher.CORAGENT_THEME_RELATIVE)],
-            }
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-
-    launcher._restore_native_pi_settings(installation)
-
-    assert json.loads(settings.read_text(encoding="utf-8")) == {"theme": "dark"}
-
-
-def test_native_pi_settings_preserve_custom_theme_and_remove_old_release_theme(
-    tmp_path: Path,
-) -> None:
-    installation = _installation(tmp_path)
-    settings = app_paths(installation.root).pi_config / 'settings.json'
-    settings.parent.mkdir(parents=True)
-    theme_path = installation.root / "./releases/old/agent/apps/agent/terminal/themes/coragent.json"
-    settings.write_text(
-        json.dumps({"theme": "lab-dark", "themes": [str(theme_path), "./custom-theme.json"]}) + "\n",
-        encoding="utf-8",
-    )
-
-    launcher._restore_native_pi_settings(installation)
-
-    assert json.loads(settings.read_text(encoding="utf-8")) == {
-        "theme": "lab-dark",
-        "themes": ["./custom-theme.json"],
-    }
-
-
-def test_native_pi_settings_reject_invalid_json_and_symlinks(tmp_path: Path) -> None:
-    installation = _installation(tmp_path)
-    settings = app_paths(installation.root).pi_config / 'settings.json'
-    settings.parent.mkdir(parents=True)
-    settings.write_text("not json\n", encoding="utf-8")
-
-    with pytest.raises(launcher.CoRAgentHostError, match="invalid Pi agent settings"):
-        launcher._restore_native_pi_settings(installation)
-
-    settings.unlink()
-    target = tmp_path / "settings-target.json"
-    target.write_text("{}\n", encoding="utf-8")
-    settings.symlink_to(target)
-
-    with pytest.raises(launcher.CoRAgentHostError, match="Pi agent settings cannot be a symbolic link"):
-        launcher._restore_native_pi_settings(installation)
-
-
-def test_native_pi_settings_do_not_require_the_release_theme(tmp_path: Path) -> None:
-    installation = _installation(tmp_path)
-    (installation.package_root / launcher.CORAGENT_THEME_RELATIVE).unlink()
-
-    launcher._restore_native_pi_settings(installation)
-
-    assert not (app_paths(installation.root).pi_config / 'settings.json').exists()
-
-
-def test_research_agent_launcher_disables_retired_custom_renderer(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    installation = _installation(tmp_path)
-    workspace = installation.workspaces_root / "reaction-a"
-    workspace.mkdir(parents=True)
-    monkeypatch.setenv("CORAGENT_CUSTOM_UI", "1")
-    original_environment = dict(os.environ)
-
-    try:
-        launcher.configure_process_environment(installation, workspace, "reaction-a")
-        assert "CORAGENT_CUSTOM_UI" not in os.environ
-    finally:
-        os.environ.clear()
-        os.environ.update(original_environment)
-
-
 def test_research_agent_launcher_preserves_validated_custom_compute_profile(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -208,7 +102,6 @@ def _copy_launcher(tmp_path: Path) -> tuple[Path, Path]:
     (package_root / "apps/agent/runtime").mkdir(parents=True)
     shutil.copy2(ROOT / "apps/cli/_bootstrap.py", package_root / "apps/cli/_bootstrap.py")
     shutil.copy2(ROOT / "apps/cli/launcher.py", package_root / "apps/cli/launcher.py")
-    shutil.copy2(ROOT / "apps/agent/runtime/loader.mjs", package_root / "apps/agent/runtime/loader.mjs")
     shutil.copytree(
         ROOT / "backend/src",
         package_root / "backend/src",

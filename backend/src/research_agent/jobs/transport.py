@@ -42,9 +42,7 @@ class LocalTransport:
             result.check_returncode()
         return result
 
-    def copy(self, source: Path, destination: str, *, pull=False):
-        if pull:
-            raise ValueError("local collection requires explicit output paths")
+    def copy(self, source: Path, destination: str):
         target = Path(destination)
         if source.is_dir():
             if target.resolve().is_relative_to(source.resolve()):
@@ -135,16 +133,10 @@ class SSHTransport:
             result.check_returncode()
         return result
 
-    def copy(self, source: Path, destination: str, *, pull=False):
+    def copy(self, source: Path, destination: str):
         command = ["rsync", "-a", "--checksum", "--partial-dir=.coragent-transfer", "--delay-updates", "--protect-args", "-e", shlex.join(self.argv()[:-1])]
-        if pull:
-            for path in ('spec.json', 'receipt.json', 'status.json', 'input_manifest.json',
-                         'supervisor.json', 'remote.json', 'cancel.request', '.coragent', '.scratch'):
-                command.append('--exclude=/' + path)
-            command.extend([f"{self.host}:{destination}/", str(source) + "/"])
-        else:
-            target = f"{self.host}:{destination}" + ("/" if source.is_dir() else "")
-            command.extend([str(source) + ("/" if source.is_dir() else ""), target])
+        target = f"{self.host}:{destination}" + ("/" if source.is_dir() else "")
+        command.extend([str(source) + ("/" if source.is_dir() else ""), target])
         self.capture(command, timeout=self.transfer_timeout).check_returncode()
 
     def pull(self, source: str, destination: Path, *, recursive=False, root_dir: str | None = None):
