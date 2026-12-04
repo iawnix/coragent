@@ -103,6 +103,20 @@ directory / `.tar.gz` archive) to install an optional Domain Pack under
 ./install.sh pack remove chemical --install-root /absolute/coragent
 ```
 
+CoRAgent Core, Domain Packs, Qrun queues, and compute-node software environments
+have independent lifecycles. Pass `--core-only` to `./install.sh` to install or
+upgrade CoRAgent Core without touching Qrun daemons or compute environments, and
+manage Qrun or compute environments independently:
+
+```sh
+./install.sh qrun status --install-root /absolute/coragent
+./install.sh qrun install --install-root /absolute/coragent --manage-qrun local/main
+./install.sh qrun export --output /absolute/path/qrun
+./install.sh compute prepare --install-root /absolute/coragent --pack chemical --job-profile local/main:structure
+./install.sh compute verify --install-root /absolute/coragent
+./install.sh compute verify-tri --config /absolute/path/config.toml --platform cluster --nodes '["node1"]' --directory /absolute/verify-dir
+```
+
 Prepare scientific environments
 separately and bind their paths in `execution.platforms.<platform>.bindings`
 (or an entry override). The core installer does not provision scientific environments.

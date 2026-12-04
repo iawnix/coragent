@@ -101,6 +101,19 @@ def check_ownership() -> list[str]:
         path = ROOT / f"apps/agent/tasks/{name}.mjs"
         if re.search(r'from\s+[\'"][^\'\"]*(?:pi-durable|/runtime/|/host/)', path.read_text()):
             errors.append(f"task policy imports session infrastructure: {path.relative_to(ROOT)}")
+    # Qrun must remain a standalone stdlib-only executable that can be exported/deployed without CoRAgent.
+    qrun_path = ROOT / "backend/src/research_agent/jobs/qrun.py"
+    stdlib = sys.stdlib_module_names | {"__future__"}
+    for module, line in _imports(qrun_path):
+        top = module.split(".")[0]
+        if top not in stdlib:
+            errors.append(f"standalone qrun imports non-stdlib module {top!r}: {qrun_path.relative_to(ROOT)}:{line}")
+    # Generic compute installer must discover domain config sections from Domain Packs, never hardcode chemical backends.
+    job_install_path = ROOT / "packaging/coragent_packaging/installer/_job_install.py"
+    job_install_text = job_install_path.read_text(encoding="utf-8")
+    for forbidden in ("CORAGENT_NAME_RESOLVER_CONFIG", "cache/name-resolver", ".get('structure')", '.get("structure")'):
+        if forbidden in job_install_text:
+            errors.append(f"generic compute installer hardcodes domain-specific identifier {forbidden!r}: {job_install_path.relative_to(ROOT)}")
     return errors
 
 

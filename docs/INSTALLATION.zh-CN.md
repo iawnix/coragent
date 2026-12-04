@@ -101,6 +101,18 @@ password = "credential:smtp_password"
 ./install.sh pack remove chemical --install-root /absolute/coragent
 ```
 
+CoRAgent 核心、领域包（Domain Pack）、Qrun 队列与计算节点软件环境彼此解耦、可独立运维。
+升级或安装核心时传入 `--core-only` 可跳过 Qrun 与计算环境编排，通过独立子命令分别管理：
+
+```sh
+./install.sh qrun status --install-root /absolute/coragent
+./install.sh qrun install --install-root /absolute/coragent --manage-qrun local/main
+./install.sh qrun export --output /absolute/path/qrun
+./install.sh compute prepare --install-root /absolute/coragent --pack chemical --job-profile local/main:structure
+./install.sh compute verify --install-root /absolute/coragent
+./install.sh compute verify-tri --config /absolute/path/config.toml --platform cluster --nodes '["node1"]' --directory /absolute/verify-dir
+```
+
 科学计算环境独立准备后在 `execution.platforms.<platform>.bindings` 或入口覆盖中绑定。
 主安装器不创建科学环境；平台与 Qrun 参数采用 `PLATFORM/ENTRY`，见
 [计算平台](EXECUTION_PLATFORMS.zh-CN.md)。环境准备详见

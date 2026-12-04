@@ -312,6 +312,11 @@ def parse_args(argv: list[str] | None = None, *, use_environment: bool = True) -
         default=None,
         help="Optional Domain Pack ID (e.g. chemical), directory, or .tar.gz archive to install; repeatable. Default installs core only.",
     )
+    parser.add_argument(
+        "--core-only",
+        action="store_true",
+        help="Install or upgrade CoRAgent Core only, skipping managed Qrun and compute environment provisioning (manage them separately via './install.sh qrun' and './install.sh compute').",
+    )
     email = parser.add_argument_group("email notifications")
     email.add_argument("--email-binding", choices=sorted(EMAIL_PROVIDERS))
     email.add_argument("--email-preset", choices=sorted(SMTP_PRESETS))
@@ -339,6 +344,13 @@ def parse_args(argv: list[str] | None = None, *, use_environment: bool = True) -
                               if any(token.split('=', 1)[0] in action.option_strings for token in supplied)}
     from coragent_packaging.installer._configuration import apply
     apply(args)
+    if getattr(args, "core_only", False):
+        if any(getattr(args, opt, None) for opt in (
+            "job_profile", "verify_job_target", "manage_qrun",
+            "qrun_state_dir", "qrun_cpus", "qrun_memory_mb", "qrun_gpus", "qrun_policy", "qrun_python", "qrun_runtime",
+        )):
+            raise ValueError("--core-only cannot be combined with Qrun or compute provisioning options; use './install.sh qrun' or './install.sh compute'")
+        args.without_managed_qrun = True
     return args
 
 
@@ -2974,7 +2986,13 @@ def show_dry_run(args: argparse.Namespace) -> None:
     plan["phone_access"] = args.phone_access or "preserve existing or disabled"
     plan["web_auth_token"] = "[REDACTED]" if args.web_auth_token else None
     plan["link_enrollment_code"] = "[REDACTED]" if args.link_enrollment_code else None
+    plan["core_only"] = bool(getattr(args, "core_only", False))
     plan["packs"] = list(args.pack or [])
+    plan["decoupled_commands"] = {
+        "pack": "./install.sh pack <list|install|remove>",
+        "qrun": "./install.sh qrun <install|status|remove|export>",
+        "compute": "./install.sh compute <prepare|verify|verify-tri>",
+    }
     plan['scientific_execution'] = _job_install.preview(scientific)
     print(json.dumps({"dry_run": True, "plan": plan}, indent=2, sort_keys=True))
 

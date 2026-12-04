@@ -20,21 +20,22 @@ from tests.unit.test_remote_job_execution import cluster
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def options(tmp_path, *extra):
+def options(tmp_path, *extra, packs=('chemical',)):
     # These tests exercise the independent environment maintenance helper.
     profiles, remaining = [], []
     iterator = iter(extra)
     for value in iterator:
         if value == '--job-profile': profiles.append(next(iterator))
         else: remaining.append(value)
+    pack_args = [item for pack in packs for item in ('--pack', pack)]
     args = wizard.parse_args(['--install-root', str(tmp_path/'install'), '--conda-root', str(tmp_path/'conda'),
-                              *remaining], use_environment=False)
+                              *pack_args, *remaining], use_environment=False)
     args.job_profile = profiles
     return args
 
 
 def test_fresh_installation_has_no_execution_services_or_environment_provisioning(tmp_path, monkeypatch):
-    args = options(tmp_path)
+    args = options(tmp_path, packs=())
     monkeypatch.setattr(subprocess, 'run', lambda *_a, **_k: pytest.fail('empty installation must not run commands'))
     plan = jobs.plan(args)
     assert plan['settings'] is None and plan['resolver'] is None
@@ -268,7 +269,9 @@ def test_ssh_payload_contains_only_selected_target_resources(tmp_path, monkeypat
         assert command[0] == 'ssh' and command[-2] == 'cluster'
         payload = json.loads(kwargs['input'])
         assert payload['request'] == request
-        assert set(payload['bundle']) == {'packaging/coragent_packaging/installer/_job_target.py','packaging/coragent_packaging/installer/install_job_environment.py',
+        assert set(payload['bundle']) == {'packaging/coragent_packaging/installer/_job_target.py',
+            'packaging/coragent_packaging/installer/install_job_environment.py',
+            'packaging/coragent_packaging/installer/_conda_repair.py',
             'backend/src/research_agent/jobs/config_contract.py','backend/src/research_agent/jobs/environment_probe.py'}
         assert 'models.json' not in kwargs['input'] and 'auth.json' not in kwargs['input']
         return subprocess.CompletedProcess(command, 0, 'CORAGENT_PROVISION={"status":"environment_verified"}\n', '')

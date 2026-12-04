@@ -22,6 +22,28 @@ Qrun 接管。systemd 作为 Qrun 内部的进程管理机制。
 SSH 上传／回收模式需要两端都有 rsync；共享模式沿用现有文件系统验证。
 每个 Job 必须明确请求 CPU 和内存，可以由目标／软件默认配置提供。
 
+## 独立 Qrun 运维命令（与 CoRAgent 核心解耦）
+
+Qrun 是纯标准库、单文件的 Python 3.11+ 程序，可独立导出、部署、查询或卸载，
+无需重装或重启 CoRAgent 核心服务：
+
+```sh
+# 导出单文件可执行 qrun，可直接拷到无 CoRAgent 的算力节点运行
+./install.sh qrun export --output /absolute/path/qrun
+
+# 在本机或 SSH 节点部署完全独立的 Qrun 队列（不绑定任何 CoRAgent 安装实例）
+./install.sh qrun install --standalone \
+  --state-dir /home/USER/.local/state/qrun \
+  --work-root /home/USER/jobs --cpus 8 --memory-mb 16384
+
+# 针对既有安装独立管理 Qrun 池（不触碰 CoRAgent 核心升级）
+./install.sh qrun status --config /ABS/config.toml
+./install.sh qrun install --config /ABS/config.toml --manage-qrun com30/qrun \
+  --qrun-state-dir com30/qrun=/home/USER/.local/state/qrun \
+  --qrun-cpus com30/qrun=32 --qrun-memory-mb com30/qrun=65536
+./install.sh qrun remove --config /ABS/config.toml
+```
+
 ## 通过主安装器管理
 
 先在主配置 `config.toml` 声明平台和调度入口，可参考上述示例中的 execution 配置。

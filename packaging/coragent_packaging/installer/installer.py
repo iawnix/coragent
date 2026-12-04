@@ -75,13 +75,17 @@ def run_selected(root: Path, commit: str, options, component: str, remaining: li
 def install(argv: list[str]) -> int:
     if argv[:1] == ["pack"]:
         return module("_packs").main(argv[1:])
+    if argv[:1] == ["qrun"]:
+        return module("install_qrun").main(argv[1:])
+    if argv[:1] == ["compute"]:
+        return module("install_compute").main(argv[1:])
     component = "relay" if argv[:1] == ["relay"] else "agent"
     if component == "relay":
         argv = argv[1:]
     options, remaining = source_options(argv)
     implementation = module("install_link_relay" if component == "relay" else "install_wizard")
     if "--help" in remaining or "-h" in remaining:
-        print("Usage: install.sh [relay | pack <list|install|remove>] [options]\n"
+        print("Usage: install.sh [relay | pack <list|install|remove> | qrun <install|status|remove|export> | compute <prepare|verify|verify-tri>] [options]\n"
               "Source: --source {local,github,package} (default: github), --source-root PATH,\n"
               "        --coragent-repo URL, --coragent-ref REF\n"
               "Use --dry-run to preview without downloading or installing.\n", flush=True)

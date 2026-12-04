@@ -27,6 +27,29 @@ Staged SSH execution needs rsync at both ends; shared mode retains the existing
 filesystem-verification contract. CPU and memory requests must be explicit,
 including through target/backend defaults.
 
+## Standalone Qrun CLI (decoupled from CoRAgent Core)
+
+Qrun is a standalone, standard-library-only Python 3.11+ program and can be
+deployed, inspected, exported, or removed without reinstalling or restarting
+CoRAgent Core:
+
+```sh
+# Export standalone qrun executable for an independent compute node
+./install.sh qrun export --output /absolute/path/qrun
+
+# Deploy a standalone node pool without binding to a CoRAgent install root
+./install.sh qrun install --standalone \
+  --state-dir /home/USER/.local/state/qrun \
+  --work-root /home/USER/jobs --cpus 8 --memory-mb 16384
+
+# Manage installation-configured Qrun pools independently of Core upgrades
+./install.sh qrun status --config /ABS/config.toml
+./install.sh qrun install --config /ABS/config.toml --manage-qrun com30/qrun \
+  --qrun-state-dir com30/qrun=/home/USER/.local/state/qrun \
+  --qrun-cpus com30/qrun=32 --qrun-memory-mb com30/qrun=65536
+./install.sh qrun remove --config /ABS/config.toml
+```
+
 ## Main installer and uninstaller
 
 First declare the platform and scheduler entry in the main `config.toml`, using
