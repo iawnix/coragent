@@ -15,18 +15,12 @@ from pathlib import Path
 from typing import Any
 
 from .models import JobReceipt, JobSpec, JobState, JobStatus
+from .log_reader import empty_log_chunk, read_log_chunk, remote_script_source
 from .platform import ExecutionPlatform
 from .config_contract import execution_timeout
 from .process_environment import job_process_environment
 from .transport import LocalTransport, SSHTransport
 from .shared import SharedDirectory
-
-
-def _empty_log_chunk() -> dict[str, Any]:
-    return {
-        "available": False, "text": "", "offset": 0, "size_bytes": 0,
-        "identity": None, "reset": False, "truncated": False, "eof": True,
-    }
 
 
 def _now() -> str:
@@ -256,91 +250,11 @@ class StagedJobPlatform(ExecutionPlatform):
 
     @staticmethod
     def _read_local_log(base_dir: Path, parts: tuple[str, str], *, offset: int | None, limit: int, identity: str | None) -> dict[str, Any]:
-        # Walk with directory descriptors + O_NOFOLLOW so symlinks inside logs/ cannot escape.
-        try:
-            base_st = base_dir.lstat()
-        except FileNotFoundError:
-            return _empty_log_chunk()
-        if stat.S_ISLNK(base_st.st_mode) or not stat.S_ISDIR(base_st.st_mode):
-            raise ValueError("unsafe job log directory")
-        dir_fd = os.open(str(base_dir), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        try:
-            try:
-                logs_fd = os.open(parts[0], os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dir_fd)
-            except FileNotFoundError:
-                return _empty_log_chunk()
-            try:
-                try:
-                    file_fd = os.open(parts[1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=logs_fd)
-                except FileNotFoundError:
-                    return _empty_log_chunk()
-            finally:
-                os.close(logs_fd)
-        except OSError as exc:
-            raise ValueError("unsafe job log path (symlink or inaccessible directory)") from exc
-        finally:
-            os.close(dir_fd)
-        with os.fdopen(file_fd, "rb") as handle:
-            info = os.fstat(handle.fileno())
-            if not stat.S_ISREG(info.st_mode):
-                raise ValueError("job log is not a regular file")
-            file_identity = f"{info.st_dev}:{info.st_ino}"
-            reset = offset is not None and (offset > info.st_size or (identity is not None and identity != file_identity))
-            start = max(0, info.st_size - limit) if offset is None else (0 if reset else offset)
-            handle.seek(start)
-            data = handle.read(limit)
-            end = handle.tell()
-            return {
-                "available": True,
-                "text": data.decode("utf-8", errors="replace"),
-                "offset": end,
-                "size_bytes": info.st_size,
-                "identity": file_identity,
-                "reset": reset,
-                "truncated": start > 0,
-                "eof": end >= info.st_size,
-            }
+        return read_log_chunk(base_dir, parts[0], parts[1], offset=offset, limit=limit, identity=identity)
 
     def _read_remote_log(self, remote_dir: str, parts: tuple[str, str], *, offset: int | None, limit: int, identity: str | None) -> dict[str, Any]:
-        script = (
-            "import base64, json, os, stat, sys\n"
-            "base, sub, name, off_s, lim_s, ident = sys.argv[1:7]\n"
-            "off = None if off_s == '' else int(off_s)\n"
-            "lim = int(lim_s)\n"
-            "ident = None if ident == '' else ident\n"
-            "try:\n"
-            "    dfd = os.open(base, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)\n"
-            "except FileNotFoundError:\n"
-            "    print(json.dumps({'available': False})); sys.exit(0)\n"
-            "try:\n"
-            "    try:\n"
-            "        lfd = os.open(sub, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dfd)\n"
-            "    except FileNotFoundError:\n"
-            "        print(json.dumps({'available': False})); sys.exit(0)\n"
-            "    try:\n"
-            "        try:\n"
-            "            ffd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=lfd)\n"
-            "        except FileNotFoundError:\n"
-            "            print(json.dumps({'available': False})); sys.exit(0)\n"
-            "    finally:\n"
-            "        os.close(lfd)\n"
-            "finally:\n"
-            "    os.close(dfd)\n"
-            "with os.fdopen(ffd, 'rb') as f:\n"
-            "    st = os.fstat(f.fileno())\n"
-            "    if not stat.S_ISREG(st.st_mode):\n"
-            "        sys.stderr.write('job log is not a regular file\\n'); sys.exit(2)\n"
-            "    fid = f'{st.st_dev}:{st.st_ino}'\n"
-            "    rst = off is not None and (off > st.st_size or (ident is not None and ident != fid))\n"
-            "    start = max(0, st.st_size - lim) if off is None else (0 if rst else off)\n"
-            "    f.seek(start)\n"
-            "    data = f.read(lim)\n"
-            "    end = f.tell()\n"
-            "    print(json.dumps({'available': True, 'data_b64': base64.b64encode(data).decode('ascii'),"
-            " 'offset': end, 'size_bytes': st.st_size, 'identity': fid, 'reset': rst, 'truncated': start > 0, 'eof': end >= st.st_size}))\n"
-        )
         argv = [
-            "python3", "-B", "-c", script,
+            "python3", "-B", "-c", remote_script_source(),
             remote_dir, parts[0], parts[1],
             "" if offset is None else str(offset),
             str(limit),
@@ -351,7 +265,7 @@ class StagedJobPlatform(ExecutionPlatform):
             raise RuntimeError("remote job log read failed: " + result.stderr.strip()[:2000])
         payload = json.loads(result.stdout)
         if not payload.get("available"):
-            return _empty_log_chunk()
+            return empty_log_chunk()
         raw = base64.b64decode(payload["data_b64"])
         return {
             "available": True,
@@ -384,7 +298,7 @@ class StagedJobPlatform(ExecutionPlatform):
         if receipt.metadata.get("submission_error"):
             return {
                 "job_id": receipt.job_id, "platform": self.name, "stream": stream, "source": "local",
-                **_empty_log_chunk(), "state": JobState.FAILED.value, "finished": True,
+                **empty_log_chunk(), "state": JobState.FAILED.value, "finished": True,
             }
         current = self.status(receipt)
         finished = current.state in self._TERMINAL_LOG_STATES

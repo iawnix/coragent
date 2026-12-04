@@ -34,13 +34,15 @@ _WRITER_MARKER = "operations/transactions/writer-version.json"
 
 def read_json(path: Path):
     """Read your writes when composing mutations inside one transaction."""
-    path = Path(path).resolve()
+    from .io import read_json as _read_json_safe
+    raw_path = Path(path)
+    resolved = raw_path.resolve()
     staging = _STAGING.get()
-    if staging is not None and path.is_relative_to(staging[0]):
-        relative = str(path.relative_to(staging[0]))
+    if staging is not None and resolved.is_relative_to(staging[0]):
+        relative = str(resolved.relative_to(staging[0]))
         if relative in staging[1]:
             return copy.deepcopy(staging[1][relative])
-    return json.loads(path.read_text(encoding="utf-8"))
+    return _read_json_safe(raw_path)
 
 
 class TransactionError(RuntimeError):

@@ -601,16 +601,17 @@ def job_logs(root, row, request):
             if not stat.S_ISREG(info.st_mode):
                 raise ValueError('log is not a regular file')
             identity = str(info.st_dev) + ':' + str(info.st_ino)
-            reset = offset is not None and (offset > info.st_size or request.get('identity') != identity)
+            requested_identity = request.get('identity')
+            reset = offset is not None and (offset > info.st_size or (requested_identity is not None and requested_identity != identity))
             start = max(0, info.st_size - limit) if offset is None else (0 if reset else offset)
             file.seek(start)
             data = file.read(limit)
             end = file.tell()
             return {'id': str(row['seq']), 'stream': stream, 'available': True, 'text': data.decode('utf-8', errors='replace'),
-                    'offset': end, 'identity': identity, 'reset': reset, 'truncated': start > 0,
+                    'offset': end, 'size_bytes': info.st_size, 'identity': identity, 'reset': reset, 'truncated': start > 0,
                     'eof': end >= info.st_size, 'finished': row['state'] in TERMINAL}
-    return {'id': str(row['seq']), 'stream': stream, 'available': False, 'text': '', 'offset': 0,
-            'identity': None, 'eof': True, 'finished': row['state'] in TERMINAL}
+    return {'id': str(row['seq']), 'stream': stream, 'available': False, 'text': '', 'offset': 0, 'size_bytes': 0,
+            'identity': None, 'reset': False, 'truncated': False, 'eof': True, 'finished': row['state'] in TERMINAL}
 
 
 def open_log(path):

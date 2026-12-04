@@ -353,7 +353,7 @@ class AppLayout:
             has_top_raw = section_name in document
             if not has_pack_raw and not has_top_raw:
                 projections[pack_target] = None
-                if legacy_target.exists() or section_name == 'name_resolver':
+                if legacy_target.exists():
                     projections[legacy_target] = None
                 status[section_name] = {'state': 'not_configured', 'pack_id': pack_id}
                 continue

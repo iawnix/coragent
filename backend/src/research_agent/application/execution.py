@@ -359,12 +359,12 @@ def dispatch(operation: str, params: dict[str, Any]) -> dict[str, Any]:
             observe_execution(root, SimpleNamespace(**intent), value)
             return value
         elif operation == "logs":
-            from ..jobs.staged import _empty_log_chunk
+            from ..jobs.log_reader import empty_log_chunk
             intent = json.loads(intent_path.read_text())
             return {
                 "job_id": intent["job_id"], "platform": intent["platform"],
                 "stream": params.get("stream", "stdout"), "source": "local",
-                **_empty_log_chunk(), "state": "unknown", "finished": False,
+                **empty_log_chunk(), "state": "unknown", "finished": False,
             }
         else:
             raise
