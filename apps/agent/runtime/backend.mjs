@@ -308,7 +308,7 @@ export async function recoverSessionCatalog({ sessions, workspaceCatalog, openSe
         await openSession(summary);
         result.recovered += 1;
       } catch (cause) {
-        result.failures.push({ workspace_id: summary.workspaceId, session_id: summary.id,
+        result.failures.push({ workspace_id: summary.workspaceId, session_id: summary.id ?? summary.sessionId ?? null,
           code: cause.code || "session_recovery_failed", message: cause.message });
       }
     }
