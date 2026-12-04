@@ -71,7 +71,13 @@ Keep handler credentials in the installation credential store; discovery does no
   and whether storage/software values came from the platform or entry. Binding presence is not readiness.
 - `job_resolve_target` resolves the structured selection and pins its route digest.
 - `job_resources` queries the selected handler. Qrun reports pool capacity, reservation, free capacity,
-  observed usage and enforcement. Other current handlers return unknown capacity; unknown is not zero.
+  observed usage and enforcement. TRI reports per-node capacity, reservation and free capacity (excluding
+  offline/held nodes, honoring `CORAGENT_TRI_NODE` when pinned), and multi-node `automatic_placement`
+  verifies that a single schedulable node fits each work item. PBS/Torque/Slurm return unknown capacity;
+  unknown is not zero.
+- `job_logs` reads bounded slices of `stdout`, `stderr`, `scheduler_stdout` or `scheduler_stderr` across
+  local, SSH, staged and shared platforms without mutating Job state; omit `offset` to tail or pass the
+  returned `offset` and `identity` for incremental reads.
 - Preparation uses `--platform Com30 --scheduler-entry qrun`. Scientific `--executor chemical.xtb`
   selects a recipe; it does not select the scheduler. Process variables use only `environment`.
 - `job_start` checks selection, software evidence, input hashes, resources and task admission budgets.

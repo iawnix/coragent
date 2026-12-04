@@ -310,6 +310,66 @@
       }
     },
     {
+      "id": "job_logs",
+      "domain": "runtime",
+      "effect": "read",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string"
+          },
+          "event_id": {
+            "type": "string"
+          },
+          "stream": {
+            "enum": [
+              "stdout",
+              "stderr",
+              "scheduler_stdout",
+              "scheduler_stderr"
+            ]
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65536
+          },
+          "identity": {
+            "type": "string",
+            "maxLength": 256
+          }
+        },
+        "anyOf": [
+          {
+            "required": [
+              "job_id"
+            ]
+          },
+          {
+            "required": [
+              "event_id"
+            ]
+          }
+        ],
+        "additionalProperties": false
+      },
+      "examples": [
+        {
+          "job_id": "job_1",
+          "stream": "stdout",
+          "limit": 4096
+        }
+      ],
+      "result": {
+        "$ref": "results.json#/commands/job_logs"
+      }
+    },
+    {
       "id": "job_collect",
       "domain": "runtime",
       "schema": {
@@ -615,6 +675,9 @@
               },
               "memory_mb": {
                 "type": "number"
+              },
+              "gpus": {
+                "type": "number"
               }
             },
             "additionalProperties": false,
@@ -634,6 +697,9 @@
               },
               "memory_mb": {
                 "type": "number"
+              },
+              "gpus": {
+                "type": "number"
               }
             },
             "additionalProperties": false,
@@ -652,6 +718,9 @@
                 "type": "number"
               },
               "memory_mb": {
+                "type": "number"
+              },
+              "gpus": {
                 "type": "number"
               }
             },

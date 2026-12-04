@@ -179,7 +179,7 @@ test("core tool adapters preserve command identity and inject trusted bindings",
   const examples = {
     research_read: {}, research_search: { query: "evidence" }, research_create: { goal: "Investigate" },
     research_update: { node_id: "node_1", note: "Observed" }, research_result: { node_id: "node_1", conclusion: "Uncertain" },
-    job_start: { node_id: "node_1", command: ["true"] }, job_status: { job_id: "job_1" },
+    job_start: { node_id: "node_1", command: ["true"] }, job_status: { job_id: "job_1" }, job_logs: { job_id: "job_1" },
     job_collect: { job_id: "job_1" }, job_cancel: { job_id: "job_1" }, job_probe: {}, job_platforms: {}, job_resources: {}, job_reconcile: { job_id: "job_1" },
     artifact_create: { name: "report.txt", content: "Evidence" }, artifact_register: { path: "input.txt" }, artifact_read: { artifact_id: "art_1" },
   };

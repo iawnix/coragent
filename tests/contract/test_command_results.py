@@ -78,6 +78,7 @@ def test_all_command_results_match_actual_api_replies(command_workspace):
                 break
             assert time.monotonic() < deadline, 'local fixture did not finish'
             time.sleep(.02)
+        call('job_logs', job_id=job['job_id'], stream='stdout')
         call('job_reconcile', job_id=job['job_id'])
         call('job_cancel', job_id=job['job_id'])
         call('job_collect', job_id=job['job_id'])
@@ -119,6 +120,6 @@ def test_result_schemas_cover_non_success_variants():
 
 
 def test_result_catalog_is_complete_and_schemas_are_well_formed():
-    assert len(COMMAND_DEFINITIONS) == 24
+    assert len(COMMAND_DEFINITIONS) == 25
     for definition in COMMAND_DEFINITIONS.values():
         Draft202012Validator.check_schema(definition['result'])

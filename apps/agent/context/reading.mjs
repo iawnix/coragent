@@ -1,4 +1,4 @@
-const PASSIVE = new Set(["task_read", "read", "grep", "find", "ls", "research_read", "research_search", "artifact_read", "job_status"]);
+const PASSIVE = new Set(["task_read", "read", "grep", "find", "ls", "research_read", "research_search", "artifact_read", "job_status", "job_logs"]);
 
 /** Advisory from the recent visible tool sequence; never a permission or stop rule. */
 export function readingAdvisory(messages) {

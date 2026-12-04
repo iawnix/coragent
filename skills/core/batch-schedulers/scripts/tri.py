@@ -54,6 +54,7 @@ LEGACY_COMMANDS = {
 }
 UNIFIED_SUBCOMMANDS = {
     "probe": "ls",
+    "nodes": "node",
     "submit": "sub",
     "recover": "show",
     "status": "show",
@@ -156,6 +157,128 @@ def observation(task):
                 "resource_failure": resource_kind}}
 
 
+def _nonneg_int(record, *keys):
+    for key in keys:
+        value = record.get(key)
+        if type(value) is int and value >= 0:
+            return value
+    return None
+
+
+def _memory_mb(record, mb_keys, byte_keys):
+    for key in mb_keys:
+        value = record.get(key)
+        if type(value) is int and value >= 0:
+            return value
+    for key in byte_keys:
+        value = record.get(key)
+        if type(value) is int and value >= 0:
+            return value // (1024 * 1024)
+    return None
+
+
+def _node_online(record):
+    if isinstance(record.get("online"), bool):
+        return record["online"]
+    state = str(record.get("status") or record.get("state") or "").lower()
+    return state in {"online", "ready", "active", "idle", "busy", "hold", "held", "quarantined"}
+
+
+def _node_held(record):
+    for key in ("hold", "held", "quarantined", "draining"):
+        if record.get(key) is True:
+            return True
+    state = str(record.get("status") or record.get("state") or "").lower()
+    return state in {"hold", "held", "quarantined", "draining"}
+
+
+def _normalize_node(record):
+    if not isinstance(record, dict):
+        return None
+    name = record.get("name") or record.get("node")
+    if not isinstance(name, str) or not name:
+        return None
+    cap_cpus = _nonneg_int(record, "cpus", "total_cpus", "cpu_total")
+    cap_mem = _memory_mb(record, ("memory_mb", "total_memory_mb"), ("memory_bytes", "total_memory_bytes", "mem_bytes", "mem_total_bytes"))
+    if cap_cpus is None or cap_mem is None:
+        return None
+    res_cpus = _nonneg_int(record, "used_cpus", "reserved_cpus", "allocated_cpus")
+    free_cpus = _nonneg_int(record, "free_cpus", "available_cpus")
+    if res_cpus is None and free_cpus is not None:
+        res_cpus = max(0, cap_cpus - free_cpus)
+    elif free_cpus is None and res_cpus is not None:
+        free_cpus = max(0, cap_cpus - res_cpus)
+    elif res_cpus is None and free_cpus is None:
+        return None
+    res_mem = _memory_mb(record, ("used_memory_mb", "reserved_memory_mb", "allocated_memory_mb"),
+                         ("used_memory_bytes", "reserved_memory_bytes", "allocated_memory_bytes", "used_mem_bytes", "reserved_mem_bytes"))
+    free_mem = _memory_mb(record, ("free_memory_mb", "available_memory_mb"),
+                          ("free_memory_bytes", "available_memory_bytes", "free_mem_bytes", "available_mem_bytes"))
+    if res_mem is None and free_mem is not None:
+        res_mem = max(0, cap_mem - free_mem)
+    elif free_mem is None and res_mem is not None:
+        free_mem = max(0, cap_mem - res_mem)
+    elif res_mem is None and free_mem is None:
+        return None
+    cap_gpus = _nonneg_int(record, "gpus", "total_gpus", "gpu_total")
+    res_gpus = _nonneg_int(record, "used_gpus", "reserved_gpus", "allocated_gpus")
+    free_gpus = _nonneg_int(record, "free_gpus", "available_gpus")
+    has_gpus = cap_gpus is not None and (cap_gpus > 0 or res_gpus is not None or free_gpus is not None)
+    if has_gpus:
+        if res_gpus is None and free_gpus is not None:
+            res_gpus = max(0, cap_gpus - free_gpus)
+        elif free_gpus is None and res_gpus is not None:
+            free_gpus = max(0, cap_gpus - res_gpus)
+        elif res_gpus is None and free_gpus is None:
+            res_gpus, free_gpus = 0, cap_gpus
+    online = _node_online(record)
+    held = _node_held(record)
+    schedulable = online and not held
+    capacity = {"cpus": cap_cpus, "memory_mb": cap_mem, **({"gpus": cap_gpus} if has_gpus else {})}
+    reserved = {"cpus": res_cpus, "memory_mb": res_mem, **({"gpus": res_gpus} if has_gpus else {})}
+    free = {"cpus": free_cpus if schedulable else 0, "memory_mb": free_mem if schedulable else 0,
+            **({"gpus": free_gpus if schedulable else 0} if has_gpus else {})}
+    return {"name": name, "online": online, "held": held, "schedulable": schedulable,
+            "capacity": capacity, "reserved": reserved, "free": free}
+
+
+def observe_resources():
+    if _use_legacy_overrides():
+        return None
+    raw = native("nodes", "--json")
+    items = raw.get("nodes") if isinstance(raw, dict) else raw
+    if not isinstance(items, list):
+        return None
+    requested_node = os.environ.get("CORAGENT_TRI_NODE")
+    parsed = []
+    for item in items:
+        node = _normalize_node(item)
+        if node is None:
+            return None
+        if requested_node and node["name"] != requested_node:
+            continue
+        parsed.append(node)
+    if requested_node and not parsed:
+        return {"online": True, "stale": False, "paused": True, "placement_scope": "per_node",
+                "memory_enforcement": "cgroup", "requested_node": requested_node, "nodes": [],
+                "capacity": {"cpus": 0, "memory_mb": 0}, "reserved": {"cpus": 0, "memory_mb": 0},
+                "free": {"cpus": 0, "memory_mb": 0}}
+    if not parsed:
+        return None
+    schedulable = [node for node in parsed if node["schedulable"]]
+    include_gpus = any("gpus" in node["capacity"] for node in parsed)
+    keys = ("cpus", "memory_mb", "gpus") if include_gpus else ("cpus", "memory_mb")
+    capacity = {key: sum(node["capacity"].get(key, 0) for node in schedulable) for key in keys}
+    reserved = {key: sum(node["reserved"].get(key, 0) for node in schedulable) for key in keys}
+    free = {key: sum(node["free"].get(key, 0) for node in schedulable) for key in keys}
+    queue = {"online": True, "stale": False, "paused": len(schedulable) == 0,
+             "placement_scope": "per_node", "memory_enforcement": "cgroup",
+             "capacity": capacity, "reserved": reserved, "free": free, "nodes": parsed}
+    if requested_node:
+        queue["requested_node"] = requested_node
+    return queue
+
+
 def handle(request):
     if request.get("schema_version") != SCHEMA:
         raise ValueError("unsupported external Job protocol")
@@ -171,7 +294,12 @@ def handle(request):
             if not shutil.which(executable):
                 return {"schema_version": SCHEMA, "available": False, "error": f"missing command: {executable}"}
         native("probe", "--json")
-        return {"schema_version": SCHEMA, "available": True}
+        queue = None
+        try:
+            queue = observe_resources()
+        except (QueueError, OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+            queue = None
+        return {"schema_version": SCHEMA, "available": True, **({"queue": queue} if queue is not None else {})}
     if action == "submit":
         resources = request.get("resources", {})
         if request.get("queue") or resources.get("select"):

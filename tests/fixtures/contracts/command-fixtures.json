@@ -67,6 +67,14 @@
       "params": {}
     },
     {
+      "command": "job_logs",
+      "params": {
+        "job_id": "job_1",
+        "stream": "stdout",
+        "limit": 4096
+      }
+    },
+    {
       "command": "job_collect",
       "params": {}
     },

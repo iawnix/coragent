@@ -798,8 +798,7 @@ def test_node_acceptance_checks_each_selected_node_and_keeps_unverified_backends
             assert row['untested_backends'] == ['uncovered']
             assert not (tmp_path / 'acceptance' / node / 'config.toml').exists()
     assert len(tasks(state)) == 2
-    for task, node in zip(tasks(state), ('fed1', 'fed2')):
-        assert task['arguments'][task['arguments'].index('--node') + 1] == node
+    assert sorted(task['arguments'][task['arguments'].index('--node') + 1] for task in tasks(state)) == ['fed1', 'fed2']
     if not failure:
         assert not list(Path(config['work_root']).glob('.coragent-acceptance-*'))
 
@@ -864,3 +863,39 @@ def test_existing_submission_evidence_is_never_classified_as_preflight_rejection
         platform.start(request)
     assert platform.status(receipt).state == JobState.QUEUED
     assert len(tasks(state)) == 1
+
+
+def test_tri_resources_observation_reports_per_node_capacity_and_filters_held_or_pinned_nodes(queue, tmp_path, monkeypatch):
+    from research_agent.application.execution import dispatch
+    root, _request, state = application_queue(queue, tmp_path, monkeypatch)
+    (state / 'nodes.json').write_text(json.dumps({
+        'nodes': [
+            {'name': 'fed1', 'online': True, 'hold': False, 'cpus': 16, 'used_cpus': 4,
+             'memory_bytes': 32768 * 1024**2, 'used_memory_bytes': 8192 * 1024**2, 'gpus': 2, 'used_gpus': 1},
+            {'name': 'fed2', 'online': True, 'hold': True, 'cpus': 16, 'used_cpus': 0,
+             'memory_bytes': 32768 * 1024**2, 'used_memory_bytes': 0, 'gpus': 2, 'used_gpus': 0},
+            {'name': 'fed3', 'online': False, 'hold': False, 'cpus': 8, 'used_cpus': 0,
+             'memory_bytes': 16384 * 1024**2, 'used_memory_bytes': 0, 'gpus': 0, 'used_gpus': 0},
+        ]
+    }))
+    observed = dispatch('resources', {'root': str(root)})
+    assert observed['available'] is True
+    assert observed['executor'] == 'tri'
+    assert observed['memory_enforcement'] == 'cgroup'
+    assert observed['capacity'] == {'cpus': 16, 'memory_mb': 32768, 'gpus': 2}
+    assert observed['reserved'] == {'cpus': 4, 'memory_mb': 8192, 'gpus': 1}
+    assert observed['free'] == {'cpus': 12, 'memory_mb': 24576, 'gpus': 1}
+    obs = observed['scheduler_observation']
+    assert obs['placement_scope'] == 'per_node'
+    assert obs['paused'] is False
+    assert [n['name'] for n in obs['nodes']] == ['fed1', 'fed2', 'fed3']
+    assert obs['nodes'][1]['schedulable'] is False
+    assert obs['nodes'][1]['free'] == {'cpus': 0, 'memory_mb': 0, 'gpus': 0}
+
+    # Pinned to a held node -> paused with zero free capacity.
+    config_env = {**queue[0]['handler_environment'], 'CORAGENT_TRI_NODE': 'fed2'}
+    pinned = ExternalJobPlatform({**queue[0], 'handler_environment': config_env}).probe(spec(tmp_path, command=('/bin/true',)))
+    assert pinned['available'] is True
+    assert pinned['queue']['paused'] is True
+    assert pinned['queue']['free'] == {'cpus': 0, 'memory_mb': 0, 'gpus': 0}
+    assert pinned['queue']['requested_node'] == 'fed2'

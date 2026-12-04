@@ -167,6 +167,7 @@ COMMAND_HANDLERS = {
     "research_allocate_task": _research_allocate_task,
     "job_start": _job("start"),
     "job_status": _job("status"),
+    "job_logs": _job("logs"),
     "job_collect": _job("collect"),
     "job_cancel": _job("cancel"),
     "job_probe": _job("probe"),

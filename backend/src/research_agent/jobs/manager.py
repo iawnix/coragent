@@ -40,6 +40,19 @@ class JobManager:
     def job_reconcile(self, receipt: JobReceipt) -> JobStatus:
         return self._platform(receipt.platform).reconcile(receipt)
 
+    def job_logs(
+        self,
+        receipt: JobReceipt,
+        *,
+        stream: str = "stdout",
+        offset: int | None = None,
+        limit: int = 16384,
+        identity: str | None = None,
+    ) -> dict[str, Any]:
+        return self._platform(receipt.platform).logs(
+            receipt, stream=stream, offset=offset, limit=limit, identity=identity
+        )
+
     def receipt_from_disk(self, path: str) -> JobReceipt:
         """Load a durable receipt and reconcile it through its platform."""
         # Receipt loading is platform-specific because remote adapters carry

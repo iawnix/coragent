@@ -134,6 +134,34 @@ def recover(scheduler, request, journal):
     return next(iter(matches), None)
 
 
+RESERVED_LONG_EXTRA_FLAGS = frozenset({
+    "--", "--parsable", "--comment", "--job-name", "--chdir",
+    "--output", "--error", "--wrap", "--requeue", "--no-requeue", "--export",
+})
+RESERVED_SHORT_EXTRA_FLAGS = frozenset({
+    "-J", "-D", "-o", "-e", "-N", "-v", "-V", "-r", "-m",
+})
+
+
+def _extra_args(request):
+    raw = request.get("extra_args")
+    if raw is None:
+        return []
+    if not isinstance(raw, list) or len(raw) > 32:
+        raise ValueError("extra_args must be an array of at most 32 strings")
+    checked_args = []
+    for item in raw:
+        if not isinstance(item, str) or not item or len(item) > 256 or any(ch in item for ch in "\n\r\0"):
+            raise ValueError("extra_args contains an invalid argument")
+        head = item.split("=", 1)[0]
+        if head in RESERVED_LONG_EXTRA_FLAGS:
+            raise ValueError("extra_args cannot override reserved scheduler flag: " + head)
+        if any(item == flag or item.startswith(flag) for flag in RESERVED_SHORT_EXTRA_FLAGS):
+            raise ValueError("extra_args cannot override reserved scheduler flag: " + item[:2])
+        checked_args.append(item)
+    return checked_args
+
+
 def submit_arguments(scheduler, request):
     resources = request.get("resources", {})
     timeout = request.get("timeout_seconds")
@@ -151,9 +179,12 @@ def submit_arguments(scheduler, request):
             raise ValueError("walltime must be positive")
         timeout = min(timeout, seconds) if timeout is not None else seconds
     directory = request["cwd"]
+    extra = _extra_args(request)
     if scheduler == "slurm":
         if "select" in resources:
             raise ValueError("Slurm resources use cpus, memory_mb and gpus")
+        if request.get("gres") and "gpus" in resources:
+            raise ValueError("Slurm accepts gres or resources.gpus, not both")
         args = ["--parsable", "--no-requeue", "--comment=" + request["request_id"],
                 "--job-name=" + request["job_id"], "--chdir=" + directory,
                 "--output=" + directory + "/logs/scheduler.stdout", "--error=" + directory + "/logs/scheduler.stderr"]
@@ -162,20 +193,39 @@ def submit_arguments(scheduler, request):
                 args.append(f"--{flag}={resources[field]}")
         if request.get("queue"):
             args.append("--partition=" + request["queue"])
+        for field, flag in (("account", "account"), ("qos", "qos"), ("constraint", "constraint"), ("gres", "gres")):
+            if request.get(field):
+                args.append(f"--{flag}={request[field]}")
         if timeout is not None:
             args.append("--time=" + str(math.ceil(timeout / 60)))
-        return "sbatch", args + [request["script"]]
+        return "sbatch", args + extra + [request["script"]]
+    for unsupported in ("qos", "constraint"):
+        if request.get(unsupported):
+            raise ValueError(f"{scheduler} does not support {unsupported}")
+    if scheduler == "pbs" and request.get("gres"):
+        raise ValueError("pbs does not support gres; use select or resources.gpus")
     args = ["-N", "ca" + request["request_id"][-12:], "-v", "CORAGENT_REQUEST_ID=" + request["request_id"],
             "-m", "n", "-r", "n", "-o", directory + "/logs/scheduler.stdout", "-e", directory + "/logs/scheduler.stderr"]
     if request.get("queue"):
         args += ["-q", request["queue"]]
+    if request.get("account"):
+        args += ["-A", request["account"]]
     if scheduler == "torque":
-        if {"select", "gpus"} & resources.keys():
-            raise ValueError("Torque handler supports cpus and memory_mb; configure site GPU syntax in this script")
+        if "select" in resources:
+            raise ValueError("Torque does not support PBS select; use cpus, memory_mb, gpus or gres")
+        if request.get("gres") and "gpus" in resources:
+            raise ValueError("Torque accepts gres or resources.gpus, not both")
+        node_spec = ["1"]
         if "cpus" in resources:
-            args += ["-l", "nodes=1:ppn=" + str(resources["cpus"])]
+            node_spec.append("ppn=" + str(resources["cpus"]))
+        if "gpus" in resources:
+            node_spec.append("gpus=" + str(resources["gpus"]))
+        if len(node_spec) > 1:
+            args += ["-l", "nodes=" + ":".join(node_spec)]
         if "memory_mb" in resources:
             args += ["-l", "mem=" + str(resources["memory_mb"]) + "mb"]
+        if request.get("gres"):
+            args += ["-l", "gres=" + request["gres"]]
     else:
         if "select" in resources and {"cpus", "memory_mb", "gpus"} & resources.keys():
             raise ValueError("use select or individual resource fields")
@@ -187,7 +237,7 @@ def submit_arguments(scheduler, request):
     if timeout is not None:
         seconds = math.ceil(timeout)
         args += ["-l", f"walltime={seconds//3600:02}:{seconds//60%60:02}:{seconds%60:02}"]
-    return "qsub", args + [request["script"]]
+    return "qsub", args + extra + [request["script"]]
 
 
 def status(scheduler, request, journal):

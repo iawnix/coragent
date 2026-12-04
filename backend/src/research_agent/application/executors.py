@@ -319,6 +319,10 @@ def main():
     parser.add_argument("--walltime", help="Job time limit HH:MM:SS")
     parser.add_argument("--queue", help="Scheduler queue, subject to configured permissions")
     parser.add_argument("--queue-wait-seconds", type=int, help="Maximum scheduler queue wait")
+    parser.add_argument("--account", help="Scheduler billing account / project")
+    parser.add_argument("--qos", help="Slurm QoS name")
+    parser.add_argument("--constraint", help="Slurm node constraint expression")
+    parser.add_argument("--gres", help="Generic resource specification (Slurm/Torque)")
     parser.add_argument("--output", help="Save a Job request (not calculation results); relative paths resolve from the command cwd. Print request_file and request_sha256 for job_start")
     parser.add_argument("arguments", nargs=argparse.REMAINDER)
     args = parser.parse_args()
@@ -359,7 +363,10 @@ def main():
     options = {"dependencies": args.dependency, "collect": args.collect, "work_id": args.work_id, "input_artifact_ids": args.input_artifact}
     options['submission'] = {'resources': {key: value for key, value in {
         'cpus': args.cpus, 'memory_mb': args.job_memory_mb, 'gpus': args.gpus, 'walltime': args.walltime}.items() if value is not None},
-        **{key: value for key, value in {'queue': args.queue, 'queue_wait_seconds': args.queue_wait_seconds}.items() if value is not None}}
+        **{key: value for key, value in {
+            'queue': args.queue, 'queue_wait_seconds': args.queue_wait_seconds,
+            'account': args.account, 'qos': args.qos, 'constraint': args.constraint, 'gres': args.gres,
+        }.items() if value is not None}}
     try:
         target = preparation_target(load_job_config(config_path), selection)
         request = (prepare_script(config_path, target_identity(target), args.backend, args.script, arguments, **options)

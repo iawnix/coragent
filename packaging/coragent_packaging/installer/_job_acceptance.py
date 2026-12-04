@@ -24,7 +24,10 @@ from coragent_packaging.installer._job_install import profiles, resource, write_
 from research_agent.application.api import execute
 from research_agent.application.environment_check import check_environments
 from research_agent.application.executors import prepare, prepare_script
-from research_agent.jobs.config_contract import binding_digest, configured_targets, load_job_config, target_identity, target_key
+from research_agent.jobs.config_contract import (
+    binding_digest, configured_targets, load_job_config, resolve_job_config_path,
+    scoped_job_config, target_identity, target_key,
+)
 from research_agent.jobs.staged import staged_directory
 from research_agent.research.workspace import initialize_workspace, admit_research_workspace
 
@@ -81,20 +84,25 @@ def run_job(root, request, timeout):
             if not collected_outputs:
                 execute('job_collect', root, {'job_id': receipt['job_id']})
             from research_agent.jobs import platforms_from_config
-            settings = load_job_config(os.environ['CORAGENT_JOB_CONFIG'])
+            active_config = resolve_job_config_path()
+            settings = load_job_config(active_config)
             target = configured_targets(settings)[target_key(request['execution_target'])]
             remote = receipt['metadata']['remote_dir']
             expected = staged_directory(target['work_root'], receipt['cwd'], receipt['job_id'], receipt['workspace_id'],
                                         receipt['metadata']['execution_id'])
             if remote != expected:
                 raise RuntimeError('acceptance_cleanup_path_mismatch')
-            platform = platforms_from_config(Path(os.environ['CORAGENT_JOB_CONFIG']))[0][target_key(request['execution_target'])]
+            platform = platforms_from_config(Path(active_config))[0][target_key(request['execution_target'])]
             platform.run_command('rm -rf -- ' + shlex.quote(remote))
 
 
 def accept(config, package, directory, targets, timeout, *, bindings_only=False, expected_node=None):
-    os.environ['CORAGENT_JOB_CONFIG'] = str(config)
     os.environ['CORAGENT_PACKAGE_ROOT'] = str(package)
+    with scoped_job_config(config):
+        return _accept_scoped(config, package, directory, targets, timeout, bindings_only=bindings_only, expected_node=expected_node)
+
+
+def _accept_scoped(config, package, directory, targets, timeout, *, bindings_only=False, expected_node=None):
     settings = load_job_config(config)
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     available = profiles(package)

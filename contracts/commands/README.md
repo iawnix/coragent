@@ -25,6 +25,7 @@ results.json declares JSON response DTOs, including read variants and unsuccessf
 | `job_resolve_target` |  |  |
 | `job_start` |  |  |
 | `job_status` |  |  |
+| `job_logs` |  | read |
 | `job_collect` |  |  |
 | `job_cancel` |  |  |
 | `job_probe` |  |  |

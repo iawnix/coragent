@@ -3483,6 +3483,30 @@
               "queue_wait_seconds": {
                 "type": "integer",
                 "minimum": 1
+              },
+              "account": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.@:-]{0,127}$"
+              },
+              "qos": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.@:-]{0,127}$"
+              },
+              "constraint": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.&|()\\[\\]:,*=-]{0,255}$"
+              },
+              "gres": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:,/-]{0,127}$"
               }
             },
             "additionalProperties": false,
@@ -3948,6 +3972,143 @@
           "job_id",
           "state",
           "platform"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "id": "job_logs",
+      "domain": "runtime",
+      "effect": "read",
+      "allowed": [
+        "job_id",
+        "event_id",
+        "stream",
+        "offset",
+        "limit",
+        "identity"
+      ],
+      "required": [],
+      "schema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string"
+          },
+          "event_id": {
+            "type": "string"
+          },
+          "stream": {
+            "enum": [
+              "stdout",
+              "stderr",
+              "scheduler_stdout",
+              "scheduler_stderr"
+            ]
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65536
+          },
+          "identity": {
+            "type": "string",
+            "maxLength": 256
+          }
+        },
+        "anyOf": [
+          {
+            "required": [
+              "job_id"
+            ]
+          },
+          {
+            "required": [
+              "event_id"
+            ]
+          }
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string"
+          },
+          "platform": {
+            "type": "string"
+          },
+          "stream": {
+            "enum": [
+              "stdout",
+              "stderr",
+              "scheduler_stdout",
+              "scheduler_stderr"
+            ]
+          },
+          "source": {
+            "enum": [
+              "shared",
+              "local",
+              "staged"
+            ]
+          },
+          "available": {
+            "type": "boolean"
+          },
+          "text": {
+            "type": "string"
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "size_bytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "identity": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reset": {
+            "type": "boolean"
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "eof": {
+            "type": "boolean"
+          },
+          "state": {
+            "type": "string"
+          },
+          "finished": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "job_id",
+          "platform",
+          "stream",
+          "source",
+          "available",
+          "text",
+          "offset",
+          "size_bytes",
+          "identity",
+          "reset",
+          "truncated",
+          "eof",
+          "state",
+          "finished"
         ],
         "additionalProperties": false
       }
@@ -5480,6 +5641,9 @@
               },
               "memory_mb": {
                 "type": "number"
+              },
+              "gpus": {
+                "type": "number"
               }
             },
             "additionalProperties": false,
@@ -5499,6 +5663,9 @@
               },
               "memory_mb": {
                 "type": "number"
+              },
+              "gpus": {
+                "type": "number"
               }
             },
             "additionalProperties": false,
@@ -5517,6 +5684,9 @@
                 "type": "number"
               },
               "memory_mb": {
+                "type": "number"
+              },
+              "gpus": {
                 "type": "number"
               }
             },

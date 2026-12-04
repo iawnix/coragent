@@ -115,11 +115,24 @@ export interface ToolParameters {
       };
       "queue"?: string;
       "queue_wait_seconds"?: number;
+      "account"?: string;
+      "qos"?: string;
+      "constraint"?: string;
+      "gres"?: string;
     };
   };
   job_status: {
     "job_id"?: string;
     "event_id"?: string;
+    "root"?: string;
+  };
+  job_logs: {
+    "job_id"?: string;
+    "event_id"?: string;
+    "stream"?: "stdout" | "stderr" | "scheduler_stdout" | "scheduler_stderr";
+    "offset"?: number;
+    "limit"?: number;
+    "identity"?: string;
     "root"?: string;
   };
   job_collect: {

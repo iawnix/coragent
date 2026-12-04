@@ -1,18 +1,43 @@
 """Public, standard-library-only contract for installation execution bindings."""
 from __future__ import annotations
 
+from contextlib import contextmanager
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import threading
 import tomllib
 
 NAME_PATTERN = r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}"
 QUEUE_PATTERN = r"[A-Za-z0-9][A-Za-z0-9_.@-]{0,127}"
+SITE_TOKEN_PATTERN = r"[A-Za-z0-9][A-Za-z0-9_.@:-]{0,127}"
+CONSTRAINT_PATTERN = r"[A-Za-z0-9][A-Za-z0-9_.&|()\[\]:,*=-]{0,255}"
+GRES_PATTERN = r"[A-Za-z0-9][A-Za-z0-9_.:,/-]{0,127}"
+EXTRA_ARG_PATTERN = r"[^\n\r\0]{1,256}"
+_RESERVED_LONG_EXTRA_FLAGS = frozenset({
+    "--", "--parsable", "--comment", "--job-name", "--chdir",
+    "--output", "--error", "--wrap", "--requeue", "--no-requeue", "--export",
+})
+_RESERVED_SHORT_EXTRA_FLAGS = frozenset({
+    "-J", "-D", "-o", "-e", "-N", "-v", "-V", "-r", "-m",
+})
+_SCOPED_JOB_CONFIG = threading.local()
 TIMEOUT_LIMITS = {"connect_timeout_seconds": 300, "command_timeout_seconds": 3600,
                   "transfer_timeout_seconds": 86400}
 BACKEND_FIELDS = {"command", "python", "activation_script", "environment", "submission", "allowed_queues", "scratch_root"}
+
+
+@contextmanager
+def scoped_job_config(path):
+    """Thread-local job.toml override for concurrent in-process acceptance workers."""
+    previous = getattr(_SCOPED_JOB_CONFIG, "path", None)
+    _SCOPED_JOB_CONFIG.path = Path(path).expanduser() if path is not None else None
+    try:
+        yield
+    finally:
+        _SCOPED_JOB_CONFIG.path = previous
 
 
 def _keys(value, allowed, label):
@@ -77,11 +102,14 @@ def validate_python(binding, label="python"):
 # share one source without importing a scheduler or its runtime dependencies.
 SCHEDULERS = {
     "qrun": {"default_handler": ("qrun", "handler"),
-             "unsupported_submission": ("queue",), "unsupported_resources": ("select",)},
-    "pbs": {},
-    "torque": {},
-    "slurm": {},
-    "tri": {},
+             "unsupported_submission": ("queue", "account", "qos", "constraint", "gres", "extra_args"),
+             "unsupported_resources": ("select",)},
+    "pbs": {"unsupported_submission": ("qos", "constraint", "gres")},
+    "torque": {"unsupported_submission": ("qos", "constraint"),
+               "unsupported_resources": ("select",)},
+    "slurm": {"unsupported_resources": ("select",)},
+    "tri": {"unsupported_submission": ("queue", "account", "qos", "constraint", "gres", "extra_args"),
+            "unsupported_resources": ("select",)},
     "external": {},
 }
 EXECUTORS = frozenset(SCHEDULERS)
@@ -413,6 +441,10 @@ def resolve_job_config_path(path=None, *, required=True):
     """Resolve the active execution job.toml, supporting zero-restart drop-in attachment."""
     configured = path if (isinstance(path, Path) or (isinstance(path, str) and path.strip())) else None
     if configured is None:
+        scoped = getattr(_SCOPED_JOB_CONFIG, "path", None)
+        if scoped is not None:
+            configured = scoped
+    if configured is None:
         env_configured = (os.environ.get("CORAGENT_JOB_CONFIG") or "").strip()
         if env_configured:
             configured = env_configured
@@ -507,7 +539,21 @@ def resolve_binding(config, environment, backend, *, runtime, requested=None):
             **{key: target[key] for key in ("ssh_host", "work_root") if key in target}}
 
 
-SUBMISSION_FIELDS = {"queue", "resources", "queue_wait_seconds"}
+SITE_SUBMISSION_FIELDS = ("account", "qos", "constraint", "gres", "extra_args")
+SUBMISSION_FIELDS = {"queue", "resources", "queue_wait_seconds", *SITE_SUBMISSION_FIELDS}
+
+
+def _validate_extra_args(value):
+    if not isinstance(value, list) or len(value) > 32:
+        raise ValueError("submission.extra_args must be an array of at most 32 arguments")
+    for item in value:
+        if not isinstance(item, str) or not item or len(item) > 256 or any(ch in item for ch in "\n\r\0"):
+            raise ValueError("submission.extra_args contains an invalid argument")
+        head = item.split("=", 1)[0]
+        if head in _RESERVED_LONG_EXTRA_FLAGS:
+            raise ValueError(f"submission.extra_args cannot override reserved scheduler flag: {head}")
+        if any(item == flag or item.startswith(flag) for flag in _RESERVED_SHORT_EXTRA_FLAGS):
+            raise ValueError(f"submission.extra_args cannot override reserved scheduler flag: {item[:2]}")
 
 
 def resolve_submission(config, environment, backend=None, *, requested=None):
@@ -516,6 +562,8 @@ def resolve_submission(config, environment, backend=None, *, requested=None):
     binding = target.get("backends", {}).get(backend, {})
     base = target.get("submission", {})
     override = binding.get("submission", {})
+    if isinstance(requested, dict) and "extra_args" in requested:
+        raise ValueError("submission.extra_args is installation-configured only and cannot be set per-Job")
     result = {"resources": {}}
     for settings in (base, override, {} if requested is None else requested):
         validate_submission(settings, executor=target['executor'])
@@ -540,6 +588,16 @@ def validate_submission(result, *, allowed_queues=(), executor=None):
     queue = result.get("queue")
     if "queue" in result and (not isinstance(queue, str) or not re.fullmatch(QUEUE_PATTERN, queue)):
         raise ValueError("submission.queue is invalid")
+    for field, pattern in (
+        ("account", SITE_TOKEN_PATTERN),
+        ("qos", SITE_TOKEN_PATTERN),
+        ("constraint", CONSTRAINT_PATTERN),
+        ("gres", GRES_PATTERN),
+    ):
+        if field in result and (not isinstance(result[field], str) or not re.fullmatch(pattern, result[field])):
+            raise ValueError(f"submission.{field} is invalid")
+    if "extra_args" in result:
+        _validate_extra_args(result["extra_args"])
     for allowed in allowed_queues:
         if queue and allowed and queue not in allowed:
             raise ValueError("submission queue is not allowed")
@@ -558,8 +616,10 @@ def validate_submission(result, *, allowed_queues=(), executor=None):
             or not re.fullmatch(r'[A-Za-z0-9_=:+.-]+', resources['select'])):
         raise ValueError("submission.resources.select is invalid")
     if 'select' in resources:
-        if {'cpus', 'memory_mb'} & resources.keys():
-            raise ValueError('use PBS select or cpus/memory_mb, not both')
+        if {'cpus', 'memory_mb', 'gpus'} & resources.keys():
+            raise ValueError('use PBS select or cpus/memory_mb/gpus, not both')
+    if 'gres' in result and 'gpus' in resources and executor in ('slurm', 'torque'):
+        raise ValueError(f'use {executor.title()} submission.gres or resources.gpus, not both')
     for field in ("cpus", "memory_mb", "gpus"):
         if field in resources and (type(resources[field]) is not int or resources[field] < 1):
             raise ValueError("submission.resources." + field + " must be positive")
@@ -615,7 +675,16 @@ def job_config_schema():
     resources = record({'cpus': integer(), 'memory_mb': integer(), 'gpus': integer(),
                         'walltime': text(r'^(?!0+:00:00$)[0-9]+:[0-5][0-9]:[0-5][0-9]$'), 'select': text(r'^[A-Za-z0-9_=:+.-]+$')})
     resources['not'] = {'anyOf': [{'required': ['select', name]} for name in ('cpus', 'memory_mb')]}
-    submission = record({'queue': text('^' + QUEUE_PATTERN + '$'), 'queue_wait_seconds': integer(), 'resources': resources})
+    submission = record({
+        'queue': text('^' + QUEUE_PATTERN + '$'),
+        'queue_wait_seconds': integer(),
+        'account': text('^' + SITE_TOKEN_PATTERN + '$'),
+        'qos': text('^' + SITE_TOKEN_PATTERN + '$'),
+        'constraint': text('^' + CONSTRAINT_PATTERN + '$'),
+        'gres': text('^' + GRES_PATTERN + '$'),
+        'extra_args': {'type': 'array', 'maxItems': 32, 'items': text('^' + EXTRA_ARG_PATTERN + '$')},
+        'resources': resources,
+    })
     backend = record({'command': {'oneOf': [text(), {'type': 'array', 'minItems': 1, 'items': text()}]},
                       'python': python, 'activation_script': absolute, 'scratch_root': absolute,
                       'allowed_queues': queues, 'submission': submission,

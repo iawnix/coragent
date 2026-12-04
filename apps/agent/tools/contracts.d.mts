@@ -45,6 +45,7 @@ export interface PublicToolContracts {
   readonly research_result: ToolContract<ToolParameters["research_result"]>;
   readonly job_start: ToolContract<JobStartToolParams>;
   readonly job_status: ToolContract<JobStatusToolParams>;
+  readonly job_logs: ToolContract<JobLogsToolParams>;
   readonly job_collect: ToolContract<JobCollectToolParams>;
   readonly job_cancel: ToolContract<JobCancelToolParams>;
   readonly job_probe: ToolContract<JobProbeToolParams>;
@@ -58,6 +59,7 @@ export function createPublicToolContracts(Type: any): PublicToolContracts;
 export type ResearchReadToolParams = ToolParameters["research_read"];
 export type JobStartToolParams = ToolParameters["job_start"];
 export type JobStatusToolParams = ToolParameters["job_status"];
+export type JobLogsToolParams = ToolParameters["job_logs"];
 export type JobCollectToolParams = ToolParameters["job_collect"];
 export type JobCancelToolParams = ToolParameters["job_cancel"];
 export type JobProbeToolParams = ToolParameters["job_probe"];

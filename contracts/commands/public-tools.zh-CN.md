@@ -13,6 +13,7 @@ research_update
 research_result
 job_start
 job_status
+job_logs
 job_collect
 job_cancel
 job_probe

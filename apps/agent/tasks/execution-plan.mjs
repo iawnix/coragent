@@ -49,11 +49,21 @@ export async function resolveExecutionPolicy(kernel, policy, selection, sources)
 }
 
 export async function resolveExecutionPlan(kernel, draft, policy, previous, jobs) {
-  const items = [], assigned = new Map();
+  const items = [], assigned = new Map(), assignedNodes = new Map();
+  const fitsResources = (free, allocated, requested) => {
+    const requestedGpus = requested.gpus || 0;
+    const freeCpus = free?.cpus - allocated.cpus;
+    const freeMem = free?.memory_mb - allocated.memory_mb;
+    const freeGpus = Number.isFinite(free?.gpus) ? free.gpus - allocated.gpus : null;
+    if (!(freeCpus >= requested.cpus && freeMem >= requested.memory_mb)) return null;
+    if (requestedGpus > 0 && !(freeGpus !== null && freeGpus >= requestedGpus)) return null;
+    return { free_cpus: freeCpus, free_gpus: freeGpus ?? 0 };
+  };
   for (const item of draft.items) {
     let selection = item.target
       ? await kernel.execute_command("job_resolve_target", { target: item.target }) : policy.selections[0];
     let placement_reason = "Explicit placement or policy default";
+    let selectedNodeKey = null;
     if (item.candidates) {
       if (!policy.automatic_placement || item.target || !item.backend) fail("Automatic placement requires permission, candidates and a software backend, without a fixed target");
       const previousItem = previous?.items.find(row => row.id === item.id);
@@ -78,16 +88,32 @@ export async function resolveExecutionPlan(kernel, draft, policy, previous, jobs
           if (["cpus", "memory_mb", "gpus"].some(field => entry.limits?.[field] !== undefined
             && item.resources[field] > entry.limits[field])) continue;
           const observation = await kernel.execute_command("job_resources", { execution_target: resolved.target });
+          if (!observation.available || observation.scheduler_observation?.paused
+            || observation.scheduler_observation?.stale) continue;
           const allocated = assigned.get(key(resolved.target)) || { cpus: 0, memory_mb: 0, gpus: 0 };
-          const requestedGpus = item.resources.gpus || 0;
-          const freeGpus = Number.isFinite(observation.free?.gpus) ? observation.free.gpus - allocated.gpus : null;
-          if (observation.available && !observation.scheduler_observation?.paused
-            && !observation.scheduler_observation?.stale
-            && observation.free?.cpus - allocated.cpus >= item.resources.cpus
-            && observation.free?.memory_mb - allocated.memory_mb >= item.resources.memory_mb
-            && (requestedGpus === 0 || (freeGpus !== null && freeGpus >= requestedGpus)))
-            candidates.push({ resolved, observation, free_cpus: observation.free.cpus - allocated.cpus,
-              free_gpus: freeGpus ?? 0 });
+          const targetFit = fitsResources(observation.free, allocated, item.resources);
+          if (!targetFit) continue;
+          const targetNodes = observation.scheduler_observation?.nodes;
+          if (Array.isArray(targetNodes)) {
+            const matchingNodes = [];
+            for (const node of targetNodes) {
+              if (!node || node.schedulable === false || node.online === false || node.held === true) continue;
+              const nodeKey = `${key(resolved.target)}::${node.name}`;
+              const nodeAllocated = assignedNodes.get(nodeKey) || { cpus: 0, memory_mb: 0, gpus: 0 };
+              const fit = fitsResources(node.free, nodeAllocated, item.resources);
+              if (fit) matchingNodes.push({ nodeKey, ...fit });
+            }
+            const requestedGpus = item.resources.gpus || 0;
+            matchingNodes.sort((a, b) => (requestedGpus > 0 ? b.free_gpus - a.free_gpus : 0)
+              || b.free_cpus - a.free_cpus
+              || a.nodeKey.localeCompare(b.nodeKey));
+            if (matchingNodes.length) {
+              candidates.push({ resolved, observation, nodeKey: matchingNodes[0].nodeKey,
+                free_cpus: matchingNodes[0].free_cpus, free_gpus: matchingNodes[0].free_gpus });
+            }
+            continue;
+          }
+          candidates.push({ resolved, observation, nodeKey: null, ...targetFit });
         }
         const requestedGpus = item.resources.gpus || 0;
         candidates.sort((a, b) => (requestedGpus > 0 ? b.free_gpus - a.free_gpus : 0)
@@ -95,6 +121,7 @@ export async function resolveExecutionPlan(kernel, draft, policy, previous, jobs
           || key(a.resolved.target).localeCompare(key(b.resolved.target)));
         if (!candidates.length) fail("No permitted candidate has known sufficient resources and the required software binding");
         selection = candidates[0].resolved;
+        selectedNodeKey = candidates[0].nodeKey;
         placement_reason = `Available capacity observed at ${candidates[0].observation.observed_at}; software ${item.backend} configured; preparation still verifies readiness`;
       }
     }
@@ -104,6 +131,12 @@ export async function resolveExecutionPlan(kernel, draft, policy, previous, jobs
     assigned.set(key(selection.target), { cpus: allocated.cpus + item.resources.cpus,
       memory_mb: allocated.memory_mb + item.resources.memory_mb,
       gpus: allocated.gpus + (item.resources.gpus || 0) });
+    if (selectedNodeKey) {
+      const nodeAllocated = assignedNodes.get(selectedNodeKey) || { cpus: 0, memory_mb: 0, gpus: 0 };
+      assignedNodes.set(selectedNodeKey, { cpus: nodeAllocated.cpus + item.resources.cpus,
+        memory_mb: nodeAllocated.memory_mb + item.resources.memory_mb,
+        gpus: nodeAllocated.gpus + (item.resources.gpus || 0) });
+    }
     items.push({ id: item.id, work_id: item.work_id, selection, depends_on: item.depends_on || [],
       input_artifact_ids: item.input_artifact_ids || [], resources: item.resources,
       placement_reason, backend: item.backend ?? null, completion: null });

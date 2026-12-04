@@ -124,3 +124,54 @@ test("automatic placement supports GPU jobs and tracks per-target unreserved GPU
     /No permitted candidate/
   );
 });
+
+test("automatic placement enforces per-node capacity for multi-node schedulers like TRI", async () => {
+  const automatic = { ...policy, automatic_placement: true };
+  const resources = { async execute_command(command, params) {
+    if (command === "job_resolve_target") return selection(params.target.platform);
+    if (command === "job_platforms") return { platforms: {
+      Com30: { schedulers: { main: { software: ["solver"] } } },
+      FEDCluster: { schedulers: { main: { software: ["solver"] } } },
+    } };
+    assert.equal(command, "job_resources");
+    if (params.execution_target.platform === "FEDCluster") {
+      return {
+        available: true,
+        free: { cpus: 16, memory_mb: 32768 },
+        observed_at: "fixture",
+        scheduler_observation: {
+          placement_scope: "per_node",
+          paused: false,
+          stale: false,
+          nodes: [
+            { name: "fed1", online: true, held: false, schedulable: true, free: { cpus: 8, memory_mb: 16384 } },
+            { name: "fed2", online: true, held: false, schedulable: true, free: { cpus: 8, memory_mb: 16384 } },
+            { name: "fed3", online: true, held: true, schedulable: false, free: { cpus: 0, memory_mb: 0 } },
+          ],
+        },
+      };
+    }
+    return { available: true, free: { cpus: 4, memory_mb: 8192 }, observed_at: "fixture" };
+  } };
+  // Two 8-CPU jobs fit across fed1 and fed2.
+  const twoJobs = { items: [
+    { id: "a", work_id: "a", backend: "solver", candidates: [{ platform: "FEDCluster" }], resources: { cpus: 8, memory_mb: 8192 } },
+    { id: "b", work_id: "b", backend: "solver", candidates: [{ platform: "FEDCluster" }], resources: { cpus: 8, memory_mb: 8192 } },
+  ] };
+  const placed = await resolveExecutionPlan(resources, twoJobs, automatic, null, []);
+  assert.deepEqual(placed.items.map(row => row.selection.target.platform), ["FEDCluster", "FEDCluster"]);
+
+  // A single 12-CPU shared-memory job must NOT sum fed1 (8) + fed2 (8) = 16!
+  const tooWide = { items: [
+    { id: "wide", work_id: "wide", backend: "solver", candidates: [{ platform: "FEDCluster" }, { platform: "Com30" }], resources: { cpus: 12, memory_mb: 8192 } },
+  ] };
+  await assert.rejects(resolveExecutionPlan(resources, tooWide, automatic, null, []), /No permitted candidate/);
+
+  // Fixed-target items consume target capacity so subsequent candidate items cannot oversubscribe the cluster.
+  const mixedOverflow = { items: [
+    { id: "fixed1", work_id: "fixed1", backend: "solver", target: { platform: "FEDCluster" }, resources: { cpus: 8, memory_mb: 8192 } },
+    { id: "fixed2", work_id: "fixed2", backend: "solver", target: { platform: "FEDCluster" }, resources: { cpus: 8, memory_mb: 8192 } },
+    { id: "auto3", work_id: "auto3", backend: "solver", candidates: [{ platform: "FEDCluster" }], resources: { cpus: 4, memory_mb: 4096 } },
+  ] };
+  await assert.rejects(resolveExecutionPlan(resources, mixedOverflow, automatic, null, []), /No permitted candidate/);
+});

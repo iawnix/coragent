@@ -7,7 +7,7 @@ export function createJobTools({ commandBridge, getTaskBinding = async () => nul
   // result or change task scheduling in response to repeated reads.
   const observations = new Map();
   return [
-    "job_start", "job_status", "job_collect",
+    "job_start", "job_status", "job_logs", "job_collect",
     "job_cancel", "job_probe", "job_reconcile", "job_platforms", "job_resources",
   ].map((name) => ({
     ...TOOL_CONTRACTS[name],
@@ -24,7 +24,7 @@ export function createJobTools({ commandBridge, getTaskBinding = async () => nul
         ...(taskBinding === null ? {} : { user_task_id: taskBinding.user_task_id }),
         ...(taskBinding ? { execution_context: taskBinding.execution_context } : {}),
       } : request);
-      const result = await (["job_status", "job_collect", "job_reconcile"].includes(name)
+      const result = await (["job_status", "job_logs", "job_collect", "job_reconcile"].includes(name)
         ? withJobQueryRecovery(root, name, params, invoke) : invoke());
       if (name === "job_status" && ["running", "queued", "held", "submitted", "created"].includes(result.state)) {
         const key = JSON.stringify([root, toolContext.session_id, result.job_id || params.job_id || params.event_id]);

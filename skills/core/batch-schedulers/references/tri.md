@@ -43,10 +43,13 @@ identical.
 
 `resources.cpus`, `memory_mb` and `gpus` become `--cpu`, `--mem` and `--gpu`.
 The effective Job timeout becomes `--timeout`. TRI selects nodes and resources
-without a PBS/Slurm queue selector. The wrapper executes in the shared work
+without a PBS/Slurm queue selector. During `probe`, the unified `tri node --json`
+output is normalized into per-node `capacity`/`reserved`/`free` observations
+(`placement_scope="per_node"`, `memory_enforcement="cgroup"`) for `job_resources`
+and `automatic_placement`. The wrapper executes in the shared work
 directory and writes the scientific process's logs to `logs/stdout.log` and
 `logs/stderr.log`; TRI's own task logs go to `logs/scheduler.stdout` and
-`logs/scheduler.stderr`.
+`logs/scheduler.stderr` (all readable via `job_logs`).
 
 For new submissions, the handler hashes the staged wrapper on the submission
 host and carries the expected digest and verification command in TRI's task argv.

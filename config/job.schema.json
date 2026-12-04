@@ -272,6 +272,35 @@
                           "type": "integer",
                           "minimum": 1
                         },
+                        "account": {
+                          "type": "string",
+                          "minLength": 1,
+                          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.@:-]{0,127}$"
+                        },
+                        "qos": {
+                          "type": "string",
+                          "minLength": 1,
+                          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.@:-]{0,127}$"
+                        },
+                        "constraint": {
+                          "type": "string",
+                          "minLength": 1,
+                          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.&|()\\[\\]:,*=-]{0,255}$"
+                        },
+                        "gres": {
+                          "type": "string",
+                          "minLength": 1,
+                          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:,/-]{0,127}$"
+                        },
+                        "extra_args": {
+                          "type": "array",
+                          "maxItems": 32,
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "pattern": "^[^\\n\\r\\0]{1,256}$"
+                          }
+                        },
                         "resources": {
                           "type": "object",
                           "properties": {
@@ -370,6 +399,35 @@
                   "queue_wait_seconds": {
                     "type": "integer",
                     "minimum": 1
+                  },
+                  "account": {
+                    "type": "string",
+                    "minLength": 1,
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9_.@:-]{0,127}$"
+                  },
+                  "qos": {
+                    "type": "string",
+                    "minLength": 1,
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9_.@:-]{0,127}$"
+                  },
+                  "constraint": {
+                    "type": "string",
+                    "minLength": 1,
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9_.&|()\\[\\]:,*=-]{0,255}$"
+                  },
+                  "gres": {
+                    "type": "string",
+                    "minLength": 1,
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:,/-]{0,127}$"
+                  },
+                  "extra_args": {
+                    "type": "array",
+                    "maxItems": 32,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "pattern": "^[^\\n\\r\\0]{1,256}$"
+                    }
                   },
                   "resources": {
                     "type": "object",
@@ -723,6 +781,35 @@
                                 "type": "integer",
                                 "minimum": 1
                               },
+                              "account": {
+                                "type": "string",
+                                "minLength": 1,
+                                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.@:-]{0,127}$"
+                              },
+                              "qos": {
+                                "type": "string",
+                                "minLength": 1,
+                                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.@:-]{0,127}$"
+                              },
+                              "constraint": {
+                                "type": "string",
+                                "minLength": 1,
+                                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.&|()\\[\\]:,*=-]{0,255}$"
+                              },
+                              "gres": {
+                                "type": "string",
+                                "minLength": 1,
+                                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:,/-]{0,127}$"
+                              },
+                              "extra_args": {
+                                "type": "array",
+                                "maxItems": 32,
+                                "items": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "pattern": "^[^\\n\\r\\0]{1,256}$"
+                                }
+                              },
                               "resources": {
                                 "type": "object",
                                 "properties": {
@@ -821,6 +908,35 @@
                         "queue_wait_seconds": {
                           "type": "integer",
                           "minimum": 1
+                        },
+                        "account": {
+                          "type": "string",
+                          "minLength": 1,
+                          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.@:-]{0,127}$"
+                        },
+                        "qos": {
+                          "type": "string",
+                          "minLength": 1,
+                          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.@:-]{0,127}$"
+                        },
+                        "constraint": {
+                          "type": "string",
+                          "minLength": 1,
+                          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.&|()\\[\\]:,*=-]{0,255}$"
+                        },
+                        "gres": {
+                          "type": "string",
+                          "minLength": 1,
+                          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:,/-]{0,127}$"
+                        },
+                        "extra_args": {
+                          "type": "array",
+                          "maxItems": 32,
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "pattern": "^[^\\n\\r\\0]{1,256}$"
+                          }
                         },
                         "resources": {
                           "type": "object",
@@ -964,6 +1080,31 @@
                                   "required": [
                                     "queue"
                                   ]
+                                },
+                                {
+                                  "required": [
+                                    "account"
+                                  ]
+                                },
+                                {
+                                  "required": [
+                                    "qos"
+                                  ]
+                                },
+                                {
+                                  "required": [
+                                    "constraint"
+                                  ]
+                                },
+                                {
+                                  "required": [
+                                    "gres"
+                                  ]
+                                },
+                                {
+                                  "required": [
+                                    "extra_args"
+                                  ]
                                 }
                               ]
                             },
@@ -990,6 +1131,335 @@
                                       {
                                         "required": [
                                           "queue"
+                                        ]
+                                      },
+                                      {
+                                        "required": [
+                                          "account"
+                                        ]
+                                      },
+                                      {
+                                        "required": [
+                                          "qos"
+                                        ]
+                                      },
+                                      {
+                                        "required": [
+                                          "constraint"
+                                        ]
+                                      },
+                                      {
+                                        "required": [
+                                          "gres"
+                                        ]
+                                      },
+                                      {
+                                        "required": [
+                                          "extra_args"
+                                        ]
+                                      }
+                                    ]
+                                  },
+                                  "properties": {
+                                    "resources": {
+                                      "not": {
+                                        "anyOf": [
+                                          {
+                                            "required": [
+                                              "select"
+                                            ]
+                                          }
+                                        ]
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "if": {
+                        "properties": {
+                          "executor": {
+                            "const": "pbs"
+                          }
+                        }
+                      },
+                      "then": {
+                        "properties": {
+                          "submission": {
+                            "not": {
+                              "anyOf": [
+                                {
+                                  "required": [
+                                    "qos"
+                                  ]
+                                },
+                                {
+                                  "required": [
+                                    "constraint"
+                                  ]
+                                },
+                                {
+                                  "required": [
+                                    "gres"
+                                  ]
+                                }
+                              ]
+                            }
+                          },
+                          "bindings": {
+                            "additionalProperties": {
+                              "properties": {
+                                "submission": {
+                                  "not": {
+                                    "anyOf": [
+                                      {
+                                        "required": [
+                                          "qos"
+                                        ]
+                                      },
+                                      {
+                                        "required": [
+                                          "constraint"
+                                        ]
+                                      },
+                                      {
+                                        "required": [
+                                          "gres"
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "if": {
+                        "properties": {
+                          "executor": {
+                            "const": "torque"
+                          }
+                        }
+                      },
+                      "then": {
+                        "properties": {
+                          "submission": {
+                            "not": {
+                              "anyOf": [
+                                {
+                                  "required": [
+                                    "qos"
+                                  ]
+                                },
+                                {
+                                  "required": [
+                                    "constraint"
+                                  ]
+                                }
+                              ]
+                            },
+                            "properties": {
+                              "resources": {
+                                "not": {
+                                  "anyOf": [
+                                    {
+                                      "required": [
+                                        "select"
+                                      ]
+                                    }
+                                  ]
+                                }
+                              }
+                            }
+                          },
+                          "bindings": {
+                            "additionalProperties": {
+                              "properties": {
+                                "submission": {
+                                  "not": {
+                                    "anyOf": [
+                                      {
+                                        "required": [
+                                          "qos"
+                                        ]
+                                      },
+                                      {
+                                        "required": [
+                                          "constraint"
+                                        ]
+                                      }
+                                    ]
+                                  },
+                                  "properties": {
+                                    "resources": {
+                                      "not": {
+                                        "anyOf": [
+                                          {
+                                            "required": [
+                                              "select"
+                                            ]
+                                          }
+                                        ]
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "if": {
+                        "properties": {
+                          "executor": {
+                            "const": "slurm"
+                          }
+                        }
+                      },
+                      "then": {
+                        "properties": {
+                          "submission": {
+                            "properties": {
+                              "resources": {
+                                "not": {
+                                  "anyOf": [
+                                    {
+                                      "required": [
+                                        "select"
+                                      ]
+                                    }
+                                  ]
+                                }
+                              }
+                            }
+                          },
+                          "bindings": {
+                            "additionalProperties": {
+                              "properties": {
+                                "submission": {
+                                  "properties": {
+                                    "resources": {
+                                      "not": {
+                                        "anyOf": [
+                                          {
+                                            "required": [
+                                              "select"
+                                            ]
+                                          }
+                                        ]
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "if": {
+                        "properties": {
+                          "executor": {
+                            "const": "tri"
+                          }
+                        }
+                      },
+                      "then": {
+                        "properties": {
+                          "submission": {
+                            "not": {
+                              "anyOf": [
+                                {
+                                  "required": [
+                                    "queue"
+                                  ]
+                                },
+                                {
+                                  "required": [
+                                    "account"
+                                  ]
+                                },
+                                {
+                                  "required": [
+                                    "qos"
+                                  ]
+                                },
+                                {
+                                  "required": [
+                                    "constraint"
+                                  ]
+                                },
+                                {
+                                  "required": [
+                                    "gres"
+                                  ]
+                                },
+                                {
+                                  "required": [
+                                    "extra_args"
+                                  ]
+                                }
+                              ]
+                            },
+                            "properties": {
+                              "resources": {
+                                "not": {
+                                  "anyOf": [
+                                    {
+                                      "required": [
+                                        "select"
+                                      ]
+                                    }
+                                  ]
+                                }
+                              }
+                            }
+                          },
+                          "bindings": {
+                            "additionalProperties": {
+                              "properties": {
+                                "submission": {
+                                  "not": {
+                                    "anyOf": [
+                                      {
+                                        "required": [
+                                          "queue"
+                                        ]
+                                      },
+                                      {
+                                        "required": [
+                                          "account"
+                                        ]
+                                      },
+                                      {
+                                        "required": [
+                                          "qos"
+                                        ]
+                                      },
+                                      {
+                                        "required": [
+                                          "constraint"
+                                        ]
+                                      },
+                                      {
+                                        "required": [
+                                          "gres"
+                                        ]
+                                      },
+                                      {
+                                        "required": [
+                                          "extra_args"
                                         ]
                                       }
                                     ]

@@ -35,9 +35,11 @@ CoRAgent 与 TRI 位于同一登录节点时，平台使用 `transport="local"`�
 
 `resources.cpus`、`memory_mb`、`gpus` 分别转换为 `--cpu`、`--mem`、`--gpu`，
 Job 的有效运行时限转换为 `--timeout`。TRI 按节点和资源分配任务，无需 PBS/Slurm
-式的队列选择。运行脚本在共享工作目录中执行，计算进程日志写入
+式的队列选择。`probe` 期间会将 `tri node --json` 的节点状态归一化为逐节点
+`capacity`/`reserved`/`free` 观测（`placement_scope="per_node"`、`memory_enforcement="cgroup"`），
+供 `job_resources` 与 `automatic_placement` 使用。运行脚本在共享工作目录中执行，计算进程日志写入
 `logs/stdout.log` 和 `logs/stderr.log`，TRI 自身的任务日志写入
-`logs/scheduler.stdout` 和 `logs/scheduler.stderr`。
+`logs/scheduler.stdout` 和 `logs/scheduler.stderr`（均可通过 `job_logs` 读取）。
 
 新提交时，handler 在提交主机计算暂存入口脚本的哈希，将预期哈希和校验命令一起
 写入 TRI 的原生任务 argv。分配节点上的入口文件缺失或字节不一致时，先以退出码 125

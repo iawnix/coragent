@@ -145,6 +145,10 @@ export interface CommandParameters {
       };
       "queue"?: string;
       "queue_wait_seconds"?: number;
+      "account"?: string;
+      "qos"?: string;
+      "constraint"?: string;
+      "gres"?: string;
     };
     "execution_context"?: {
       "selection": {
@@ -176,6 +180,14 @@ export interface CommandParameters {
   "job_status": {
     "job_id"?: string;
     "event_id"?: string;
+  };
+  "job_logs": {
+    "job_id"?: string;
+    "event_id"?: string;
+    "stream"?: "stdout" | "stderr" | "scheduler_stdout" | "scheduler_stderr";
+    "offset"?: number;
+    "limit"?: number;
+    "identity"?: string;
   };
   "job_collect": {
     "job_id"?: string;
@@ -741,6 +753,22 @@ export interface CommandResults {
     "diagnostics"?: Record<string, JsonValue>;
     "execution_conflict"?: JsonValue;
   };
+  "job_logs": {
+    "job_id": string;
+    "platform": string;
+    "stream": "stdout" | "stderr" | "scheduler_stdout" | "scheduler_stderr";
+    "source": "shared" | "local" | "staged";
+    "available": boolean;
+    "text": string;
+    "offset": number;
+    "size_bytes": number;
+    "identity": string | null;
+    "reset": boolean;
+    "truncated": boolean;
+    "eof": boolean;
+    "state": string;
+    "finished": boolean;
+  };
   "job_collect": {
     "job_id": string;
     "status": {
@@ -954,14 +982,17 @@ export interface CommandResults {
     "capacity": {
       "cpus": number;
       "memory_mb": number;
+      "gpus"?: number;
     } | null;
     "reserved": {
       "cpus": number;
       "memory_mb": number;
+      "gpus"?: number;
     } | null;
     "free": {
       "cpus": number;
       "memory_mb": number;
+      "gpus"?: number;
     } | null;
     "usage": Record<string, unknown> | null;
     "memory_enforcement": string | null;

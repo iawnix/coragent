@@ -23,7 +23,7 @@ description: 配置 Qrun、TRI、PBS、Torque 和 Slurm 执行目标，转换资
 
 确认提交账户、共享工作目录和软件路径。在提交主机上使用 `transport="local"`，从其它机器连接则使用 `transport="ssh"`；它决定 handler 在哪里运行，Qrun 在该主机直接执行；集群调度器再选择计算节点。[目标配置](references/targets.zh-CN.md) 说明配置结构和文件模式；原生命令与恢复证据按对应调度器说明配置。
 
-根据程序并行能力申请 CPU，根据工作集申请内存，根据代表性计算估计时限。Qrun 在单个 FIFO 池中预留 CPU 和内存，使用数字作业编号，分别观察预算与实际用量；TRI 按节点和资源分配任务，无需 PBS/Slurm 式队列选择；PBS 使用 `select`，Torque 使用 `nodes:ppn`，Slurm 使用 CPU/内存/GPU 参数。调整请求前检查等待原因和站点限制。队列连接配置放在 `handler_environment`，计算程序环境放在所选软件后端绑定中。
+根据程序并行能力申请 CPU，根据工作集申请内存，根据代表性计算估计时限。Qrun 在单个 FIFO 池中预留 CPU 和内存，使用数字作业编号，分别观察预算与实际用量；TRI 按节点和资源分配任务，无需 PBS/Slurm 式队列选择，并通过 `tri node --json` 上报逐节点容量；PBS 使用 `select`（可选 `account`/`extra_args`），Torque 使用 `nodes:ppn`（可选 `gpus`/`account`/`gres`/`extra_args`），Slurm 使用 CPU/内存/GPU 参数（可选 `account`/`qos`/`constraint`/`gres`/`extra_args`）。`extra_args` 仅允许在安装配置中声明，且不能覆盖保留的身份与日志标志。调整请求前检查等待原因和站点限制。队列连接配置放在 `handler_environment`，计算程序环境放在所选软件后端绑定中。
 
 ## 观察与恢复
 

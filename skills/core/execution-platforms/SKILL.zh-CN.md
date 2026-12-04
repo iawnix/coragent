@@ -21,7 +21,8 @@ description: 选择命名计算平台与调度入口，查询资源，准备本�
 创建计划。准备请求和 `job_start` 前必须已有持久化绑定。后续改位置使用 `refine` 并引用新用户提交；
 误读原指令时用 `correct_execution`、原始明确指令和纠错原因，不据此更换用户要求。
 
-`job_resources` 返回调度器能提供的容量与用量，未知值不是零，快照不保证作业立即获准运行。
+`job_resources` 返回调度器能提供的容量与用量（Qrun 资源池及 TRI 逐节点容量），未知值不是零，快照不保证作业立即获准运行。
+`job_logs` 跨本机、SSH、staged 和 shared 平台有界只读查看 `stdout`/`stderr`/`scheduler_stdout`/`scheduler_stderr`。
 `job_probe` 检查基础设施，不证明科学软件可用。准备前使用软件环境检查器；需要确认计算节点环境时，
 提交实际的最小检查 Job。
 

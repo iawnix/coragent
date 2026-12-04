@@ -31,3 +31,15 @@ class ExecutionPlatform(ABC):
     def reconcile(self, receipt: JobReceipt) -> JobStatus:
         """Reconcile after a runtime restart; adapters may override."""
         return self.status(receipt)
+
+    def logs(
+        self,
+        receipt: JobReceipt,
+        *,
+        stream: str = "stdout",
+        offset: int | None = None,
+        limit: int = 16384,
+        identity: str | None = None,
+    ) -> dict[str, Any]:
+        """Read a bounded slice of one Job log stream without mutating execution state."""
+        raise NotImplementedError(f"{self.name} does not support incremental Job log reads")

@@ -31,8 +31,12 @@ handler 凭据使用安装的凭据存储，平台查询不返回其值。
 - `job_platforms`：列出平台、入口、软件绑定、实际生效的存储、资源默认值与限额，
   并说明软件／存储配置来自平台还是入口。配置存在不代表环境已验证。
 - `job_resolve_target`：解析结构化选择并固定路由摘要。
-- `job_resources`：查询所选 handler。Qrun 提供资源池总量、预留、空闲、观测用量与内存控制方式。
-  其他现有 handler 未提供的容量返回 unknown，不当成零。
+- `job_resources`：查询所选 handler。Qrun 提供资源池总量、预留、空闲、观测用量与内存控制方式；
+  TRI 上报逐节点容量、预留与空闲（自动排除离线/隔离节点，并在配置 `CORAGENT_TRI_NODE` 时仅统计
+  该节点），多节点 `automatic_placement` 按单节点可用容量校验放置。PBS/Torque/Slurm 返回 unknown，
+  不当成零。
+- `job_logs`：跨本机、SSH、staged 和 shared 平台只读分页查看 `stdout`、`stderr`、`scheduler_stdout`
+  或 `scheduler_stderr`（省略 `offset` 读末尾，传入返回的 `offset` 与 `identity` 增量续读），不改变 Job 状态。
 - 准备命令使用 `--platform Com30 --scheduler-entry qrun`。
   科学方法的 `--executor chemical.xtb` 选择计算配方，不选择调度器；进程变量仅使用 `environment`。
 - `job_start` 统一检查选择、环境证据、输入摘要、资源与任务预算；准备后的执行字段不能覆盖。

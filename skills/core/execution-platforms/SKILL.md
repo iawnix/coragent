@@ -23,8 +23,10 @@ are supplied; a first `set_execution_plan` can bind and create its plan together
 require this persisted binding. Subsequent destination changes use `refine` with a new user source;
 `correct_execution` uses the original explicit instruction and a reason to correct a misreading.
 
-`job_resources` observes capacity and usage where the scheduler supplies them. Unknown values are not zero;
-snapshots do not guarantee admission. `job_probe` checks infrastructure, not scientific software. Use the
+`job_resources` observes capacity and usage where the scheduler supplies them (Qrun pool capacity and TRI
+per-node capacity). Unknown values are not zero; snapshots do not guarantee admission. `job_logs` reads
+bounded slices of `stdout`, `stderr`, `scheduler_stdout` or `scheduler_stderr` across local, SSH, staged
+and shared platforms without mutating Job state. `job_probe` checks infrastructure, not scientific software. Use the
 software environment checker before preparation and a real check Job when compute-node readiness matters.
 
 Ordinary bash stays on the controller. Prepare a scientific Job with

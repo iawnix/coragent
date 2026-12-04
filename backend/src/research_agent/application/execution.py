@@ -358,8 +358,24 @@ def dispatch(operation: str, params: dict[str, Any]) -> dict[str, Any]:
                      "platform": intent["platform"], "error": "durable dispatch intent has no receipt; no automatic resubmission"}
             observe_execution(root, SimpleNamespace(**intent), value)
             return value
+        elif operation == "logs":
+            from ..jobs.staged import _empty_log_chunk
+            intent = json.loads(intent_path.read_text())
+            return {
+                "job_id": intent["job_id"], "platform": intent["platform"],
+                "stream": params.get("stream", "stdout"), "source": "local",
+                **_empty_log_chunk(), "state": "unknown", "finished": False,
+            }
         else:
             raise
+    if operation == "logs":
+        return runtime.job_logs(
+            receipt,
+            stream=params.get("stream", "stdout"),
+            offset=params.get("offset"),
+            limit=params.get("limit", 16384),
+            identity=params.get("identity"),
+        )
     value = getattr(runtime, f"job_{operation}")(receipt)
     def json_value(item):
         if hasattr(item, "value"):
@@ -547,7 +563,7 @@ def _stage_start(root, runtime, params, job_id, preparation=None, prepared_param
     input_manifest = json.loads((spec.cwd / "input_manifest.json").read_text())
     target_name = _platform_name(prepared_params) or runtime.default
     target = runtime.platforms[target_name]
-    from research_agent.jobs.config_contract import load_job_config
+    from research_agent.jobs.config_contract import SUBMISSION_FIELDS
     route = {key: value for key, value in target.config.items()
              if key in {"transport", "ssh_host", "ssh_config", "handler", "handler_environment", "work_root", "file_mode",
                         "connect_timeout_seconds", "command_timeout_seconds", "transfer_timeout_seconds"}}
@@ -564,7 +580,7 @@ def _stage_start(root, runtime, params, job_id, preparation=None, prepared_param
         "cluster_name": target_cluster,
         "target_config_digest": target_digest,
         "configuration": spec.metadata.get("configuration_sha256"), "resources": spec.metadata.get("resources_sha256"),
-        "submission": {key: spec.metadata[key] for key in ('queue', 'queue_wait_seconds', 'resources') if key in spec.metadata},
+        "submission": {key: spec.metadata[key] for key in sorted(SUBMISSION_FIELDS) if key in spec.metadata},
         "execution_environment": spec.metadata.get("execution_environment", {}).get("sha256")}
     execution_fingerprint = "sha256:" + hashlib.sha256(json.dumps(execution_content, sort_keys=True).encode()).hexdigest()
     prior_intents = [json.loads(path.read_text()) for path in (root / "operations/jobs").glob("*.json")]

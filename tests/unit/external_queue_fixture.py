@@ -1,4 +1,5 @@
 """A persistent deterministic queue CLI for external Job integration tests."""
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -9,14 +10,20 @@ import time
 
 def main():
     root = Path(os.environ["QUEUE_FIXTURE_ROOT"])
+    with (root / "fixture.lock").open("a") as lock_handle:
+        fcntl.flock(lock_handle, fcntl.LOCK_EX)
+        return _run(root)
+
+
+def _run(root):
     command = Path(sys.argv[0]).name
     args = sys.argv[1:]
     if command == "tri":
         subcommand = args[0]
         args = args[1:]
-        action = {"sub": "submit", "ls": "list", "show": "show", "cancel": "cancel"}[subcommand]
+        action = {"sub": "submit", "ls": "list", "show": "show", "cancel": "cancel", "node": "node"}[subcommand]
         override_keys = (f"tri {subcommand}", subcommand,
-                         {"sub": "tri_sub", "ls": "tri_stat", "show": "tri_stat", "cancel": "tri_del"}[subcommand])
+                         {"sub": "tri_sub", "ls": "tri_stat", "show": "tri_stat", "cancel": "tri_del", "node": "tri_node"}[subcommand])
     else:
         action = {"tri_sub": "submit", "tri_del": "cancel"}.get(command, "list" if len(args) == 1 else "show")
         override_keys = (command,)
@@ -63,6 +70,13 @@ def main():
             print("lost response", file=sys.stderr)
             return 1
         print(json.dumps({"task": {**task, **merged_override()}, "created": created, "deduplicated": not created}))
+        return 0
+    if action == "node":
+        nodes_file = root / "nodes.json"
+        if not nodes_file.exists():
+            print(json.dumps({"error": {"code": "unsupported", "message": "nodes not configured"}}))
+            return 1
+        print(nodes_file.read_text())
         return 0
     if action == "list":
         print(json.dumps(tasks))

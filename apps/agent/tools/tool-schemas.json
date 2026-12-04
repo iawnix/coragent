@@ -803,6 +803,30 @@
             "queue_wait_seconds": {
               "type": "integer",
               "minimum": 1
+            },
+            "account": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.@:-]{0,127}$"
+            },
+            "qos": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.@:-]{0,127}$"
+            },
+            "constraint": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.&|()\\[\\]:,*=-]{0,255}$"
+            },
+            "gres": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:,/-]{0,127}$"
             }
           },
           "additionalProperties": false,
@@ -850,6 +874,64 @@
           "minLength": 1,
           "maxLength": 256,
           "description": "Exact existing Job monitor event ID from research context. Alternative selector for its Job; do not invent an event ID or pass a research record reference."
+        },
+        "root": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "required": [
+            "job_id"
+          ]
+        },
+        {
+          "required": [
+            "event_id"
+          ]
+        }
+      ]
+    },
+    "job_logs": {
+      "type": "object",
+      "properties": {
+        "job_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "description": "Exact Job ID returned by job_start or research context. Use job_id or event_id; if both are supplied they must resolve to the same Job."
+        },
+        "event_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "description": "Exact existing Job monitor event ID from research context. Alternative selector for its Job."
+        },
+        "stream": {
+          "enum": [
+            "stdout",
+            "stderr",
+            "scheduler_stdout",
+            "scheduler_stderr"
+          ],
+          "description": "Log stream to read (default stdout). scheduler_stdout and scheduler_stderr inspect batch scheduler output."
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Starting byte offset. Omit to read the trailing slice up to limit bytes; pass the returned offset to read appended output incrementally."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65536,
+          "description": "Maximum bytes to read (default 16384, maximum 65536)."
+        },
+        "identity": {
+          "type": "string",
+          "maxLength": 256,
+          "description": "File identity returned by a prior job_logs read to detect truncation or rotation."
         },
         "root": {
           "type": "string"

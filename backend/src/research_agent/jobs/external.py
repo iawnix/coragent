@@ -10,7 +10,7 @@ import shlex
 import subprocess
 import tempfile
 
-from .config_contract import SUBMISSION_FIELDS, validate_submission
+from .config_contract import SITE_SUBMISSION_FIELDS, SUBMISSION_FIELDS, validate_submission
 from .models import JobReceipt, JobState, JobStatus
 from .process_environment import validate_environment
 from .staged import StagedJobPlatform, _now
@@ -136,7 +136,8 @@ class ExternalJobPlatform(StagedJobPlatform):
         request = {"schema_version": PROTOCOL, "action": "submit", "job_id": spec.job_id,
                    "request_id": "coragent-" + identity, "cwd": directory,
                    "script": directory + "/.coragent/run.sh", "resources": spec.metadata.get("resources", {}),
-                   "queue": spec.metadata.get("queue"), "timeout_seconds": timeout}
+                   "queue": spec.metadata.get("queue"), "timeout_seconds": timeout,
+                   **{field: spec.metadata[field] for field in SITE_SUBMISSION_FIELDS if spec.metadata.get(field)}}
         metadata = {**spec.metadata, **storage, "execution_id": execution_id,
                     "file_mode": self.file_mode, "remote_dir": directory, "scratch_path": scratch,
                     "execution_timeout_seconds": timeout, "external_request": request,
@@ -292,3 +293,7 @@ class ExternalJobPlatform(StagedJobPlatform):
                     'stdout': str(Path(receipt.cwd) / 'logs/stdout.log'),
                     'stderr': str(Path(receipt.cwd) / 'logs/stderr.log')}
         return super().collect(receipt)
+
+    def logs(self, receipt, *, stream="stdout", offset=None, limit=16384, identity=None):
+        self._check_target(receipt.metadata)
+        return super().logs(receipt, stream=stream, offset=offset, limit=limit, identity=identity)

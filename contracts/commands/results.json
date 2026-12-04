@@ -2563,6 +2563,84 @@
     "job_status": {
       "$ref": "results.json#/definitions/JobStatus"
     },
+    "job_logs": {
+      "type": "object",
+      "properties": {
+        "job_id": {
+          "type": "string"
+        },
+        "platform": {
+          "type": "string"
+        },
+        "stream": {
+          "enum": [
+            "stdout",
+            "stderr",
+            "scheduler_stdout",
+            "scheduler_stderr"
+          ]
+        },
+        "source": {
+          "enum": [
+            "shared",
+            "local",
+            "staged"
+          ]
+        },
+        "available": {
+          "type": "boolean"
+        },
+        "text": {
+          "type": "string"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "size_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "identity": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reset": {
+          "type": "boolean"
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "eof": {
+          "type": "boolean"
+        },
+        "state": {
+          "type": "string"
+        },
+        "finished": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "job_id",
+        "platform",
+        "stream",
+        "source",
+        "available",
+        "text",
+        "offset",
+        "size_bytes",
+        "identity",
+        "reset",
+        "truncated",
+        "eof",
+        "state",
+        "finished"
+      ],
+      "additionalProperties": false
+    },
     "job_cancel": {
       "$ref": "results.json#/definitions/JobStatus"
     },
