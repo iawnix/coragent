@@ -72,7 +72,6 @@ REMOTE_HOST_CONFIG_SCHEMA = "coragent-remote-host/1"
 PI_AGENT_CONFIG_FILES = ("models.json", "auth.json")
 PI_AGENT_CONFIG_MAX_BYTES = 2 * 1024 * 1024
 DEFAULT_SERVICE_SCOPE = "user"
-DEFAULT_NAME_RESOLVER_CONFIG = ROOT / "config" / "name-resolver.example.toml"
 
 
 def detect_conda_root() -> str:
@@ -840,7 +839,7 @@ def show_install_plan(args: argparse.Namespace, installation: dict[str, str | No
             _service_plan(args),
             tone="success" if args.service_scope != "none" else "muted",
         )
-    note("Press Enter/Y to install, N to return to the configuration menu, or choose 9 to quit.")
+    note("Press Enter/Y to install, or N to return to the configuration menu (choose Q in the menu to quit).")
 
 
 def _planned_credential(path: Path) -> str:
@@ -1308,6 +1307,16 @@ def _validate_job_config(parsed: dict[str, object]) -> dict:
     # catalog and dependency validation runs in the prepared Host interpreter.
     declarations = json.loads((ROOT / 'package.json').read_text())['coragent']['execution']
     catalogs = [json.loads((ROOT / path).read_text()) for path in declarations]
+    packs_root = ROOT / 'packs'
+    if packs_root.is_dir() and not packs_root.is_symlink():
+        for pack_manifest in sorted(packs_root.glob('*/pack.json')):
+            if pack_manifest.is_symlink() or not pack_manifest.is_file():
+                continue
+            pack_meta = json.loads(pack_manifest.read_text(encoding='utf-8'))
+            for rel in pack_meta.get('execution') or []:
+                catalog_path = pack_manifest.parent / rel
+                if catalog_path.is_file() and not catalog_path.is_symlink():
+                    catalogs.append(json.loads(catalog_path.read_text(encoding='utf-8')))
     return contract.validate_catalog_bindings(parsed, catalogs)
 
 
@@ -2072,12 +2081,6 @@ def _pi_agent_open_flags(*, directory: bool = False) -> int:
     return flags | (os.O_DIRECTORY if directory else 0)
 
 
-def _read_pi_agent_configuration(home: Path, name: str) -> bytes | None:
-    """Read a bounded source file without following a swapped path component."""
-
-    return _read_pi_agent_configuration_directory(home / ".pi/agent", name)
-
-
 def _read_pi_agent_configuration_directory(source_dir: Path, name: str) -> bytes | None:
     """Read a bounded config file from an explicit physical agent directory."""
 
@@ -2115,47 +2118,6 @@ def _read_pi_agent_configuration_directory(source_dir: Path, name: str) -> bytes
     finally:
         for descriptor in reversed(descriptors):
             os.close(descriptor)
-
-
-def _preserve_pi_agent_configuration(destination: Path) -> bool:
-    """Validate and chmod an existing destination through the opened inode."""
-
-    try:
-        descriptor = os.open(destination, _pi_agent_open_flags())
-    except FileNotFoundError:
-        return False
-    except OSError as error:
-        raise RuntimeError(f"Pi agent configuration must be a regular file: {destination}") from error
-    try:
-        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
-            raise RuntimeError(f"Pi agent configuration must be a regular file: {destination}")
-        os.fchmod(descriptor, 0o600)
-    finally:
-        os.close(descriptor)
-    return True
-
-
-def _install_new_private_config_bytes(raw: bytes, destination: Path) -> bool:
-    """Atomically install a new file, without replacing a concurrent writer."""
-
-    descriptor, temporary_name = tempfile.mkstemp(prefix=f".{destination.name}.", dir=destination.parent)
-    temporary = Path(temporary_name)
-    try:
-        os.fchmod(descriptor, 0o600)
-        with os.fdopen(descriptor, "wb") as handle:
-            descriptor = -1
-            handle.write(raw)
-            handle.flush()
-            os.fsync(handle.fileno())
-        try:
-            os.link(temporary, destination, follow_symlinks=False)
-        except FileExistsError:
-            return False
-        return True
-    finally:
-        if descriptor != -1:
-            os.close(descriptor)
-        temporary.unlink(missing_ok=True)
 
 
 def ensure_host_identity(root: Path) -> Path:
@@ -2933,7 +2895,8 @@ def _prepare_installation(args: argparse.Namespace, checks: list[dict[str, objec
     validate_options(args)
     _install_relay.validate(args)
     if not args.conda_root:
-        require_preflight(checks)
+        bundled_pi = _package_has_bundled_pi_runtime(getattr(args, "package_manifest", None))
+        require_preflight(checks, require_git=not bundled_pi, require_npm=not bundled_pi)
     installation = inspect_installation(Path(args.install_root))
     from research_agent.bootstrap.layout import paths
     previous_scope = (paths(args.install_root).read_config().get("service") or {}).get("scope")
@@ -2991,7 +2954,7 @@ def show_dry_run(args: argparse.Namespace) -> None:
     plan["decoupled_commands"] = {
         "pack": "./install.sh pack <list|install|remove>",
         "qrun": "./install.sh qrun <install|status|remove|export>",
-        "compute": "./install.sh compute <prepare|verify|verify-tri>",
+        "compute": "./install.sh compute <attach|detach|list|prepare|verify|verify-tri>",
     }
     plan['scientific_execution'] = _job_install.preview(scientific)
     print(json.dumps({"dry_run": True, "plan": plan}, indent=2, sort_keys=True))
@@ -3047,9 +3010,10 @@ def main(argv: list[str] | None = None) -> int:
         installed = run_install(args)
         package = Path(installed['package_root']) / 'agent'
         job_plan = _job_install.plan(args, package)
-        if job_plan.get('qrun'):
-            # Fence old clients before stopping/replacing their queue. Acceptance
-            # Jobs below may use the new handler while publication is still staged.
+        def _begin_cutover() -> None:
+            nonlocal previous_release, previous_configuration, cutover_started
+            if cutover_started:
+                return
             previous_release = snapshot_active_release(installation_root)
             previous_configuration = snapshot_install_configuration(installation_root, args)
             cutover_started = True
@@ -3057,20 +3021,17 @@ def main(argv: list[str] | None = None) -> int:
             stop_installation_services(args)
             from research_agent.bootstrap.session_guard import guard_installation_upgrade
             writer_guard.enter_context(guard_installation_upgrade(installation_root))
+
         if job_plan.get('qrun'):
+            # Fence old clients before stopping/replacing their queue. Acceptance
+            # Jobs below may use the new handler while publication is still staged.
+            _begin_cutover()
             qrun_transaction = _qrun_install.prepare(job_plan, args, package)
         args._prepared_job_plan = _job_install.prepare(job_plan, args, package,
                                                       installed['runtime']['python_executable'])
         app_server_runtime = prepare_app_server_runtime(installation_root, suite_root=Path(installed['package_root']), bind=False)
         _job_install.assert_inputs_unchanged(args._prepared_job_plan)
-        if not cutover_started:
-            previous_release = snapshot_active_release(installation_root)
-            previous_configuration = snapshot_install_configuration(installation_root, args)
-            cutover_started = True
-            maintenance.transition("preparing", release_id=installed.get("release_id"))
-            stop_installation_services(args)
-            from research_agent.bootstrap.session_guard import guard_installation_upgrade
-            writer_guard.enter_context(guard_installation_upgrade(installation_root))
+        _begin_cutover()
         app_paths(installation_root).materialize()
         backend_configs = _job_install.publish(args._prepared_job_plan)
         from coragent_packaging.installer.install_package import activate_prepared_package

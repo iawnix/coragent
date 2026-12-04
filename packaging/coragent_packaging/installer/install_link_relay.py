@@ -191,7 +191,7 @@ def install_release(args: argparse.Namespace) -> tuple[Path, str]:
     current = install_root / "current"
     temporary = install_root / f".current.{os.getpid()}"
     temporary.unlink(missing_ok=True)
-    temporary.symlink_to(Path("releases") / commit)
+    temporary.symlink_to(Path("releases") / release_name)
     os.replace(temporary, current)
     return current / "apps/relay", commit
 

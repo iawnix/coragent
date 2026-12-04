@@ -43,8 +43,11 @@ def _validate_plugin_name(raw: str) -> str:
 
 
 def _read_plugin_file(path: Path) -> tuple[dict, str]:
-    resolved = path.expanduser().resolve()
-    if not resolved.is_file() or resolved.is_symlink():
+    raw_path = path.expanduser()
+    if raw_path.is_symlink():
+        raise ValueError(f"compute environment file cannot be a symbolic link: {path}")
+    resolved = raw_path.resolve()
+    if not resolved.is_file():
         raise ValueError(f"compute environment file is missing or not a regular file: {path}")
     raw_text = resolved.read_text(encoding="utf-8")
     try:
@@ -374,7 +377,7 @@ def main(argv: list[str] | None = None) -> int:
         prepared = _job_install.prepare(plan, args, package, sys.executable)
         _job_install.assert_inputs_unchanged(prepared)
         published = _job_install.publish(prepared)
-        _job_install.verify_publication(prepared, sys.executable, package)
+        _job_install.verify_publication(prepared, sys.executable, timeout=180)
         payload = {
             "ok": True,
             "install_root": str(layout.root),

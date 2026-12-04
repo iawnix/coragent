@@ -15,6 +15,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import sys
 import subprocess
 
@@ -96,7 +97,14 @@ def provision(request):
             resolver = request['resolver']
             path = Path(resolver['path'])
             data = resolver['content'].encode()
-            if path != store / 'resolver' / hashlib.sha256(data).hexdigest() / 'name-resolver.toml':
+            expected_digest = hashlib.sha256(data).hexdigest()
+            try:
+                rel = path.relative_to(store)
+            except ValueError as exc:
+                raise ValueError('target_resolver_path_mismatch') from exc
+            if (len(rel.parts) != 3 or rel.parts[1] != expected_digest
+                    or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,63}', rel.parts[0])
+                    or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\.toml', rel.parts[2])):
                 raise ValueError('target_resolver_path_mismatch')
             private_file(path, data)
         return {'status': 'environment_verified', 'lock_sha256': result['lock_sha256'],

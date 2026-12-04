@@ -297,7 +297,12 @@ def rebind_installation(
         if catalog_path.is_file() and not catalog_path.is_symlink():
             catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
             catalog_dirty = False
-            entries = catalog.get("workspaces", []) if isinstance(catalog, dict) else []
+            raw_workspaces = catalog.get("workspaces") if isinstance(catalog, dict) else None
+            entries = (
+                raw_workspaces.values() if isinstance(raw_workspaces, dict)
+                else raw_workspaces if isinstance(raw_workspaces, list)
+                else ()
+            )
             for entry in entries:
                 if not isinstance(entry, dict):
                     continue

@@ -31,8 +31,11 @@ class WheelContractError(RuntimeError):
 def inspect_wheel(path: str | Path) -> dict[str, Any]:
     """Return the identity and deterministic payload digest of one wheel."""
 
-    wheel = Path(path).expanduser().resolve()
-    if not wheel.is_file() or wheel.is_symlink() or wheel.suffix != ".whl":
+    raw_wheel = Path(path).expanduser()
+    if raw_wheel.is_symlink():
+        raise WheelContractError(f"wheel cannot be a symbolic link: {raw_wheel}")
+    wheel = raw_wheel.resolve()
+    if not wheel.is_file() or wheel.suffix != ".whl":
         raise WheelContractError(f"wheel must be one regular .whl file: {wheel}")
     records: list[tuple[str, bytes]] = []
     metadata_documents: list[bytes] = []

@@ -1621,7 +1621,9 @@ def upgrade(root, *, start=True):
             record = _install_locked(root, config['cpus'], config['memory_mb'], config['work_roots'],
                                      start=False, runtime=config.get('runtime'),
                                      gpus=config.get('gpus', 0), gpu_ids=config.get('gpu_ids'),
-                                     scheduling_policy=config.get('scheduling_policy'))
+                                     scheduling_policy=config.get('scheduling_policy'),
+                                     reserve_after_seconds=config.get('reserve_after_seconds', 0),
+                                     pin_cpus=bool(config.get('pin_cpus', False)))
         if start:
             activate(root, record)
         return record
@@ -1670,7 +1672,9 @@ def migrate_runtime(root, target_runtime, *, start=True):
             record = _install_locked(root, config['cpus'], config['memory_mb'], config['work_roots'],
                                      start=False, runtime=target_mode,
                                      gpus=config.get('gpus', 0), gpu_ids=config.get('gpu_ids'),
-                                     scheduling_policy=config.get('scheduling_policy'))
+                                     scheduling_policy=config.get('scheduling_policy'),
+                                     reserve_after_seconds=config.get('reserve_after_seconds', 0),
+                                     pin_cpus=bool(config.get('pin_cpus', False)))
         if start:
             activate(root, record)
         return record
@@ -1977,7 +1981,9 @@ def maintain(root, request):
                     record = _install_locked(root, config['cpus'], config['memory_mb'], config['work_roots'],
                                              start=False, owner=owner, runtime=mode,
                                              gpus=config.get('gpus', 0), gpu_ids=config.get('gpu_ids'),
-                                             scheduling_policy=config.get('scheduling_policy'))
+                                             scheduling_policy=config.get('scheduling_policy'),
+                                             reserve_after_seconds=config.get('reserve_after_seconds', 0),
+                                             pin_cpus=bool(config.get('pin_cpus', False)))
                     record.update(owner=owner, registered=bool(request.get('start')),
                                   unit_sha256=hashlib.sha256(Path(record['unit_path']).read_bytes()).hexdigest())
                     atomic_json(root / 'installation.json', record)

@@ -59,7 +59,8 @@ def _inspect_root(root: Path) -> dict[str, str] | None:
         Path("/etc/systemd/system/coragent-relay.service"),
     )
     unit_text = ""
-    resolved_root = str(root.resolve())
+    resolved_root = root.resolve()
+    resolved_service_root = (root / "current/apps/relay").resolve()
     for unit in unit_paths:
         try:
             if unit.is_file() and not unit.is_symlink():
@@ -68,8 +69,10 @@ def _inspect_root(root: Path) -> dict[str, str] | None:
                     (line.split("=", 1)[1].strip() for line in candidate.splitlines() if line.startswith("WorkingDirectory=")),
                     None,
                 )
-                if working_dir and str(Path(working_dir).expanduser().resolve()) != resolved_root:
-                    continue
+                if working_dir:
+                    resolved_wd = Path(working_dir).expanduser().resolve()
+                    if resolved_wd not in {resolved_root, resolved_service_root} and not resolved_wd.is_relative_to(resolved_root):
+                        continue
                 unit_text = candidate
                 break
         except (OSError, UnicodeDecodeError):
