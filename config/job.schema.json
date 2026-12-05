@@ -1001,6 +1001,11 @@
                       "minLength": 1,
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
                     },
+                    "adapter": {
+                      "type": "string",
+                      "minLength": 1,
+                      "pattern": "^[a-z0-9][a-z0-9.-]*\\.[a-z][a-z0-9_]*$"
+                    },
                     "handler": {
                       "type": "array",
                       "minItems": 1,
@@ -1054,10 +1059,21 @@
                     }
                   },
                   "required": [
-                    "executor",
-                    "handler"
+                    "executor"
                   ],
-                  "additionalProperties": false
+                  "additionalProperties": false,
+                  "anyOf": [
+                    {
+                      "required": [
+                        "handler"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "adapter"
+                      ]
+                    }
+                  ]
                 }
               },
               "connect_timeout_seconds": {

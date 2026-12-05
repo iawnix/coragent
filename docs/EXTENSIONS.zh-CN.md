@@ -1,17 +1,15 @@
-# 可安装插件
+# 可安装扩展
 
-[English](EXTENSIONS.md) | [简体中文](EXTENSIONS.zh-CN.md)
+[English](EXTENSIONS.md) | [实施架构](EXTENSION_ARCHITECTURE.zh-CN.md)
 
-核心可在零插件状态启动，只负责会话、模型、任务权限、通用工具、Job 生命周期、研究记录和产物。
-领域 Skill、外部工具、科学执行目录、验证器、调度适配器和环境配方由可选插件提供。
-安装插件不会创建计算环境、队列或远端服务；计算实例通过 `compute attach` 独立绑定，
-需要准备环境时显式运行 `compute prepare`。
+CoRAgent 是基于 Pi Durable 的研究应用：Pi 提供 Harness、Registry、模型循环和运行恢复；
+CoRAgent 提供研究 Task、证据、Artifact、Job、调用身份和资源归属；插件提供领域与外部能力。
+核心支持零插件启动。安装插件不会自动创建队列、科学环境或远端服务。
 
-## 生命周期
+## 安装与分发
 
 ```sh
-./install.sh plugin install chemical --install-root /absolute/coragent
-./install.sh plugin install /absolute/my-skill --install-root /absolute/coragent
+./install.sh plugin pack /absolute/plugin --output /absolute/plugin.tar.gz
 ./install.sh plugin install /absolute/plugin.tar.gz --install-root /absolute/coragent
 ./install.sh plugin list --install-root /absolute/coragent
 ./install.sh plugin disable chemical --install-root /absolute/coragent
@@ -19,54 +17,74 @@
 ./install.sh plugin remove chemical --install-root /absolute/coragent
 ```
 
-仅有 `SKILL.md` 的目录也能安装，frontmatter 的 `name` 作为插件 ID；安装器在临时副本中生成清单，
-不修改源目录。官方源码在 `packs/`，安装后的选择文件为 `plugins/<id>.json`，
-指向 `plugins/.versions/<id>/<digest>/`。升级、禁用和移除保留历史版本文件，供正在运行的
-Worker 和已准备的 Job 使用；新 Worker 读取当前选择。不保留旧 manifest、CLI 或配置别名。
+纯 `SKILL.md` 目录也可安装，清单由安装器在临时副本中生成。官方源码位于 `packs/`，
+短名称只方便在源码检出中选包。Core 发行物不包含官方插件，已安装 Core 应使用独立归档。
+选择文件 `plugins/<name>.json` 指向不可变的 `plugins/.versions/<name>/<digest>/`。
+升级影响新 Worker，活动 Worker 保留快照。停用或移除保留旧版本，供旧 Job、会话和资源恢复。
+当前没有自动版本垃圾回收；存在历史引用时不可手工删除 `.versions`。
+`CORAGENT_PLUGIN_DIRS` 可显式指定开发来源，没有源码目录隐式回退。
 
-`chemical` 等短名称从源码检出目录解析。已安装的 Core 发布包不包含这些插件，
-需要显式提供独立插件目录或归档文件。
+## 统一契约
 
-未选择安装根目录时，可通过 `CORAGENT_PLUGIN_DIRS` 显式指定开发目录；不再隐式加载源码插件。
-损坏插件会被诊断为不可用，核心及健康插件继续启动。
+根 `plugin.json` 使用 Agent Plugins 1.0 schema，`name` 是插件 ID；
+宿主声明仅放在 `extensions.org.coragent`，API 版本为 `api: 1`。旧 manifest 不兼容。
+Python 负责唯一的清单、资源与依赖解析，Node 消费 `coragent-capabilities/1`。
+完整 JSON 示例及字段见[英文契约](EXTENSIONS.md#manifest-and-namespaces)。
 
-## 插件契约
+| 能力 | 声明与加载方式 |
+| --- | --- |
+| Skill | 默认 `skills/`，也可显式声明路径；按需读取 `SKILL.md` |
+| 进程工具 | `tools` 声明 argv、输入 schema、effect、超时；进入现有工具权限边界 |
+| Durable 扩展 | `durable` 声明模块工厂，返回 tools/hooks/sections/dispose |
+| MCP | 标准 `mcp.json`；复用 Pi MCP 客户端，支持 stdio 与 streamable-http |
+| 管理命令 | `commands`；通过 `plugin run` 显式执行 |
+| 调度适配 | `adapters`；接入既有外部 Job 协议 |
+| 托管资源 | `providers`；规划、创建、检查、核对和销毁 |
+| 执行与环境 | `execution`、`environments`；使用既有计算目录及环境配方 |
 
-清单使用 `plugin.json` / `coragent-plugin/1`，包含 `id`、`name`、`version`，可声明
-`requires_core_api: 1`、`skills`、`execution`、`environments`、`config_sections` 和 `tools`。
-完整 JSON 示例和进程协议见 [英文契约](EXTENSIONS.md#manifest-and-namespaces)。
-`resources.json` 使用 `coragent-resources/1`，`files` 记录除清单自身以外所有资源（包含
-`plugin.json`）的 SHA-256；拒绝符号链接、路径穿越、缺失或篡改资源。
+`requires` 使用精确版本或 `*`，拒绝缺失依赖和循环依赖。损坏插件不阻断其他健康插件。
+`resources.json` 对全部包文件记录 SHA-256（不含清单自身），拒绝符号链接、越界和篡改。
+Skill 名称为 `<插件>/<Skill>`；工具名含命名空间和摘要，长度不超过 64。
 
-插件 ID 以小写字母开头，只含小写字母、数字、连字符，最长 32 个字符。
-Skill 名称为 `<插件ID>/<Skill名>`；工具为 `p_<插件ID中的连字符改为下划线>__<工具名>`；
-执行目录 ID 必须以 `<插件ID>.` 开头；环境配方使用 `PLATFORM/ENTRY:<插件ID>.<配方名>`。
+## 配置与调用
 
-配置仅位于 `[plugins.<插件ID>.<配置段>]`，投影仅写入
-`generated/plugins/<插件ID>/<文件名>`。各插件可以使用相同配置段或文件名，不能覆盖核心配置。
-配置验证器在限时的独立 Python 进程内执行，仅依赖标准库。凭据引用 `credential:名称`
-只在私有运行配置中解析。无效可选配置不阻断核心；启用该插件时严格校验。
+配置为 `[plugins.<插件>.<段>]`，通过插件验证器投影到私有
+`generated/plugins/<插件>/<文件>`。凭据不会进入能力快照。
+进程工具读写 `coragent-plugin-tool-request/1` / `coragent-plugin-tool-response/1`。
+可信上下文包含工作区、会话、操作、Task、插件版本和资源/配置目录，模型参数不能替换。
+`{python}` 使用 Host Python，`{plugin}/...` 解析包内资源。
+`pass_environment` 显式转发变量；`config_environment: ["smtp.password_env"]`
+转发私有配置字段指定的变量，支持邮件自定义密码变量。
 
-## 外部工具
+工具 effect 为 `read` 或 `external_write`，沿用权限、任务、超时、取消和输出上限。
+外部写入不自动重放，失联后先核对。MCP 工具默认按外部写入处理；`mcp_policy`
+可显式声明读取。`mcp_config` 将 HTTP 服务绑定到已声明配置段的 `[headers]`。
+连接和插件 dispose 在失败及 Worker 退出时释放。
 
-进程从 stdin 读取 `coragent-plugin-tool-request/1`，包含工具名、模型参数、插件版本身份和
-Harness 提供的可信工作区、会话、操作、任务及配置目录上下文。stdout 返回
-`coragent-plugin-tool-response/1`：`ok: true` 搭配 `result`，或 `ok: false` 搭配 `error`。
-工具沿用核心权限与任务约束，设置执行超时和输出上限，取消时结束进程组；环境变量通过
-`pass_environment` 显式透传。外部写入不会自动重放，失败后的不确定结果需先核对回执。
-插件以服务账号执行，资源校验并非操作系统沙箱。
+Durable 模块收到插件身份、工作区/配置/数据目录及 `resource(relativePath)`；`host.pi` 提供 hook、section 和支持的 Pi Task 类型。
+这是显式信任的进程内代码，资源校验不等于系统沙箱；安装含代码的插件即信任该代码。
+支持 Pi Durable 接口，不直接加载 Pi Coding Agent ExtensionAPI，也不支持旧 SSE。
 
-官方可选插件包括 `email`、`batch-schedulers`、`qrun`、`chemical`。
-邮件使用 `[plugins.email.smtp]`，名称解析使用 `[plugins.chemical.name_resolver]`。
-所有调度入口显式声明 `handler` argv，平台专有参数由适配器校验。
-
-## 维护
+## 调度器与长期资源
 
 ```sh
-python3 tools/update_resources.py
-python3 tools/update_resources.py --check
-python3 tools/lint_skills.py
+./install.sh plugin run --install-root /absolute/coragent batch-schedulers verify_nodes -- --help
+./install.sh resource plan pool --provider qrun.pool --spec /absolute/pool.json --install-root /absolute/coragent
+./install.sh resource apply pool --provider qrun.pool --spec /absolute/pool.json --install-root /absolute/coragent
+./install.sh resource inspect pool --install-root /absolute/coragent
+./install.sh resource reconcile pool --install-root /absolute/coragent
+./install.sh resource destroy pool --install-root /absolute/coragent
 ```
 
-核心 prompt 保留通用任务与证据原则，科学流程保留在按需读取的 Skill 中。
-插件和 Skill 的完整性检查不代表模型一定遵循其内容；权限和执行预算仍由核心控制。
+调度入口可配置 `adapter = "batch-schedulers.tri"`。本机 argv 从插件声明解析；
+SSH 仍需指定提交主机上的 handler，安装控制器插件不会部署集群服务。
+旧 Job 保存 adapter 与版本摘要，插件更新/停用/移除后通过原版本恢复；新提交要求该版本仍启用。
+
+Provider 使用 `coragent-resource-request/1` / `coragent-resource-response/1`，
+宿主先记录操作意图、资源所有者和版本摘要，再执行外部操作。创建失联保持 unknown，
+禁止盲目重放或改绑 spec，先 reconcile。销毁使用固定版本，与当前插件是否启用无关。
+卸载器先退役记录的资源，失败时保留归属与维护入口。详见 [Qrun](QRUN.zh-CN.md)。
+科学环境继续使用独立的 `compute attach/prepare/verify`；没有旧 Qrun 专用安装分支。
+
+维护资源清单使用 `python3 tools/update_resources.py`，检查使用 `--check`。
+权限、执行预算与恢复边界由 Core 强制执行，不依赖模型是否遵循 Skill 内容。

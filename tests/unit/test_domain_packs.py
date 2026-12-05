@@ -1,5 +1,6 @@
 """Tests for optional, self-contained CoRAgent Plugins (coragent-plugin/1)."""
 from __future__ import annotations
+from research_agent.foundation.plugin_manifest import portable_manifest
 
 import hashlib
 import json
@@ -33,17 +34,11 @@ def _make_sample_pack(base: Path, *, pack_id: str = "demo-pack", skill_name: str
         f"---\nname: {skill_name}\ndescription: Sample optional plugin skill for testing.\n---\n# Demo\n",
         encoding="utf-8",
     )
-    manifest = {
-        "schema_version": "coragent-plugin/1",
-        "id": pack_id,
-        "name": f"Sample Pack {pack_id}",
-        "version": "1.0.0",
-        "description": "Synthetic pack for tests",
-        "skills": ["."],
+    manifest = portable_manifest(pack_id, **{"skills": ["."],
         "execution": [],
         "environments": [],
         "resources": "resources.json",
-    }
+    })
     (pack / "plugin.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     files = {}
     for file_path in sorted(pack.rglob("*")):
@@ -83,7 +78,7 @@ def test_pack_validator_runs_only_verified_bytes_and_rejects_removed_manifest_ke
     pack = _make_sample_pack(tmp_path / "src", pack_id="materials", skill_name="materials-guide")
     manifest = json.loads((pack / "plugin.json").read_text())
     (pack / "cfg.py").write_text("def parse(value):\n    return {'ok': value}\n", encoding="utf-8")
-    manifest["config_sections"] = {"materials_db": {"validator": "cfg.py", "validator_function": "parse"}}
+    manifest["extensions"]["org.coragent"]["config_sections"] = {"materials_db": {"validator": "cfg.py", "validator_function": "parse"}}
     (pack / "plugin.json").write_text(json.dumps(manifest), encoding="utf-8")
     files = {p.relative_to(pack).as_posix(): "sha256:" + hashlib.sha256(p.read_bytes()).hexdigest()
              for p in sorted(pack.rglob("*")) if p.is_file() and p.name != "resources.json"}

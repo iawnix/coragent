@@ -24,6 +24,8 @@ def _args(root: Path, **overrides: object):
         "purge_runtime": False,
         "remove_root": False,
         "purge_all": False,
+        "cancel_resource_jobs": False,
+        "purge_resource_state": False,
         "non_interactive": True,
         "yes": True,
         "json": False,
@@ -443,32 +445,33 @@ def test_installed_uninstaller_removes_owned_relay_without_source_tree(tmp_path:
 
 @pytest.mark.parametrize('purge', [False, True])
 def test_recovery_uninstaller_removes_qrun_without_application_runtime(tmp_path, monkeypatch, purge):
-    from coragent_packaging.installer import _qrun_install
-    from tests.support.qrun_module import qrun
+    from coragent_packaging.installer import _plugin_resources as resources, _plugins
     root = tmp_path / 'installation'
     options = _args(root)
     monkeypatch.setenv('XDG_CONFIG_HOME', str(tmp_path / 'unit-config'))
-    install_uninstaller(root, Path(__file__).resolve().parents[2])
-    pool = {'route': {'transport': 'local'}, 'targets': ['local'],
-            'state_dir': str(tmp_path / 'queue'), 'cpus': 2, 'memory_mb': 1024,
-            'work_roots': [str(tmp_path / 'calculations')]}
-    record = qrun.maintain(Path(pool['state_dir']), {'operation': 'install',
-        'owner': _qrun_install.owner(root), 'start': False,
-        **{k: pool[k] for k in ('cpus', 'memory_mb', 'work_roots')}})
-    qrun.maintain(Path(pool['state_dir']), {'operation': 'commit', 'owner': _qrun_install.owner(root)})
-    registry = _qrun_install.registry(root)
-    registry['pools'] = [{**pool, 'handler': record['handler'], 'unit': record['unit']}]
-    _qrun_install.save(root, registry)
+    repository = Path(__file__).resolve().parents[2]
+    install_uninstaller(root, repository)
+    _plugins.install_plugin(root, str(repository / 'packs/qrun'))
+    pool = {'state_dir': str(tmp_path / 'queue'), 'cpus': 2, 'memory_mb': 1024,
+            'work_roots': [str(tmp_path / 'calculations')], 'runtime': 'portable', 'start': False}
+    record = resources.operate(root, 'apply', 'pool', provider_id='qrun.pool', spec=pool)
+    _plugins.remove_plugin(root, 'qrun')
     command = [str(root / 'uninstall.sh'), '--install-root', str(root), '--service-scope', 'none',
                '--non-interactive', '--yes', '--json']
     if purge:
-        command.append('--purge-qrun-state')
+        command.append('--purge-resource-state')
     completed = subprocess.run(command, cwd=tmp_path, text=True, capture_output=True)
     assert completed.returncode == 0
-    assert json.loads(completed.stdout)['qrun'][0]['removed']
+    assert json.loads(completed.stdout)['resources'][0]['removed']
     assert not Path(record['unit_path']).exists()
     assert Path(pool['state_dir']).exists() != purge
     assert Path(pool['work_roots'][0]).exists()
+    if not purge:
+        # The private maintenance entrypoint can later purge retained state,
+        # even though the application runtime and active plugin are gone.
+        repeated = subprocess.run([*command, '--purge-resource-state'], cwd=tmp_path, text=True, capture_output=True)
+        assert repeated.returncode == 0
+        assert not Path(pool['state_dir']).exists()
 
 
 def test_qrun_removal_failure_prevents_application_deletion(tmp_path, monkeypatch):
@@ -477,11 +480,13 @@ def test_qrun_removal_failure_prevents_application_deletion(tmp_path, monkeypatc
     release = root / 'releases/fixture'
     release.mkdir(parents=True)
 
-    def refused(*_args):
+    events = []
+    def refused(*_args, **_kwargs):
+        assert events == ['stopped']
         raise ValueError('fixture unfinished jobs')
 
-    monkeypatch.setattr(uninstaller._qrun_install, 'remove', refused)
-    monkeypatch.setattr(uninstaller, 'stop_services', lambda *_a: pytest.fail('Qrun refusal must precede app changes'))
+    monkeypatch.setattr(uninstaller._plugin_resources, 'retire', refused)
+    monkeypatch.setattr(uninstaller, 'stop_services', lambda *_a: events.append('stopped'))
     with pytest.raises(ValueError, match='unfinished jobs'):
         uninstall(options)
     assert release.exists()

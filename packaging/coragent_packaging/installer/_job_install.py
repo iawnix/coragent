@@ -199,10 +199,9 @@ def _plan(args, package, plugin_dirs):
     previous_effective = layout.effective_execution(resolve_credentials=False)
     if raw is None:
         if any(getattr(args, option, None) for option in (
-                'job_profile', 'manage_qrun', 'job_conda', 'verify_job_target', 'job_software_root',
-                'qrun_state_dir', 'qrun_cpus', 'qrun_memory_mb', 'qrun_runtime')):
+                'job_profile', 'job_conda', 'verify_job_target', 'job_software_root')):
             raise ValueError('execution configuration required: the requested target is not configured')
-        return {'schema_version': 'coragent-job-install/1', 'settings': None, 'qrun': [],
+        return {'schema_version': 'coragent-job-install/1', 'settings': None,
                 'environments': [], 'targets': [], 'inputs': inputs, 'dropin_platforms': dropin_platforms,
                 'plugin_env_bindings': [], 'remote_plugin_configs': {}, 'configuration_source': 'not_configured',
                 'profiles': {}, 'install_root': str(root),
@@ -319,9 +318,7 @@ def _plan(args, package, plugin_dirs):
                     configs = remote_plugin_configs.setdefault(name, {})
                     configs[plugin_id + '/' + section_name] = {'path': path, 'content': content.decode()}
     contract().validate_job_config(settings)
-    from coragent_packaging.installer import _qrun_install
-    pools = _qrun_install.plan(args, settings) if getattr(args, 'manage_qrun', None) else []
-    return {'schema_version': 'coragent-job-install/1', 'settings': settings, 'qrun': pools,
+    return {'schema_version': 'coragent-job-install/1', 'settings': settings,
             'environments': rows, 'targets': sorted(selected_targets), 'inputs': inputs,
             'dropin_platforms': dropin_platforms, 'core_only': core_only,
             'plugin_env_bindings': plugin_env_bindings, 'remote_plugin_configs': remote_plugin_configs,
@@ -336,7 +333,6 @@ def execution_digest(execution):
 
 def preview(value):
     return {'configuration_source': value['configuration_source'], 'verify_targets': value['targets'],
-            'qrun_pools': value.get('qrun', []),
             'environments': [{**{k: row[k] for k in ('target', 'profile', 'managed')},
                               'prefix': row['binding']['prefix'], 'action': 'prepare_or_reuse' if row['managed'] and row.get('prepare') else 'preserve_existing'}
                              for row in value['environments']],

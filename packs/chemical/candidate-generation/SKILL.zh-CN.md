@@ -15,7 +15,7 @@ description: 根据映射端点、反应坐标和结构证据构建并搜索过�
 
 ## 方法选择经验
 
-- **LLM 驱动的 Code-as-Geometry / 反应中心内坐标合成**：当反应涉及耦合坐标、成环、周环对齐、立体电子控制或溶剂/质子接力，使端点插值或串行编辑过于脆弱时，作为一等方案使用。基于已优化片段与 `packs/chemical/_shared/ts_geometry_primitives.py` 编写有界 Python 任务脚本（`--script <file.py> --backend structure`），做计算前化学自审与视觉审查（`chemical.render@1`），再过 `geometry-preflight`；详见 [LLM 过渡态构造与反思](references/llm_ts_construction.zh-CN.md)。
+- **LLM 驱动的 Code-as-Geometry / 反应中心内坐标合成**：当反应涉及耦合坐标、成环、周环对齐、立体电子控制或溶剂/质子接力，使端点插值或串行编辑过于脆弱时，作为一等方案使用。基于已优化片段与 [_shared/ts_geometry_primitives.py](../_shared/ts_geometry_primitives.py) 编写有界 Python 任务脚本（`--script <file.py> --backend structure`），做计算前化学自审与视觉审查（`chemical.render@1`），再过 `geometry-preflight`；详见 [LLM 过渡态构造与反思](references/llm_ts_construction.zh-CN.md)。
 - **QST2**：映射的反应物和产物几何可靠、步骤近似单一平滑重排时使用；保持原子顺序、电荷和自旋一致。
 - **QST3**：端点可靠但反应中心需要中间猜测时使用；提供显式映射的 TS 样几何，避免任意插值替你选择机理。
 - **反应姿态 + 受限扫描**：分离片段、缔合、取代、环加成、质子转移或进攻方向不清楚时使用。生成多个面/距离，再用 `chemical.scan-xtb@1` 或 `chemical.scan-gaussian@1` 松弛成键/断键坐标。
@@ -41,7 +41,7 @@ description: 根据映射端点、反应坐标和结构证据构建并搜索过�
 
 `chemical.path-candidates@1`：映射 QST/路径输入；`chemical.qst-prepare@1`：QST2/QST3；`chemical.scan-xtb@1`、`chemical.scan-gaussian@1`：受限松弛扫描；`chemical.gradient-xtb@1`、`chemical.gradient-gaussian@1`：梯度/路径计算；`chemical.neb-xtb@2`、`chemical.neb-gaussian@2`：ASE NEB v2；`chemical.attempt-diagnostics@1`：面向反事实修订的轨迹/受力/虚频/旁观变化诊断；`chemical.search-recovery@1`：搜索失败后的证据驱动下一路线决策。
 
-两个 QST 准备入口共用 `packs/chemical/_shared/gaussian_input.py` 的笛卡尔序列化器。生成后自动回读并核对电子态、元素顺序和坐标；向准备器提供显式原子映射，生成过程保留这一顺序。将生成的 `.gjf` 交给 `chemical.gaussian-input@1` 检查并准备，再用 `job_start` 提交其准备好的请求。
+两个 QST 准备入口共用 [_shared/gaussian_input.py](../_shared/gaussian_input.py) 的笛卡尔序列化器。生成后自动回读并核对电子态、元素顺序和坐标；向准备器提供显式原子映射，生成过程保留这一顺序。将生成的 `.gjf` 交给 `chemical.gaussian-input@1` 检查并准备，再用 `job_start` 提交其准备好的请求。
 
 方法判据见 [candidate_generation.zh-CN.md](references/candidate_generation.zh-CN.md)，路径操作见 [path_search.zh-CN.md](references/path_search.zh-CN.md)，QST 和 NEB 细节见对应 reference。姿态构建使用 [reactive-geometry](../reactive-geometry/SKILL.zh-CN.md)，鞍点/IRC 证据使用 [validation](../validation/SKILL.zh-CN.md)。
 

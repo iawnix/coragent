@@ -28,7 +28,7 @@ prepare/start/collect workflow. For scans, direct TS optimization or NEB, select
 appropriate solver interface and declare its actual inputs and outputs. When chemically
 informed synthesis needs coupled internal coordinates, multi-anchor fragment docking,
 or reaction-center pyramidalization, treat a bounded Code-as-Geometry Python task script
-(reusing `packs/chemical/_shared/ts_geometry_primitives.py` in the configured scientific
+(reusing [_shared/ts_geometry_primitives.py](../../_shared/ts_geometry_primitives.py) in the configured scientific
 environment) as a first-class workflow; see [LLM TS construction](llm_ts_construction.md).
 Registering a new executor for each reaction class is not required.
 

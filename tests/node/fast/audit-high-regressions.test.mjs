@@ -396,14 +396,10 @@ test("Plugin loader supports core-only mode, external packs, and rejects tampere
     const skillText = "---\nname: demo-skill\ndescription: External plugin test skill.\n---\n# Demo\n";
     writeFileSync(join(packDir, "demo-skill/SKILL.md"), skillText);
     const packJson = JSON.stringify({
-      schema_version: "coragent-plugin/1",
-      id: "ext-pack",
-      name: "External Pack",
+       $schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+      name: "ext-pack",
       version: "1.0.0",
-      skills: ["."],
-      execution: [],
-      environments: [],
-      resources: "resources.json",
+      extensions: { "org.coragent": { skills: ["."], execution: [], environments: [], resources: "resources.json" } },
     }, null, 2) + "\n";
     writeFileSync(join(packDir, "plugin.json"), packJson);
     const sha = content => `sha256:${createHash("sha256").update(content).digest("hex")}`;

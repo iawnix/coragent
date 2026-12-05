@@ -20,99 +20,64 @@ must be rewritten using `transport` and `executor`; old direct-execution
 receipts are not resumed through Qrun. systemd is Qrun's process runtime.
 
 See [job.qrun.example.toml](../config/job.qrun.example.toml). All handler, software
-binding and work-root paths belong to the execution host. The default handler,
-`["qrun", "handler"]`, is replaced with a stable absolute argv by the main
-installer for managed pools. Independent pools need qrun on the noninteractive PATH.
+binding and work-root paths belong to the execution host. Set handler to the exact
+stable argv returned by resource creation. Independent pools may use qrun on the noninteractive PATH.
 Staged SSH execution needs rsync at both ends; shared mode retains the existing
 filesystem-verification contract. CPU and memory requests must be explicit,
 including through target/backend defaults.
 
-## Standalone Qrun CLI (decoupled from CoRAgent Core)
+## Plugin-owned pools
 
-Qrun is a standalone, standard-library-only Python 3.11+ program and can be
-deployed, inspected, exported, or removed without reinstalling or restarting
-CoRAgent Core:
-
-```sh
-# Export standalone qrun executable for an independent compute node
-./install.sh qrun export --output /absolute/path/qrun
-
-# Deploy a standalone node pool without binding to a CoRAgent install root
-./install.sh qrun install --standalone \
-  --state-dir /home/USER/.local/state/qrun \
-  --work-root /home/USER/jobs --cpus 8 --memory-mb 16384
-
-# Manage installation-configured Qrun pools independently of Core upgrades
-./install.sh qrun status --config /ABS/config.toml
-./install.sh qrun install --config /ABS/config.toml --manage-qrun com30/qrun \
-  --qrun-state-dir com30/qrun=/home/USER/.local/state/qrun \
-  --qrun-cpus com30/qrun=32 --qrun-memory-mb com30/qrun=65536
-./install.sh qrun remove --config /ABS/config.toml
-```
-
-## Main installer and uninstaller
-
-First declare the platform and scheduler entry in the main `config.toml`, using
-the execution section in the example above as a starting point. Without execution
-configuration the installer creates no pool. It manages explicitly configured
-local Qrun entries using the default handler. Multiple local entries share one pool.
-The default budget is the current
-process's available CPU count minus one (at least one) and 75% of physical RAM.
-Override the budget explicitly:
+Install the independent Qrun plugin, then explicitly provision a resource. Core
+installation and upgrades do not create or mutate queues.
 
 ```sh
-./install.sh --config /ABS/config.toml \
-  --qrun-cpus local/qrun=8 --qrun-memory-mb local/qrun=16384
+./install.sh plugin install /absolute/qrun.tar.gz --install-root /absolute/coragent
+./install.sh resource plan pool --provider qrun.pool --spec /absolute/pool.json --install-root /absolute/coragent
+./install.sh resource apply pool --provider qrun.pool --spec /absolute/pool.json --install-root /absolute/coragent
+./install.sh resource inspect pool --install-root /absolute/coragent
 ```
 
-This assumes platform `local` has a `qrun` entry. After configuring platform
-`com30` with `transport = "ssh"` and `ssh_host = "agent.com30"`, and its `qrun`
-entry with `executor = "qrun"` and the default handler, enroll its remote pool explicitly:
+Example `pool.json` (replace paths and choose budgets for the execution host):
+
+```json
+{
+  "transport": "local",
+  "state_dir": "/home/USER/.local/state/qrun",
+  "work_roots": ["/home/USER/jobs"],
+  "cpus": 8,
+  "memory_mb": 16384,
+  "runtime": "portable",
+  "start": true
+}
+```
+
+For SSH, set `transport: "ssh"`, `ssh_host`, and optionally `ssh_config` and
+`python` (default `python3`). Paths refer to that host. Only the provider and
+standalone Qrun program plus the explicit request cross SSH. Use one canonical
+host alias and pool per user, not independent overlapping capacity budgets.
+Python 3.11+ must remain available on the execution host. `start: false` prepares
+files without starting a queue. For systemd, enable user lingering beforehand.
+Set each execution entry's `handler` to the exact argv returned by apply.
+
+The resource record pins provider identity and revision before external effects.
+An interrupted apply stays unknown; use `resource reconcile pool` before deciding
+on further actions. An existing instance cannot be silently rebound to another
+specification. Online capacity changes use `qrun config`; provider upgrades are
+explicit retirement and reprovisioning after drain, using a new resource identity.
+Old instances retain their original provider revision after plugin updates.
 
 ```sh
-./install.sh --config /ABS/config.toml --manage-qrun com30/qrun \
-  --qrun-state-dir com30/qrun=/home/USER/.local/state/coragent/qrun \
-  --qrun-cpus com30/qrun=32 --qrun-memory-mb com30/qrun=65536
+./install.sh resource destroy pool --install-root /absolute/coragent
+./uninstall.sh --cancel-resource-jobs
+./uninstall.sh --purge-resource-state
 ```
 
-Replace USER. New SSH pools require the state directory and both budgets. SSH
-uses existing configuration and noninteractive authentication. Only the standalone
-program and pool request are sent, without model configuration or credentials.
-Local execution uses `/usr/bin/python3`; SSH uses `python3`. Both require 3.11+
-and must remain available independently of the replaceable Agent Conda runtime.
-For systemd, enable lingering beforehand: `loginctl enable-linger USER`.
-Without cgroup v2, `auto` selects portable. Use `--qrun-runtime com30/qrun=portable`
-to select it explicitly. Existing pools retain their runtime across upgrades.
-
-The installation plan and `--dry-run` show pools, hosts and budgets.
-`--service-scope none` writes service files without starting queues; use normal
-service mode when acceptance requires execution Jobs. Custom handlers are never
-implicitly adopted. `--without-managed-qrun` uses independently managed pools.
-Different SSH aliases are not recognized as the same host; use one canonical alias
-to avoid duplicate resource budgets.
-For an existing pool, `ssh_config` can be added, changed or removed during an
-upgrade while retaining its transport, SSH host and state directory. Maintenance
-and uninstall use the updated connection settings. Targets sharing the pool must
-agree on `ssh_config`.
-
-Upgrades require a drained queue and preserve history and stable handler paths.
-Explicit capacity flags resize drained pools; omitted flags preserve the live budget. Failures attempt to restore the
-previous queue service and configuration; unreachable remotes retain ownership
-records for recovery on retry. Once application service activation begins,
-failures retain the new version for forward repair by rerunning the installer.
-
-The main uninstaller removes owned local and SSH queue services, preserving history
-and calculation files by default. Unfinished Jobs block removal unless explicitly
-cancelled:
-
-```sh
-./uninstall.sh --cancel-qrun-jobs
-./uninstall.sh --purge-qrun-state
-```
-
-`--purge-qrun-state` removes owned queue state/history, never calculation work roots.
-`--purge-all` includes queue state but does not imply cancellation of unfinished Jobs.
-Independently installed queues remain outside the main uninstaller's ownership.
+Unfinished Jobs block retirement unless cancellation is explicit. Purge deletes
+owned queue history, never calculation work roots. A failed retirement preserves
+the ownership record and private uninstaller. Disabling/removing the plugin does
+not remove owned resources; their cleanup uses the pinned revision. Independently
+installed Qrun pools remain outside Core's ownership. See [extension contracts](EXTENSIONS.md).
 
 ## CentOS 7 / portable runtime
 
@@ -141,16 +106,14 @@ python3 -B /home/agent/soft/Qrun/qrun.py \
   --work-root /home/agent/soft/Qrun/jobs
 ```
 
-The main installer accepts `--qrun-runtime PLATFORM/ENTRY=portable`, using the same ownership,
-upgrade, rollback and uninstall flows. With the installed program and `--state-dir`,
+Select portable with `"runtime": "portable"` in the resource specification. With the installed program and `--state-dir`,
 use `service status` to inspect the daemon. Use `pause`/`resume` to persistently control dispatch. `service stop` is temporary: enabled cron
 will restart it within a minute. Uninstall for persistent removal. Handler `probe`
 reports the selected runtime and memory enforcement mode.
 
 ## Independent systemd installation (optional)
 
-The wheel includes a `qrun` command. Alternatively copy only
-`packs/qrun/scripts/qrun.py` to the host. It uses only the standard
+Copy `scripts/qrun.py` from the independent Qrun plugin to the host. It uses only the standard
 library; no Agent or model configuration is needed. Run on each execution host:
 
 ```sh

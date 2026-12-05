@@ -626,7 +626,7 @@ def _stage_start(root, runtime, params, job_id, preparation=None, prepared_param
     target = runtime.platforms[target_name]
     from research_agent.jobs.config_contract import SUBMISSION_FIELDS
     route = {key: value for key, value in target.config.items()
-             if key in {"transport", "ssh_host", "ssh_config", "handler", "handler_environment", "work_root", "file_mode",
+             if key in {"transport", "ssh_host", "ssh_config", "handler", "handler_environment", "adapter", "adapter_pin", "work_root", "file_mode",
                         "connect_timeout_seconds", "command_timeout_seconds", "transfer_timeout_seconds"}}
     target_digest = target.target_config_digest
     target_driver = target.driver

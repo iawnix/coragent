@@ -29,7 +29,7 @@
 **不要**凭空手写多原子 TS 的裸笛卡尔坐标 `(x, y, z)`，也**不要**把反应物/产物笛卡尔坐标直接取平均。应把化学意图表达为**内坐标与局部坐标系**，写成一段有界的短 Python 任务脚本，通过通用 Job 执行（`--script <work_dir>/build_ts.py --backend structure`）：
 
 - 始终以已优化的单体或反应物/产物坐标为底稿，保持所有旁观键长、键角与环骨架的物理内部几何。
-- 直接复用 `packs/chemical/_shared/ts_geometry_primitives.py` 中的纯 NumPy 原语（使用 `--script <work_dir>/build_ts.py --backend structure` 运行时需附带 `--dependency <pack>/packs/chemical/_shared/ts_geometry_primitives.py=ts_geometry_primitives.py` 随脚本暂存，或编写等价的 NumPy/RDKit 解析几何代码）：
+- 直接复用 [_shared/ts_geometry_primitives.py](../../_shared/ts_geometry_primitives.py) 中的纯 NumPy 原语（使用 `--script <work_dir>/build_ts.py --backend structure` 运行时需附带 `--dependency <plugin-root>/_shared/ts_geometry_primitives.py=ts_geometry_primitives.py` 随脚本暂存，或编写等价的 NumPy/RDKit 解析几何代码）：
   - `place_internal(a, b, c, distance, angle_deg, dihedral_deg)`：按精确 Z-matrix / NeRF 内坐标（键长 `r`、键角 `∠`、二面角 `φ`）放置反应中心原子。
   - `mount_fragment(fragment_coords, anchor_idx, axis_vector_local, target_anchor, target_axis, twist_deg=0.0, ref_vector_local=None, target_ref=None)`：通过纯刚体旋转+平移把优化好的片段挂载到反应中心锚点和轴线上，零内部畸变（例如保持 HO₂ 的 O–O–H 弯折角，同时令供体–H–受体转移轴接近共线）。
   - `kabsch_align(mobile_coords, anchor_indices, target_points)`：多锚点刚体对齐，将片段同时拟合到 2 个及以上成键目标位点（适用于 Diels–Alder、1,3-偶极环加成、双齿配位和多点氢键 TS），并返回锚点 RMSD。

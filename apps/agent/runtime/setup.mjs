@@ -21,7 +21,7 @@ import {
 import { createCodingTools } from "./coding-tools.mjs";
 import { loadProductSkills } from "../resources/skills.mjs";
 import { createCoreTools } from "../tools/registry.mjs";
-import { createPluginTools } from "../plugins/tools.mjs";
+import { loadPluginRuntime } from "../plugins/runtime.mjs";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { TODO_CONTEXT as PI_TODO_CONTEXT } from "@earendil-works/chord/context";
 import { createSystemPromptManifest } from "./prompt.mjs";
@@ -52,7 +52,7 @@ export async function createCoRAgentHarness(databasePath, options) {
   const settingsManager = SettingsManager.create(cwd);
   await configureHarnessHttp(settingsManager);
   const executionEnvs = new ExecutionEnvs(cwd);
-  let commandBridge, queryBridge, harness, taskController, cacheLog;
+  let commandBridge, queryBridge, harness, taskController, cacheLog, pluginRuntime;
   try {
     const resolved = await findInitialAgentModel(
       settingsManager,
@@ -60,11 +60,15 @@ export async function createCoRAgentHarness(databasePath, options) {
       options.model === undefined ? undefined : { provider: options.provider, model: options.model },
     );
     const loadedSkills = await loadProductSkills();
-    const pluginTools = createPluginTools(loadedSkills.plugins, {
+    pluginRuntime = await loadPluginRuntime(loadedSkills.plugins, {
+      workspaceRoot: cwd,
+      dataRoot: process.env.CORAGENT_INSTALL_ROOT ? join(process.env.CORAGENT_INSTALL_ROOT, 'state/plugins') : undefined,
       getTaskBinding: context => taskController.binding(context),
       configRoot: process.env.CORAGENT_PLUGIN_CONFIG_ROOT ?? (process.env.CORAGENT_INSTALL_ROOT
         ? join(process.env.CORAGENT_INSTALL_ROOT, "generated/plugins") : undefined),
     });
+    const unavailablePlugins = new Set(pluginRuntime.diagnostics.map(item => item.id));
+    loadedSkills.skills = loadedSkills.skills.filter(skill => !unavailablePlugins.has(skill.name.split('/')[0]));
     commandBridge = create_python_runtime_bridge({ workspace_root: cwd, workspace_id: workspaceId });
     queryBridge = create_query_runtime_bridge({ workspace_root: cwd, workspace_id: workspaceId });
     const transactionCoordinator = createTransactionCoordinator({ bridge: commandBridge, workspaceRoot: cwd });
@@ -98,7 +102,7 @@ export async function createCoRAgentHarness(databasePath, options) {
     });
     const durableTools = [
       ...businessTools,
-      ...pluginTools,
+      ...pluginRuntime.tools,
       ...createTaskTools(() => taskController),
     ].map((tool) => wrapToolForHarness(tool, {
       toolContext,
@@ -126,6 +130,8 @@ export async function createCoRAgentHarness(databasePath, options) {
       } };
     }
     const registry = createRegistry();
+    for (const extension of pluginRuntime.extensions) registry.install(defineExtension(extension));
+    loadedSkills.diagnostics.push(...pluginRuntime.diagnostics);
     registry.install(defineExtension({ name: "coding-tools", tools:
       await createCodingTools(cwd, async context => {
         const task = await taskController.current(context, { includeExecution: false });
@@ -250,13 +256,14 @@ export async function createCoRAgentHarness(databasePath, options) {
           },
         }),
       },
-      cleanup: async (context) => { await taskController.close(); try { await executionEnvs.cleanup(context); } finally { await Promise.all([commandBridge.close(), queryBridge.close(), cacheLog?.flush()]); } },
+      cleanup: async (context) => { try { await taskController.close(); } finally { try { await executionEnvs.cleanup(context); } finally { await Promise.all([commandBridge.close(), queryBridge.close(), cacheLog?.flush(), pluginRuntime.cleanup()]); } } },
     };
   } catch (error) {
-    await taskController?.close();
+    await taskController?.close().catch(() => {});
     await commandBridge?.close().catch(() => {});
     await queryBridge?.close().catch(() => {});
     await harness?.close(PI_TODO_CONTEXT).catch(() => {});
+    await pluginRuntime?.cleanup().catch(() => {});
     await executionEnvs.cleanup(PI_TODO_CONTEXT).catch(() => {});
     await cacheLog?.flush();
     throw error;

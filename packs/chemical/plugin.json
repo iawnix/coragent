@@ -1,28 +1,33 @@
 {
-  "schema_version": "coragent-plugin/1",
-  "id": "chemical",
-  "name": "CoRAgent Chemical Research Pack",
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "chemical",
   "version": "0.19.0",
   "description": "Computational chemistry skills, execution catalogs, validators, and environment profiles.",
-  "skills": [
-    "."
-  ],
-  "execution": [
-    "execution.json"
-  ],
-  "environments": [
-    "environments/manifest.json"
-  ],
-  "config_sections": {
-    "name_resolver": {
-      "validator": "material-preparation/scripts/materials/name_resolver_config.py",
-      "validator_function": "parse_name_resolver_config",
-      "generated_filename": "name-resolver.toml",
-      "env_var": "CORAGENT_NAME_RESOLVER_CONFIG",
-      "inject_backends": [
-        "structure"
-      ]
+  "extensions": {
+    "org.coragent": {
+      "api": 1,
+      "display_name": "CoRAgent Chemical Research Pack",
+      "skills": [
+        "."
+      ],
+      "execution": [
+        "execution.json"
+      ],
+      "environments": [
+        "environments/manifest.json"
+      ],
+      "config_sections": {
+        "name_resolver": {
+          "validator": "material-preparation/scripts/materials/name_resolver_config.py",
+          "validator_function": "parse_name_resolver_config",
+          "generated_filename": "name-resolver.toml",
+          "env_var": "CORAGENT_NAME_RESOLVER_CONFIG",
+          "inject_backends": [
+            "structure"
+          ]
+        }
+      },
+      "resources": "resources.json"
     }
-  },
-  "resources": "resources.json"
+  }
 }

@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { verifyPlugin, loadInstalledPlugins } from '../../apps/agent/resources/plugins.mjs';
 import { createPluginTools } from '../../apps/agent/plugins/tools.mjs';
+import { capabilityName } from '../../apps/agent/plugins/names.mjs';
 import { wrapToolForHarness } from '../../apps/agent/tools/envelope.mjs';
 import { createToolExecutionContext } from '../../apps/agent/tools/context.mjs';
 
@@ -14,9 +15,9 @@ async function fixture(t, source, effect = 'read') {
   t.after(() => rm(root, { recursive: true, force: true }));
   const pluginRoot = join(root, 'plugin');
   await mkdir(pluginRoot);
-  const manifest = { schema_version: 'coragent-plugin/1', id: 'external-demo', name: 'Demo', version: '1.0.0',
+  const manifest = { $schema: 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json', name: 'external-demo', version: '1.0.0', extensions: { 'org.coragent': {
     tools: [{ name: 'inspect', description: 'Inspect the bound context.', parameters: { type: 'object', properties: { value: { type: 'string' } }, required: ['value'], additionalProperties: false },
-      command: [process.execPath, '{plugin}/tool.mjs'], effect, timeout_seconds: 1 }] };
+      command: [process.execPath, '{plugin}/tool.mjs'], effect, timeout_seconds: 1 }] } } };
   await writeFile(join(pluginRoot, 'tool.mjs'), source);
   await writeFile(join(pluginRoot, 'plugin.json'), JSON.stringify(manifest));
   const files = {};
@@ -42,7 +43,7 @@ test('external tool uses the core envelope, trusted workspace/task identity and 
   assert.equal(result.details.result.context.operation_id, 'operation-fixture');
   assert.equal(result.details.result.context.task.user_task_id, 'task-fixture');
   assert.equal(result.details.plugin.digest, plugin.digest);
-  assert.equal(wrapped.name, 'p_external_demo__inspect');
+  assert.equal(wrapped.name, capabilityName('external-demo', 'process', 'inspect'));
 });
 
 test('plugin tools cannot bypass the core effect policy', async t => {

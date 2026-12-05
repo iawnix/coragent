@@ -1,5 +1,6 @@
 """Tests for decoupled Qrun CLI, compute CLI, --core-only, and generic Plugin config_sections."""
 from __future__ import annotations
+from research_agent.foundation.plugin_manifest import portable_manifest
 
 import hashlib
 import json
@@ -20,7 +21,6 @@ from research_agent.foundation.plugins import (
 from coragent_packaging.installer import (
     _job_install,
     install_compute,
-    install_qrun,
     install_wizard,
 )
 
@@ -43,12 +43,7 @@ def _make_pack_with_config_section(base: Path) -> Path:
         "    return value\n",
         encoding="utf-8",
     )
-    manifest = {
-        "schema_version": "coragent-plugin/1",
-        "id": "materials",
-        "name": "Materials Pack",
-        "version": "1.0.0",
-        "skills": ["."],
+    manifest = portable_manifest("materials", **{"skills": ["."],
         "execution": [],
         "environments": [],
         "config_sections": {
@@ -61,7 +56,7 @@ def _make_pack_with_config_section(base: Path) -> Path:
             }
         },
         "resources": "resources.json",
-    }
+    })
     (pack / "plugin.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     files = {}
     for path in sorted(pack.rglob("*")):
@@ -131,44 +126,6 @@ def test_generic_pack_config_section_validation_and_dynamic_env_injection(tmp_pa
         layout.materialize(strict=True)
 
 
-def test_qrun_cli_export_status_and_standalone_dry_run(tmp_path: Path):
-    exported = tmp_path / "bin" / "qrun"
-    completed = subprocess.run(
-        [sys.executable, "-B", str(INSTALLER_CLI), "install", "qrun", "export", "--output", str(exported), "--json"],
-        capture_output=True, text=True, check=True,
-    )
-    info = json.loads(completed.stdout)
-    assert info["ok"] is True
-    assert exported.is_file()
-    assert bool(exported.stat().st_mode & stat.S_IXUSR)
-    assert info["sha256"] == "sha256:" + hashlib.sha256(exported.read_bytes()).hexdigest()
-
-    # Exported standalone qrun runs --help cleanly with isolated stdlib Python (-I -S not needed, just -I)
-    help_run = subprocess.run([sys.executable, "-I", str(exported), "--help"], capture_output=True, text=True, check=True)
-    assert "qrun" in help_run.stdout.lower()
-
-    # Standalone install dry-run needs zero CoRAgent installation
-    standalone = subprocess.run(
-        [
-            sys.executable, "-B", str(INSTALLER_CLI), "install", "qrun", "install",
-            "--standalone", "--state-dir", str(tmp_path / "qrun-state"),
-            "--work-root", str(tmp_path / "work"),
-            "--cpus", "4", "--memory-mb", "4096", "--dry-run", "--json",
-        ],
-        capture_output=True, text=True, check=True,
-    )
-    plan = json.loads(standalone.stdout)
-    assert plan["dry_run"] is True and plan["mode"] == "standalone"
-    assert plan["pool"]["cpus"] == 4 and plan["pool"]["memory_mb"] == 4096
-
-    # Installation status works cleanly with zero managed pools
-    inst_root = tmp_path / "inst"
-    status_run = subprocess.run(
-        [sys.executable, "-B", str(INSTALLER_CLI), "install", "qrun", "status", "--install-root", str(inst_root), "--json"],
-        capture_output=True, text=True, check=True,
-    )
-    status = json.loads(status_run.stdout)
-    assert status["pools"] == []
 
 
 def test_compute_cli_prepare_dry_run_and_core_only_guard(tmp_path: Path):
@@ -198,7 +155,7 @@ def test_compute_cli_prepare_dry_run_and_core_only_guard(tmp_path: Path):
     payload = json.loads(completed.stdout)
     assert payload["dry_run"] is True
     assert payload["action"] == "compute_prepare"
-    assert payload["scientific_execution"]["qrun_pools"] == []
+    assert "qrun_pools" not in payload["scientific_execution"]
     assert len(payload["scientific_execution"]["environments"]) == 1
     assert payload["scientific_execution"]["environments"][0]["profile"] == "chemical.wrapper"
 
@@ -207,9 +164,9 @@ def test_compute_cli_prepare_dry_run_and_core_only_guard(tmp_path: Path):
         ["--install-root", str(inst_root), "--core-only", "--non-interactive", "--yes", "--dry-run"],
         use_environment=False,
     )
-    assert core_args.core_only is True and core_args.without_managed_qrun is True
+    assert core_args.core_only is True
 
-    with pytest.raises(ValueError, match="--core-only cannot be combined"):
+    with pytest.raises(SystemExit):
         install_wizard.parse_args(
             ["--install-root", str(inst_root), "--core-only", "--manage-qrun", "local/main"],
             use_environment=False,
@@ -416,66 +373,10 @@ def test_compute_attach_verify_failure_rolls_back_and_symlinks_rejected(tmp_path
         layout.materialize(strict=True)
 
 
-def _qrun_publication_fixture(tmp_path: Path, monkeypatch):
-    from coragent_packaging.installer import _qrun_install
-    from research_agent.bootstrap.layout import paths as app_paths
-
-    root = tmp_path / "install"
-    layout = app_paths(root).initialize()
-    credentials = layout.configuration.credentials()
-    credentials.setdefault("secrets", {})["tri.token"] = "plaintext-tri-token"
-    layout.credentials.write_text(json.dumps(credentials), encoding="utf-8")
-    layout.credentials.chmod(0o600)
-    layout.configuration.update(execution={
-        "schema_version": 2,
-        "default_platform": "local",
-        "platforms": {"local": {
-            "transport": "local", "default_scheduler": "qrun",
-            "storage": {"work_root": str(tmp_path / "work")},
-            "schedulers": {"qrun": {
-                "executor": "qrun",
-                "handler": ["qrun", "handler"],
-                "handler_environment": {"TRI_AUTH_TOKEN": "credential:tri.token"},
-            }},
-        }},
-    })
-    calls = []
-    monkeypatch.setattr(_qrun_install, "plan", lambda args, settings: [{"targets": ["local/qrun"]}])
-    monkeypatch.setattr(_qrun_install, "prepare", lambda value, args, package: calls.append("prepare") or object())
-    monkeypatch.setattr(_qrun_install, "rollback", lambda transaction: calls.append("rollback"))
-    return root, layout, calls
 
 
-def test_qrun_install_keeps_credential_references_and_projects_through_materialize(tmp_path: Path, monkeypatch):
-    from coragent_packaging.installer import _qrun_install, install_qrun
-
-    root, layout, calls = _qrun_publication_fixture(tmp_path, monkeypatch)
-    monkeypatch.setattr(_qrun_install, "commit", lambda transaction: calls.append("commit"))
-    assert install_qrun.main(["install", "--install-root", str(root), "--json"]) == 0
-    assert calls == ["prepare", "commit"]
-    assert "plaintext-tri-token" not in layout.config_file.read_text(encoding="utf-8")
-    saved = layout.configuration.read()["execution"]["platforms"]["local"]["schedulers"]["qrun"]
-    assert saved["handler_environment"]["TRI_AUTH_TOKEN"] == "credential:tri.token"
-    status = json.loads((layout.generated / "configuration-status.json").read_text(encoding="utf-8"))
-    assert status["execution"]["state"] == "configured"
-    assert layout.job_config.is_file()
 
 
-def test_qrun_install_failure_restores_operator_configuration(tmp_path: Path, monkeypatch):
-    from coragent_packaging.installer import _qrun_install, install_qrun
-
-    root, layout, calls = _qrun_publication_fixture(tmp_path, monkeypatch)
-    before = layout.config_file.read_bytes()
-
-    def fail(transaction):
-        raise RuntimeError("fixture commit failure")
-
-    monkeypatch.setattr(_qrun_install, "commit", fail)
-    with pytest.raises(RuntimeError, match="fixture commit failure"):
-        install_qrun.main(["install", "--install-root", str(root)])
-    assert calls == ["prepare", "rollback"]
-    assert layout.config_file.read_bytes() == before
-    assert not layout.job_config.exists()
 
 
 def test_effective_execution_unifies_dropins_for_qrun_verify_tri_and_job_install(tmp_path: Path):
@@ -508,13 +409,6 @@ def test_effective_execution_unifies_dropins_for_qrun_verify_tri_and_job_install
     # Setting default_platform explicitly allows attaching p2.
     p2.write_text('default_platform = "p1"\n' + p2.read_text(encoding="utf-8"), encoding="utf-8")
     assert install_compute.main(["attach", str(p2), "--install-root", str(inst_root), "--json"]) == 0
-
-    # qrun status sees drop-in Qrun targets.
-    status_run = subprocess.run(
-        [sys.executable, "-B", str(INSTALLER_CLI), "install", "qrun", "status", "--install-root", str(inst_root), "--json"],
-        capture_output=True, text=True, check=True,
-    )
-    assert json.loads(status_run.stdout)["configured_qrun_targets"] == ["p1/qrun"]
 
     # verify_tri_nodes reads config.toml + execution.d/ cleanly without KeyError.
     tri_settings = verify_tri_nodes["settings_from_config"](layout.config_file)

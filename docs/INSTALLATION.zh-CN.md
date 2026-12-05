@@ -99,19 +99,18 @@ password = "credential:smtp_password"
 ```
 
 CoRAgent 核心、插件（Plugin）、Qrun 队列与计算节点软件环境彼此解耦、可独立运维。
-升级或安装核心时传入 `--core-only` 可跳过 Qrun 与计算环境编排，通过独立子命令分别管理：
+升级或安装核心时传入 `--core-only` 可跳过计算环境准备；外部资源始终通过独立子命令管理：
 
 ```sh
-./install.sh qrun status --install-root /absolute/coragent
-./install.sh qrun install --install-root /absolute/coragent --manage-qrun local/main
-./install.sh qrun export --output /absolute/path/qrun
+./install.sh plugin install /absolute/qrun.tar.gz --install-root /absolute/coragent
+./install.sh resource apply pool --provider qrun.pool --spec /absolute/pool.json --install-root /absolute/coragent
+./install.sh resource list --install-root /absolute/coragent
 ./install.sh compute attach ./com30.toml --install-root /absolute/coragent --verify
 ./install.sh compute list --install-root /absolute/coragent
 ./install.sh compute detach com30 --install-root /absolute/coragent
 ./install.sh compute prepare --install-root /absolute/coragent --plugin chemical --job-profile local/main:chemical.structure
 ./install.sh compute verify --install-root /absolute/coragent
-# SCHEDULER_PLUGIN_ROOT：./install.sh plugin list 返回的已安装插件路径
-"$CORAGENT_PYTHON" "$SCHEDULER_PLUGIN_ROOT/scripts/verify_tri_nodes.py" --package-root "$CORAGENT_PACKAGE_ROOT" --config /absolute/path/config.toml --platform cluster --nodes '["node1"]' --directory /absolute/verify-dir
+./install.sh plugin run --install-root /absolute/coragent batch-schedulers verify_nodes -- --config /absolute/path/config.toml --platform cluster --nodes '["node1"]' --directory /absolute/verify-dir
 ```
 
 计算环境**无需在安装 CoRAgent 核心时提前配好**。可先使用 `--core-only` 安装并启动核心，
@@ -159,12 +158,8 @@ TRI 是独立集群基础设施。CoRAgent 的配置只描述如何连接与提�
 外部目标可设置 `file_mode="shared"` 直接在该目录执行；默认仍为暂存传输。
 共享检查和配置方式见 [外部任务](EXTERNAL_JOBS.zh-CN.md)。
 
-执行入口显式选择本机 Qrun 且使用默认 handler 后，主安装器可创建并管理该资源池；
-没有执行配置就不会创建队列。SSH 队列通过 `--manage-qrun PLATFORM/ENTRY`
-及状态目录、CPU、内存参数显式托管。多个本机目标共用资源池，代码升级要求先排空作业。
-日常 CPU／内存预算调整使用 `qrun config` 在线完成，无需排空；升级时未明确传容量参数，
-就保留在线调整后的预算。
-配置示例及依赖见 [Qrun 安装与运维](QRUN.zh-CN.md)。
+Qrun 资源池通过插件 Provider 显式管理，主安装器不创建或改写队列。
+资源 spec、创建返回的 handler、失联核对和退役流程见 [Qrun 运维](QRUN.zh-CN.md)。
 
 ## 卸载
 
@@ -176,7 +171,7 @@ TRI 是独立集群基础设施。CoRAgent 的配置只描述如何连接与提�
 `--purge-config` 清理主配置、凭据和生成配置；`--purge-workspaces` 显式清理工作区、会话与本机托管 Job 文件；
 `--purge-runtime` 只清理有匹配归属记录的 CoRAgent 自身运行环境。
 卸载会移除所属本机与 SSH Qrun 队列服务，默认保留队列历史与计算目录。
-未完成作业会阻止卸载，除非传入 `--cancel-qrun-jobs`；`--purge-qrun-state`
+未完成作业会阻止卸载，除非传入 `--cancel-resource-jobs`；`--purge-resource-state`
 可删除队列历史。`--purge-all` 包含历史清理，但不隐含取消作业。
 它不会清理独立计算环境、独立管理的 Qrun 或 TRI。卸载只删除选定配置文件，不递归删除其父目录中的其他文件。
 安装根下的 `uninstall.sh` 使用 `libexec/maintenance/` 中的独立代码，因此删除源码检出后仍可卸载。

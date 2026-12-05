@@ -94,16 +94,13 @@ TRI 成功提交回执必须包含 `driver="external"` 和非空 `scheduler_id`�
 ## 按计算节点和后端验收
 
 登录主机环境探测通过，或一个自由调度的 Job 成功，不等于所有计算节点可用。
-为配置了此 TRI handler 的目标显式运行验收入口。将 `CORAGENT_PYTHON` 设为
-已安装 CoRAgent 运行环境的 Python，`CORAGENT_PACKAGE_ROOT` 设为软件包目录，
-`TRI_ACCEPTANCE_DIR` 选择尚不存在的私有目录（仓库测试必须位于 `local_debug/`）：
-
-将 `SCHEDULER_PLUGIN_ROOT` 设置为 `install.sh plugin list` 返回的已安装插件路径。
+为配置了此 TRI adapter 的目标显式运行插件验收命令。宿主提供解释器、包和资源位置。
+`TRI_ACCEPTANCE_DIR` 使用新的私有目录（仓库测试必须位于 `local_debug/`）：
 
 ```bash
-"$CORAGENT_PYTHON" "$SCHEDULER_PLUGIN_ROOT/scripts/verify_tri_nodes.py" \
-  --config "$HOME/.config/coragent/config.toml" \
-  --package-root "$CORAGENT_PACKAGE_ROOT" --directory "$TRI_ACCEPTANCE_DIR" \
+./install.sh plugin run --install-root /absolute/coragent batch-schedulers verify_nodes -- \
+  --config /absolute/coragent/config.toml \
+  --directory "$TRI_ACCEPTANCE_DIR" \
   --platform compute --scheduler-entry main --nodes '["fed1","fed2"]' --timeout 180
 ```
 

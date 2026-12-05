@@ -113,13 +113,10 @@ rsync 使用摘要比较、部分传输文件和延迟发布；回收失败重�
 由平台／入口引用；现有 PBS、Torque、Slurm、TRI 服务不属于主安装器托管范围。
 Qrun 的本机／SSH 安装与卸载统一使用主安装器的归属记录，详见 [Qrun 运维](QRUN.zh-CN.md)。
 
-参数使用 `PLATFORM/ENTRY`，例如：
+使用通用资源命令，spec 示例见 Qrun 文档：
 
 ```sh
-./install.sh --config /ABS/config.toml --manage-qrun Com30/qrun \
-  --qrun-state-dir Com30/qrun=/home/agent/soft/Qrun/state \
-  --qrun-cpus Com30/qrun=112 --qrun-memory-mb Com30/qrun=377221 \
-  --qrun-runtime Com30/qrun=portable
+./install.sh resource apply pool --provider qrun.pool --spec /ABS/pool.json --install-root /ABS/coragent
 ```
 
 此命令用于安装器托管的资源池，不用于接管已独立安装的自定义 handler。

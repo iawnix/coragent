@@ -1,4 +1,5 @@
 """Plugin lifecycle and isolation through the public installer and real planners."""
+from research_agent.foundation.plugin_manifest import portable_manifest
 import hashlib
 import json
 from pathlib import Path
@@ -24,9 +25,8 @@ def plugin(tmp_path, name='alpha', *, filename='settings.toml', validator=None):
     root = tmp_path / name
     root.mkdir(parents=True)
     (root / 'validate.py').write_text(validator or 'def parse(value):\n    return value\n')
-    manifest = {'schema_version': 'coragent-plugin/1', 'id': name, 'name': name, 'version': '1.0.0',
-                'config_sections': {'settings': {'validator': 'validate.py', 'validator_function': 'parse',
-                                                'generated_filename': filename}}}
+    manifest = portable_manifest(name, config_sections= {'settings': {'validator': 'validate.py', 'validator_function': 'parse',
+                                                'generated_filename': filename}})
     (root / 'plugin.json').write_text(json.dumps(manifest))
     inventory(root)
     return root
@@ -149,7 +149,7 @@ def test_old_configuration_and_manifest_are_rejected(tmp_path, install):
         install.configuration.update(name_resolver={})
     source = plugin(tmp_path)
     manifest = json.loads((source / 'plugin.json').read_text())
-    manifest['schema_version'] = 'coragent-domain-pack/1'
+    manifest['$schema'] = 'coragent-domain-pack/1'
     (source / 'plugin.json').write_text(json.dumps(manifest))
     inventory(source)
     with pytest.raises(ValueError, match='unsupported plugin schema'):
@@ -159,10 +159,10 @@ def test_old_configuration_and_manifest_are_rejected(tmp_path, install):
 def test_multiple_remote_plugin_configurations_are_all_staged(tmp_path, install):
     source = plugin(tmp_path)
     manifest = json.loads((source / 'plugin.json').read_text())
-    manifest['config_sections'] = {name: {'validator': 'validate.py', 'validator_function': 'parse',
+    manifest['extensions']['org.coragent']['config_sections'] = {name: {'validator': 'validate.py', 'validator_function': 'parse',
         'generated_filename': name + '.toml', 'env_var': 'FIXTURE_' + name.upper(), 'inject_backends': ['backend']}
         for name in ('first', 'second')}
-    manifest['environments'] = ['environments.json']
+    manifest['extensions']['org.coragent']['environments'] = ['environments.json']
     (source / 'plugin.json').write_text(json.dumps(manifest))
     (source / 'env.lock').write_text('@EXPLICIT\n')
     profiles = {'schema_version': 'coragent-environments/1', 'profiles': {'fixture': {

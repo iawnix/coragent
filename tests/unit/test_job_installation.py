@@ -39,7 +39,7 @@ def test_fresh_installation_has_no_execution_services_or_environment_provisionin
     monkeypatch.setattr(subprocess, 'run', lambda *_a, **_k: pytest.fail('empty installation must not run commands'))
     plan = jobs.plan(args)
     assert plan['settings'] is None
-    assert plan['qrun'] == []
+    assert 'qrun' not in plan
     assert plan['environments'] == []
     assert plan['targets'] == []
     assert not (tmp_path/'install').exists()
@@ -58,7 +58,6 @@ def test_fresh_installation_has_no_execution_services_or_environment_provisionin
 @pytest.mark.parametrize('option,value', [
     ('--job-software-root', 'local/main=/fixture/software'),
     ('--verify-job-target', 'local/main'),
-    ('--manage-qrun', 'local/main'),
 ])
 def test_execution_options_require_an_explicit_platform_configuration(tmp_path, option, value):
     with pytest.raises(ValueError, match='execution configuration required'):
@@ -104,7 +103,7 @@ def test_profile_completes_partial_native_binding_and_rejects_unknown_target(tmp
     config = tmp_path/'job.toml'
     config.write_text('[execution]\nschema_version = 2\ndefault_platform="local"\n[execution.platforms.local]\ndefault_scheduler = "main"\nschedulers.main.executor = "qrun"\nschedulers.main.handler = ["qrun", "handler"]\ntransport = "local"\nstorage.work_root = "/fixture/qrun/jobs"\nsubmission = {resources = {cpus = 1, memory_mb = 512}}\n[execution.platforms.local.bindings.xtb]\ncommand="/native/xtb"\n')
     value = jobs.plan(options(tmp_path, '--job-config',str(config),'--job-profile','local/main:chemical.wrapper'))
-    wizard._validate_job_config(jobs.contract().configuration_document(value['settings']))
+    wizard._validate_job_config(jobs.contract().configuration_document(value['settings']), options(tmp_path))
     assert value['settings']['targets']['local/main']['backends']['xtb']['command'] == '/native/xtb'
     with pytest.raises(ValueError, match='target is not configured'):
         jobs.plan(options(tmp_path, '--job-conda', 'typo/main=/bin/conda'))

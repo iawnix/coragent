@@ -27,7 +27,7 @@ from pathlib import Path
 from coragent_packaging.installer._installation_metadata import read_installation_metadata, read_workspace_root
 from coragent_packaging.installer._terminal_ui import Spinner, ask_text as ask, ask_yes_no, failure, field, note, section, success, title
 from coragent_packaging.installer import _job_install
-from coragent_packaging.installer import _qrun_install
+from coragent_packaging.installer import _plugin_resources
 
 
 SERVICE_NAMES = (
@@ -52,8 +52,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--keep-link-relay", action="store_true", help="Keep an installation-owned Link Relay running and preserve its marker.")
     parser.add_argument("--purge-backups", action="store_true", help="Delete installation backups, which may include saved configuration and credentials.")
     parser.add_argument("--remove-root", action="store_true", help="Remove the installation directory after cleanup.")
-    parser.add_argument("--cancel-qrun-jobs", action="store_true", help="Cancel unfinished Jobs in installation-owned local and SSH Qrun pools before removal.")
-    parser.add_argument("--purge-qrun-state", action="store_true", help="Delete owned Qrun queue state after stopping its services; never deletes calculation work roots.")
+    parser.add_argument("--cancel-resource-jobs", action="store_true", help="Cancel unfinished Jobs in installation-owned resources before removal.")
+    parser.add_argument("--purge-resource-state", action="store_true", help="Delete owned managed resource state after retirement; never deletes calculation work roots.")
     parser.add_argument("--purge-all", action="store_true", help="Enable all purge and root removal options.")
     parser.add_argument("--non-interactive", action="store_true")
     parser.add_argument("--yes", action="store_true")
@@ -107,7 +107,7 @@ def choose_options(args: argparse.Namespace, root: Path) -> None:
     if getattr(args, "purge_all", False):
         args.purge_workspaces = args.purge_config = args.purge_runtime = args.remove_root = True
         args.purge_relay_state = True
-        args.purge_qrun_state = True
+        args.purge_resource_state = True
         args.purge_backups = True
     if args.remove_root and not (args.purge_workspaces and args.purge_config and args.purge_runtime):
         raise ValueError("--remove-root requires --purge-workspaces, --purge-config, and --purge-runtime")
@@ -132,17 +132,17 @@ def choose_options(args: argparse.Namespace, root: Path) -> None:
     args.purge_workspaces = args.purge_workspaces or ask_yes_no("Delete workspaces and Pi session files", False)
     args.purge_config = args.purge_config or ask_yes_no("Delete installation config and Phone/Web credentials", False)
     args.purge_runtime = args.purge_runtime or ask_yes_no("Delete managed Python runtime state", False)
-    pools = _qrun_install.registry(root)['pools']
+    pools = list(_plugin_resources.registry(root)['instances'].values())
     if pools:
-        args.cancel_qrun_jobs = getattr(args, 'cancel_qrun_jobs', False) or ask_yes_no("Cancel unfinished Jobs in managed Qrun queues", False)
-        args.purge_qrun_state = getattr(args, 'purge_qrun_state', False) or ask_yes_no("Delete managed Qrun queue history (calculation files are kept)", False)
+        args.cancel_resource_jobs = getattr(args, 'cancel_resource_jobs', False) or ask_yes_no("Cancel unfinished Jobs in managed resources", False)
+        args.purge_resource_state = getattr(args, 'purge_resource_state', False) or ask_yes_no("Delete managed resource state (calculation files are kept)", False)
     backups = app_paths(root).backups
     has_backups = backups.is_dir() and any(backups.iterdir())
     if has_backups:
         args.purge_backups = getattr(args, 'purge_backups', False) or ask_yes_no("Delete installation backups (including saved credentials)", False)
     all_data_selected = (args.purge_workspaces and args.purge_config and args.purge_runtime
                          and (not has_backups or args.purge_backups)
-                         and (not pools or getattr(args, 'purge_qrun_state', False)))
+                         and (not pools or getattr(args, 'purge_resource_state', False)))
     if not args.remove_root and all_data_selected:
         args.remove_root = ask_yes_no("Remove the installation directory", False)
 
@@ -150,11 +150,11 @@ def choose_options(args: argparse.Namespace, root: Path) -> None:
     field("Target", root, tone="accent")
     field("Application", "Remove", tone="warning")
     if pools:
-        field("Qrun services", "Remove owned local and SSH queue services", tone="warning")
-        field("Qrun unfinished Jobs", "Cancel" if args.cancel_qrun_jobs else "Block uninstall until drained",
+        field("managed resource services", "Retire installation-owned resources", tone="warning")
+        field("managed resource unfinished Jobs", "Cancel" if args.cancel_resource_jobs else "Block uninstall until drained",
               tone="warning")
-        field("Qrun history", "Delete" if args.purge_qrun_state else "Keep",
-              tone="danger" if args.purge_qrun_state else "success")
+        field("managed resource history", "Delete" if args.purge_resource_state else "Keep",
+              tone="danger" if args.purge_resource_state else "success")
     field("Workspaces", "Delete" if args.purge_workspaces else "Keep",
           tone="danger" if args.purge_workspaces else "success")
     field("Backups", "Delete" if getattr(args, "purge_backups", False) else "Keep",
@@ -384,8 +384,8 @@ def uninstall(args: argparse.Namespace, *, show_progress: bool = False) -> dict[
     if args.remove_root:
         if layout.backups.exists() and any(layout.backups.iterdir()) and not getattr(args, 'purge_backups', False):
             raise ValueError('--remove-root requires --purge-backups when backups exist')
-        if any(Path(pool['state_dir']).is_relative_to(root) for pool in _qrun_install.registry(root)['pools']) and not getattr(args, 'purge_qrun_state', False):
-            raise ValueError('--remove-root requires --purge-qrun-state for queues inside the installation')
+        if bool(_plugin_resources.registry(root)['instances']) and not getattr(args, 'purge_resource_state', False):
+            raise ValueError('--remove-root requires --purge-resource-state for managed resources with retained state')
     workspace_root = read_workspace_root(root)
     if args.purge_workspaces:
         workspace_root = _validated_workspace_purge_target(root, workspace_root)
@@ -404,16 +404,19 @@ def uninstall(args: argparse.Namespace, *, show_progress: bool = False) -> dict[
         raise
     activity.start()
     try:
-        qrun_result = _qrun_install.remove(root, args, Path(__file__).resolve().parents[3])
         stopped = stop_services(args, root)
+        resource_result = _plugin_resources.retire(root, cancel=args.cancel_resource_jobs, purge=args.purge_resource_state)
         relay_result = remove_owned_relay(args, root)
         activity.update("Removing service registrations")
         service_units = remove_service_units(args, root)
         activity.update("Removing installed application files")
         removed = remove_entrypoints(root)
-        managed = [root / "releases", root / "runtimes/pi", root / "plugins", app_paths(root).cache,
+        managed = [root / "releases", root / "runtimes/pi", app_paths(root).cache,
                    app_paths(root).install_state,
                    app_paths(root).state / 'installation/source-provenance.json']
+        retained_resources = any(row.get("result", {}).get("state_retained") for row in _plugin_resources.registry(root)["instances"].values())
+        if args.purge_workspaces and not retained_resources:
+            managed.append(root / "plugins")
         retained_job_environments = []
         if args.purge_runtime:
             # Cluster software and scientific environments have independent ownership.
@@ -472,7 +475,7 @@ def uninstall(args: argparse.Namespace, *, show_progress: bool = False) -> dict[
                 app_paths(root).state / 'web',
                 app_paths(root).state / 'installation/job-environments.json',
                 app_paths(root).state / 'installation/job-readiness.json',
-                app_paths(root).state / 'installation/qrun-pools.json',
+                app_paths(root).state / 'installation/resources.json',
                 app_paths(root).state / 'installation/job-environment-stores.json',
                 app_paths(root).state / 'installation/maintenance.json',
             ])
@@ -488,7 +491,7 @@ def uninstall(args: argparse.Namespace, *, show_progress: bool = False) -> dict[
         return {"ok": True, "install_root": str(root), "workspace_root": str(workspace_root), "stopped_services": stopped, "removed": removed,
                 "preserved_workspaces": not args.purge_workspaces, "preserved_config": not args.purge_config,
                 "preserved_runtime": not args.purge_runtime, "preserved_backups": not getattr(args, "purge_backups", False), "link_relay": relay_result,
-                'retained_job_environments': retained_job_environments, 'qrun': qrun_result}
+                'retained_job_environments': retained_job_environments, 'resources': resource_result}
     except BaseException:
         activity.fail("CoRAgent uninstall failed")
         raise

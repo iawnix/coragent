@@ -13,7 +13,7 @@
 软件绑定与存储。`CORAGENT_JOB_CONFIG` 指向生成的 `job.toml`，供执行工具读取，
 不作为另一个独立维护的配置入口。
 
-准备计算前，按[execution-platforms Skill](../../../../skills/core/execution-platforms/SKILL.zh-CN.md)
+准备计算前，按`execution-platforms` Skill (loaded by name from Core)
 绑定 Task。`{platform, scheduler_entry}` 选择成为 Job 的 `execution_target`，
 科学准备器继承该选择。请求资源须满足所选入口的上限。缺失的科学绑定由下述定向检查
 报告；仅有传输可用性不证明科学方法就绪。

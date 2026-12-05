@@ -1,174 +1,162 @@
-# Installable plugins
+# Installable extensions
 
-[English](EXTENSIONS.md) | [简体中文](EXTENSIONS.zh-CN.md)
+[简体中文](EXTENSIONS.zh-CN.md)
 
-Core starts with zero plugins. Sessions, model access, task permissions, Jobs,
-research records and artifacts belong to Core. Domain Skills, external tools, scientific
-executors, validators, scheduler adapters and environment recipes belong to
-optional plugins. Installing a plugin never installs its compute environments.
+CoRAgent is a research application on Pi Durable. Pi supplies the Harness, Registry,
+model loop and durable execution. CoRAgent supplies research Tasks, evidence,
+Artifacts, Jobs, trusted invocation context and resource ownership. Plugins supply
+optional skills, integrations, scheduler adapters and environment recipes.
+Core starts with no plugins installed.
 
-## Install, activate and remove
+## Install, distribute and select
 
 ```sh
-./install.sh plugin install chemical --install-root /absolute/coragent
-./install.sh plugin install /absolute/my-skill --install-root /absolute/coragent
+./install.sh plugin pack /absolute/plugin --output /absolute/plugin.tar.gz
 ./install.sh plugin install /absolute/plugin.tar.gz --install-root /absolute/coragent
 ./install.sh plugin list --install-root /absolute/coragent
-./install.sh plugin disable chemical --install-root /absolute/coragent
-./install.sh plugin enable chemical --install-root /absolute/coragent
-./install.sh plugin remove chemical --install-root /absolute/coragent
+./install.sh plugin disable example --install-root /absolute/coragent
+./install.sh plugin enable example --install-root /absolute/coragent
+./install.sh plugin remove example --install-root /absolute/coragent
 ```
 
-An ordinary directory with `SKILL.md` is sufficient for a guidance-only plugin;
-the installer generates its manifest and resource inventory in a temporary copy.
-Its frontmatter `name` becomes the plugin ID. Source files are not modified.
-Official source plugins live in `packs/`; installed selections live in
-`plugins/<id>.json` and point to verified `plugins/.versions/<id>/<digest>/`.
-Short names such as `chemical` resolve from a source checkout. For an installed
-Core release, supply the independent plugin directory or archive explicitly.
-Updating or removing a selection retains revision files used by running workers
-and prepared Jobs. New workers discover the active selection. No legacy manifest,
-CLI or top-level domain configuration aliases are supported.
+A directory containing only a standard `SKILL.md` and its resources can also be
+installed; the installer creates a manifest in a temporary copy. Official source
+packages live under `packs/`; short names such as `chemical` are conveniences for
+an explicit source checkout. Core distributions contain no official plugins.
+Use independent archives with an installed Core.
 
-`CORAGENT_PLUGIN_DIRS` explicitly supplies development roots when no installation
-root is selected. Core never falls back to bundled source plugins. Corrupt optional
-plugins are reported as unavailable; healthy plugins and Core continue loading.
+`plugins/<name>.json` selects an immutable `plugins/.versions/<name>/<digest>/`.
+Installing another revision atomically updates this selection. New Workers load
+new selections; running Workers retain their snapshot. Disable/remove stops new
+selection but retains old revisions for recovery. Automatic revision garbage
+collection is deliberately unavailable: old Jobs, resources and sessions may still
+reference them. Do not manually delete `.versions` while those references remain.
+`CORAGENT_PLUGIN_DIRS` explicitly selects development sources; there is no implicit
+source-tree fallback. Corrupt or unsatisfied optional plugins produce diagnostics.
 
 ## Manifest and namespaces
 
+`plugin.json` follows the [Agent Plugins 1.0 schema](https://agent-plugins.org/schemas/1.0.0/plugin.schema.json).
+CoRAgent declarations live only under `extensions.org.coragent`:
+
 ```json
 {
-  "schema_version": "coragent-plugin/1",
-  "requires_core_api": 1,
-  "id": "example",
-  "name": "Example plugin",
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "example",
   "version": "1.0.0",
-  "skills": ["guide"],
-  "execution": [],
-  "environments": [],
-  "resources": "resources.json",
-  "tools": [{
-    "name": "inspect",
-    "description": "Inspect the current workspace.",
-    "parameters": {"type": "object", "properties": {}, "additionalProperties": false},
-    "command": ["python3", "{plugin}/scripts/inspect.py"],
-    "effect": "read",
-    "timeout_seconds": 60,
-    "pass_environment": []
-  }]
+  "extensions": {
+    "org.coragent": {
+      "api": 1,
+      "skills": ["skills"],
+      "requires": {},
+      "tools": [{
+        "name": "inspect",
+        "description": "Inspect an external resource.",
+        "parameters": {"type": "object", "properties": {}},
+        "effect": "read",
+        "command": ["{python}", "{plugin}/scripts/inspect.py"],
+        "timeout_seconds": 60
+      }]
+    }
+  }
 }
 ```
 
-`resources.json` uses `coragent-resources/1` with a `files` mapping from normalized
-relative paths to `sha256:<hex>`. It includes `plugin.json` and every resource except
-the inventory itself. Symlinks, path traversal, missing or changed files are rejected.
-Plugin IDs use lowercase letters, digits and hyphens, starting with a letter,
-with at most 32 characters. Skills are named `<plugin-id>/<skill-name>`; tools
-are named `p_<plugin-id with hyphens replaced by underscores>__<tool-name>`.
-Execution IDs must start with `<plugin-id>.`; environment selections use
-`PLATFORM/ENTRY:<plugin-id>.<profile>`.
+Names use the portable schema's lowercase letters, digits, dots and hyphens, up to
+64 characters. Default Skill discovery uses `skills/`; explicit `skills` overrides
+it. Skill names are `<plugin>/<skill>`. Tool names include a normalized namespace
+and identity hash, remain within 64 characters, and distinguish punctuation.
+Execution catalog IDs begin with `<plugin>.`; environment bindings use
+`PLATFORM/ENTRY:<plugin>.<recipe>`. `requires` maps dependency names to exact versions
+or `*`; missing versions and cycles make dependent plugins unavailable.
 
-`config_sections` maps plugin-local section names to a verified Python `validator`,
-`validator_function`, optional `generated_filename`, optional `env_var` and
-`inject_backends`. Validators run in a bounded isolated Python process and must
-use the standard library. Operator data belongs to `[plugins.<id>.<section>]`;
-private projections belong exclusively to `generated/plugins/<id>/<filename>`.
-Two plugins may both use a section named `settings` or a file named `job.toml`.
-Neither can replace the core Job configuration. Credentials use ordinary
-`credential:NAME` references and are resolved only in private projections.
+`resources.json` uses `coragent-resources/1`; `files` contains SHA-256 hashes of every
+file except the inventory itself, including `plugin.json` and `mcp.json`. Symlinks,
+path traversal, changed and missing resources are rejected. Maintainers update it
+with `python3 tools/update_resources.py`. Python performs canonical resolution;
+Node consumes `coragent-capabilities/1` through the selected Host Python.
+The old `coragent-plugin/1` manifest is rejected.
 
-## Process tool protocol
+## Configuration and process tools
 
-The tool reads one JSON request from stdin and writes one JSON response to stdout.
-Requests use `coragent-plugin-tool-request/1`, with `tool`, `arguments`, `plugin`
-(`id`, `version`, `digest`) and trusted `context` (`workspace_root`, `session_id`,
-`operation_id`, `task`, and `config_dir` when installed). These context fields come
-from the Harness, never model arguments.
+Configuration lives under `[plugins.<name>.<section>]` and is projected to private
+`generated/plugins/<name>/<filename>` files. `config_sections` declares each
+validator, validator function and generated filename. Validators run in bounded
+stdlib Python subprocesses. Credential references resolve only into private runtime
+configuration. Different plugins may use identical section names.
 
-Responses use `coragent-plugin-tool-response/1`, with `ok: true` and `result`, or
-`ok: false` and `error`. Keep diagnostics off stdout. The process has a bounded
-response size and timeout; cancellation terminates its process group. Environment
-forwarding is explicit through `pass_environment`. Tools use Core permission and
-task gates; external writes are not automatically replayed. Failed or malformed
-responses after a write may mean an unknown outcome and require reconciliation.
-Plugins execute as the service account; resource verification is an integrity
-check, not an operating-system sandbox.
+A process Tool reads `coragent-plugin-tool-request/1` from stdin: `tool`, `arguments`,
+plugin identity, and trusted `context` with workspace/session/operation/task identity,
+`resource_root` and `config_dir`. It writes `coragent-plugin-tool-response/1`:
+`{"ok":true,"result":...}` or `{"ok":false,"error":"..."}`, with the schema field.
+`{python}` selects the Host interpreter; `{plugin}/...` selects verified resources.
+`pass_environment` explicitly forwards named variables. `config_environment`, e.g.
+`["smtp.password_env"]`, forwards the variable named in that private configuration
+field; it does not expose credentials in a capability snapshot.
 
-Official `email`, `batch-schedulers`, `qrun` and `chemical` plugins provide the
-optional integrations. SMTP settings belong to `[plugins.email.smtp]`; resolver
-settings belong to `[plugins.chemical.name_resolver]`. Every scheduler binding
-supplies its own `handler` argv. Adapter-specific resource rules belong to the
-adapter. Prepare environments separately with `install.sh compute prepare`.
+Tools use CoRAgent's existing envelope, effect policy, task gate, timeout,
+cancellation and bounded output. Effects are `read` or `external_write`. External
+writes never automatically replay; an uncertain result requires reconciliation.
+Plugin code executes as the service user; verification is not an OS sandbox.
 
-## System prompt
+## Durable extensions and MCP
 
-`apps/agent/runtime/setup.mjs` assembles the working directory, `apps/agent/prompts/coragent.md`,
-and discovered Skill descriptions into the system prompt. `apps/agent/prompts/coragent.zh-CN.md`
-is a translation for maintenance; it is not injected alongside English or selected by
-conversation language. `/sys-prompt` inspects the current worker's actual prompt and sources.
+`durable: ["extension.mjs"]` declares an explicitly trusted Pi Durable adapter.
+Its default factory receives immutable plugin identity, workspace/config/data roots
+and `resource(relativePath)`, plus `host.pi` (hook, section and the supported Pi task types). It returns `{tools, hooks, sections, dispose}`. Tools
+must declare their effect and are wrapped by CoRAgent before registration. Hooks
+and sections use Pi Durable's native interfaces; host admission hooks are installed
+last. Pi Coding Agent ExtensionAPI modules are a different API and are not loaded.
+Installing a plugin containing executable extensions is the explicit trust action.
+Dispose releases connections and timers on Worker exit or failed registration.
 
-The prompt contains decisions shared across tasks: instruction priority, research
-objects, execution ownership, authorization and budgets, evidence, corrections,
-and communication. Scientific procedures and full tool examples remain in on-demand
-Skills. It instructs the Agent to read applicable workspace AGENTS.md files; the
-assembly step does not automatically concatenate them. Research Context reads a bounded
-brief at each generation boundary and appends it only when scope or relevant facts
-change. `beforeRequest` supplies current task controls and checks the input budget.
-The historical brief is neither a new instruction nor authorization; see
-[Architecture](ARCHITECTURE.md#context-and-next_run).
+A root `mcp.json` uses the [standard MCP schema](https://agent-plugins.org/schemas/1.0.0/mcp.schema.json).
+Supported transports are `stdio` and `streamable-http`, via Pi's MCP client.
+`${PLUGIN_ROOT}` and `${PLUGIN_DATA}` resolve to host-owned paths for stdio.
+Tools default to `external_write`; `mcp_policy: {server: {tool: "read"}}` explicitly
+marks a read. `mcp_config: {server: "section"}` binds HTTP headers to a declared
+private TOML configuration section containing a `[headers]` table.
+Connections close on registration failure and Worker shutdown. Calls have bounded
+timeouts and support cancellation. Legacy SSE and arbitrary Pi CLI extensions are
+not supported. HTTP headers stay in private configuration, never Skill text.
 
-Resource checks verify loaded bytes and deterministic tests verify injection and
-record behavior. They do not establish model compliance with every rule or replace
-actual spending limits and execution permissions.
+## Commands, execution adapters and managed resources
 
-## Guidance ownership
+`commands`, `adapters` and `providers` are maps from capability name to
+`{command: [...], timeout_seconds: 180, description: "..."}`. Commands run explicitly:
 
-| Layer | Content |
-| --- | --- |
-| Resident prompt | Basic Task, Node, Job, Artifact and Result semantics and cross-task principles |
-| Tool descriptions and schemas | One operation, parameters, direct effects and critical preconditions |
-| research-memory | Problem organization, observations, evidence references, publication and correction |
-| research-workflow | Assignment scope, execution coordination, waits, user control, recovery and acceptance |
-| Scheduler and domain Skills | Platform integration/diagnosis, scientific methods, software and scientific checks |
-
-Tools are registered by the runtime independently of Skill reads. Model tools and backend commands share snake_case identities such as `research_read` and `job_start`; internal commands are not automatically exposed to the model. Terminal commands such as `/research read` are separate user interfaces. See the [model tool index](../contracts/commands/public-tools.md).
-
-Command catalogs use `coragent-command-catalog/2`; update callers and generated catalogs together. Dotted command names are rejected without aliases. Existing transaction operation labels and request IDs are immutable storage identities, not dispatch routes; preserving them retains receipt digests and idempotent recovery.
-
-## What execution.json does
-
-Each installed Plugin declares its execution catalogs in `plugin.json`
-(for example `packs/chemical/execution.json`). Python independently discovers
-and validates installed packs and their catalogs in
-`backend/src/research_agent/application/execution_catalog.py`. It declares:
-
-- `executors`: convenience entry IDs/versions, scripts, argument templates, input roles, outputs, requirements, and resource digests.
-- `validators`: scoped evidence-checking scripts and their input contracts.
-- `acceptance_profiles`: checklists for specific deliverables, with scope defined by each profile.
-
-It does not load Skills, orchestrate workflows, or limit the Agent to these scripts.
-Selecting `--executor` or `validator_id` requires a registered ID/version as the
-contract for that helper. For other methods, submit explicit command, inputs,
-outputs, and platform through `job_start`, or prepare a task with
-`--script <file.py> --backend <binding>`. Neither requires a new catalog entry.
-Bindings in `config.toml` under `execution.platforms.<platform>.schedulers.<entry>.bindings` configure
-actual programs, Python, activation scripts and resources. The runtime consumes
-the generated component configuration through `CORAGENT_JOB_CONFIG`.
-
-See [Scientific operations](SCIENTIFIC_CAPABILITIES_OPERATIONS.md) for preparation,
-submission, collection, and recovery.
-
-## Maintenance
-
-`packaging/coragent_packaging/manifests/resources.json` records bundled Skill, reference, script, and prompt
-digests; the execution catalog also pins its script dependencies. After editing resources:
-
-```bash
-python3 tools/update_resources.py
-python3 tools/update_resources.py --check
-python3 tools/lint_skills.py
+```sh
+./install.sh plugin run --install-root /absolute/coragent batch-schedulers verify_nodes -- --help
 ```
 
-Add Skills under declared roots with matching English and Chinese entrypoints
-and references. Update the execution catalog when adding a reusable convenience
-executor. Core tool assembly belongs to `apps/agent/`.
+A scheduler entry can use `adapter = "batch-schedulers.tri"`. Local handler argv
+comes from the selected plugin. SSH still requires an explicit handler on the
+submission host; installing a controller plugin never deploys scheduler services.
+New Jobs require the selected adapter revision to remain enabled. Persisted Jobs
+record `adapter` and `adapter_pin`, so recovery verifies and uses the original
+revision after update, disable or removal. Existing explicit handler argv also works.
+
+Managed resources use a separate lifecycle:
+
+```sh
+./install.sh resource plan pool --provider qrun.pool --spec /absolute/pool.json --install-root /absolute/coragent
+./install.sh resource apply pool --provider qrun.pool --spec /absolute/pool.json --install-root /absolute/coragent
+./install.sh resource inspect pool --install-root /absolute/coragent
+./install.sh resource reconcile pool --install-root /absolute/coragent
+./install.sh resource destroy pool --install-root /absolute/coragent
+```
+
+Provider stdin uses `coragent-resource-request/1`: action, spec, previous result,
+cancel/purge flags and trusted owner/resource/operation/plugin context. The immutable
+`creation_operation_id` survives later reconciliation attempts. stdout uses
+`coragent-resource-response/1` with `ok` and an object `result`. `ready` and `removed`
+report lifecycle outcomes. Plan must be side-effect free. The host records intent
+and plugin digest before apply/reconcile/destroy; lost responses retain `unknown`.
+It never blindly repeats creation or rebinds an existing instance to another spec.
+Recovery and removal use the pinned revision even after plugin removal.
+
+Installing packages never creates pools, environments or remote services.
+Environment recipes retain the separate `compute attach/prepare/verify` workflow.
+The generic uninstaller retires recorded resources before removing plugin code;
+failed retirement retains ownership and the maintenance entrypoint. Retained workspace or resource history also retains plugin revision files. See [Qrun](QRUN.md)
+for its provider specification. No Qrun-specific installation CLI remains.

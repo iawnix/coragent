@@ -130,7 +130,7 @@ def installation(tmp_path, monkeypatch):
         events.append('configure-units')
         return []
     def activate(*_args):
-        assert events[-1] == ('qrun-commit' if state.get('qrun') else 'inspect')
+        assert events[-1] == 'inspect'
         assert_installation_available(root)
         events.append('activate')
         # A started runtime could accept new input before a later service fails.
@@ -147,19 +147,8 @@ def installation(tmp_path, monkeypatch):
     monkeypatch.setattr(wizard,'stop_installation_services',lambda _args:events.append('stop'))
     monkeypatch.setattr(wizard,'run_install',install)
     from coragent_packaging.installer import install_package
-    from coragent_packaging.installer import _qrun_install
-    def prepare_qrun(*_args):
-        if state.get('qrun'):
-            assert events[-1] == 'stop'
-            with pytest.raises(RuntimeError, match='maintenance_required'):
-                assert_installation_available(root)
-        events.append('qrun-prepare')
-        return {'fixture': True}
-    monkeypatch.setattr(_qrun_install, 'prepare', prepare_qrun)
-    monkeypatch.setattr(_qrun_install, 'rollback', lambda *_a: events.append('qrun-rollback'))
-    monkeypatch.setattr(_qrun_install, 'commit', lambda *_a: events.append('qrun-commit'))
     monkeypatch.setattr(install_package, 'activate_prepared_package', publish)
-    monkeypatch.setattr(wizard._job_install, 'plan', lambda *_a: {'inputs': {}, 'qrun': [{}] if state.get('qrun') else []})
+    monkeypatch.setattr(wizard._job_install, 'plan', lambda *_a: {'inputs': {}})
     monkeypatch.setattr(wizard._job_install, 'prepare', prepare_jobs)
     monkeypatch.setattr(wizard._job_install, 'publish', lambda *_a: {'job': {'path': str(job_config), 'status':'configured'}})
     monkeypatch.setattr(wizard,'install_uninstaller',lambda *_a:None)
@@ -232,20 +221,6 @@ def test_failure_after_activation_retains_new_release_and_resumes(installation):
     assert wizard.main(options) == 0
     assert (root/'current').resolve().name == 'new'
     assert json.loads(app_paths(root).credentials.read_bytes()) == json.loads(auth)
-    assert_installation_available(root)
-
-
-@pytest.mark.parametrize('failure', [None, 'preparation'])
-def test_managed_qrun_is_prepared_only_after_old_clients_are_fenced(installation, failure):
-    root, _, options, events, state, _ = installation
-    state.update(qrun=True, failure=failure)
-    assert wizard.main(options) == (1 if failure else 0)
-    assert events.index('stop') < events.index('qrun-prepare') < events.index('prepare-jobs')
-    if failure:
-        assert 'qrun-rollback' in events and 'qrun-commit' not in events
-        assert (root / 'current').resolve().name == 'old'
-    else:
-        assert events.index('inspect') < events.index('qrun-commit') < events.index('activate')
     assert_installation_available(root)
 
 

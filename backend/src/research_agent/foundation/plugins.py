@@ -2,7 +2,7 @@
 
 Core CoRAgent runs with zero Plugins installed. Optional packs (such as
 ``chemical``) are self-contained directories declaring ``plugin.json``
-(``coragent-plugin/1``) and a SHA-256 resource manifest
+using Agent Plugins 1.0 and a SHA-256 resource manifest
 (``resources.json``). Both Python and Node apply the same discovery order and
 integrity rules.
 """
@@ -21,12 +21,12 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Iterable
 
 from research_agent.foundation.path_safety import path_has_symlink, resolve_package_root
+from research_agent.foundation.plugin_manifest import SCHEMA as PLUGIN_SCHEMA, normalize_manifest
 
-PLUGIN_SCHEMA = "coragent-plugin/1"
 RESOURCES_SCHEMA = "coragent-resources/1"
 PLUGIN_DIRS_ENV = "CORAGENT_PLUGIN_DIRS"
 INSTALL_ROOT_ENV = "CORAGENT_INSTALL_ROOT"
-PLUGIN_ID_PATTERN = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
+PLUGIN_ID_PATTERN = re.compile(r"^(?!.*(?:--|\.\.))[a-z0-9](?:[a-z0-9.-]{0,62}[a-z0-9])?$")
 SECTION_NAME_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 ENV_VAR_PATTERN = re.compile(r"^[A-Z][A-Z0-9_]{0,127}$")
 IDENTIFIER_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -39,7 +39,7 @@ def validate_plugin_tools(value, root):
     seen = set()
     for tool in value:
         if not isinstance(tool, dict) or set(tool) - {
-            'name', 'description', 'parameters', 'command', 'effect', 'timeout_seconds', 'pass_environment',
+            'name', 'description', 'parameters', 'command', 'effect', 'timeout_seconds', 'pass_environment', 'config_environment',
         }:
             raise ValueError("invalid plugin tool declaration")
         name = tool.get('name')
@@ -58,6 +58,9 @@ def validate_plugin_tools(value, root):
         names = _string_list(tool, 'pass_environment')
         if any(not ENV_VAR_PATTERN.fullmatch(name) for name in names):
             raise ValueError('invalid plugin tool environment variable')
+        bindings = _string_list(tool, 'config_environment')
+        if any(not re.fullmatch(r'[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*', v) for v in bindings):
+            raise ValueError('invalid plugin tool configuration environment')
         command = tool.get('command')
         if not isinstance(command, list) or not command or any(not isinstance(arg, str) or not arg or '\0' in arg for arg in command):
             raise ValueError("plugin tool command must be a non-empty argv")
@@ -144,11 +147,7 @@ def verify_plugin(pack_root: str | Path, *, verify_resources: bool = True) -> di
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise ValueError(f"invalid plugin manifest: {manifest_path}") from exc
-    if not isinstance(manifest, dict) or manifest.get("schema_version") != PLUGIN_SCHEMA:
-        raise ValueError(f"unsupported plugin schema in {manifest_path}")
-    if set(manifest) - {'schema_version', 'id', 'name', 'version', 'description', 'requires_core_api',
-                        'skills', 'execution', 'environments', 'config_sections', 'tools', 'resources'}:
-        raise ValueError('unsupported plugin manifest field')
+    manifest = normalize_manifest(manifest)
     plugin_id = manifest.get("id")
     if not isinstance(plugin_id, str) or not PLUGIN_ID_PATTERN.fullmatch(plugin_id):
         raise ValueError(f"invalid plugin id: {plugin_id!r}")
@@ -159,10 +158,8 @@ def verify_plugin(pack_root: str | Path, *, verify_resources: bool = True) -> di
     if not isinstance(version, str) or not version.strip():
         raise ValueError(f"plugin {plugin_id} requires a non-empty version")
 
-    if type(manifest.get("requires_core_api", 1)) is not int or manifest.get("requires_core_api", 1) != 1:
-        raise ValueError(f"plugin {plugin_id} requires an unsupported core API")
     tools = validate_plugin_tools(manifest.get("tools", []), root)
-    skills = _string_list(manifest, "skills")
+    skills = _string_list(manifest, "skills") if 'skills' in manifest else (['skills'] if (root / 'skills').is_dir() else [])
     execution = _string_list(manifest, "execution")
     environments = _string_list(manifest, "environments")
     skill_paths = []
@@ -224,6 +221,10 @@ def verify_plugin(pack_root: str | Path, *, verify_resources: bool = True) -> di
             "generated_filename": generated_filename,
         }
 
+    for tool in tools:
+        if any(ref.split('.')[0] not in config_sections for ref in tool.get('config_environment', [])):
+            raise ValueError('tool references an undeclared configuration section')
+
     resources_rel = manifest.get("resources", "resources.json")
     if not isinstance(resources_rel, str) or not resources_rel:
         raise ValueError(f"plugin {plugin_id} resources manifest path is invalid")
@@ -254,6 +255,36 @@ def verify_plugin(pack_root: str | Path, *, verify_resources: bool = True) -> di
         for section in config_sections.values():
             section["validator_sha256"] = resources_files[section["validator"]]
 
+    declarations = {}
+    for kind in ('commands', 'providers', 'adapters'):
+        entries = manifest.get(kind, {})
+        if not isinstance(entries, dict):
+            raise ValueError('invalid plugin ' + kind)
+        for identifier, entry in entries.items():
+            if not SECTION_NAME_PATTERN.fullmatch(identifier) or not isinstance(entry, dict) or set(entry) - {'command', 'timeout_seconds', 'description'}:
+                raise ValueError('invalid plugin ' + kind + ' entry')
+            validate_plugin_tools([{'name': identifier, 'description': entry.get('description', identifier),
+                'parameters': {'type': 'object'}, 'effect': 'external_write', **entry}], root)
+        declarations[kind] = entries
+    durable = _string_list(manifest, 'durable')
+    for entry in durable:
+        if not _owned_relative(root, entry).is_file():
+            raise ValueError('missing Durable extension')
+    requires = manifest.get('requires', {})
+    if not isinstance(requires, dict) or any(not PLUGIN_ID_PATTERN.fullmatch(k) or not isinstance(v, str) or not v for k, v in requires.items()):
+        raise ValueError('invalid plugin dependencies')
+    mcp = {}
+    if (root / 'mcp.json').is_file():
+        from research_agent.foundation.plugin_mcp import validate_mcp
+        mcp = validate_mcp(json.loads((root / 'mcp.json').read_text()))
+
+    policy = manifest.get('mcp_policy', {})
+    if not isinstance(policy, dict) or any(server not in mcp or not isinstance(rules, dict) or any(not name or effect not in ('read', 'external_write') for name, effect in rules.items()) for server, rules in policy.items()):
+        raise ValueError('invalid MCP effect policy')
+    mcp_config = manifest.get('mcp_config', {})
+    if not isinstance(mcp_config, dict) or any(server not in mcp or not isinstance(section, str) or section not in config_sections for server, section in mcp_config.items()):
+        raise ValueError('invalid MCP configuration binding')
+
     return {
         "schema_version": PLUGIN_SCHEMA,
         "id": plugin_id,
@@ -269,6 +300,8 @@ def verify_plugin(pack_root: str | Path, *, verify_resources: bool = True) -> di
         "environments": environment_paths,
         "config_sections": config_sections,
         "tools": tools,
+        **declarations, "durable": durable, "requires": requires, "mcp": mcp,
+        "mcp_policy": policy, "mcp_config": mcp_config,
         "digest": "sha256:" + hashlib.sha256(resources_path.read_bytes()).hexdigest() if verify_resources else None,
     }
 
@@ -359,7 +392,35 @@ def discover_plugins(*, package_root=None, install_root=None, plugin_dirs=None,
                 raise
             diagnostics.append({'id': root.parent.name if root.parent.parent.name == '.versions' else root.name,
                                 'state': 'unavailable', 'error': str(error)})
-    return [plugin for plugin in plugins if plugin['id'] not in conflicted]
+    available = {p['id']: p for p in plugins if p['id'] not in conflicted}
+    # Remove dependants transitively; one invalid optional plugin never hides
+    # unrelated healthy capabilities. Dependency cycles are rejected explicitly.
+    def dependencies(identity, trail):
+        if identity in trail:
+            raise ValueError('plugin dependency cycle: ' + identity)
+        for name, version in available[identity]['requires'].items():
+            if name not in available or version != '*' and available[name]['version'] != version:
+                raise ValueError('missing or incompatible plugin dependency: ' + name)
+            dependencies(name, trail | {identity})
+    for identity in list(available):
+        try:
+            dependencies(identity, set())
+        except ValueError as error:
+            if strict:
+                raise
+            available.pop(identity)
+            diagnostics.append({'id': identity, 'state': 'unavailable', 'error': str(error)})
+    ordered, visited = [], set()
+    def append(identity):
+        if identity in visited:
+            return
+        visited.add(identity)
+        for required in available[identity]['requires']:
+            append(required)
+        ordered.append(available[identity])
+    for identity in available:
+        append(identity)
+    return ordered
 
 
 def discover_plugin_config_sections(*, package_root=None, install_root=None, plugin_dirs=None,

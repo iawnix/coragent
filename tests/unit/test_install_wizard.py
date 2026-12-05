@@ -994,7 +994,7 @@ def test_invalid_scientific_binding_is_rejected_before_install_copy(tmp_path):
     source = tmp_path / "job.toml"
     source.write_text('[execution]\nschema_version = 2\ndefault_platform="local"\n[execution.platforms.local]\ndefault_scheduler = "main"\nschedulers.main.executor = "qrun"\nschedulers.main.handler = ["qrun", "handler"]\ntransport = "local"\nstorage.work_root = "/fixture/qrun/jobs"\nsubmission = {resources = {cpus = 1, memory_mb = 512}}\n[execution.platforms.local.bindings.pyscf]\ncommand="/old/python"\n')
     args = wizard.parse_args(["--install-root", str(root), "--job-config", str(source),
-                              "--service-scope", "none", "--non-interactive"])
+                              "--plugin", "chemical", "--service-scope", "none", "--non-interactive"])
     with pytest.raises(ValueError, match="python_binding_missing"):
         wizard.validate_options(args)
     with pytest.raises(ValueError, match="python_binding_missing"):
@@ -1011,7 +1011,7 @@ def test_configured_install_checks_science_before_relay_or_secret_copy(tmp_path,
         pytest.fail("invalid scientific config must fail before installation side effects")
     monkeypatch.setattr(_install_relay, "install", unexpected)
     monkeypatch.setattr(wizard, "run_install", unexpected)
-    assert wizard.main(["--non-interactive", "--yes", "--import-config", str(source), "--install-root", str(tmp_path / "install")]) == 1
+    assert wizard.main(["--plugin", "chemical", "--non-interactive", "--yes", "--import-config", str(source), "--install-root", str(tmp_path / "install")]) == 1
 
 
 def test_installed_execution_readiness_probes_unregistered_native_binding(tmp_path, monkeypatch):
@@ -1101,8 +1101,8 @@ def test_install_uninstaller_copies_recovery_files_and_marks_ownership(tmp_path:
     assert uninstaller == root / "uninstall.sh"
     assert uninstaller.is_file()
     assert (root / "libexec/maintenance/packaging/coragent_packaging/installer/uninstall.py").is_file()
-    assert (root / "libexec/maintenance/packaging/coragent_packaging/installer/_qrun_install.py").is_file()
-    assert (root / "libexec/maintenance/packs/qrun/scripts/qrun.py").is_file()
+    assert (root / "libexec/maintenance/packaging/coragent_packaging/installer/_plugin_resources.py").is_file()
+    assert not (root / "libexec/maintenance/packs").exists()
     assert not (root / "runtimes/maintenance").exists()
     marker = json.loads((app_paths(root).marker).read_text(encoding="utf-8"))
     assert marker["schema_version"] == "coragent-installation/3"

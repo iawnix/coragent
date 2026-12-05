@@ -112,7 +112,7 @@ def _declared_skill_bases(root: Path) -> list[Path]:
     packs_root = root / "packs"
     if packs_root.is_dir():
         for pack_dir in sorted(p for p in packs_root.iterdir() if p.is_dir() and (p / "plugin.json").is_file()):
-            manifest = json.loads((pack_dir / "plugin.json").read_text())
+            manifest = json.loads((pack_dir / "plugin.json").read_text())["extensions"]["org.coragent"]
             bases.extend(pack_dir / relative for relative in manifest.get("skills", []))
     return bases
 
@@ -123,7 +123,7 @@ def _declared_execution_catalogs(root: Path) -> list[Path]:
     packs_root = root / "packs"
     if packs_root.is_dir():
         for pack_dir in sorted(p for p in packs_root.iterdir() if p.is_dir() and (p / "plugin.json").is_file()):
-            manifest = json.loads((pack_dir / "plugin.json").read_text())
+            manifest = json.loads((pack_dir / "plugin.json").read_text())["extensions"]["org.coragent"]
             catalogs.extend(pack_dir / declaration for declaration in manifest.get("execution", []))
     return catalogs
 

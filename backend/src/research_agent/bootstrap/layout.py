@@ -117,11 +117,6 @@ class AppLayout:
         selected = config_file or os.environ.get('CORAGENT_CONFIG')
         if root is None:
             initial = selected or Path.home() / 'soft/coragent/config/config.toml'
-            # Discover existing split installations without changing their ownership.
-            legacy = Path.home() / '.config/coragent/config.toml'
-            if not selected and not Path(initial).exists() and legacy.exists():
-                initial = legacy
-                selected = str(legacy)
             root = Configuration(initial).read(required=False).get('paths', {}).get('software_root')
         self.root = _dedicated(root or Path.home() / 'soft/coragent', 'software root')
         for name in ('config', 'state', 'generated', 'jobs', 'backups', 'plugins'):

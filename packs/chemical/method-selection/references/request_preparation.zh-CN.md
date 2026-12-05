@@ -1,6 +1,6 @@
 # 准备科学 Job 请求
 
-先根据方法 Skill 的指导选择软件绑定，并按[execution-platforms Skill](../../../../skills/core/execution-platforms/SKILL.zh-CN.md)绑定 Task 的平台与调度入口。Skill 提供预设入口时，准备命令为 `--config "$CORAGENT_JOB_CONFIG" --executor <id> --version <版本> --input <角色>=<文件>`，`--` 后放 runner 参数。准备器继承 Task 的执行目标，暂存已声明资源并保留模块路径。目标 Python 来自主 `config.toml` 的软件绑定，`CORAGENT_JOB_CONFIG` 指向生成的执行输入。
+先根据方法 Skill 的指导选择软件绑定，并按`execution-platforms` Skill (loaded by name from Core)绑定 Task 的平台与调度入口。Skill 提供预设入口时，准备命令为 `--config "$CORAGENT_JOB_CONFIG" --executor <id> --version <版本> --input <角色>=<文件>`，`--` 后放 runner 参数。准备器继承 Task 的执行目标，暂存已声明资源并保留模块路径。目标 Python 来自主 `config.toml` 的软件绑定，`CORAGENT_JOB_CONFIG` 指向生成的执行输入。
 
 查看 runner 参数用 `"$CORAGENT_PYTHON" -m research_agent.application.executors --executor <id> --version <版本> --help`。它读取已固定的 CLI 契约，不执行科学计算或连接计算目标。固定的输入、输出、可执行文件参数由准备器提供。
 

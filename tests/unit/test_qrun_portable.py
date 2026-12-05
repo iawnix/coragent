@@ -10,7 +10,7 @@ import time
 import pytest
 
 from tests.support.qrun_module import qrun
-from coragent_packaging.installer import _qrun_install
+from coragent_packaging.installer import _plugin_resources
 from tests.unit.test_qrun import request
 
 
@@ -214,7 +214,7 @@ def cron(monkeypatch):
 def test_owned_portable_install_restart_upgrade_and_uninstall(tmp_path, cron):
     root, work = tmp_path / 'pool', tmp_path / 'work'
     original = cron['text']
-    owner = _qrun_install.owner(tmp_path / 'app')
+    owner = _plugin_resources.owner(tmp_path / 'app')
     def lifecycle(operation, **fields):
         return qrun.maintain(root, {'owner': owner, 'operation': operation, **fields})
     try:
@@ -261,6 +261,6 @@ def test_portable_manager_failure_does_not_adopt_pool(tmp_path, monkeypatch):
     monkeypatch.setattr(qrun, 'cron_command', lambda *a, **kw: subprocess.CompletedProcess(a, 1, '', 'permission denied'))
     root = tmp_path / 'pool'
     with pytest.raises(RuntimeError, match='crontab'):
-        qrun.maintain(root, {'owner': _qrun_install.owner(tmp_path / 'app'), 'operation': 'install',
+        qrun.maintain(root, {'owner': _plugin_resources.owner(tmp_path / 'app'), 'operation': 'install',
             'cpus': 1, 'memory_mb': 128, 'work_roots': [str(tmp_path / 'work')], 'runtime': 'portable', 'start': True})
     assert not (root / 'installation.json').exists()

@@ -30,7 +30,7 @@ Within the owning question's existing plan, notes and Results, retain each relev
 7. **Recover or conclude**: on failure, inspect physical trajectory/mode diagnostics (`chemical.attempt-diagnostics@1`) to write a physical attribution and counterfactual revision before changing the construction/search action or mechanism. On success, publish a result citing all source Artifacts, reusable TS construction insights, competing explanations, uncertainty, and the next experiment.
 8. **Deliver**: use `chemical-report` to build tables, figures, trajectories, and a readable evidence package.
 
-Use `chemical.pathway-check@1` for an independent audit of an explicit multistep pathway. The pathway script is `packs/chemical/reaction-investigation/scripts/pathway_job.py`; the scientific loop itself remains the coordinating Skill.
+Use `chemical.pathway-check@1` for an independent audit of an explicit multistep pathway. The pathway script is [reaction-investigation/scripts/pathway_job.py](scripts/pathway_job.py); the scientific loop itself remains the coordinating Skill.
 
 ## Decision habits
 

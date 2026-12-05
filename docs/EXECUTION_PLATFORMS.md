@@ -168,13 +168,10 @@ import). Scientific environments are prepared independently and referenced by pl
 Existing PBS/Torque/Slurm/TRI services remain externally operated. Qrun installation and removal use the
 main installer's ownership registry for both local and SSH hosts; see [Qrun operations](QRUN.md).
 
-Installer options identify entries as `PLATFORM/ENTRY`, for example:
+Use the generic resource command and the specification in the Qrun guide:
 
 ```sh
-./install.sh --config /ABS/config.toml --manage-qrun Com30/qrun \
-  --qrun-state-dir Com30/qrun=/home/agent/soft/Qrun/state \
-  --qrun-cpus Com30/qrun=112 --qrun-memory-mb Com30/qrun=377221 \
-  --qrun-runtime Com30/qrun=portable
+./install.sh resource apply pool --provider qrun.pool --spec /ABS/pool.json --install-root /ABS/coragent
 ```
 
 Use this only to provision an installer-owned pool, not to take over an independently installed handler.

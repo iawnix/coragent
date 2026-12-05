@@ -75,8 +75,8 @@ def run_selected(root: Path, commit: str, options, component: str, remaining: li
 def install(argv: list[str]) -> int:
     if argv[:1] == ["plugin"]:
         return module("_plugins").main(argv[1:])
-    if argv[:1] == ["qrun"]:
-        return module("install_qrun").main(argv[1:])
+    if argv[:1] == ["resource"]:
+        return module("_plugin_resources").main(argv[1:])
     if argv[:1] == ["compute"]:
         return module("install_compute").main(argv[1:])
     component = "relay" if argv[:1] == ["relay"] else "agent"
@@ -85,7 +85,7 @@ def install(argv: list[str]) -> int:
     options, remaining = source_options(argv)
     implementation = module("install_link_relay" if component == "relay" else "install_wizard")
     if "--help" in remaining or "-h" in remaining:
-        print("Usage: install.sh [relay | plugin <list|install|remove|enable|disable> | qrun <install|status|remove|export> | compute <attach|detach|list|prepare|verify>] [options]\n"
+        print("Usage: install.sh [relay | plugin <list|install|remove|enable|disable> | resource <list|plan|apply|inspect|reconcile|destroy> | compute <attach|detach|list|prepare|verify>] [options]\n"
               "Source: --source {local,github,package} (default: github), --source-root PATH,\n"
               "        --coragent-repo URL, --coragent-ref REF\n"
               "Use --dry-run to preview without downloading or installing.\n", flush=True)
@@ -107,7 +107,7 @@ def install(argv: list[str]) -> int:
         module("_install_relay").prepare(args)
         if args.job_config:
             import tomllib
-            implementation._validate_job_config(tomllib.loads(Path(args.job_config).expanduser().read_text()))
+            implementation._validate_job_config(tomllib.loads(Path(args.job_config).expanduser().read_text()), args)
     if dry_run:
         if component == "agent":
             args.coragent_repo = options.coragent_repo

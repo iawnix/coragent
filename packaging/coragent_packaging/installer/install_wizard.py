@@ -241,8 +241,6 @@ def parse_args(argv: list[str] | None = None, *, use_environment: bool = True) -
         help="Explicit CoRAgent Web token (8-100 URL-safe characters; prefer --web-auth-token-file for secrets).",
     )
     parser.add_argument("--job-config", help="Explicitly import execution settings into config.toml.")
-    from coragent_packaging.installer import _qrun_install
-    _qrun_install.options(parser)
     parser.add_argument(
         "--agent-config-dir",
         help="Directory containing installation-owned Pi models.json and auth.json.",
@@ -306,7 +304,7 @@ def parse_args(argv: list[str] | None = None, *, use_environment: bool = True) -
     parser.add_argument(
         "--core-only",
         action="store_true",
-        help="Install or upgrade CoRAgent Core only, skipping managed Qrun and compute environment provisioning (manage them separately via './install.sh qrun' and './install.sh compute').",
+        help="Install or upgrade Core without provisioning compute environments; manage external resources separately.",
     )
     parser.add_argument("--non-interactive", action="store_true")
     parser.add_argument("--yes", action="store_true")
@@ -322,11 +320,9 @@ def parse_args(argv: list[str] | None = None, *, use_environment: bool = True) -
     apply(args)
     if getattr(args, "core_only", False):
         if any(getattr(args, opt, None) for opt in (
-            "job_profile", "verify_job_target", "manage_qrun",
-            "qrun_state_dir", "qrun_cpus", "qrun_memory_mb", "qrun_gpus", "qrun_policy", "qrun_python", "qrun_runtime",
+            "job_profile", "verify_job_target",
         )):
-            raise ValueError("--core-only cannot be combined with Qrun or compute provisioning options; use './install.sh qrun' or './install.sh compute'")
-        args.without_managed_qrun = True
+            raise ValueError("--core-only cannot be combined with compute provisioning options; use './install.sh compute'")
     return args
 
 
@@ -656,10 +652,6 @@ def show_install_plan(args: argparse.Namespace, installation: dict[str, str | No
     scientific = _job_install.preview(_job_install.plan(args))
     for row in scientific['environments']:
         field(row['target'] + ':' + row['profile'], row['action'] + ' - ' + row['prefix'], tone='muted')
-    for row in scientific['qrun_pools']:
-        host = row['route'].get('ssh_host', 'local')
-        field('Qrun: ' + ', '.join(row['targets']),
-              f"manage on {host}; runtime={row.get('runtime', 'auto')}; {row['cpus']} CPUs, {row['memory_mb']} MiB; {row['state_dir']}", tone='success')
     field(
         "App Server service",
         _service_plan(args),
@@ -750,12 +742,12 @@ def validate_options(args: argparse.Namespace) -> None:
             parsed_job = tomllib.loads(source.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
             raise ValueError(f"invalid job TOML configuration: {source}: {error}") from error
-        _validate_job_config(_job_install.contract().configuration_document(_job_install.plan(args)['settings']) if args.job_profile else parsed_job)
+        _validate_job_config(_job_install.contract().configuration_document(_job_install.plan(args)['settings']) if args.job_profile else parsed_job, args)
     else:
         layout = app_paths(args.install_root)
         execution = layout.configuration.read(required=False).get('execution')
         if execution is not None:
-            _validate_job_config({'execution': layout.configuration.resolve_credentials(execution)})
+            _validate_job_config({'execution': layout.configuration.resolve_credentials(execution)}, args)
     if args.workspace_root is None:
         args.workspace_root = str(read_workspace_root(Path(args.install_root)))
     args.workspace_root = str(_validate_workspace_root(args.workspace_root, Path(args.install_root)))
@@ -1049,7 +1041,7 @@ def _read_config_input(source_value, *, kind):
         raise ValueError(f'invalid {kind} TOML configuration') from error
 
 
-def _validate_job_config(parsed: dict[str, object]) -> dict:
+def _validate_job_config(parsed: dict[str, object], args) -> dict:
     """Validate the shared environment shape before installing it."""
     # Import the same public contract as Job Manager and the Skill helper.
     import importlib.util
@@ -1059,19 +1051,13 @@ def _validate_job_config(parsed: dict[str, object]) -> dict:
     contract.validate_job_config(parsed)
     # Bootstrap must work before jsonschema/packaging are installed. Full
     # catalog and dependency validation runs in the prepared Host interpreter.
-    declarations = json.loads((ROOT / 'package.json').read_text())['coragent']['execution']
-    catalogs = [json.loads((ROOT / path).read_text()) for path in declarations]
-    packs_root = ROOT / 'packs'
-    if packs_root.is_dir() and not packs_root.is_symlink():
-        for pack_manifest in sorted(packs_root.glob('*/plugin.json')):
-            if pack_manifest.is_symlink() or not pack_manifest.is_file():
-                continue
-            pack_meta = json.loads(pack_manifest.read_text(encoding='utf-8'))
-            for rel in pack_meta.get('execution') or []:
-                catalog_path = pack_manifest.parent / rel
-                if catalog_path.is_file() and not catalog_path.is_symlink():
-                    catalogs.append(json.loads(catalog_path.read_text(encoding='utf-8')))
-    return contract.validate_catalog_bindings(parsed, catalogs)
+    from coragent_packaging.installer import _plugins
+    from research_agent.foundation.plugins import discover_plugins
+    with _plugins.resolve_preview_plugin_dirs(getattr(args, 'plugin', None),
+            install_root=args.install_root, source_root=getattr(args, 'source_root', None)) as directories:
+        catalogs = [json.loads(path.read_text()) for plugin in discover_plugins(plugin_dirs=directories)
+                    for path in plugin['execution']]
+        return contract.validate_catalog_bindings(parsed, catalogs)
 
 
 def verify_job_bindings(args, installed, backend_configs):
@@ -1139,7 +1125,7 @@ def configure_backend_configs(args: argparse.Namespace) -> dict[str, dict[str, s
     job_input = getattr(args, 'job_config', None)
     updates = {'execution': _read_config_input(job_input, kind='job')['execution']} if job_input else {}
     candidate = {**document, **updates}
-    readiness = _validate_job_config({'execution': candidate['execution']}) if 'execution' in candidate else None
+    readiness = _validate_job_config({'execution': candidate['execution']}, args) if 'execution' in candidate else None
     commit_sections(root, **updates).materialize()
     result = {'job': {'status': ('configured' if job_input else 'preserved') if 'execution' in candidate else 'not_configured',
                       'path': str(layout.job_config)}}
@@ -2314,7 +2300,6 @@ def build_component_summary(
             "status": "preserved" if (app_paths(root).job_config).is_file() else "not_configured",
             "path": str(app_paths(root).job_config),
         },
-        "qrun": backend_configs.get("qrun") if backend_configs else None,
 
     }
 
@@ -2397,10 +2382,6 @@ def show_installed_summary(
         note("Token values are not printed. Read the owner-only CoRAgent Web token file when pairing a browser.")
 
     job_config = components.get("job")
-    queues = components.get("qrun") or {}
-    for pool in queues.get('pools', []):
-        field('Qrun: ' + ', '.join(pool['targets']),
-              f"{queues['status']} on {pool['route'].get('ssh_host', 'local')}; runtime={pool.get('runtime', 'auto')} - {pool['state_dir']}", tone='success')
     if isinstance(job_config, dict):
         section("Job platforms")
         field("Unified config", job_config.get("path", "not configured"))
@@ -2489,7 +2470,7 @@ def show_dry_run(args: argparse.Namespace) -> None:
     """Expose only configuration references, never credential contents."""
     scientific = _job_install.plan(args)
     if scientific['settings'] is not None:
-        _validate_job_config(_job_install.contract().configuration_document(scientific['settings']))
+        _validate_job_config(_job_install.contract().configuration_document(scientific['settings']), args)
     plan = {key: getattr(args, key) for key in (
         "install_root", "config", "config_dir", "workspace_root", "source_root", "coragent_repo",
         "coragent_ref", "coragent_commit", "job_config", "agent_config_dir",
@@ -2506,7 +2487,6 @@ def show_dry_run(args: argparse.Namespace) -> None:
     plan["plugins"] = list(args.plugin or [])
     plan["decoupled_commands"] = {
         "pack": "./install.sh plugin <list|install|remove>",
-        "qrun": "./install.sh qrun <install|status|remove|export>",
         "compute": "./install.sh compute <attach|detach|list|prepare|verify>",
     }
     plan['scientific_execution'] = _job_install.preview(scientific)
@@ -2517,8 +2497,6 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     from coragent_packaging.installer import _install_inputs
     from coragent_packaging.installer import _install_relay
-    from coragent_packaging.installer import _qrun_install
-    qrun_transaction = None
     relay_result = None
     relay_owned = False
     previous_release: dict[str, object] | None = None
@@ -2583,11 +2561,6 @@ def main(argv: list[str] | None = None) -> int:
             source_root = Path(args.source_root).expanduser().resolve() if args.source_root else ROOT
             for spec in args.plugin:
                 installed_plugins.append(_plugins.install_plugin(installation_root, spec, source_root=source_root))
-        if job_plan.get('qrun'):
-            # Fence old clients before stopping/replacing their queue. Acceptance
-            # Jobs below may use the new handler while publication is still staged.
-            _begin_cutover()
-            qrun_transaction = _qrun_install.prepare(job_plan, args, package)
         args._prepared_job_plan = _job_install.prepare(job_plan, args, package,
                                                       installed['runtime']['python_executable'])
         app_server_runtime = prepare_app_server_runtime(installation_root, suite_root=Path(installed['package_root']), bind=False)
@@ -2640,9 +2613,6 @@ def main(argv: list[str] | None = None) -> int:
                 raise RuntimeError("installed release did not pass inspection")
             writer_guard.close()
             maintenance.transition("starting")
-            if qrun_transaction is not None:
-                _qrun_install.commit(qrun_transaction)
-                qrun_transaction = None
             activity.update("Starting the verified services")
             services = activate_installed_services(args, services)
             readiness = verify_running_services(args, installed)
@@ -2650,8 +2620,6 @@ def main(argv: list[str] | None = None) -> int:
                 scope = [] if args.service_scope == "system" else ["--user"]
                 services = [_service_status(scope, args.service_scope, service["name"]) for service in services]
             activity.succeed("Installation finalized")
-        backend_configs["qrun"] = {"status": ("configured" if args.service_scope == "none" else "running") if args._prepared_job_plan.get("qrun") else "not_configured",
-                                   "pools": args._prepared_job_plan.get("qrun", [])}
         components = build_component_summary(
             args,
             installed,
@@ -2719,11 +2687,6 @@ def main(argv: list[str] | None = None) -> int:
         interrupted = isinstance(error, KeyboardInterrupt)
         if interrupted:
             error = RuntimeError("Installation interrupted by user")
-        if qrun_transaction is not None and (maintenance is None or maintenance.rollback_allowed):
-            try:
-                _qrun_install.rollback(qrun_transaction)
-            except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as queue_error:
-                error = RuntimeError(f"{error}; Qrun recovery failed and its ownership record was retained: {queue_error}")
         if relay_owned and relay_result is not None:
             try:
                 _install_relay.rollback(args, relay_result)

@@ -101,7 +101,7 @@ def validate_python(binding, label="python"):
 # flags and semantics are validated by the external adapter, never by core.
 CONNECTION_FIELDS = {"transport", "ssh_host", "ssh_config", *TIMEOUT_LIMITS}
 SHARED_FIELDS = {"python", "bindings", "submission", "allowed_queues", "storage"}
-ENTRY_FIELDS = {"executor", "handler", "handler_environment", "cluster_name", "limits", *SHARED_FIELDS}
+ENTRY_FIELDS = {"executor", "adapter", "handler", "handler_environment", "cluster_name", "limits", *SHARED_FIELDS}
 PLATFORM_FIELDS = {"display_name", "aliases", "enabled", "default_scheduler", "schedulers", *CONNECTION_FIELDS, *SHARED_FIELDS}
 STORAGE_FIELDS = {"work_root", "scratch_root", "file_mode"}
 
@@ -143,7 +143,7 @@ def _validate_effective_target(name, target):
     executor = target.get('executor')
     if not isinstance(executor, str) or not re.fullmatch(NAME_PATTERN, executor):
         raise ValueError('executor must be a named external adapter')
-    _keys(target, {"executor", "transport", "file_mode", "work_root", "handler", "handler_environment",
+    _keys(target, {"executor", "adapter", "transport", "file_mode", "work_root", "handler", "handler_environment",
                    "cluster_name", "ssh_host", "ssh_config", "submission", "bindings", "python",
                    "allowed_queues", "scratch_root", "platform", "scheduler_entry", "limits", *TIMEOUT_LIMITS}, f"execution.platforms.{name}")
     transport = target.get('transport')
@@ -167,7 +167,10 @@ def _validate_effective_target(name, target):
     _absolute(root, f"execution.platforms.{name}.work_root")
     if target.get('file_mode', 'staged') not in ('staged', 'shared'):
         raise ValueError('external file_mode must be staged or shared')
-    handler = target.get("handler")
+    adapter = target.get('adapter')
+    if adapter is not None and (not isinstance(adapter, str) or not re.fullmatch(r'[a-z0-9][a-z0-9.-]*\.[a-z][a-z0-9_]*', adapter)):
+        raise ValueError('invalid adapter capability reference')
+    handler = target.get("handler", ['plugin-adapter'] if adapter else None)
     if not isinstance(handler, list) or not handler or any(not isinstance(arg, str) or not arg or "\0" in arg for arg in handler):
         raise ValueError("external target requires a handler argv")
     variables = target.get("handler_environment", {})
@@ -180,6 +183,7 @@ def _validate_effective_target(name, target):
     if not isinstance(bindings, dict):
         raise ValueError(f"execution.platforms.{name}.bindings must be a table")
     normalized = dict(target)
+    normalized['handler'] = handler
     normalized.update({"kind": scope, "backends": bindings})
     if "scratch_root" in normalized:
         _absolute(normalized["scratch_root"], "storage.scratch_root")
@@ -286,7 +290,7 @@ def resolve_target(settings, requested=None, *, scheduler=None):
 
 def target_route_digest(settings, name):
     target = settings["targets"][name]
-    keys = ("executor", "transport", "ssh_host", "ssh_config", "cluster_name", "work_root", "file_mode", "handler", "handler_environment")
+    keys = ("executor", "transport", "ssh_host", "ssh_config", "cluster_name", "work_root", "file_mode", "handler", "handler_environment", "adapter")
     return binding_digest({"target": target_identity(name), **{key: target.get(key) for key in keys}})
 
 
@@ -696,9 +700,11 @@ def job_config_schema():
     limits = record({'max_in_flight': integer(), 'cpus': integer(), 'memory_mb': integer(),
                      'gpus': integer(), 'walltime': resources['properties']['walltime']})
     entry = record({**shared, 'executor': text('^' + NAME_PATTERN + '$'),
+                    'adapter': text(r'^[a-z0-9][a-z0-9.-]*\.[a-z][a-z0-9_]*$'),
                     'handler': {'type': 'array', 'minItems': 1, 'items': text()},
                     'handler_environment': backend['properties']['environment'],
-                    'cluster_name': text('^' + NAME_PATTERN + '$'), 'limits': limits}, ('executor', 'handler'))
+                    'cluster_name': text('^' + NAME_PATTERN + '$'), 'limits': limits}, ('executor',))
+    entry['anyOf'] = [{'required': ['handler']}, {'required': ['adapter']}]
     platform = record({**shared, 'display_name': text(), 'enabled': {'type': 'boolean'},
         'aliases': {'type': 'array', 'uniqueItems': True, 'items': text('^' + NAME_PATTERN + '$')},
         'transport': {'enum': ['local', 'ssh']},

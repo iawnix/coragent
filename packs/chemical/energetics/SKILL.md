@@ -29,4 +29,4 @@ For a conformer set, compare population-weighted free energies rather than the m
 
 ## Registered scripts and contracts
 
-The adapters are implemented by `packs/chemical/energetics/scripts/energy.py` and `thermochemistry.py`; the CLI takes an operation (`thermochemistry`, `ensemble`, `profile`, `scan-slice`, `tst`, `branching`, or `network`) and `--input`/`--output-dir`. Results include traceable JSON and CSV with missing values retained. Read [energy execution](references/energy_execution.md), [scientific checks](references/energetics.md), and [kinetics execution](references/kinetics_execution.md) before comparing pathways.
+The adapters are implemented by [energetics/scripts/energy.py](scripts/energy.py) and `thermochemistry.py`; the CLI takes an operation (`thermochemistry`, `ensemble`, `profile`, `scan-slice`, `tst`, `branching`, or `network`) and `--input`/`--output-dir`. Results include traceable JSON and CSV with missing values retained. Read [energy execution](references/energy_execution.md), [scientific checks](references/energetics.md), and [kinetics execution](references/kinetics_execution.md) before comparing pathways.

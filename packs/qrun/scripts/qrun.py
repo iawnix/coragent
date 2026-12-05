@@ -1977,7 +1977,7 @@ def maintain(root, request):
                     jobs = queue.rows() if queue else []
                     unfinished = [job for job in jobs if job['state'] not in TERMINAL]
                     if unfinished and (operation == 'install' or not request.get('cancel_jobs')):
-                        raise ValueError('Qrun has unfinished jobs; drain before upgrade or use --cancel-qrun-jobs for removal')
+                        raise ValueError('Qrun has unfinished jobs; drain before upgrade or explicitly authorize cancellation for removal')
                     if unfinished:
                         for job in unfinished:
                             queue.handle({**json.loads(job['request']), 'action': 'cancel'})

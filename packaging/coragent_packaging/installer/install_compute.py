@@ -353,8 +353,6 @@ def main(argv: list[str] | None = None) -> int:
     if args.action == "prepare":
         layout = app_paths(args.install_root, config_file=args.config)
         args.install_root = str(layout.root)
-        # Compute preparation never mutates Qrun daemons; use `install.sh qrun` for Qrun lifecycle.
-        args.without_managed_qrun = True
         package = Path(args.source_root).expanduser().resolve() if args.source_root else ROOT
         plan = _job_install.plan(args, package)
         if args.dry_run:

@@ -120,15 +120,14 @@ terminal only with completion evidence and `cancel_confirmed=true`;
 
 A successful login-host environment probe or one arbitrarily placed Job does not
 verify every compute node. Use the explicit acceptance entrypoint for a target
-configured with this TRI handler. Set `CORAGENT_PYTHON` to the installed CoRAgent
-runtime Python and `CORAGENT_PACKAGE_ROOT` to its package directory; set
-`SCHEDULER_PLUGIN_ROOT` to the installed plugin path returned by `install.sh plugin list`; select a fresh
-private `TRI_ACCEPTANCE_DIR` (repository tests must use `local_debug/`):
+configured with this TRI adapter. The plugin command supplies the installed Host
+interpreter and resource locations. Choose a fresh private `TRI_ACCEPTANCE_DIR`
+(repository tests must use `local_debug/`):
 
 ```bash
-"$CORAGENT_PYTHON" "$SCHEDULER_PLUGIN_ROOT/scripts/verify_tri_nodes.py" \
-  --config "$HOME/.config/coragent/config.toml" \
-  --package-root "$CORAGENT_PACKAGE_ROOT" --directory "$TRI_ACCEPTANCE_DIR" \
+./install.sh plugin run --install-root /absolute/coragent batch-schedulers verify_nodes -- \
+  --config /absolute/coragent/config.toml \
+  --directory "$TRI_ACCEPTANCE_DIR" \
   --platform compute --scheduler-entry main --nodes '["fed1","fed2"]' --timeout 180
 ```
 

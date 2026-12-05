@@ -150,7 +150,7 @@ def install_uninstaller(install_root: Path, source_root: Path) -> Path:
         "packaging/coragent_packaging/installer/_terminal_ui.py",
         "packaging/coragent_packaging/installer/_installation_metadata.py",
         "packaging/coragent_packaging/installer/_job_install.py",
-        "packaging/coragent_packaging/installer/_qrun_install.py",
+        "packaging/coragent_packaging/installer/_plugin_resources.py",
         "packaging/coragent_packaging/installer/_configuration.py",
         "backend/src/research_agent/__init__.py",
         "backend/src/research_agent/_version.py",
@@ -161,20 +161,16 @@ def install_uninstaller(install_root: Path, source_root: Path) -> Path:
         "backend/src/research_agent/foundation/__init__.py",
         "backend/src/research_agent/foundation/io.py",
         "backend/src/research_agent/foundation/plugins.py",
+        "backend/src/research_agent/foundation/plugin_manifest.py",
+        "backend/src/research_agent/foundation/plugin_mcp.py",
         "backend/src/research_agent/foundation/path_safety.py",
         "backend/src/research_agent/configuration/__init__.py",
         "backend/src/research_agent/configuration/configuration.py",
         "backend/src/research_agent/integrations/__init__.py",
     )
     copies = [(source_root / relative, private / relative, 0o600) for relative in members]
-    # Optional Qrun recovery carries its selected standalone program, never a core import.
-    from coragent_packaging.installer._qrun_install import program, SOURCE
-    try:
-        qrun_program = program(source_root, install_root=destination)
-    except ValueError:
-        qrun_program = None
-    if qrun_program is not None:
-        copies.append((qrun_program, private / SOURCE, 0o600))
+    # Resource recovery resolves each recorded immutable provider revision.
+    # Its package remains installed until retirement succeeds.
     # Publish the entrypoint only after its complete recovery bundle is available.
     copies.append((source_root / "uninstall.sh", uninstaller, 0o755))
     for source, target, mode in copies:

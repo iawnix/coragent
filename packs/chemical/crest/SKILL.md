@@ -32,7 +32,7 @@ The run keeps member IDs, coordinates, source material, solvent, method, energie
 
 ## Registered operations and scripts
 
-- `chemical.crest@1` -> `packs/chemical/crest/scripts/crest_run.py`; options include `--method gfn1|gfn2`, `--search-level normal|quick|squick|mquick`, `--opt-level normal|tight|vtight`, `--solvent`, `--energy-window`, `--max-members`, `--threads`, and `--timeout`.
+- `chemical.crest@1` -> [crest/scripts/crest_run.py](scripts/crest_run.py); options include `--method gfn1|gfn2`, `--search-level normal|quick|squick|mquick`, `--opt-level normal|tight|vtight`, `--solvent`, `--energy-window`, `--max-members`, `--threads`, and `--timeout`.
 - `chemical.crest-ensemble@1` -> `ensemble.py`; imports a material and a CREST run.
 - `chemical.ensemble-select@1` -> `ensemble.py`; applies a declared selection to an ensemble.
 - `chemical.complex-sample@1` -> `ensemble.py`; assembles or perturbs rigid fragments.

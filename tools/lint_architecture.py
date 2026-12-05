@@ -51,7 +51,7 @@ def _execution_resources():
     packs_root = ROOT / 'packs'
     if packs_root.is_dir():
         for pack_dir in sorted(p for p in packs_root.iterdir() if p.is_dir() and (p / 'plugin.json').is_file()):
-            pack_manifest = json.loads((pack_dir / 'plugin.json').read_text())
+            pack_manifest = json.loads((pack_dir / 'plugin.json').read_text())['extensions']['org.coragent']
             catalog_paths.extend(pack_dir / declaration for declaration in pack_manifest.get('execution', []))
     paths = set()
     for catalog_path in catalog_paths:
@@ -122,12 +122,35 @@ def check_ownership() -> list[str]:
         if (ROOT / relative).exists():
             errors.append('optional integration leaked into core: ' + relative)
     for path in _python_files(ROOT / 'packaging/coragent_packaging/installer'):
+        for module, line in _imports(path):
+            if module.split('.')[0] in {'packs', 'skills'}:
+                errors.append(f'installer imports optional implementation: {path.relative_to(ROOT)}:{line}')
         if any(marker in path.read_text() for marker in ('verify_tri_nodes', 'verify-tri')):
             errors.append('core installer owns TRI-specific acceptance: ' + str(path.relative_to(ROOT)))
     scheduler_contract = ROOT / 'backend/src/research_agent/jobs/config_contract.py'
     for node in ast.walk(ast.parse(scheduler_contract.read_text())):
         if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value in {'qrun', 'tri', 'slurm', 'pbs', 'torque'}:
             errors.append('core scheduler contract names a concrete adapter: ' + str(node.lineno))
+    # Validate every package declaration through the same resolver, including
+    # arbitrary provider and adapter names, rather than a fixed integration list.
+    sys.path.insert(0, str(ROOT / 'backend/src'))
+    from research_agent.foundation.plugins import verify_plugin
+    for manifest in sorted((ROOT / 'packs').glob('*/plugin.json')):
+        try:
+            plugin = verify_plugin(manifest.parent)
+        except ValueError as error:
+            errors.append(f'invalid extension {manifest.parent.name}: {error}')
+            continue
+        for kind in ('providers', 'adapters'):
+            for entry in plugin[kind].values():
+                for arg in entry['command']:
+                    if arg.startswith('{plugin}/') and arg.endswith('.py'):
+                        path = plugin['root'] / arg[9:]
+                        for module, line in _imports(path):
+                            if module.split('.')[0] in {'research_agent', 'coragent_packaging', 'apps', 'tools'}:
+                                errors.append(f'provider imports controller: {path.relative_to(ROOT)}:{line}')
+    if 'discover_plugin_roots' in (ROOT / 'apps/agent/resources/plugins.mjs').read_text():
+        errors.append('Node duplicates canonical plugin discovery')
     return errors
 
 

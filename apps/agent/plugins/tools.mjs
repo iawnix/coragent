@@ -1,15 +1,16 @@
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
-import { verifyPlugin } from '../resources/plugins.mjs';
+import { verifyPlugin, pluginEnvironment } from '../resources/plugins.mjs';
+import { capabilityName } from './names.mjs';
 
 const LIMIT = 1024 * 1024;
 
-function processRequest(command, request, { cwd, signal, timeout, effect, passEnvironment = [] }) {
+function processRequest(command, request, { cwd, signal, timeout, effect, passEnvironment = [], environment = {} }) {
   return new Promise((resolve, reject) => {
     signal?.throwIfAborted();
     const child = spawn(command[0], command.slice(1), {
       cwd, detached: true, stdio: ['pipe', 'pipe', 'pipe'],
-      env: { ...Object.fromEntries(passEnvironment.filter(name => process.env[name] !== undefined).map(name => [name, process.env[name]])), PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'C.UTF-8', PYTHONDONTWRITEBYTECODE: '1',
+      env: { ...Object.fromEntries(passEnvironment.filter(name => process.env[name] !== undefined).map(name => [name, process.env[name]])), ...environment, PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'C.UTF-8', PYTHONDONTWRITEBYTECODE: '1',
         PYTHONNOUSERSITE: '1', ...(process.env.TMPDIR ? { TMPDIR: process.env.TMPDIR } : {}) },
     });
     let chunks = [], size = 0, failure, started = false;
@@ -48,7 +49,8 @@ function processRequest(command, request, { cwd, signal, timeout, effect, passEn
 /** Plugins use the same trusted invocation context and task gate as core tools. */
 export function createPluginTools(plugins, { getTaskBinding = async () => null, configRoot } = {}) {
   return plugins.flatMap(plugin => plugin.tools.map(definition => ({
-    name: `p_${plugin.id.replaceAll('-', '_')}__${definition.name}`,
+    pluginId: plugin.id,
+    name: capabilityName(plugin.id, 'process', definition.name),
     label: `${plugin.name}: ${definition.name}`,
     description: definition.description,
     parameters: definition.parameters,
@@ -56,7 +58,8 @@ export function createPluginTools(plugins, { getTaskBinding = async () => null, 
       replay: definition.effect === 'read' ? 'safe' : 'never', phase: definition.effect === 'read' ? 'orient' : 'execute' },
     async execute(params, api, context) {
       const bound = api.coragent;
-      const command = definition.command.map(arg => arg.startsWith('{plugin}/') ? join(plugin.root, arg.slice(9)) : arg);
+      const command = definition.command.map(arg => arg === '{python}' ? process.env.CORAGENT_PYTHON : arg.startsWith('{plugin}/') ? join(plugin.root, arg.slice(9)) : arg);
+      const configDir = configRoot ? join(configRoot, plugin.id) : undefined;
       // Revision paths stay available after update/remove; refuse altered bytes.
       try {
         const verified = await verifyPlugin(plugin.root);
@@ -64,14 +67,15 @@ export function createPluginTools(plugins, { getTaskBinding = async () => null, 
       } catch {
         throw new Error(`Plugin ${plugin.id} resource integrity check failed`);
       }
+      const environment = await pluginEnvironment(plugin, definition, configDir);
       const raw = await processRequest(command, {
         schema_version: 'coragent-plugin-tool-request/1', tool: definition.name, arguments: params,
         plugin: { id: plugin.id, version: plugin.version, digest: plugin.digest },
         context: { workspace_root: bound.workspace_root, session_id: bound.session_id,
           operation_id: bound.operation_id, task: await getTaskBinding(context),
-          ...(configRoot ? { config_dir: join(configRoot, plugin.id) } : {}) },
+          resource_root: plugin.root, ...(configDir ? { config_dir: configDir } : {}) },
       }, { cwd: bound.workspace_root, signal: context?.abortSignal,
-        timeout: definition.timeout_seconds ?? 60, effect: definition.effect, passEnvironment: definition.pass_environment });
+        timeout: definition.timeout_seconds ?? 60, effect: definition.effect, passEnvironment: definition.pass_environment, environment });
       let response;
       try { response = JSON.parse(raw); } catch { throw Object.assign(new Error('Invalid plugin tool response'), { action_outcome: 'unknown', failure_class: 'ambiguous', retry_safe: false }); }
       if (response?.schema_version !== 'coragent-plugin-tool-response/1' || typeof response.ok !== 'boolean') {

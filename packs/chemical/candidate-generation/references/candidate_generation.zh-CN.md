@@ -21,7 +21,7 @@ QST2/QST3 使用相容端点准备显式 Gaussian 输入，QST3 还需候选 TS 
 chemical.gaussian-input 走既有的准备、提交、收集流程。扫描、直接 TS 优化和 NEB
 按所选求解器的实际接口声明输入输出。当化学启发构造涉及耦合内坐标、多锚点刚体对接或
 反应中心锥化时，可将有界 Code-as-Geometry Python 任务脚本（在已配置科学环境中复用
-`packs/chemical/_shared/ts_geometry_primitives.py`）作为一等工作流，详见
+[_shared/ts_geometry_primitives.py](../../_shared/ts_geometry_primitives.py)）作为一等工作流，详见
 [LLM 过渡态构造与反思](llm_ts_construction.zh-CN.md)；无需为每个反应类型注册新 executor。
 
 振动位移与端点检查依据当前变换定义，不能把某个 helper 固定的成键数、拓扑或电子态

@@ -11,6 +11,9 @@ import re
 import shutil
 import tarfile
 import tempfile
+import signal
+import subprocess
+import sys
 
 from research_agent.bootstrap.layout import paths as app_paths
 from research_agent.configuration.configuration import atomic_write
@@ -18,6 +21,7 @@ from research_agent.foundation.plugins import (
     PLUGIN_ID_PATTERN, discover_plugins, verify_plugin,
 )
 from research_agent.foundation.path_safety import path_has_symlink
+from research_agent.foundation.plugin_manifest import portable_manifest
 from coragent_packaging.installer import _configuration
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -55,8 +59,7 @@ def _wrap_skill(source, destination):
         if path.is_symlink():
             raise ValueError('standalone Skill cannot contain symlinks')
     shutil.copytree(source, destination, ignore=shutil.ignore_patterns('__pycache__', '*.pyc', '*.pyo'))
-    metadata = {'schema_version': 'coragent-plugin/1', 'id': match[1], 'name': match[1],
-                'version': '1.0.0', 'skills': ['.']}
+    metadata = portable_manifest(match[1], skills=['.'])
     (destination / 'plugin.json').write_text(json.dumps(metadata, indent=2) + '\n')
     inventory = {p.relative_to(destination).as_posix(): 'sha256:' + hashlib.sha256(p.read_bytes()).hexdigest()
                  for p in sorted(destination.rglob('*')) if p.is_file() and p.relative_to(destination).as_posix() != 'resources.json'}
@@ -235,6 +238,14 @@ def list_plugins(install_root):
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(prog='install.sh plugin', description='Manage optional CoRAgent plugins.')
     sub = parser.add_subparsers(dest='action', required=True)
+    pack = sub.add_parser('pack', help='Build an independently installable verified archive.')
+    pack.add_argument('source')
+    pack.add_argument('--output', type=Path, required=True)
+    run = sub.add_parser('run', help='Run an explicitly declared plugin command.')
+    run.add_argument('--install-root', default=os.environ.get('CORAGENT_INSTALL_ROOT'))
+    run.add_argument('plugin')
+    run.add_argument('command')
+    run.add_argument('arguments', nargs=argparse.REMAINDER)
     for action in ('list', 'install', 'remove', 'enable', 'disable'):
         cmd = sub.add_parser(action)
         cmd.add_argument('--install-root', default=os.environ.get('CORAGENT_INSTALL_ROOT'))
@@ -250,7 +261,48 @@ def parse_args(argv=None):
 
 def main(argv=None):
     args = parse_args(argv)
-    layout = app_paths(args.install_root, config_file=args.config)
+    if args.action == 'pack':
+        source, temporary = resolve_plugin_source(args.source)
+        try:
+            plugin = verify_plugin(source)
+            output = args.output.expanduser().absolute()
+            if output.is_relative_to(source) or path_has_symlink(output):
+                raise ValueError('plugin archive must be outside its source and not a symlink')
+            names = sorted([*plugin['resources'], plugin['resources_path'].relative_to(source).as_posix()])
+            if any(set(PurePosixPath(name).parts) & {'local_debug', '.git', 'node_modules', '__pycache__'} for name in names):
+                raise ValueError('plugin archive contains private or development files')
+            with output.open('xb') as stream:
+                try:
+                    with tarfile.open(fileobj=stream, mode='w:gz') as archive:
+                        for name in names:
+                            archive.add(source / name, arcname=plugin['id'] + '/' + name, recursive=False)
+                except BaseException:
+                    output.unlink(missing_ok=True)
+                    raise
+            print(json.dumps({'id': plugin['id'], 'digest': plugin['digest'], 'archive': str(output)}))
+            return 0
+        finally:
+            if temporary:
+                temporary.cleanup()
+    layout = app_paths(args.install_root, config_file=getattr(args, 'config', None))
+    if args.action == 'run':
+        selected = next((p for p in discover_plugins(install_root=layout.root, strict=False) if p['id'] == args.plugin), None)
+        if selected is None or args.command not in selected['commands']:
+            raise ValueError('plugin command is not enabled')
+        declaration = selected['commands'][args.command]
+        command = [sys.executable if arg == '{python}' else str(selected['root'] / arg[9:]) if arg.startswith('{plugin}/') else arg for arg in declaration['command']]
+        arguments = args.arguments[1:] if args.arguments[:1] == ['--'] else args.arguments
+        process = subprocess.Popen([*command, *arguments], start_new_session=True, env={**os.environ, 'CORAGENT_INSTALL_ROOT': str(layout.root),
+            'CORAGENT_PLUGIN_ROOT': str(selected['root']), 'CORAGENT_PACKAGE_ROOT': str(ROOT),
+            'PYTHONDONTWRITEBYTECODE': '1'})
+        try:
+            return process.wait(timeout=declaration.get('timeout_seconds', 180))
+        finally:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            process.wait()
     if args.action == 'list':
         print(json.dumps({'install_root': str(layout.root), 'plugins': list_plugins(layout.root)}, indent=2))
         return 0

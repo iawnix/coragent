@@ -30,6 +30,8 @@ class ExternalJobPlatform(StagedJobPlatform):
     """The handler owns native CLI syntax; this platform owns Job lifecycle."""
 
     def __init__(self, config, *, platform_name="external"):
+        from research_agent.foundation.plugin_bindings import bind_adapter
+        config = bind_adapter(config)
         handler = config.get("handler")
         if (not isinstance(handler, list) or not handler or
                 any(not isinstance(arg, str) or not arg or "\0" in arg for arg in handler)):
@@ -52,6 +54,8 @@ class ExternalJobPlatform(StagedJobPlatform):
         super().__init__({**config, "transport": transport}, platform_name=platform_name)
 
     def _invoke(self, request):
+        from research_agent.foundation.plugin_bindings import bind_adapter
+        bind_adapter(self.config)  # Verify the pinned revision for every recovery call.
         variables = [f"{key}={value}" for key, value in self.handler_environment.items()]
         argv = ["env", *variables, *self.handler]
         script = "printf '%s' " + shlex.quote(json.dumps(request)) + " | " + shlex.join(argv)
@@ -95,6 +99,8 @@ class ExternalJobPlatform(StagedJobPlatform):
         return identity
 
     def start(self, spec):
+        from research_agent.foundation.plugin_bindings import require_enabled_adapter
+        require_enabled_adapter(self.config)
         # Existing execution evidence never proves that a submission is new.
         if any((spec.cwd / name).exists() or (spec.cwd / name).is_symlink() for name in ("receipt.json", "spec.json", "status.json")):
             raise ValueError("job directory already contains an execution; reconcile instead of resubmitting")

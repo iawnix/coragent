@@ -21,6 +21,6 @@ Use the report to decide whether to generate a seed, sample conformers, change a
 
 ## Registered executor
 
-`chemical.structure-cognition@1` is implemented by `packs/chemical/structure-assessment/scripts/run.py` and accepts `--material`, `--context`, and `--output`. Run it through a Job and attach the report to the material or candidate Artifact. Pair it with `geometry-preflight` for coordinate screening and `material-preparation` for graph/mapping repairs.
+`chemical.structure-cognition@1` is implemented by [structure-assessment/scripts/run.py](scripts/run.py) and accepts `--material`, `--context`, and `--output`. Run it through a Job and attach the report to the material or candidate Artifact. Pair it with `geometry-preflight` for coordinate screening and `material-preparation` for graph/mapping repairs.
 
 Read [structure assessment](references/structure_assessment.md) for the context schema and output fields. The report is an observation record; mechanism, TS, and energetics decisions are made by the corresponding Skills using this record.

@@ -101,20 +101,19 @@ directory / `.tar.gz` archive) to install an optional Plugin under
 
 CoRAgent Core, Plugins, Qrun queues, and compute-node software environments
 have independent lifecycles. Pass `--core-only` to `./install.sh` to install or
-upgrade CoRAgent Core without touching Qrun daemons or compute environments, and
-manage Qrun or compute environments independently:
+upgrade CoRAgent Core without provisioning compute environments. External resources
+always have a separate lifecycle:
 
 ```sh
-./install.sh qrun status --install-root /absolute/coragent
-./install.sh qrun install --install-root /absolute/coragent --manage-qrun local/main
-./install.sh qrun export --output /absolute/path/qrun
+./install.sh plugin install /absolute/qrun.tar.gz --install-root /absolute/coragent
+./install.sh resource apply pool --provider qrun.pool --spec /absolute/pool.json --install-root /absolute/coragent
+./install.sh resource list --install-root /absolute/coragent
 ./install.sh compute attach ./com30.toml --install-root /absolute/coragent --verify
 ./install.sh compute list --install-root /absolute/coragent
 ./install.sh compute detach com30 --install-root /absolute/coragent
 ./install.sh compute prepare --install-root /absolute/coragent --plugin chemical --job-profile local/main:chemical.structure
 ./install.sh compute verify --install-root /absolute/coragent
-# SCHEDULER_PLUGIN_ROOT: installed path from ./install.sh plugin list
-"$CORAGENT_PYTHON" "$SCHEDULER_PLUGIN_ROOT/scripts/verify_tri_nodes.py" --package-root "$CORAGENT_PACKAGE_ROOT" --config /absolute/path/config.toml --platform cluster --nodes '["node1"]' --directory /absolute/verify-dir
+./install.sh plugin run --install-root /absolute/coragent batch-schedulers verify_nodes -- --config /absolute/path/config.toml --platform cluster --nodes '["node1"]' --directory /absolute/verify-dir
 ```
 
 Compute environments do **not** have to be configured when CoRAgent Core is
@@ -128,7 +127,7 @@ without restarting Core.
 Prepare scientific environments
 separately and bind their paths in `execution.platforms.<platform>.bindings`
 (or an entry override). The core installer does not provision scientific environments.
-Platform selection and Qrun options use `PLATFORM/ENTRY`; see [execution platforms](EXECUTION_PLATFORMS.md). See
+Execution target selection uses `PLATFORM/ENTRY`; see [execution platforms](EXECUTION_PLATFORMS.md). See
 [Scientific operations](SCIENTIFIC_CAPABILITIES_OPERATIONS.md) for environment preparation.
 
 There is no implicit import from `~/.pi/agent`. Import model and execution settings
@@ -174,14 +173,9 @@ Job records remain under each workspace's `runs/jobs/<job-id>/`. External target
 can use `file_mode="shared"` to execute there directly; staging remains the default.
 See [external Jobs](EXTERNAL_JOBS.md) for storage checks and configuration.
 
-After an execution entry explicitly selects local Qrun with its default handler,
-the main installer can provision that pool. An installation without execution
-configuration creates no queue. Enroll SSH queues explicitly with
-`--manage-qrun PLATFORM/ENTRY` and state-directory/CPU/memory options. Local targets
-share a pool; code upgrades require drained queues.
-Use `qrun config` for online CPU/memory budget changes without draining jobs;
-upgrades preserve this budget unless capacity flags are explicitly supplied. See
-[Qrun installation and operations](QRUN.md) for examples and prerequisites.
+Qrun pools are explicitly managed by the plugin Provider. Core installation never
+creates queues or rewrites handlers. See [Qrun operations](QRUN.md) for resource
+specifications, returned handler argv, reconciliation and retirement.
 
 ## Uninstall
 
@@ -197,7 +191,7 @@ removes the selected configuration, credentials and generated inputs;
 ownership records. Scientific environments and TRI remain independently managed.
 Owned local and SSH Qrun services are removed, retaining queue history and
 calculation directories by default. Unfinished Jobs block removal unless
-`--cancel-qrun-jobs` is supplied. `--purge-qrun-state` deletes queue history;
+`--cancel-resource-jobs` is supplied. `--purge-resource-state` deletes queue history;
 `--purge-all` includes history cleanup but does not imply Job cancellation.
 Configuration cleanup does not recursively delete unrelated files in its parent.
 The installation-root `uninstall.sh` loads independent code from

@@ -30,7 +30,7 @@ description: 从物种和机理假设开始，经过候选搜索、验证、能�
 7. **恢复或结论**：失败时先用 `chemical.attempt-diagnostics@1` 检查轨迹/虚频诊断，写出物理归因与反事实修订后再调整构造、搜索或机理；成功时引用全部来源 Artifact、可复用的 TS 构造经验、竞争解释和不确定性，发布结果和下一项实验。
 8. **交付**：用 `chemical-report` 生成表格、图、轨迹和可读证据包。
 
-对显式多步路径可用 `chemical.pathway-check@1` 做独立审查，脚本为 `packs/chemical/reaction-investigation/scripts/pathway_job.py`。反应研究闭环仍由本 Skill 协调。
+对显式多步路径可用 `chemical.pathway-check@1` 做独立审查，脚本为 [reaction-investigation/scripts/pathway_job.py](scripts/pathway_job.py)。反应研究闭环仍由本 Skill 协调。
 
 ## 决策习惯
 

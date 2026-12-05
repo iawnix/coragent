@@ -1,9 +1,54 @@
 {
-  "schema_version": "coragent-plugin/1",
-  "id": "batch-schedulers",
-  "name": "CoRAgent batch-schedulers plugin",
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "batch-schedulers",
   "version": "0.19.0",
-  "skills": [
-    "batch-schedulers"
-  ]
+  "description": "",
+  "extensions": {
+    "org.coragent": {
+      "api": 1,
+      "display_name": "CoRAgent batch-schedulers plugin",
+      "skills": [
+        "batch-schedulers"
+      ],
+      "commands": {
+        "verify_nodes": {
+          "command": [
+            "{python}",
+            "{plugin}/scripts/verify_tri_nodes.py"
+          ],
+          "description": "Verify explicitly selected TRI compute nodes.",
+          "timeout_seconds": 600
+        }
+      },
+      "adapters": {
+        "tri": {
+          "command": [
+            "{python}",
+            "{plugin}/batch-schedulers/scripts/tri.py"
+          ]
+        },
+        "pbs": {
+          "command": [
+            "{python}",
+            "{plugin}/batch-schedulers/scripts/batch.py",
+            "pbs"
+          ]
+        },
+        "torque": {
+          "command": [
+            "{python}",
+            "{plugin}/batch-schedulers/scripts/batch.py",
+            "torque"
+          ]
+        },
+        "slurm": {
+          "command": [
+            "{python}",
+            "{plugin}/batch-schedulers/scripts/batch.py",
+            "slurm"
+          ]
+        }
+      }
+    }
+  }
 }

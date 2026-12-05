@@ -1,9 +1,25 @@
 {
-  "schema_version": "coragent-plugin/1",
-  "id": "qrun",
-  "name": "CoRAgent Qrun",
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "qrun",
   "version": "0.19.0",
-  "skills": [
-    "qrun"
-  ]
+  "description": "",
+  "extensions": {
+    "org.coragent": {
+      "api": 1,
+      "display_name": "CoRAgent Qrun",
+      "skills": [
+        "qrun"
+      ],
+      "providers": {
+        "pool": {
+          "command": [
+            "{python}",
+            "{plugin}/scripts/provider.py"
+          ],
+          "description": "Manage one local or SSH queue pool.",
+          "timeout_seconds": 180
+        }
+      }
+    }
+  }
 }

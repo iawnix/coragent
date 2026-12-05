@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 import argparse
+import os
 from concurrent.futures import ThreadPoolExecutor
 import copy
 import json
@@ -79,7 +80,7 @@ def verify(config, package, directory, target, nodes, timeout, *, workers=4):
 def main(argv: list[str] | None = None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config', type=Path, required=True)
-    parser.add_argument('--package-root', type=Path, required=True)
+    parser.add_argument('--package-root', type=Path, default=os.environ.get('CORAGENT_PACKAGE_ROOT'), required=not bool(os.environ.get('CORAGENT_PACKAGE_ROOT')))
     parser.add_argument('--directory', type=Path, required=True, help='New private acceptance directory')
     parser.add_argument('--platform', required=True)
     parser.add_argument('--scheduler-entry', help='TRI scheduler entry in the selected platform')
@@ -97,7 +98,7 @@ def main(argv: list[str] | None = None):
     from research_agent.jobs.config_contract import resolve_target
     selected = resolve_target(settings_from_config(args.config), {"platform": args.platform,
         **({"scheduler_entry": args.scheduler_entry} if args.scheduler_entry else {})}, scheduler="tri")
-    report = verify(args.config.resolve(), args.package_root.resolve(), args.directory.resolve(),
+    report = verify(args.config.resolve(), package, args.directory.resolve(),
                     selected, args.nodes, args.timeout, workers=args.workers)
     return int(any(row['status'] != 'execution_verified' or (not args.allow_untested_backends and row['untested_backends'])
                    for row in report['nodes'].values()))

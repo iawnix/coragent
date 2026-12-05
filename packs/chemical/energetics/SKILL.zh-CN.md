@@ -29,4 +29,4 @@ description: 根据相容的计算结果计算电子能、热校正、自由能�
 
 ## 已注册脚本与合同
 
-适配器位于 `packs/chemical/energetics/scripts/energy.py` 和 `thermochemistry.py`；CLI 的 operation 可选 `thermochemistry`、`ensemble`、`profile`、`scan-slice`、`tst`、`branching`、`network`，并接收 `--input` 与 `--output-dir`。结果含可追溯 JSON/CSV 并保留缺失值。比较路径前阅读[能量执行合同](references/energy_execution.zh-CN.md)、[科学检查](references/energetics.zh-CN.md)和[动力学执行合同](references/kinetics_execution.zh-CN.md)。
+适配器位于 [energetics/scripts/energy.py](scripts/energy.py) 和 `thermochemistry.py`；CLI 的 operation 可选 `thermochemistry`、`ensemble`、`profile`、`scan-slice`、`tst`、`branching`、`network`，并接收 `--input` 与 `--output-dir`。结果含可追溯 JSON/CSV 并保留缺失值。比较路径前阅读[能量执行合同](references/energy_execution.zh-CN.md)、[科学检查](references/energetics.zh-CN.md)和[动力学执行合同](references/kinetics_execution.zh-CN.md)。

@@ -19,11 +19,11 @@
     "batch-schedulers/references/tri-diagnosis.zh-CN.md": "sha256:7413cd8e17f02c58ebf82fee877d5362c0d45a6ef059ed06b65b8c7d29726884",
     "batch-schedulers/references/tri-operations.md": "sha256:4ef60e4efd65482678d275f185ae4d7244773c0f6d95c2f743aa852231bc426d",
     "batch-schedulers/references/tri-operations.zh-CN.md": "sha256:3a87604a289b33f2740fc48281997ccaf02fb7a8047dbbca30f2ec6372aecba4",
-    "batch-schedulers/references/tri.md": "sha256:cbf92421b6c1847c1ad95f15cb340224bb9e4a394bdd489d1fc5f301d65b6b5c",
-    "batch-schedulers/references/tri.zh-CN.md": "sha256:804a74bf60ffbdc91ac23fcdd0326f987e9d6dc56a2d3dff44e1c3a5483a13fd",
+    "batch-schedulers/references/tri.md": "sha256:425f2a622914e1d7c4f97d595c56d12f709f37d3c70e6149ebfe8aa89256b8d7",
+    "batch-schedulers/references/tri.zh-CN.md": "sha256:3c40eb967639d9891d6392936f7520bff097edc572f7de52d4c62022162a21de",
     "batch-schedulers/scripts/batch.py": "sha256:1b60789e4360822a5f2dc70142c95462d6160b009d239998ee8739053739d624",
     "batch-schedulers/scripts/tri.py": "sha256:82e00c5c15018c20b73bfbcb182c647d8230593afa29858eff0c76a00d2d3bd5",
-    "plugin.json": "sha256:d3f34a81e72cdec913d9ca62648047dff3b1f85e2fe7d8daa4d37e2e45a16310",
-    "scripts/verify_tri_nodes.py": "sha256:609eb3c568e0659c149e51b22d8840162e353533401e5e04decf9c142de1fb6e"
+    "plugin.json": "sha256:5dba23d5486714c1c40484a81b7cc434db0bed8292af2cab723a25b2a6bcbf3e",
+    "scripts/verify_tri_nodes.py": "sha256:160ca37e0a8b19a464353c23c43a21361aeb3b7343062f9b7bc884d71dd901d1"
   }
 }

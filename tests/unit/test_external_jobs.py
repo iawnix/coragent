@@ -84,6 +84,31 @@ def test_queue_lifecycle_uses_shared_files_without_ssh(queue, tmp_path):
     assert platform.status(receipt).state == JobState.SUCCEEDED  # Durable terminal receipt.
 
 
+def test_disabled_scheduler_cannot_submit_but_recovers_existing_receipt(queue, tmp_path, monkeypatch):
+    from coragent_packaging.installer import _plugins
+    config, state = queue
+    root = tmp_path / 'installation'
+    monkeypatch.setenv('CORAGENT_INSTALL_ROOT', str(root))
+    monkeypatch.delenv('CORAGENT_PLUGIN_DIRS', raising=False)
+    _plugins.install_plugin(root, str(ROOT / 'packs/batch-schedulers'))
+    config = {**config, 'adapter': 'batch-schedulers.tri'}
+    config.pop('handler')
+    platform = ExternalJobPlatform(config)
+    request = spec(tmp_path, outputs=(JobOutput('result.txt', required=True),),
+                   metadata={'resources': {'cpus': 1, 'memory_mb': 128}})
+    (request.cwd / 'input.txt').write_text('original request')
+    receipt = platform.start(request)
+    frozen = json.loads(json.dumps(platform.config))
+    _plugins.remove_plugin(root, 'batch-schedulers')
+    restored = ExternalJobPlatform(frozen)
+    assert restored.status(receipt).state == JobState.QUEUED
+    with pytest.raises(ValueError, match='no longer enabled'):
+        restored.start(request)
+    finish(state)
+    assert restored.collect(receipt)['output_validation']['complete']
+    assert (request.cwd / 'result.txt').read_text() == 'original request'
+
+
 @pytest.mark.parametrize('fields', [{'id': 99}, {'external_id': 'another-workflow'}])
 def test_status_and_cancel_refuse_replaced_task_identity(queue, tmp_path, fields):
     config, state = queue

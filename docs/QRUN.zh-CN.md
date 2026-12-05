@@ -17,85 +17,56 @@ CoRAgent 管科学 Job、输入传输和结果回收；Qrun 管排队、资源�
 Qrun 接管。systemd 作为 Qrun 内部的进程管理机制。
 
 完整配置见 [job.qrun.example.toml](../config/job.qrun.example.toml)。handler、软件绑定、
-工作目录均指执行主机上的路径。默认 handler 是 `["qrun", "handler"]`；主安装器托管
-队列时会自动改为稳定的绝对路径数组。独立管理时，需要 qrun 命令位于非交互 PATH 中。
+工作目录均指执行主机上的路径。将 handler 设置为资源创建返回的稳定绝对路径数组；
+独立管理时也可以使用非交互 PATH 中的 qrun 命令。
 SSH 上传／回收模式需要两端都有 rsync；共享模式沿用现有文件系统验证。
 每个 Job 必须明确请求 CPU 和内存，可以由目标／软件默认配置提供。
 
-## 独立 Qrun 运维命令（与 CoRAgent 核心解耦）
+## 由插件管理资源池
 
-Qrun 是纯标准库、单文件的 Python 3.11+ 程序，可独立导出、部署、查询或卸载，
-无需重装或重启 CoRAgent 核心服务：
-
-```sh
-# 导出单文件可执行 qrun，可直接拷到无 CoRAgent 的算力节点运行
-./install.sh qrun export --output /absolute/path/qrun
-
-# 在本机或 SSH 节点部署完全独立的 Qrun 队列（不绑定任何 CoRAgent 安装实例）
-./install.sh qrun install --standalone \
-  --state-dir /home/USER/.local/state/qrun \
-  --work-root /home/USER/jobs --cpus 8 --memory-mb 16384
-
-# 针对既有安装独立管理 Qrun 池（不触碰 CoRAgent 核心升级）
-./install.sh qrun status --config /ABS/config.toml
-./install.sh qrun install --config /ABS/config.toml --manage-qrun com30/qrun \
-  --qrun-state-dir com30/qrun=/home/USER/.local/state/qrun \
-  --qrun-cpus com30/qrun=32 --qrun-memory-mb com30/qrun=65536
-./install.sh qrun remove --config /ABS/config.toml
-```
-
-## 通过主安装器管理
-
-先在主配置 `config.toml` 声明平台和调度入口，可参考上述示例中的 execution 配置。
-没有执行配置时，安装器不创建资源池。主安装器管理明确配置且使用默认 handler 的
-本机 Qrun 入口，多个本机入口共用一个资源池。
-默认预算为当前进程可用 CPU 数减一（至少一个）和主机物理内存的 75%，可明确调整：
+先安装独立 Qrun 插件，再显式创建资源。Core 安装与升级不创建或修改队列。
 
 ```sh
-./install.sh --config /ABS/config.toml \
-  --qrun-cpus local/qrun=8 --qrun-memory-mb local/qrun=16384
+./install.sh plugin install /absolute/qrun.tar.gz --install-root /absolute/coragent
+./install.sh resource plan pool --provider qrun.pool --spec /absolute/pool.json --install-root /absolute/coragent
+./install.sh resource apply pool --provider qrun.pool --spec /absolute/pool.json --install-root /absolute/coragent
+./install.sh resource inspect pool --install-root /absolute/coragent
 ```
 
-上例假定 `local` 平台已配置 `qrun` 入口。为 `com30` 平台声明 `transport = "ssh"`、
-`ssh_host = "agent.com30"`，并为其 `qrun` 入口声明 `executor = "qrun"` 和默认 handler 后，
-可以显式托管远端队列：
+`pool.json` 示例（替换执行主机上的路径，明确容量预算）：
+
+```json
+{
+  "transport": "local",
+  "state_dir": "/home/USER/.local/state/qrun",
+  "work_roots": ["/home/USER/jobs"],
+  "cpus": 8,
+  "memory_mb": 16384,
+  "runtime": "portable",
+  "start": true
+}
+```
+
+远端设置 `transport: "ssh"`、`ssh_host`，可选 `ssh_config` 和 `python`（默认 python3）。
+路径属于执行主机，仅发送独立 Qrun 程序、Provider 与明确的资源请求。
+同一用户使用一个规范主机别名和资源池，不创建重复的容量预算。
+执行主机的 Python 3.11+ 必须独立可用。`start: false` 只准备文件，不启动服务；
+systemd 方式事先启用 lingering。执行入口的 handler 设置为 apply 返回的精确 argv。
+
+宿主在外部操作前固定 Provider 身份和摘要。创建失联保留 unknown，先运行
+`resource reconcile pool`，禁止盲目重试或修改已有实例 spec。
+在线调整容量使用 `qrun config`；升级 Provider 时先排空、退役，再使用新资源 ID 创建。
+插件升级不会替换已有实例固定的 Provider 版本。
 
 ```sh
-./install.sh --config /ABS/config.toml --manage-qrun com30/qrun \
-  --qrun-state-dir com30/qrun=/home/USER/.local/state/coragent/qrun \
-  --qrun-cpus com30/qrun=32 --qrun-memory-mb com30/qrun=65536
+./install.sh resource destroy pool --install-root /absolute/coragent
+./uninstall.sh --cancel-resource-jobs
+./uninstall.sh --purge-resource-state
 ```
 
-替换 USER。远端首次托管必须提供状态目录、CPU 和内存；SSH 使用已有配置和非交互认证。
-只向执行主机发送独立 Qrun 程序与资源池配置，不复制模型配置或凭据。本机使用系统
-`/usr/bin/python3`，远端使用 `python3`，均需 3.11+，不依赖 Agent 的可替换 Conda 环境。
-systemd 方式需事先启用 lingering：`loginctl enable-linger USER`。
-无 cgroup v2 时，`auto` 自动选择 portable；也可用 `--qrun-runtime com30/qrun=portable`
-明确选择。已有资源池固定其运行方式，不能在升级时混用两种进程管理机制。
-
-安装计划及 `--dry-run` 会列出目标、主机、预算和状态目录。`--service-scope none`
-仅写服务配置，不启动队列；需要执行验收作业时应使用正常服务模式。
-自定义 handler 不会被自动接管；`--without-managed-qrun` 使用独立管理的队列。
-不同 SSH 别名不会自动判定为同一主机，应使用同一规范别名，以避免重复分配资源。
-已有资源池保持 transport、SSH 主机和状态目录不变时，可在升级中新增、修改或移除
-`ssh_config`，后续维护与卸载使用更新后的连接设置。共享同一池的入口须使用相同的
-`ssh_config`。
-
-升级由同一安装器完成，要求队列已排空，保留账本与稳定 handler 路径，可通过以上参数
-显式调整容量；未传容量参数时保留在线调整后的预算。安装失败时会尝试恢复原服务与配置；无法联系远端时保留归属记录供重试恢复。
-进入应用服务启动阶段后的失败保留新版本，重新运行安装器向前修复。
-
-主卸载器会移除该安装托管的本机及 SSH 队列服务，默认保留历史与计算文件。
-存在未完成作业时拒绝卸载；明确取消后再卸载可用：
-
-```sh
-./uninstall.sh --cancel-qrun-jobs
-./uninstall.sh --purge-qrun-state
-```
-
-`--purge-qrun-state` 删除所属队列的状态和历史，不删除计算工作目录；
-`--purge-all` 包含队列状态清理，但不会隐含取消未完成作业。
-独立安装的队列不属于主卸载器的管理范围。
+未结束 Job 阻止退役，除非明确取消。purge 只删除所属队列历史，不删除计算工作目录。
+退役失败保留所有权与私有卸载入口。停用或移除插件不会删除资源；其清理仍使用固定版本。
+独立安装的 Qrun 不属于 Core 的资源归属。协议见[扩展契约](EXTENSIONS.zh-CN.md)。
 
 ## CentOS 7 / portable 运行方式
 
@@ -123,16 +94,14 @@ python3 -B /home/agent/soft/Qrun/qrun.py \
   --work-root /home/agent/soft/Qrun/jobs
 ```
 
-主安装器使用 `--qrun-runtime PLATFORM/ENTRY=portable`，其安装、升级、恢复和卸载流程与
-systemd 方式相同。查看状态使用安装返回的 program 和 `--state-dir`，执行
+资源 spec 使用 `"runtime": "portable"` 选择 portable。查看状态使用安装返回的 program 和 `--state-dir`，执行
 `service status`。`service stop` 只是临时停止守护进程，已启用的 cron 会在下一分钟重新启动；
 暂停派发应使用 `pause`，恢复使用 `resume`；
 持久停用请走卸载流程。`probe` 响应会报告实际 runtime 和 memory_enforcement。
 
 ## systemd 独立安装（可选）
 
-wheel 包提供 qrun 命令，也可以只复制 `packs/qrun/scripts/qrun.py`
-到执行主机。该文件只使用标准库，无需完整 Agent 或模型配置。分别在执行主机运行：
+从独立 Qrun 插件复制 `scripts/qrun.py` 到执行主机。该文件只使用标准库，无需完整 Agent 或模型配置。分别在执行主机运行：
 
 ```sh
 loginctl enable-linger USER
