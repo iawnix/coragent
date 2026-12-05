@@ -28,10 +28,10 @@ python3 tools/test/runner.py native-pi
 python3 tools/test/runner.py verify
 ```
 
-The runner creates immutable source snapshots, isolated workspaces and process ledgers under `local_debug/`. It disables outbound networking for deterministic tests, preserves failure evidence locally, and terminates all owned services. Do not upload these files, logs or credentials. `replay --run <id> --failed` repeats the recorded bytes and dependencies; `gc --dry-run` previews eligible cleanup.
+The runner creates immutable source snapshots, isolated workspaces and process ledgers under `local_debug/`. It disables outbound networking for deterministic tests, preserves failure evidence locally, and terminates all owned services. Do not upload these files, logs or credentials. Runner-managed subdirectories (`deps/`, `cache/`, `runs/`, etc.) are owned exclusively by `tools/test/runner.py` (clean with `gc --dry-run` / `gc --apply`); place one-off manual scratch workspaces under `local_debug/scratch/<YYYYMMDD>-<topic>/` and remove them when done; keep long-lived local environments under `local_debug/keep/`. `replay --run <id> --failed` repeats the recorded bytes and dependencies.
 
-The Native Pi Harness path does not require tmux and is the only supported
-runtime. Backend selection is not configurable. Do not
+The Native Pi Harness path (currently pinned to Pi 1.4) does not require tmux and is the only supported
+runtime; the retired Pi 1.1 loader and legacy `.jsonl` session compatibility guard have been removed. Backend selection is not configurable. Do not
 substitute an unpinned or modified Pi checkout to make the lane pass. The manifest currently marks `remote-smoke`, `live-eval` and `live-recovery`
 as unavailable: remote smoke has no executable scenario, and the live scenarios
 use retired contracts. Configuration alone does not enable them. A future real-model
@@ -70,10 +70,23 @@ Rebuild uses immutable records and results to restore Node/map indexes, search a
 
 Scientific command builders and parsers live in
 `packs/chemical/<skill>/scripts/`, with shared helpers in
-`packs/chemical/_shared/`. Generic local and remote execution lives
-in `backend/src/research_agent/jobs/`; `backend/src/research_agent/application/` records Job facts and registers
+`packs/chemical/_shared/`. `packs/chemical/` is an optional, self-contained Domain Pack
+selectable via `--core-only` or `--pack` in the installer. Core packages
+(`backend/src/research_agent/`, `skills/core/`, `apps/`) must remain domain-neutral
+without hardcoded domain config sections, quantum-chemistry thread/GPU assumptions,
+or domain environment injection; `tools/lint_architecture.py` (`npm run lint:architecture`)
+enforces this boundary statically.
+
+Generic local and remote execution lives
+in `backend/src/research_agent/jobs/` (with unified log reading in
+`backend/src/research_agent/jobs/log_reader.py`); `backend/src/research_agent/application/` records Job facts and registers
 collected materials in Artifact Store. Public command fields are declared in
-`contracts/commands/`; generated Python and Node catalogs are checked at build time. Every Artifact needs
+`contracts/commands/`; generated Python and Node catalogs are checked at build time.
+Compute platform definitions support zero-restart hot reload via `execution.d` drop-ins
+and standalone `coragent compute` (`attach`/`detach`/`list`/`verify`) and `qrun`
+(`sub`/`wait`, GPU probing, CPU pinning) CLIs. Scheduler adapters—including TriQueue v4
+(`tri node --json` per-node resource reporting), Slurm, and PBS—are maintained under
+`skills/core/batch-schedulers/`. Every Artifact needs
 a content digest and a verified location. Preserve earlier evidence when
 recording scheduler state, Job identity, commands, and collection results.
 
@@ -101,10 +114,14 @@ Maintain English `SKILL.md` and Chinese translations together: English is the di
 
 ## Documentation Ownership
 
-- `docs/ARCHITECTURE.md` — runtime and scientific boundaries.
-- `docs/INSTALLATION.md` — installer, services, upgrades, and recovery.
-- `docs/TERMINAL.md` — Native Pi TUI, Host, Phone, and Monitor usage.
-- `skills/` and `packs/chemical/` — user-facing scientific procedures and references.
+- [ARCHITECTURE.md](ARCHITECTURE.md) — runtime and scientific boundaries.
+- [SOURCE_LAYOUT.md](SOURCE_LAYOUT.md) — source ownership, dependency rules, and release layout.
+- [INSTALLATION.md](INSTALLATION.md) — installer, services, upgrades, and recovery.
+- [TERMINAL.md](TERMINAL.md) — Native Pi TUI, Host, Phone, and Monitor usage.
+- [EXECUTION_PLATFORMS.md](EXECUTION_PLATFORMS.md), [QRUN.md](QRUN.md), [TRI_OPERATIONS.md](TRI_OPERATIONS.md) — compute platforms, `execution.d`, Qrun, and TRI operations.
+- [EXTENSIONS.md](EXTENSIONS.md) — Skill discovery, prompt assembly, and Domain Pack execution declarations.
+- [PI_1_4_MIGRATION.zh-CN.md](PI_1_4_MIGRATION.zh-CN.md), [PI_RUNTIME_PATCHES.md](PI_RUNTIME_PATCHES.md) — pinned Pi 1.4 runtime integration, patches, and rollback boundaries.
+- `skills/core/` and `packs/chemical/` — user-facing core procedures, scientific methods, and references.
 - `contracts/coragent-web/` — optional browser transport schemas for Memory context, Nodes, Results and records.
 
 CoRHub documentation and mobile release tooling are maintained in the
@@ -117,21 +134,32 @@ broker, or alternate session owner.
 | Change | Required updates |
 | --- | --- |
 | CoRAgent Host protocol or service | `apps/agent/`, launcher tests, CoRHub client, architecture docs |
+| Pinned Pi source or patches | `packaging/coragent_packaging/pi/`, `apps/agent/runtime/source.mjs`, `PI_RUNTIME_PATCHES.md`, `PI_1_4_MIGRATION.zh-CN.md`, `native-pi` suite |
 | Workspace schema | Research Memory runtime contract, bootstrap, validation tests, workspace references |
+| Compute platforms / schedulers / `execution.d` / Qrun | `skills/core/batch-schedulers/`, `backend/src/research_agent/jobs/`, `EXECUTION_PLATFORMS*.md`, `QRUN*.md`, `TRI_OPERATIONS*.md` |
+| Domain Pack and Core boundary | `packs/<name>/`, `tools/update_resources.py`, `tools/lint_architecture.py`, `EXTENSIONS*.md` |
 | Scientific software | Skill scripts/parsers, environment configuration, focused Skill references, tests |
 | Scientific analysis | script, validator/profile manifest when applicable, input and output validation, scientific counterexamples, execution and Skill resource digests |
 | Job execution and recovery | dispatch and receipt transactions, native tools, restart and reconciliation tests |
 | Package inventory | `package.json`, `packaging/coragent_packaging/manifests/package_inventory.py`, package layout tests |
-| Installer/service path | `packaging/coragent_packaging/installer/install_wizard.py`, uninstall logic, installation docs |
+| Installer/service path | `packaging/coragent_packaging/installer/`, uninstall logic, installation docs |
 
 ## Release Procedure
 
-1. Run the fast and full Python suites plus the native Harness/Host lane.
-2. Build and validate the Agent release with `npm run release:agent`.
-3. Build the optional Web component when requested by the release plan.
-4. Build the suite package with `npm run release:build` and inspect its manifest.
-5. Test installation into a fresh private directory and start one installation Host.
-6. Update version strings with `python3 tools/version.py set <version>`, commit, and push a matching `v<version>` tag (for example `v0.20.0` on `main`, or `v0.20.0-rc.1` on `dev` for a prerelease). Pushing a `v*` tag triggers `.github/workflows/release.yml` to verify version consistency, build the suite package, generate `SHA256SUMS.txt`, and publish a GitHub Release (tags containing `-` are automatically marked as prereleases). Pushes to `main` and `dev` as well as pull requests run `.github/workflows/ci.yml`.
+The repository uses a dual-branch `main` + `dev` workflow:
+
+- `main`: stable release branch updated only from validated `dev` merges or urgent hotfixes; stable releases are tagged `vX.Y.Z` on `main`.
+- `dev`: active development and integration branch for new features, refactoring, and prereleases (`vX.Y.Z-rc.N`).
+- `.github/workflows/ci.yml` runs all 8 deterministic test suites on pushes to `main` and `dev` and on all pull requests.
+- `.github/workflows/release.yml` runs automatically on pushes of `v*` tags: it verifies that the tag matches `package.json` and `tools/version.py check`, runs all pre-release static and package boundary checks, builds the suite archive with `SHA256SUMS.txt`, and publishes an immutable GitHub Release (tags containing `-` are automatically marked as prereleases; existing releases are never overwritten).
+
+Local pre-release validation and tagging steps:
+
+1. Run full deterministic verification and architecture checks (`python3 tools/test/runner.py verify` and `npm run lint:architecture`).
+2. Bump versions consistently with `python3 tools/version.py set <version>` (e.g. `0.20.0-rc.1` for prereleases, `0.20.0` for stable) and confirm with `npm run version:check`.
+3. Build and validate the Agent component (`npm run release:agent`, optional) and the suite package (`npm run release:build`), then inspect its manifest.
+4. Test installation into a fresh private scratch directory (e.g. `local_debug/scratch/<YYYYMMDD>-release/`), start one installation Host, and remove the scratch directory afterward.
+5. Commit the version update, push the target branch (`dev` for prereleases; merge into `main` and push `main` for stable releases), then create and push the matching annotated tag (`git tag -a v<version> -m "Release v<version>" && git push origin v<version>`) to trigger the automated Release workflow.
 
 The package manifest, archive digest, selected Agent component, and Pi source
 commit must agree. Never publish a dirty source tree or modify a release after

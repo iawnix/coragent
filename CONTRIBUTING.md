@@ -23,6 +23,7 @@ python3 tools/test/runner.py list
 python3 tools/test/runner.py fast -- -q
 python3 tools/test/runner.py source -- -q
 npm run typecheck
+npm run lint:architecture
 npm run lint:public
 npm run lint:skills
 npm run test:package
@@ -49,10 +50,11 @@ evidence.
 
 ## Pull Requests
 
-Use a descriptive title, include the problem and the bounded solution, and keep
-unrelated formatting or generated files out of the diff. Maintainers may ask
-for a smaller change when a proposal mixes runtime, scientific, and packaging
-contracts.
+Target the `dev` branch for routine development and pull requests; `main` is
+reserved for validated release merges and urgent hotfixes. Use a descriptive
+title, include the problem and the bounded solution, and keep unrelated
+formatting or generated files out of the diff. Maintainers may ask for a smaller
+change when a proposal mixes runtime, scientific, and packaging contracts.
 
 See the [Maintainer Guide](docs/MAINTAINER_GUIDE.md) for release and ownership
 details. Project-owned source is licensed under [Apache-2.0](LICENSE); check

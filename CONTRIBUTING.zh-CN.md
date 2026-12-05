@@ -19,6 +19,7 @@ python3 tools/test/runner.py list
 python3 tools/test/runner.py fast -- -q
 python3 tools/test/runner.py source -- -q
 npm run typecheck
+npm run lint:architecture
 npm run lint:public
 npm run lint:skills
 npm run test:package
@@ -41,6 +42,7 @@ Artifact 引用的 Finding 记录；进程成功本身不是科学证据。
 
 ## Pull Request
 
+日常开发与 Pull Request 默认面向 `dev` 分支；`main` 仅承接已验证的发布合并或紧急 hotfix。
 标题应描述问题，正文说明边界明确的解决方案，并避免提交无关格式化或生成文件。发布与
 所有权说明见[维护者指南](docs/MAINTAINER_GUIDE.zh-CN.md)。项目拥有的源码采用
 [Apache-2.0](LICENSE) 授权；重新分发完整安装包前还必须检查第三方声明。

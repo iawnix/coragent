@@ -30,9 +30,14 @@ python3 tools/test/runner.py verify
 
 运行器在 `local_debug/` 创建不可变源码快照、隔离工作区和进程清单；确定性测试禁止
 外连，失败证据留在本机，结束时清理全部自有服务。不得上传其中的文件、日志或凭据。
-`replay --run <id> --failed` 重放已记录的源码与依赖；`gc --dry-run` 预览可清理内容。
+`local_debug/` 下 `deps/`、`cache/`、`runs/` 等运行器托管区由 `tools/test/runner.py`
+独占管理（通过 `gc --dry-run` / `gc --apply` 清理）；手工临时调试与验证目录统一建在
+`local_debug/scratch/<YYYYMMDD>-<topic>/` 下并用后删除；长期保留环境放在
+`local_debug/keep/`。`replay --run <id> --failed` 重放已记录的源码与依赖。
 
-Native Pi Harness 不需要 tmux，也是唯一支持的运行时。不提供后端选择开关。不要用未固定或被修改的 Pi checkout 迁就测试。清单当前将 `remote-smoke`、`live-eval` 和 `live-recovery` 标为不可用：remote smoke 尚无可执行场景，live 场景使用已退役合同。仅补充配置不能启用；后续真实模型/远端验收需要当前合同的场景及明确的外部测试授权。
+Native Pi Harness（当前固定 Pi 1.4）不需要 tmux，也是唯一支持的运行时，原 Pi 1.1
+加载器与旧 `.jsonl` 会话兼容守卫已移除。不提供后端选择开关。不要用未固定或被修改的
+Pi checkout 迁就测试。清单当前将 `remote-smoke`、`live-eval` 和 `live-recovery` 标为不可用：remote smoke 尚无可执行场景，live 场景使用已退役合同。仅补充配置不能启用；后续真实模型/远端验收需要当前合同的场景及明确的外部测试授权。
 
 权威测试清单是 `tools/test/manifest.toml`，由 `tools/test/runner.py` 调度。
 Python 测试按 `tests/unit/`、`tests/contract/` 和 `tests/integration/` 分组；Node
@@ -64,9 +69,18 @@ Job Manager 拥有执行回执，Artifact Store 拥有文件和来源。Job Mana
 ## 工具合同维护
 
 科学命令构造器和解析器位于 `packs/chemical/<skill>/scripts/`，共享 helper
-位于 `packs/chemical/_shared/`。`backend/src/research_agent/jobs/` 负责通用本地和远端执行，
-`backend/src/research_agent/application/` 记录 Job 事实并将收集产物登记到 Artifact Store；公开命令字段由
-`contracts/commands/` 定义，生成的 Python 与 Node 目录在构建时核验。每个 Artifact 必须有
+位于 `packs/chemical/_shared/`。`packs/chemical/` 是可选、自包含的领域包（Domain Pack），
+安装器支持 `--core-only` 与 `--pack` 选择；Core（`backend/src/research_agent/`、`skills/core/`、
+`apps/`）保持领域无关，不得硬编码领域配置段、量子化学线程/GPU 假设或领域环境变量注入，
+该隔离边界由 `tools/lint_architecture.py`（`npm run lint:architecture`）静态强制检查。
+
+`backend/src/research_agent/jobs/` 负责通用本地和远端执行（日志读取统一经由
+`backend/src/research_agent/jobs/log_reader.py`），`backend/src/research_agent/application/`
+记录 Job 事实并将收集产物登记到 Artifact Store；公开命令字段由 `contracts/commands/` 定义，
+生成的 Python 与 Node 目录在构建时核验。计算平台配置支持 `execution.d` drop-in 目录免重启热加载，
+并提供独立的 `coragent compute`（`attach`/`detach`/`list`/`verify`）与 `qrun`
+（`sub`/`wait`/GPU 探测/CPU 绑定）CLI；TriQueue v4（含 `tri node --json` 节点资源查询）与
+Slurm/PBS 等调度器脚本集中在 `skills/core/batch-schedulers/` 维护。每个 Artifact 必须有
 内容摘要和经过核实的位置。记录 scheduler、Job 身份、命令及收集结果时必须保留先前证据。
 
 独立分析由 Skill 脚本通过通用 Job 执行。注册验证器和验收 profile 在 `packs/chemical/execution.json`
@@ -84,10 +98,14 @@ Job 状态与恢复由 Job Manager 管理；派发意图、执行观察和收集
 
 ## 文档归属
 
-- `docs/ARCHITECTURE.zh-CN.md`：运行时和科学边界。
-- `docs/INSTALLATION.zh-CN.md`：安装、服务、升级和恢复。
-- `docs/TERMINAL.zh-CN.md`：Pi 原生 TUI、Host、Phone 与 Monitor 使用。
-- `skills/core/` 与 `packs/chemical/`：面向用户的科学流程和参考资料。
+- [ARCHITECTURE.zh-CN.md](ARCHITECTURE.zh-CN.md)：运行时和科学边界。
+- [SOURCE_LAYOUT.zh-CN.md](SOURCE_LAYOUT.zh-CN.md)：源码目录、依赖方向与发行归属。
+- [INSTALLATION.zh-CN.md](INSTALLATION.zh-CN.md)：安装、服务、升级和恢复。
+- [TERMINAL.zh-CN.md](TERMINAL.zh-CN.md)：Pi 原生 TUI、Host、Phone 与 Monitor 使用。
+- [EXECUTION_PLATFORMS.zh-CN.md](EXECUTION_PLATFORMS.zh-CN.md)、[QRUN.zh-CN.md](QRUN.zh-CN.md)、[TRI_OPERATIONS.zh-CN.md](TRI_OPERATIONS.zh-CN.md)：计算平台、`execution.d`、Qrun 与 TRI 运维。
+- [EXTENSIONS.zh-CN.md](EXTENSIONS.zh-CN.md)：Skill 加载、提示词组装与 Domain Pack 执行声明。
+- [PI_1_4_MIGRATION.zh-CN.md](PI_1_4_MIGRATION.zh-CN.md)、[PI_RUNTIME_PATCHES.md](PI_RUNTIME_PATCHES.md)：固定 Pi 1.4 运行时集成、补丁责任与回滚边界。
+- `skills/core/` 与 `packs/chemical/`：面向用户的核心流程、科学方法与参考资料。
 - `contracts/coragent-web/`：研究上下文、Node、Result 与记录响应的浏览器传输合同。
 
 CoRHub 文档和移动发布工具由独立的 `corhub` 仓库维护。CoRAgent 拥有小型认证 Host
@@ -99,21 +117,32 @@ session owner。
 | 变更 | 必须同步 |
 |---|---|
 | CoRAgent Host 协议或服务 | `apps/agent/`、启动器测试、CoRHub 客户端、架构文档 |
+| Pi 源码版本或补丁 | `packaging/coragent_packaging/pi/`、`apps/agent/runtime/source.mjs`、`PI_RUNTIME_PATCHES.md`、`PI_1_4_MIGRATION.zh-CN.md`、`native-pi` 套件 |
 | 工作区 schema | Research Memory 合同、bootstrap、验证测试、工作区参考 |
+| 计算平台 / 调度器 / `execution.d` / Qrun | `skills/core/batch-schedulers/`、`backend/src/research_agent/jobs/`、`EXECUTION_PLATFORMS*.md`、`QRUN*.md`、`TRI_OPERATIONS*.md` |
+| Domain Pack 与 Core 边界 | `packs/<name>/`、`tools/update_resources.py`、`tools/lint_architecture.py`、`EXTENSIONS*.md` |
 | 科学软件 | Skill 脚本/解析器、环境配置、对应 Skill 参考、测试 |
 | 科学分析 | 脚本、适用时的验证器/profile manifest、输入输出验证、科学反例、扩展资源摘要 |
 | Job 执行与恢复 | 派发与回执事务、原生工具、重启和协调测试 |
 | 包清单 | `package.json`、`packaging/coragent_packaging/manifests/package_inventory.py`、布局测试 |
-| 安装或 service 路径 | installer、卸载逻辑、安装文档 |
+| 安装或 service 路径 | `packaging/coragent_packaging/installer/`、卸载逻辑、安装文档 |
 
 ## 发布与回滚
 
-1. 运行快速、完整 Python 和原生 Harness/Host lane。
-2. 使用 `npm run release:agent` 构建并验证 Agent release。
-3. 按发布计划构建可选 Web component。
-4. 使用 `npm run release:build` 构建 suite 并检查 manifest。
-5. 在新的私有目录安装并启动一个安装级 Host。
-6. 使用 `python3 tools/version.py set <version>` 同步版本号并提交后，推送匹配的 `v<version>` Tag（例如正式版在 `main` 上打 `v0.20.0`，预发布可在 `dev` 上打 `v0.20.0-rc.1`）；推送 `v*` Tag 会自动触发 `.github/workflows/release.yml` 校验版本、构建完整发布包、生成 `SHA256SUMS.txt` 并创建 GitHub Release（含 `-` 的 Tag 自动标记为 Pre-release）。`main` 与 `dev` 分支的推送及 Pull Request 均会触发 `.github/workflows/ci.yml`。
+仓库采用 `main` + `dev` 双分支开发与发布模型：
+
+- `main`：稳定发布分支，只接收经过充分验证的 `dev` 合并或紧急 hotfix，每次正式发布在 `main` 上打 `vX.Y.Z` Tag。
+- `dev`：日常开发与集成测试分支，默认新功能、重构和预发布（`vX.Y.Z-rc.N`）均在 `dev` 上推进。
+- `.github/workflows/ci.yml` 对 `main`、`dev` 的推送以及所有 Pull Request 自动运行全部 8 组确定性测试套件。
+- `.github/workflows/release.yml` 在推送 `v*` Tag 时自动触发，校验 Tag 与 `package.json` / `tools/version.py check` 版本一致、运行全部发布前静态与包边界检查、构建 suite 包并生成 `SHA256SUMS.txt`，最后发布不可变 GitHub Release（Tag 含 `-` 时自动标记为 Pre-release；同名 Release 已存在时拒绝覆盖）。
+
+发布前本地验证与打标步骤：
+
+1. 运行完整确定性测试与静态检查（`python3 tools/test/runner.py verify` 与 `npm run lint:architecture`）。
+2. 使用 `python3 tools/version.py set <version>` 同步版本号（预发布如 `0.20.0-rc.1`，正式版如 `0.20.0`），并用 `npm run version:check` 核验。
+3. 使用 `npm run release:agent`（可选）与 `npm run release:build` 构建 suite 包并检查 manifest。
+4. 在新的私有目录（如 `local_debug/scratch/<YYYYMMDD>-release/`）安装并启动一个安装级 Host，验证通过后清理临时目录。
+5. 提交版本变更并推送对应分支（预发布推 `dev`，正式版合并到 `main` 后推 `main`），再创建并推送匹配的注解 Tag（`git tag -a v<version> -m "Release v<version>" && git push origin v<version>`）触发自动发布。
 
 package manifest、archive digest、Agent component 和 Pi source commit 必须一致。不要
 发布 dirty source，也不要修改已 content-addressed 的 release。回滚只切换已验证的
