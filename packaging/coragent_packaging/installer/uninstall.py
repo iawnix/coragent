@@ -422,8 +422,12 @@ def uninstall(args: argparse.Namespace, *, show_progress: bool = False) -> dict[
             if marker.is_file() and not marker.is_symlink():
                 try:
                     config = json.loads(marker.read_text(encoding="utf-8"))
-                except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+                except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
                     config = {}
+                    retained_job_environments.append({
+                        "path": str(marker),
+                        "reason": f"installation marker unreadable ({exc}); external runtime environments retained",
+                    })
                 raw_env_root = config.get("env_root") if isinstance(config, dict) else None
                 if isinstance(raw_env_root, str) and raw_env_root:
                     env_root = Path(raw_env_root)
@@ -431,10 +435,25 @@ def uninstall(args: argparse.Namespace, *, show_progress: bool = False) -> dict[
                         receipt = env_root / "installation-owner.json"
                         if receipt.is_file() and not receipt.is_symlink():
                             try:
-                                if json.loads(receipt.read_text(encoding="utf-8")).get("install_root") == str(root):
+                                owner_doc = json.loads(receipt.read_text(encoding="utf-8"))
+                            except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+                                retained_job_environments.append({
+                                    "path": str(env_root),
+                                    "reason": f"unreadable ownership receipt ({exc})",
+                                })
+                            else:
+                                if isinstance(owner_doc, dict) and owner_doc.get("install_root") == str(root):
                                     managed.append(env_root)
-                            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-                                pass
+                                else:
+                                    retained_job_environments.append({
+                                        "path": str(env_root),
+                                        "reason": "owned by another installation",
+                                    })
+                        elif env_root.exists():
+                            retained_job_environments.append({
+                                "path": str(env_root),
+                                "reason": "missing installation ownership receipt",
+                            })
             managed.append(app_paths(root).state / 'installation/python')
         if args.purge_config:
             managed.extend([app_paths(root).pi_config, app_paths(root).marker, app_paths(root).locator, app_paths(root).config_file, app_paths(root).credentials, app_paths(root).generated, root / "libexec/maintenance", root / "runtimes/maintenance", root / "uninstall.sh", app_paths(root).state / 'host/link.json', app_paths(root).state / 'host/host.token'])

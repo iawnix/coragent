@@ -30,11 +30,7 @@ def _load_command_catalog() -> dict[str, Any]:
 
 
 COMMAND_CATALOG = _load_command_catalog()
-COMMAND_DEFINITIONS = {
-    str(item["id"]): item
-    for item in COMMAND_CATALOG["commands"]
-    if isinstance(item, dict) and isinstance(item.get("id"), str)
-}
+COMMAND_DEFINITIONS = {item["id"]: item for item in COMMAND_CATALOG["commands"]}
 RESEARCH_COMMANDS = frozenset(
     command for command, definition in COMMAND_DEFINITIONS.items() if definition.get("domain") == "research"
 )
@@ -44,17 +40,6 @@ COMMAND_VALIDATORS = {command: Draft202012Validator(definition["schema"])
 
 class CommandError(ValueError):
     """A canonical command request is invalid or cannot be served."""
-
-
-def _string(value: dict[str, Any], field: str) -> str:
-    item = value.get(field)
-    if not isinstance(item, str) or not item.strip():
-        raise CommandError(f"{field} must be a non-empty string")
-    return item.strip()
-
-
-def _json_text(value: Any) -> str:
-    return json.dumps(value, ensure_ascii=False, sort_keys=True)
 
 
 def validate_command_params(command: str, value: dict[str, Any], *, transport_fields: tuple[str, ...] = ()) -> None:

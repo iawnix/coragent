@@ -70,11 +70,9 @@ def recovery_index():
 def _safe_path(root: Path, relative: str) -> Path:
     if not isinstance(relative, str) or not relative or Path(relative).is_absolute() or ".." in Path(relative).parts:
         raise TransactionError("transaction_path_invalid")
+    if root.is_symlink():
+        raise TransactionError("transaction_path_symlink")
     path = root / relative
-    for part in [root, *path.relative_to(root).parents]:
-        # Relative parents are checked explicitly below.
-        if part == root and part.is_symlink():
-            raise TransactionError("transaction_path_symlink")
     current = root
     for component in Path(relative).parts:
         current /= component

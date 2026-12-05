@@ -45,13 +45,6 @@ def identity(task, request, *, existing=False):
     return task
 
 
-LEGACY_COMMANDS = {
-    "probe": ("tri_stat", "CORAGENT_TRI_STAT"),
-    "submit": ("tri_sub", "CORAGENT_TRI_SUB"),
-    "recover": ("tri_stat", "CORAGENT_TRI_STAT"),
-    "status": ("tri_stat", "CORAGENT_TRI_STAT"),
-    "cancel": ("tri_del", "CORAGENT_TRI_DEL"),
-}
 UNIFIED_SUBCOMMANDS = {
     "probe": "ls",
     "nodes": "node",
@@ -62,15 +55,7 @@ UNIFIED_SUBCOMMANDS = {
 }
 
 
-def _use_legacy_overrides():
-    return (not os.environ.get("CORAGENT_TRI")
-            and all(os.environ.get(var) for _, var in LEGACY_COMMANDS.values()))
-
-
 def _resolve_command(action):
-    if _use_legacy_overrides():
-        command, env_var = LEGACY_COMMANDS[action]
-        return [os.environ[env_var]], command
     subcommand = UNIFIED_SUBCOMMANDS[action]
     executable = os.environ.get("CORAGENT_TRI", "tri")
     return [executable, subcommand], f"tri {subcommand}"
@@ -197,8 +182,6 @@ def _normalize_node(record):
 
 
 def observe_resources():
-    if _use_legacy_overrides():
-        return None
     raw = native("nodes", "--json")
     items = raw.get("nodes") if isinstance(raw, dict) else raw
     if not isinstance(items, list):
@@ -238,22 +221,22 @@ def handle(request):
         raise ValueError("unsupported external Job protocol")
     action = request["action"]
     if action == "probe":
-        if _use_legacy_overrides():
-            missing = [command for command in ("tri_sub", "tri_stat", "tri_del")
-                       if not shutil.which(os.environ.get("CORAGENT_" + command.upper(), command))]
-            if missing:
-                return {"schema_version": SCHEMA, "available": False, "error": "missing commands: " + ", ".join(missing)}
-        else:
-            executable = os.environ.get("CORAGENT_TRI", "tri")
-            if not shutil.which(executable):
-                return {"schema_version": SCHEMA, "available": False, "error": f"missing command: {executable}"}
+        executable = os.environ.get("CORAGENT_TRI", "tri")
+        if not shutil.which(executable):
+            return {"schema_version": SCHEMA, "available": False, "error": f"missing command: {executable}"}
         native("probe", "--json")
         queue = None
+        observation_error = None
         try:
             queue = observe_resources()
-        except (QueueError, OSError, ValueError, RuntimeError, subprocess.SubprocessError):
-            queue = None
-        return {"schema_version": SCHEMA, "available": True, **({"queue": queue} if queue is not None else {})}
+        except (QueueError, OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+            observation_error = str(exc)
+        return {
+            "schema_version": SCHEMA,
+            "available": True,
+            **({"queue": queue} if queue is not None else {}),
+            **({"resource_observation_error": observation_error} if observation_error is not None else {}),
+        }
     if action == "submit":
         resources = request.get("resources", {})
         if request.get("queue") or resources.get("select"):

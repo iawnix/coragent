@@ -1,8 +1,7 @@
 import { parseSlashCommand, COMMAND_DEFINITIONS } from "../../tools/commands.mjs";
 import { projectMonitorTask } from "../../tasks/projection.mjs";
 
-// A non-local Chord service: callers always reach the attached worker, including
-// over SSH. The worker supplies the identity and the already-bound kernel bridge.
+// Worker-local query service bound to the session identity and kernel bridge.
 export const CLIENT_QUERIES_SERVICE_ID = "coragent.client-queries";
 
 export function createClientQueries({ workspaceId, sessionId, queryBridge, promptManifest, readTelemetry, currentTask }) {
@@ -63,8 +62,8 @@ export function createClientQueries({ workspaceId, sessionId, queryBridge, promp
         context?.abortSignal?.throwIfAborted();
         return envelope(result);
       } catch (error) {
-        // Pi deliberately masks arbitrary remote exceptions. Preserve useful
-        // command errors as data instead of reporting "Internal server error".
+        // Return structured command errors in the research query envelope so TUI
+        // clients can display command details alongside workspace/session scope.
         return { ...envelope(null), error: { code: error.code || error.name, message: error.message, details: error.details || {} } };
       }
     },

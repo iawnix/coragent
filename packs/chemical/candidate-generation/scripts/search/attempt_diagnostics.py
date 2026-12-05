@@ -57,22 +57,24 @@ def _coords(value: object, count: int, name: str) -> np.ndarray:
 
 def _radius(element: str) -> float:
     symbol = _normalize_element_symbol(element.strip()) if isinstance(element, str) else None
-    return float(COVALENT_RADII.get(symbol or element, 1.50))
+    if not symbol or symbol not in COVALENT_RADII:
+        raise ValueError(f"unknown element symbol for covalent radius: {element!r}")
+    return float(COVALENT_RADII[symbol])
 
 
-def _coord_value(xyz: np.ndarray, indices: list[int]) -> tuple[float | None, str]:
+def _coord_value(xyz: np.ndarray, indices: list[int]) -> tuple[float | None, str, str | None]:
     size = len(indices)
     if size == 2:
-        return internal_distance(xyz[indices[0]], xyz[indices[1]]), "angstrom"
+        return internal_distance(xyz[indices[0]], xyz[indices[1]]), "angstrom", None
     if size == 3:
         try:
-            return internal_angle(xyz[indices[0]], xyz[indices[1]], xyz[indices[2]]), "degree"
-        except ValueError:
-            return None, "degree"
+            return internal_angle(xyz[indices[0]], xyz[indices[1]], xyz[indices[2]]), "degree", None
+        except ValueError as exc:
+            return None, "degree", str(exc)
     try:
-        return internal_dihedral(xyz[indices[0]], xyz[indices[1]], xyz[indices[2]], xyz[indices[3]]), "degree"
-    except ValueError:
-        return None, "degree"
+        return internal_dihedral(xyz[indices[0]], xyz[indices[1]], xyz[indices[2]], xyz[indices[3]]), "degree", None
+    except ValueError as exc:
+        return None, "degree", str(exc)
 
 
 def _angle_diff(final: float | None, initial: float | None, size: int) -> float | None:
@@ -360,10 +362,10 @@ def diagnose(spec: dict) -> dict:
     tracked_evolution = []
     for item in data["tracked"]:
         idxs = item["indices"]
-        v_init, unit_name = _coord_value(initial, idxs)
-        v_mid, _ = _coord_value(mid, idxs)
-        v_final, _ = _coord_value(final, idxs)
-        tracked_evolution.append({
+        v_init, unit_name, err_init = _coord_value(initial, idxs)
+        v_mid, _, err_mid = _coord_value(mid, idxs)
+        v_final, _, err_final = _coord_value(final, idxs)
+        entry = {
             "name": item["name"],
             "atoms": item["atoms"],
             "unit": unit_name,
@@ -371,7 +373,11 @@ def diagnose(spec: dict) -> dict:
             "mid": v_mid,
             "final": v_final,
             "delta": _angle_diff(v_final, v_init, len(idxs)),
-        })
+        }
+        undefined = {label: err for label, err in (("initial", err_init), ("mid", err_mid), ("final", err_final)) if err}
+        if undefined:
+            entry["undefined_frames"] = undefined
+        tracked_evolution.append(entry)
 
     imaginary_modes = []
     cutoff = thresholds["imaginary_cutoff_cm-1"]

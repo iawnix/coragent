@@ -126,7 +126,7 @@ def validate_prepared_entry(params, descriptor, base):
         raise ValueError('executor_role_input_missing')
     expected_roles = {role: {'destination': path, 'sha256': 'sha256:' + inputs[path]['sha256']}
                       for role, path in descriptor['inputs'].items()}
-    if metadata.get('input_roles', expected_roles) != expected_roles:
+    if metadata.get('input_roles') != expected_roles:
         raise ValueError('executor_input_roles_mismatch')
     if any(output not in params.get('outputs', []) for output in descriptor['outputs']):
         raise ValueError('executor_output_contract_changed')

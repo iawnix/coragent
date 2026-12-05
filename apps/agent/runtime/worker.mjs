@@ -80,8 +80,7 @@ async function handle(method, params) {
   if (method === "service") {
     const service = runtime.services[params.service];
     if (!service || !Object.hasOwn(service, params.method) || typeof service[params.method] !== "function") throw new Error("Unknown worker service method");
-    const hasArgs = params.hasArgs === true || (params.hasArgs === undefined && params.args !== undefined);
-    return hasArgs ? service[params.method](params.args, context) : service[params.method](context);
+    return params.hasArgs === true ? service[params.method](params.args, context) : service[params.method](context);
   }
   if (method === "models/list") {
     const agent = await runtime.conversation.agent(context);

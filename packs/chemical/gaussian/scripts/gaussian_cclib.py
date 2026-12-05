@@ -34,8 +34,11 @@ def _reconcile_numerics(lines, parsed):
         import numpy as np
         from cclib.parser import Gaussian
         from cclib.parser.utils import convertor
-    except ImportError:
-        return parsed
+    except ModuleNotFoundError as exc:
+        if exc.name in {'cclib', 'numpy'}:
+            record['reason'] = f'missing_dependency:{exc.name}'
+            return parsed
+        raise
     record['version'] = cclib.__version__
     try:
         data = Gaussian(io.StringIO('\n'.join(lines)), loglevel=logging.CRITICAL,

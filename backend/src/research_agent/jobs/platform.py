@@ -10,6 +10,10 @@ class ExecutionPlatform(ABC):
     """Execution adapter contract shared by local and remote platforms."""
 
     name: str
+    target_config_digest: str | None = None
+    driver: str | None = None
+    scope: str = "local"
+    cluster_name: str | None = None
 
     @abstractmethod
     def probe(self, spec: JobSpec) -> dict[str, Any]:

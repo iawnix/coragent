@@ -202,11 +202,14 @@ def mount_fragment(
         proj_src = rotated_ref - float(np.dot(rotated_ref, dst_axis)) * dst_axis
         dst_r = unit(target_ref, "target_ref")
         proj_dst = dst_r - float(np.dot(dst_r, dst_axis)) * dst_axis
-        if float(np.linalg.norm(proj_src)) > 1e-8 and float(np.linalg.norm(proj_dst)) > 1e-8:
-            ps = proj_src / np.linalg.norm(proj_src)
-            pd = proj_dst / np.linalg.norm(proj_dst)
-            signed = math.degrees(math.atan2(float(np.dot(np.cross(ps, pd), dst_axis)), float(np.dot(ps, pd))))
-            rot = rotation_matrix(dst_axis, signed) @ rot
+        norm_src = float(np.linalg.norm(proj_src))
+        norm_dst = float(np.linalg.norm(proj_dst))
+        if norm_src <= 1e-8 or norm_dst <= 1e-8:
+            raise ValueError("ref_vector_local and target_ref must not be collinear with the alignment axis")
+        ps = proj_src / norm_src
+        pd = proj_dst / norm_dst
+        signed = math.degrees(math.atan2(float(np.dot(np.cross(ps, pd), dst_axis)), float(np.dot(ps, pd))))
+        rot = rotation_matrix(dst_axis, signed) @ rot
     twist = _finite_number(twist_deg, "twist_deg")
     if abs(twist) > 0.0:
         rot = rotation_matrix(dst_axis, twist) @ rot
@@ -291,10 +294,23 @@ def pyramidalize_center(
             continue
         rot_axis = np.cross(bond_u, -apex)
         if float(np.linalg.norm(rot_axis)) < 1e-8:
-            continue
+            raise ValueError(f"bond ({center_idx}, {nbr}) is collinear with apex_direction")
         rot = rotation_matrix(rot_axis, delta)
         xyz[group] = (xyz[group] - center) @ rot.T + center
     return xyz
+
+
+def _validate_atom_index(n_atoms: int, idx: int, name: str) -> int:
+    if isinstance(idx, bool) or not isinstance(idx, int) or not 0 <= idx < n_atoms:
+        raise ValueError(f"{name} out of range (expected 0..{n_atoms - 1})")
+    return idx
+
+
+def _validate_mobile_indices(n_atoms: int, mobile_indices: Sequence[int]) -> list[int]:
+    mobile = [_validate_atom_index(n_atoms, idx, "mobile_indices") for idx in mobile_indices]
+    if len(set(mobile)) != len(mobile):
+        raise ValueError("mobile_indices must not contain duplicates")
+    return mobile
 
 
 def set_distance(
@@ -306,9 +322,12 @@ def set_distance(
 ) -> np.ndarray:
     """Translate ``mobile_indices`` along ``fixed_idx -> mobile_idx`` to achieve ``target_distance``."""
     xyz = _coords_array(coords, "coords")
+    n_atoms = len(xyz)
+    fixed_idx = _validate_atom_index(n_atoms, fixed_idx, "fixed_idx")
+    mobile_idx = _validate_atom_index(n_atoms, mobile_idx, "mobile_idx")
     r = _finite_number(target_distance, "target_distance", low=1e-4)
-    mobile = list(mobile_indices)
-    if fixed_idx in mobile or mobile_idx not in mobile:
+    mobile = _validate_mobile_indices(n_atoms, mobile_indices)
+    if fixed_idx == mobile_idx or fixed_idx in mobile or mobile_idx not in mobile:
         raise ValueError("mobile_indices must include mobile_idx and exclude fixed_idx")
     current = internal_distance(xyz[fixed_idx], xyz[mobile_idx])
     shift = unit(xyz[mobile_idx] - xyz[fixed_idx], "distance axis") * (r - current)
@@ -326,8 +345,14 @@ def set_angle(
 ) -> np.ndarray:
     """Rotate ``mobile_indices`` about ``pivot_idx`` to set angle ``A-pivot-C``."""
     xyz = _coords_array(coords, "coords")
+    n_atoms = len(xyz)
+    a_idx = _validate_atom_index(n_atoms, a_idx, "a_idx")
+    pivot_idx = _validate_atom_index(n_atoms, pivot_idx, "pivot_idx")
+    c_idx = _validate_atom_index(n_atoms, c_idx, "c_idx")
+    if len({a_idx, pivot_idx, c_idx}) != 3:
+        raise ValueError("a_idx, pivot_idx, and c_idx must be distinct")
     target = _finite_number(target_angle_deg, "target_angle_deg", low=1e-4, high=180.0 - 1e-4)
-    mobile = list(mobile_indices)
+    mobile = _validate_mobile_indices(n_atoms, mobile_indices)
     if a_idx in mobile or pivot_idx in mobile or c_idx not in mobile:
         raise ValueError("mobile_indices must include c_idx and exclude a_idx/pivot_idx")
     current = internal_angle(xyz[a_idx], xyz[pivot_idx], xyz[c_idx])
@@ -349,8 +374,15 @@ def set_dihedral(
 ) -> np.ndarray:
     """Rotate ``mobile_indices`` about axis ``B -> C`` to set dihedral ``A-B-C-D``."""
     xyz = _coords_array(coords, "coords")
+    n_atoms = len(xyz)
+    a_idx = _validate_atom_index(n_atoms, a_idx, "a_idx")
+    b_idx = _validate_atom_index(n_atoms, b_idx, "b_idx")
+    c_idx = _validate_atom_index(n_atoms, c_idx, "c_idx")
+    d_idx = _validate_atom_index(n_atoms, d_idx, "d_idx")
+    if len({a_idx, b_idx, c_idx, d_idx}) != 4:
+        raise ValueError("a_idx, b_idx, c_idx, and d_idx must be distinct")
     target = _finite_number(target_dihedral_deg, "target_dihedral_deg")
-    mobile = list(mobile_indices)
+    mobile = _validate_mobile_indices(n_atoms, mobile_indices)
     if any(idx in mobile for idx in (a_idx, b_idx, c_idx)) or d_idx not in mobile:
         raise ValueError("mobile_indices must include d_idx and exclude a_idx/b_idx/c_idx")
     current = internal_dihedral(xyz[a_idx], xyz[b_idx], xyz[c_idx], xyz[d_idx])

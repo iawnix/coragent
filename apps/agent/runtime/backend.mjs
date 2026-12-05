@@ -114,7 +114,9 @@ export async function createCoRAgentHarnessBackend(options = {}) {
         if (binding.closed || closed) return;
         binding.snapshot = normalizeLane(view, binding.view, binding.snapshot); binding.view = view; binding.sequence++;
         publish(binding);
-        if (!view.docs["pi.live"]?.run) void refreshOutcome(binding).then(changed => { if (changed) publish(binding); }).catch(() => {});
+        if (!view.docs["pi.live"]?.run) void refreshOutcome(binding).then(changed => { if (changed) publish(binding); }).catch(cause => {
+          if (!binding.closed && !closed) process.stderr.write(`CoRAgent Harness: failed to refresh session outcome for ${binding.key}: ${cause?.message || cause}\n`);
+        });
       };
       if (closed) throw error("backend_closed", "Harness backend is closed");
       if (removals.has(key)) throw error("session_removing", "Session is being removed");
@@ -143,18 +145,22 @@ export async function createCoRAgentHarnessBackend(options = {}) {
   }
   async function resultFor(binding) {
     binding.view = await binding.worker.request("snapshot");
-    binding.snapshot = normalizeLane(binding.view); binding.sequence++;
+    binding.snapshot = normalizeLane(binding.view, null, binding.snapshot); binding.sequence++;
     await refreshOutcome(binding);
     return { session: summaryFor(binding.summary, binding), snapshot: hostSnapshot(binding.snapshot),
       client: clientDescriptor(binding.summary.id) };
   }
   const recovery = recoverSessionCatalog({ sessions: [...summaries.values()], workspaceCatalog,
     openSession: summary => openBinding(summary.workspaceId, summary.id), isClosed: () => closed,
-  }).then(result => Object.assign(recoveryHealth, result), cause => Object.assign(recoveryHealth, {
-    state: closed ? "stopped" : "degraded",
-    failures: [...recoveryHealth.failures, { workspace_id: null, session_id: null,
-      code: cause?.code || "session_recovery_failed", message: cause?.message || String(cause) }],
-  }));
+  }).then(result => {
+    recoveryHealth.recovered = result.recovered;
+    recoveryHealth.failures = [...result.failures, ...recoveryHealth.failures];
+    recoveryHealth.state = closed ? "stopped" : (recoveryHealth.failures.length ? "degraded" : result.state);
+  }, cause => {
+    recoveryHealth.state = closed ? "stopped" : "degraded";
+    recoveryHealth.failures = [...recoveryHealth.failures, { workspace_id: null, session_id: null,
+      code: cause?.code || "session_recovery_failed", message: cause?.message || String(cause) }];
+  });
   return {
     workspaceCatalog, serverId,
     get socketPath() { return socketPath; },
@@ -181,7 +187,9 @@ export async function createCoRAgentHarnessBackend(options = {}) {
         return await resultFor(await openBinding(workspaceId, summary.id, model));
       } catch (cause) {
         summaries.delete(key);
-        await catalog.remove(workspaceId, summary.id).catch(() => {});
+        await catalog.remove(workspaceId, summary.id).catch(cleanupError => {
+          process.stderr.write(`CoRAgent Harness: failed to roll back session ${key}: ${cleanupError?.message || cleanupError}\n`);
+        });
         throw cause;
       }
     },
@@ -308,7 +316,7 @@ export async function recoverSessionCatalog({ sessions, workspaceCatalog, openSe
         await openSession(summary);
         result.recovered += 1;
       } catch (cause) {
-        result.failures.push({ workspace_id: summary.workspaceId, session_id: summary.id ?? summary.sessionId ?? null,
+        result.failures.push({ workspace_id: summary.workspaceId, session_id: summary.id,
           code: cause.code || "session_recovery_failed", message: cause.message });
       }
     }
@@ -339,8 +347,8 @@ function submissionOutcome(record) {
 
 function hostSnapshot(value) {
   const raw = normalizeLane(value);
-  const operation = raw.operation || null;
-  const queues = Array.isArray(raw.queues) ? raw.queues : [];
+  const operation = raw.operation;
+  const queues = raw.queues;
   const transcript = raw.transcript;
   const failure = operation === null ? normalizeOperationFailure(raw.lastResult) : null;
   return {
@@ -348,23 +356,23 @@ function hostSnapshot(value) {
     online: true,
     can_prompt: true,
     is_streaming: operation !== null,
-    turn_id: operation?.operationId || operation?.id || null,
+    turn_id: operation ? operation.operationId : null,
     operation: operation === null ? null : {
-      id: operation.id || operation.operationId || null,
-      kind: operation.kind || "run",
-      status: operation.status || "open",
-      started_at: operation.startedAt || null,
-      retry: operation.retry || null,
-      deferred: operation.deferred || null,
+      id: operation.id,
+      kind: operation.kind,
+      status: operation.status,
+      started_at: null,
+      retry: operation.retry,
+      deferred: operation.deferred,
     },
     pending_messages: queues.length > 0,
     queues,
-    streaming_message: operation?.streamingMessage || null,
-    running_tools: Array.isArray(operation?.runningTools) ? operation.runningTools : [],
-    last_result: raw.lastResult || null,
+    streaming_message: operation ? operation.streamingMessage : null,
+    running_tools: operation ? operation.runningTools : [],
+    last_result: raw.lastResult,
     runtime_error: failure,
     faulted: raw.faulted,
-    model: normalizeModelIdentity(raw.configuration?.model),
+    model: normalizeModelIdentity(raw.configuration.model),
   };
 }
 
@@ -410,8 +418,8 @@ function normalizeLane(value, previousView, previousLane) {
     operation,
     queues,
     transcript,
-    lastResult: null,
-    faulted: null,
+    lastResult: previousLane ? previousLane.lastResult : null,
+    faulted: previousLane ? previousLane.faulted : null,
     configuration: { model: agent.model || null },
   };
 }

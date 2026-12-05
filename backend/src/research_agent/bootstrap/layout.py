@@ -443,10 +443,11 @@ class AppLayout:
             if settings_path.is_file() and not settings_path.is_symlink():
                 try:
                     loaded = json.loads(settings_path.read_text(encoding='utf-8'))
-                    if isinstance(loaded, dict):
-                        existing_settings = loaded
-                except (OSError, ValueError):
-                    pass
+                except (OSError, ValueError) as exc:
+                    raise ValueError(f'Pi settings file is corrupt or unreadable ({settings_path}): {exc}') from exc
+                if not isinstance(loaded, dict):
+                    raise ValueError(f'Pi settings file must be a JSON object ({settings_path})')
+                existing_settings = loaded
             existing_settings.update(settings_updates)
             projections[settings_path] = json.dumps(existing_settings, indent=2) + '\n'
         remote = document.get('remote_host')

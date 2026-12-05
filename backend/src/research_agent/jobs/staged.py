@@ -106,8 +106,12 @@ class StagedJobPlatform(ExecutionPlatform):
         self.run_command(f"umask 077; mkdir -- {shlex.quote(remote_dir)} && "
                          f"mkdir -- {shlex.quote(remote_dir)}/logs {shlex.quote(remote_dir)}/.coragent")
         self.transport.copy(spec.cwd, remote_dir)
+        staged_names = {entry.name for entry in spec.cwd.iterdir()} if spec.cwd.is_dir() else set()
         for path in spec.inputs:
             if not path.resolve().is_relative_to(spec.cwd.resolve()):
+                if path.name in staged_names:
+                    raise ValueError(f"staged input basename collision: {path.name}")
+                staged_names.add(path.name)
                 self.transport.copy(path, f"{remote_dir}/{path.name}")
         return {"remote_dir": remote_dir}
 
@@ -203,7 +207,12 @@ class StagedJobPlatform(ExecutionPlatform):
             root = root.resolve()
         remote_dir = str(receipt.metadata["remote_dir"])
         spec_path = root / "spec.json"
-        declared = json.loads(spec_path.read_text(encoding="utf-8")).get("outputs", []) if spec_path.is_file() else []
+        if not spec_path.is_file():
+            raise ValueError(f"job {receipt.job_id} is missing spec.json; cannot verify declared outputs")
+        spec_doc = json.loads(spec_path.read_text(encoding="utf-8"))
+        if not isinstance(spec_doc, dict) or not isinstance(spec_doc.get("outputs"), list):
+            raise ValueError(f"job {receipt.job_id} has invalid spec.json; cannot verify declared outputs")
+        declared = spec_doc["outputs"]
         # Pull only the declared result surface and bounded diagnostics. The
         # remote work directory may contain large scratch files or untrusted
         # calculation intermediates that do not belong in the local receipt.
@@ -334,12 +343,15 @@ class StagedJobPlatform(ExecutionPlatform):
 
     @staticmethod
     def _cancellation_acknowledged(receipt):
+        path = Path(receipt.cwd) / 'cancel.request'
         try:
-            value = json.loads((Path(receipt.cwd) / 'cancel.request').read_text())
-            return (value.get('schema_version') == 'external-cancellation/1' and
-                    value.get('scheduler_id') == receipt.metadata.get('scheduler_id'))
-        except (OSError, ValueError, AttributeError):
+            value = json.loads(path.read_text())
+        except FileNotFoundError:
             return False
+        if not isinstance(value, dict):
+            raise ValueError(f'corrupt cancellation receipt: {path}')
+        return (value.get('schema_version') == 'external-cancellation/1' and
+                value.get('scheduler_id') == receipt.metadata.get('scheduler_id'))
 
     @staticmethod
     def _persist(receipt: JobReceipt, status: JobStatus) -> None:

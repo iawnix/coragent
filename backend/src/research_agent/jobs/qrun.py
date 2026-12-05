@@ -91,6 +91,7 @@ def detect_gpus(configured_ids=None):
     nvidia = sorted(p.name for p in dev.glob('nvidia[0-9]*') if p.name[6:].isdecimal()) if dev.is_dir() else []
     amd = sorted(p.name for p in (dev / 'dri').glob('renderD*')) if (dev / 'dri').is_dir() else []
     smi_rows = []
+    warnings = []
     if shutil.which('nvidia-smi'):
         try:
             res = subprocess.run(['nvidia-smi', '--query-gpu=index,uuid,name', '--format=csv,noheader'],
@@ -100,12 +101,14 @@ def detect_gpus(configured_ids=None):
                     parts = [p.strip() for p in line.split(',', 2)]
                     if len(parts) >= 2:
                         smi_rows.append({'index': parts[0], 'uuid': parts[1], 'name': parts[2] if len(parts) > 2 else ''})
-        except (OSError, subprocess.SubprocessError):
-            pass
+            else:
+                detail = (res.stderr or res.stdout or '').strip()
+                warnings.append(f'nvidia-smi exited with status {res.returncode}' + (f': {detail}' if detail else ''))
+        except (OSError, subprocess.SubprocessError) as exc:
+            warnings.append(f'nvidia-smi probe failed: {exc}')
     vendor = 'nvidia' if (nvidia or smi_rows) else 'amd' if amd else 'none'
     detected_indices = [row['index'] for row in smi_rows] or [name[6:] for name in nvidia] or [str(i) for i in range(len(amd))]
     detected_uuids = {row['uuid'] for row in smi_rows if row.get('uuid')}
-    warnings = []
     valid = True
     if configured_ids:
         known = set(detected_indices) | detected_uuids
@@ -139,12 +142,14 @@ def effective_timeout(request):
 
 def read_cgroup_oom_kills(group):
     if not group:
-        return 0
+        return None
     try:
         fields = dict(line.split()[:2] for line in (group / 'memory.events').read_text().splitlines() if line.strip())
-        return int(fields.get('oom_kill', '0'))
+        if 'oom_kill' not in fields:
+            return None
+        return int(fields['oom_kill'])
     except (OSError, ValueError):
-        return 0
+        return None
 
 
 def atomic_json(path, value):
@@ -204,8 +209,9 @@ class QueryError(RuntimeError):
 class Systemd:
     """One implementation for all Qrun hosts; no SSH logic belongs here."""
 
-    def __init__(self, root):
+    def __init__(self, root, *, pin_cpus=False):
         self.root = root
+        self.pin_cpus = bool(pin_cpus)
 
     def command(self, argv):
         return subprocess.run(argv, env=clean_environment(), capture_output=True,
@@ -213,7 +219,10 @@ class Systemd:
 
     def probe(self):
         controllers = Path('/sys/fs/cgroup/cgroup.controllers')
-        if not controllers.is_file() or not {'cpu', 'memory'} <= set(controllers.read_text().split()):
+        required = {'cpu', 'memory', 'cpuset'} if self.pin_cpus else {'cpu', 'memory'}
+        if not controllers.is_file() or not required <= set(controllers.read_text().split()):
+            if self.pin_cpus:
+                raise RuntimeError('Qrun with pin_cpus requires cgroup v2 cpu, memory, and cpuset controllers')
             raise RuntimeError('Qrun requires cgroup v2 CPU and memory controllers')
         result = self.command(['systemctl', '--user', 'show-environment'])
         if result.returncode:
@@ -248,9 +257,11 @@ class Systemd:
         # A stopped main PID alone does not prove its descendants have exited.
         if group and not self.group_empty(group):
             return {'state': 'running'}
+        raw_status = values.get('ExecMainStatus', '').strip()
+        raw_code = values.get('ExecMainCode', '').strip()
         return {'state': 'finished', 'result': values.get('Result'),
-                'exit_code': int(values.get('ExecMainStatus', '0')),
-                'exit_kind': int(values.get('ExecMainCode', '0'))}
+                'exit_code': int(raw_status) if raw_status and raw_status.lstrip('-').isdigit() else None,
+                'exit_kind': int(raw_code) if raw_code and raw_code.lstrip('-').isdigit() else None}
 
     @staticmethod
     def group_empty(group):
@@ -428,8 +439,102 @@ class HostSampler:
 def read_json(path, default=None):
     try:
         return json.loads(path.read_text())
-    except (OSError, ValueError):
+    except FileNotFoundError:
         return default
+
+
+def read_control(root):
+    path = Path(root) / 'control.json'
+    try:
+        data = json.loads(path.read_text())
+    except FileNotFoundError:
+        return {'paused': False}
+    except (OSError, ValueError) as exc:
+        raise RuntimeError(f'corrupt or unreadable Qrun control file ({path}): {exc}') from exc
+    if not isinstance(data, dict) or type(data.get('paused')) is not bool:
+        raise RuntimeError(f'invalid Qrun control file ({path}): expected object with boolean paused')
+    return data
+
+
+def plan_queue(config, rows, *, online=True, paused=False):
+    policy = config.get('scheduling_policy', 'fifo')
+    reserve_after = config.get('reserve_after_seconds', 0)
+    pool_gpus = config.get('gpus', 0)
+    resource_keys = ('cpus', 'memory_mb', 'gpus') if pool_gpus > 0 else ('cpus', 'memory_mb')
+    active_rows = [row for row in rows if row['state'] in ACTIVE]
+    reserved = {key: sum(row.get(key, 0) for row in active_rows) for key in resource_keys}
+    pool_gpu_ids = list(config.get('gpu_ids') or [str(i) for i in range(pool_gpus)])
+    used_gpu_ids = set()
+    for row in active_rows:
+        if row.get('gpu_ids'):
+            used_gpu_ids.update(json.loads(row['gpu_ids']))
+    pin_cpus = bool(config.get('pin_cpus', False))
+    pool_cpu_ids = (sorted(os.sched_getaffinity(0))[:config['cpus']]
+                    if hasattr(os, 'sched_getaffinity') else list(range(config['cpus']))) if pin_cpus else []
+    used_cpu_ids = set()
+    if pin_cpus:
+        for row in active_rows:
+            if row.get('cpu_ids'):
+                used_cpu_ids.update(json.loads(row['cpu_ids']))
+    remaining = {key: config.get(key, 0) - reserved[key] for key in resource_keys}
+    starving_reserved = {key: 0 for key in resource_keys}
+    starving_id = None
+    predecessor = None
+    waiting = {}
+    ready_plans = []
+    for row in rows:
+        if row['state'] != 'queued':
+            continue
+        job_gpus = row.get('gpus', 0)
+        free_gpu_ids = [gid for gid in pool_gpu_ids if gid not in used_gpu_ids] if pool_gpus > 0 else []
+        free_cpu_ids = [cid for cid in pool_cpu_ids if cid not in used_cpu_ids] if pin_cpus else []
+        exceeds = (
+            any(row.get(key, 0) > config.get(key, 0) for key in resource_keys)
+            or (pin_cpus and row['cpus'] > len(pool_cpu_ids))
+        )
+        shortfall = {
+            key: max(0, row.get(key, 0) - (len(free_gpu_ids) if key == 'gpus' else remaining[key]))
+            for key in resource_keys
+        }
+        if pin_cpus:
+            shortfall['cpus'] = max(shortfall['cpus'], max(0, row['cpus'] - len(free_cpu_ids)))
+        fits_raw = all(value == 0 for value in shortfall.values())
+        if not online:
+            reason = {'code': 'daemon_offline'}
+        elif paused:
+            reason = {'code': 'paused'}
+        elif predecessor and policy != 'backfill':
+            reason = {'code': 'fifo', 'blocked_by': predecessor}
+        elif exceeds:
+            reason = {'code': 'exceeds_capacity'}
+        elif not fits_raw:
+            reason = {'code': 'insufficient_resources', 'shortfall': shortfall}
+            if (policy == 'backfill' and reserve_after > 0
+                    and starving_id is None and (age(row['created_at']) or 0) >= reserve_after):
+                starving_id = str(row['seq'])
+                for key in starving_reserved:
+                    starving_reserved[key] += row.get(key, 0)
+                reason['reserving'] = True
+        elif (starving_id is not None and (
+            any(row.get(key, 0) > max(0, (len(free_gpu_ids) if key == 'gpus' else remaining[key]) - starving_reserved[key])
+                for key in resource_keys)
+            or (pin_cpus and row['cpus'] > max(0, len(free_cpu_ids) - starving_reserved['cpus']))
+        )):
+            reason = {'code': 'reserved_for_starving', 'blocked_by': starving_id}
+        else:
+            reason = {'code': 'ready'}
+            assigned_gpus = free_gpu_ids[:job_gpus] if job_gpus > 0 else []
+            assigned_cpus = free_cpu_ids[:row['cpus']] if pin_cpus else []
+            ready_plans.append((row, assigned_gpus, assigned_cpus))
+            for key in remaining:
+                remaining[key] -= row.get(key, 0)
+            used_gpu_ids.update(assigned_gpus)
+            used_cpu_ids.update(assigned_cpus)
+        waiting[row['id']] = reason
+        if reason['code'] != 'ready' and predecessor is None:
+            if policy == 'fifo' or (policy == 'fifo-skip-unfit' and reason['code'] != 'exceeds_capacity'):
+                predecessor = str(row['seq'])
+    return reserved, waiting, ready_plans
 
 
 def age(timestamp, end=None):
@@ -451,50 +556,13 @@ class QueueView:
     """One ledger snapshot for CLI, SSH handler and offline inspection."""
     def __init__(self, root, config, rows, *, online, host=None):
         self.root, self.config, self.rows, self.online = root, config, rows, online
-        self.control = read_json(root / 'control.json', {'paused': False})
+        self.control = read_control(root)
         self.heartbeat = read_json(root / 'heartbeat.json', {})
         self.host = host if online else self.heartbeat.get('host')
         self.policy = config.get('scheduling_policy', 'fifo')
         self.reserve_after_seconds = config.get('reserve_after_seconds', 0)
         self.resource_keys = ('cpus', 'memory_mb', 'gpus') if config.get('gpus', 0) > 0 else ('cpus', 'memory_mb')
-        self.reserved = {key: sum(row.get(key, 0) for row in rows if row['state'] in ACTIVE)
-                         for key in self.resource_keys}
-        self.waiting = {}
-        remaining = {key: config.get(key, 0) - self.reserved[key] for key in self.resource_keys}
-        starving_reserved = {key: 0 for key in self.resource_keys}
-        starving_id = None
-        predecessor = None
-        for row in rows:
-            if row['state'] != 'queued':
-                continue
-            if not online:
-                reason = {'code': 'daemon_offline'}
-            elif self.control['paused']:
-                reason = {'code': 'paused'}
-            elif predecessor and self.policy != 'backfill':
-                reason = {'code': 'fifo', 'blocked_by': predecessor}
-            elif any(row.get(key, 0) > config.get(key, 0) for key in remaining):
-                reason = {'code': 'exceeds_capacity'}
-            elif any(row.get(key, 0) > remaining[key] for key in remaining):
-                reason = {'code': 'insufficient_resources', 'shortfall': {
-                    key: max(0, row.get(key, 0) - remaining[key]) for key in remaining}}
-                if (self.policy == 'backfill' and self.reserve_after_seconds > 0
-                        and starving_id is None and (age(row['created_at']) or 0) >= self.reserve_after_seconds):
-                    starving_id = str(row['seq'])
-                    for key in starving_reserved:
-                        starving_reserved[key] += row.get(key, 0)
-                    reason['reserving'] = True
-            elif (starving_id is not None
-                  and any(row.get(key, 0) > max(0, remaining[key] - starving_reserved[key]) for key in remaining)):
-                reason = {'code': 'reserved_for_starving', 'blocked_by': starving_id}
-            else:
-                reason = {'code': 'ready'}
-                for key in remaining:
-                    remaining[key] -= row.get(key, 0)
-            self.waiting[row['id']] = reason
-            if reason['code'] != 'ready' and predecessor is None:
-                if self.policy == 'fifo' or (self.policy == 'fifo-skip-unfit' and reason['code'] != 'exceeds_capacity'):
-                    predecessor = str(row['seq'])
+        self.reserved, self.waiting, _ = plan_queue(config, rows, online=online, paused=self.control['paused'])
 
     def usage(self, row):
         value = read_json(self.root / 'jobs' / row['id'] / 'usage.json')
@@ -699,11 +767,19 @@ class Portable:
             complete = complete or (path.with_name('cancel.json').exists() and not path.with_name('started.json').exists())
             if row['boot'] == boot_id() and not complete:
                 used.update(row['affinity'])
-        available = sorted(os.sched_getaffinity(0) - used)
-        if len(available) < job['cpus']:
-            raise RuntimeError('portable CPU affinity allocation unavailable')
+        pinned = json.loads(job['cpu_ids']) if job.get('cpu_ids') else []
+        if pinned:
+            allowed = os.sched_getaffinity(0)
+            if len(pinned) != job['cpus'] or any(cpu not in allowed or cpu in used for cpu in pinned):
+                raise RuntimeError('portable pinned CPU affinity allocation unavailable')
+            selected_affinity = [int(cpu) for cpu in pinned]
+        else:
+            available = sorted(os.sched_getaffinity(0) - used)
+            if len(available) < job['cpus']:
+                raise RuntimeError('portable CPU affinity allocation unavailable')
+            selected_affinity = available[:job['cpus']]
         directory = self.root / 'jobs' / job['id']
-        atomic_json(directory / 'allocation.json', {'affinity': available[:job['cpus']], 'boot': boot_id()})
+        atomic_json(directory / 'allocation.json', {'affinity': selected_affinity, 'boot': boot_id()})
         child = subprocess.Popen([sys.executable, '-B', str(Path(__file__).resolve()),
             '--state-dir', str(self.root), '_portable-run', job['id']],
             env=clean_environment(), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
@@ -730,7 +806,9 @@ class Portable:
 
 
 def runtime_for(root, config):
-    return Portable(root) if config.get('runtime', 'systemd') == 'portable' else Systemd(root)
+    if config.get('runtime', 'systemd') == 'portable':
+        return Portable(root)
+    return Systemd(root, pin_cpus=bool(config.get('pin_cpus', False)))
 
 
 def select_runtime(value='auto'):
@@ -751,8 +829,6 @@ def portable_run(root, identifier):
         subreaper()
         affinity = json.loads((directory / 'allocation.json').read_text())['affinity']
         request = json.loads((directory / 'run.json').read_text())
-        if request.get('_assigned_cpu_ids'):
-            affinity = [int(c) for c in request['_assigned_cpu_ids']]
         os.sched_setaffinity(0, affinity)
         atomic_json(directory / 'worker.json', {**process_info(os.getpid()), 'boot': boot_id(), 'affinity': affinity})
         stopping = False
@@ -993,8 +1069,18 @@ class Queue:
                     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
             except ValueError as exc:
                 raise RequestError(str(exc), outcome='not_submitted', code='invalid_arguments') from exc
+            if isinstance(self.runtime, Systemd) and config.get('pin_cpus') and not self.config.get('pin_cpus'):
+                controllers = Path('/sys/fs/cgroup/cgroup.controllers')
+                if not controllers.is_file() or 'cpuset' not in set(controllers.read_text().split()):
+                    raise RequestError(
+                        'pin_cpus requires cgroup v2 cpuset controller under systemd runtime',
+                        outcome='not_submitted',
+                        code='invalid_arguments',
+                    )
             atomic_json(self.root / 'config.json', config)
             self.config = config
+            if isinstance(self.runtime, Systemd):
+                self.runtime.pin_cpus = bool(config.get('pin_cpus', False))
             return self.view().query({'action': 'overview'})
         if action == 'resolve_job':
             job = resolve_job(self.rows(), request.get('identifier', ''))
@@ -1010,8 +1096,11 @@ class Queue:
             if not force:
                 try:
                     observed = self.runtime.inspect(job)
-                except (OSError, RuntimeError, subprocess.SubprocessError):
-                    observed = {'state': 'missing'}
+                except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+                    raise RequestError(
+                        f'cannot verify job exited ({exc}); verify manually or pass --force',
+                        outcome='not_submitted',
+                    ) from exc
                 if observed.get('state') == 'running':
                     raise RequestError('job is still running; stop it first or pass --force', outcome='not_submitted')
             directory = self.directory(job)
@@ -1185,62 +1274,12 @@ class Queue:
         if time.monotonic() - self.heartbeat_time >= 1:
             atomic_json(self.root / 'heartbeat.json', {'sampled_at': now(), 'host': self.host_sampler.sample()})
             self.heartbeat_time = time.monotonic()
-        if read_json(self.root / 'control.json', {}).get('paused'):
+        if read_control(self.root)['paused']:
             return
-        active_rows = [job for job in rows if job['state'] in ACTIVE]
-        active_ids = {job['id'] for job in active_rows}
-        used_cpu = sum(job['cpus'] for job in active_rows)
-        used_memory = sum(job['memory_mb'] for job in active_rows)
+        active_ids = {job['id'] for job in rows if job['state'] in ACTIVE}
         pool_gpus = self.config.get('gpus', 0)
-        pool_gpu_ids = list(self.config.get('gpu_ids') or [str(i) for i in range(pool_gpus)])
-        used_gpu_ids = set()
-        for job in active_rows:
-            if job.get('gpu_ids'):
-                used_gpu_ids.update(json.loads(job['gpu_ids']))
-        pin_cpus = bool(self.config.get('pin_cpus', False))
-        pool_cpu_ids = (sorted(os.sched_getaffinity(0))[:self.config['cpus']]
-                        if hasattr(os, 'sched_getaffinity') else list(range(self.config['cpus'])))
-        used_cpu_ids = set()
-        if pin_cpus:
-            for job in active_rows:
-                if job.get('cpu_ids'):
-                    used_cpu_ids.update(json.loads(job['cpu_ids']))
-        policy = self.config.get('scheduling_policy', 'fifo')
-        reserve_after = self.config.get('reserve_after_seconds', 0)
-        starving_cpu = starving_mem = starving_gpu = 0
-        has_starving = False
-        for job in rows:
-            if job['state'] != 'queued':
-                continue
-            job_gpus = job.get('gpus', 0)
-            exceeds = (job['cpus'] > self.config['cpus'] or job['memory_mb'] > self.config['memory_mb']
-                       or job_gpus > pool_gpus)
-            free_gpu_ids = [gid for gid in pool_gpu_ids if gid not in used_gpu_ids]
-            free_cpu_ids = [cid for cid in pool_cpu_ids if cid not in used_cpu_ids] if pin_cpus else []
-            raw_fits = (job['cpus'] + used_cpu <= self.config['cpus']
-                        and job['memory_mb'] + used_memory <= self.config['memory_mb']
-                        and job_gpus <= len(free_gpu_ids)
-                        and (not pin_cpus or job['cpus'] <= len(free_cpu_ids)))
-            if not raw_fits:
-                if policy == 'backfill':
-                    if (not exceeds and reserve_after > 0 and not has_starving
-                            and (age(job['created_at']) or 0) >= reserve_after):
-                        has_starving = True
-                        starving_cpu = job['cpus']
-                        starving_mem = job['memory_mb']
-                        starving_gpu = job_gpus
-                    continue
-                if policy == 'fifo-skip-unfit' and exceeds:
-                    continue
-                break
-            if has_starving:
-                free_cpu = max(0, self.config['cpus'] - used_cpu - starving_cpu)
-                free_mem = max(0, self.config['memory_mb'] - used_memory - starving_mem)
-                free_gpu = max(0, len(free_gpu_ids) - starving_gpu)
-                if job['cpus'] > free_cpu or job['memory_mb'] > free_mem or job_gpus > free_gpu:
-                    continue
-            assigned_gpus = free_gpu_ids[:job_gpus] if job_gpus > 0 else []
-            assigned_cpus = free_cpu_ids[:job['cpus']] if pin_cpus else []
+        _, _, ready_plans = plan_queue(self.config, rows, online=True, paused=False)
+        for job, assigned_gpus, assigned_cpus in ready_plans:
             directory = self.directory(job)
             directory.mkdir(mode=0o700, exist_ok=True)
             run_payload = json.loads(job['request'])
@@ -1253,10 +1292,6 @@ class Queue:
                         gpu_ids=json.dumps(assigned_gpus) if assigned_gpus else None,
                         cpu_ids=json.dumps(assigned_cpus) if assigned_cpus else None)
             active_ids.add(job['id'])
-            used_cpu += job['cpus']
-            used_memory += job['memory_mb']
-            used_gpu_ids.update(assigned_gpus)
-            used_cpu_ids.update(assigned_cpus)
             try:
                 if isinstance(self.runtime, Portable):
                     self.runtime.start(job, active_ids=active_ids)
@@ -1438,7 +1473,9 @@ def run_job(root, identifier):
                 time.sleep(0.05)
             if state not in {'cancelled', 'timed_out'}:
                 state = 'succeeded' if code == 0 else 'failed'
-                if code != 0 and read_cgroup_oom_kills(sampler.group) > initial_oom_kills:
+                current_oom_kills = read_cgroup_oom_kills(sampler.group)
+                if (code != 0 and initial_oom_kills is not None and current_oom_kills is not None
+                        and current_oom_kills > initial_oom_kills):
                     state = 'failed'
                     error = 'killed by cgroup memory limit (OOM)'
                 marker = Path(request['cwd']) / 'status.state'
@@ -1539,7 +1576,7 @@ def install(root, cpus, memory_mb, work_roots, *, start=True, runtime=None,
     mode = select_runtime(runtime) if runtime is not None else 'systemd'
     with lock(root / 'daemon.lock', nonblocking=True):
         if start:
-            check_service_manager(root, mode) if mode == 'portable' else check_service_manager(root)
+            check_service_manager(root, mode, pin_cpus=pin_cpus)
         record = _install_locked(root, cpus, memory_mb, work_roots, start=False, runtime=runtime,
                                  gpus=gpus, gpu_ids=gpu_ids, scheduling_policy=scheduling_policy,
                                  reserve_after_seconds=reserve_after_seconds, pin_cpus=pin_cpus)
@@ -1633,7 +1670,7 @@ def upgrade(root, *, start=True):
             _assert_drained_and_tick(root, 'upgrade')
             if start:
                 mode = config.get('runtime', 'systemd')
-                check_service_manager(root, mode) if mode == 'portable' else check_service_manager(root)
+                check_service_manager(root, mode, pin_cpus=bool(config.get('pin_cpus', False)))
             record = _reinstall_from_config(root, config)
         if start:
             activate(root, record)
@@ -1668,7 +1705,7 @@ def migrate_runtime(root, target_runtime, *, start=True):
         with lock(root / 'daemon.lock', nonblocking=True):
             _assert_drained_and_tick(root, 'runtime migration')
             if start:
-                check_service_manager(root, target_mode) if target_mode == 'portable' else check_service_manager(root)
+                check_service_manager(root, target_mode, pin_cpus=bool(config.get('pin_cpus', False)))
             Path(previous['unit_path']).unlink(missing_ok=True)
             config['runtime'] = target_mode
             atomic_json(root / 'config.json', config)
@@ -1688,14 +1725,14 @@ def service_command(root, *arguments):
     return result.stdout
 
 
-def check_service_manager(root, mode='systemd'):
+def check_service_manager(root, mode='systemd', *, pin_cpus=False):
     if mode == 'portable':
         Portable(root).probe()
         result = cron_command(['-l'])
         if result.returncode and 'no crontab for' not in result.stderr.lower():
             raise RuntimeError('portable Qrun requires an accessible user crontab')
         return
-    runtime = Systemd(root)
+    runtime = Systemd(root, pin_cpus=pin_cpus)
     runtime.probe()
     linger = runtime.command(['loginctl', 'show-user', str(os.getuid()), '--property=Linger', '--value'])
     if linger.returncode or linger.stdout.strip() != 'yes':
@@ -1908,7 +1945,8 @@ def maintain(root, request):
         if old and mode != previous_config.get('runtime', 'systemd'):
             raise ValueError('Qrun runtime cannot change for an existing pool')
         if operation == 'install' and request.get('start'):
-            check_service_manager(root, mode) if mode == 'portable' else check_service_manager(root)
+            want_pin_cpus = bool(request.get('pin_cpus', (previous_config or {}).get('pin_cpus', False)))
+            check_service_manager(root, mode, pin_cpus=want_pin_cpus)
         registered = bool(old and old.get('registered') and not old.get('removed'))
         active = enabled = False
         if registered:

@@ -67,6 +67,7 @@ function createBackend(workspaceRoot) {
     eventHandler({ workspace_id: workspaceId, session_id: sessionId, session: value.session, snapshot: value.snapshot, event });
   };
   return {
+    setHostSocket() {},
     setEventHandler(handler) { eventHandler = handler; },
     async listSessions(workspaceId) { return [...sessions.values()].filter((value) => value.session.workspace_id === workspaceId).map((value) => value.session); },
     async readSession(workspaceId, sessionId) {

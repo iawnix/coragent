@@ -4,6 +4,7 @@ from research_agent.research.operational_ids import allocate_id
 
 import re
 import os
+import sys
 import json
 import hashlib
 import shutil
@@ -18,7 +19,7 @@ from research_agent.foundation.transactions import TransactionCoordinator, works
 _JOB_ID = re.compile(r"^job_[1-9][0-9]*$")
 
 
-_JOB_MANAGERS: dict[str, JobManager] = {}
+_JOB_MANAGERS: dict[str, tuple[dict[str, Any], JobManager]] = {}
 _JOB_MANAGERS_MAX = 16
 
 
@@ -27,7 +28,7 @@ def _job_config_path() -> Path:
     return resolve_job_config_path(required=True)
 
 
-def _job_manager(root: Path) -> JobManager:
+def _load_execution_runtime() -> tuple[dict[str, Any], JobManager]:
     import tomllib
     from research_agent.jobs.config import platforms_from_settings
     from research_agent.jobs.config_contract import validate_job_config
@@ -44,9 +45,14 @@ def _job_manager(root: Path) -> JobManager:
             raise ValueError(f"invalid job runtime configuration: {config}: {exc}") from exc
         if len(_JOB_MANAGERS) >= _JOB_MANAGERS_MAX:
             _JOB_MANAGERS.pop(next(iter(_JOB_MANAGERS)))
-        cached = JobManager(platforms, default=default)
+        cached = (settings, JobManager(platforms, default=default))
         _JOB_MANAGERS[digest] = cached
-    return JobManager(cached.platforms, default=cached.default)
+    settings, manager = cached
+    return settings, JobManager(manager.platforms, default=manager.default)
+
+
+def _job_manager(root: Path) -> JobManager:
+    return _load_execution_runtime()[1]
 
 
 from research_agent.foundation.path_safety import has_symlink_component, lexical_path, path_has_symlink
@@ -317,10 +323,10 @@ def dispatch(operation: str, params: dict[str, Any]) -> dict[str, Any]:
         return platform_catalog(load_job_config(_job_config_path()))
     if operation == "resources":
         from datetime import datetime, timezone
-        from research_agent.jobs.config_contract import load_job_config, resolve_target, target_identity
-        settings = load_job_config(_job_config_path())
+        from research_agent.jobs.config_contract import resolve_target, target_identity
+        settings, runtime = _load_execution_runtime()
         name = resolve_target(settings, params.get("execution_target"))
-        probe = _job_manager(root).job_probe(JobSpec(command=("true",), cwd=root), platform=name)
+        probe = runtime.job_probe(JobSpec(command=("true",), cwd=root), platform=name)
         queue = probe.get("queue", {})
         return {"target": target_identity(name), "executor": settings["targets"][name]["executor"],
                 "available": probe["available"], "observed_at": datetime.now(timezone.utc).isoformat(),
@@ -328,16 +334,16 @@ def dispatch(operation: str, params: dict[str, Any]) -> dict[str, Any]:
                 "usage": queue.get("job_usage"), "memory_enforcement": queue.get("memory_enforcement"),
                 "scheduler_observation": queue or None, "error": probe.get("error")}
     if operation == "start":
-        from research_agent.jobs.config_contract import bound_target, load_job_config, target_identity
-        settings = load_job_config(_job_config_path())
+        from research_agent.jobs.config_contract import bound_target, target_identity
+        settings, runtime = _load_execution_runtime()
         actual = bound_target(settings, params.get("execution_target"), params.get("execution_context"))
         params["execution_target"] = target_identity(actual)
-        return _start(root, _job_manager(root), params, preparation=preparation,
+        return _start(root, runtime, params, settings=settings, preparation=preparation,
                       prepared_repeat=prepared_submission and bool(params.get("repeat")))
     if operation == "probe":
-        runtime = _job_manager(root)
-        from research_agent.jobs.config_contract import load_job_config, resolve_target
-        platform = resolve_target(load_job_config(_job_config_path()), params.get("execution_target"))
+        from research_agent.jobs.config_contract import resolve_target
+        settings, runtime = _load_execution_runtime()
+        platform = resolve_target(settings, params.get("execution_target"))
         if platform not in runtime.platforms:
             return {"platform": platform, "available": False, "reason": "platform adapter is not configured"}
         # Probe is a side-effect-free capability check and must never create or
@@ -446,9 +452,14 @@ def _commit_result(root, request):
         result_id = allocate_id(root, 'job_result', [receipt.job_id, value.get('status'), output_digest])
         from .job_state import execution_observation
         observation = execution_observation(root, receipt, value.get("status", {}))
+        binding = receipt.metadata.get("research_binding")
+        if binding is None:
+            research_binding = {"node_id": None, "node_revision": None}
+        else:
+            research_binding = {"node_id": binding["node_id"], "node_revision": binding["node_revision"]}
         result_receipt = {"schema_version": "job-result/2", "receipt_id": result_id,
             "workspace_id": receipt.workspace_id, "job_id": receipt.job_id,
-            **receipt.metadata.get("research_binding", {"node_id": None, "node_revision": None}),
+            **research_binding,
             "execution_state": value.get("status", {}).get("state"), "execution_observation": observation,
             "execution_observation_ref": observation["observation_id"],
             "collection_state": "complete" if value.get("output_validation", {}).get("complete") else "partial",
@@ -508,7 +519,7 @@ def _admit_start(root, params):
         return {"job_id":job_id,"state":"unknown","error":"dispatch already attempted; reconcile before resubmitting"}
 
 
-def _prepare_start(root, runtime, params, preparation=None, prepared_params=None):
+def _prepare_start(root, runtime, params, preparation=None, prepared_params=None, *, settings=None):
     replay = _admit_start(root, params)
     if replay is not None:
         return replay
@@ -533,7 +544,7 @@ def _prepare_start(root, runtime, params, preparation=None, prepared_params=None
             shutil.rmtree(staging_root)
     write_json(marker, ownership)
     try:
-        result = _stage_start(root, runtime, params, job_id, preparation, prepared_params)
+        result = _stage_start(root, runtime, params, job_id, preparation, prepared_params, settings=settings)
     except Exception:
         transaction = coordinator.get(intent_request_id)
         if not previous.exists() and not transaction:
@@ -545,7 +556,7 @@ def _prepare_start(root, runtime, params, preparation=None, prepared_params=None
     return result
 
 
-def _stage_start(root, runtime, params, job_id, preparation=None, prepared_params=None):
+def _stage_start(root, runtime, params, job_id, preparation=None, prepared_params=None, *, settings=None):
     staging_root = root / "runs/jobs" / job_id
     if {"input_evidence_basis", "research_binding", "user_task_id", "execution_item"} & set(params.get("metadata") or {}):
         raise ValueError("job_input_basis_runtime_only: declare input_artifact_ids and stage their actual files")
@@ -555,8 +566,11 @@ def _stage_start(root, runtime, params, job_id, preparation=None, prepared_param
     metadata = dict(prepared_params.get('metadata') or {})
     if 'submission' in prepared_params and metadata.get('execution_binding'):
         raise ValueError('prepared_override_forbidden: resource changes require a new preparation')
+    if settings is None:
+        from research_agent.jobs.config_contract import load_job_config
+        settings = load_job_config(_job_config_path())
     if not metadata.get('execution_binding'):
-        from research_agent.jobs.config_contract import SUBMISSION_FIELDS, load_job_config, resolve_submission
+        from research_agent.jobs.config_contract import SUBMISSION_FIELDS, resolve_submission
         # Registered entries carry their already resolved, verified submission.
         # Raw Jobs receive the same resolver before submission fingerprint commit.
         requested = {key: value for key, value in metadata.items() if key in SUBMISSION_FIELDS}
@@ -564,7 +578,7 @@ def _stage_start(root, runtime, params, job_id, preparation=None, prepared_param
             if requested:
                 raise ValueError('job_submission_ambiguous: use submission or metadata resource fields, not both')
             requested = prepared_params['submission']
-        submission = resolve_submission(load_job_config(_job_config_path()),
+        submission = resolve_submission(settings,
             _platform_name(prepared_params) or runtime.default,
             requested=requested)
         metadata.update(submission)
@@ -602,10 +616,10 @@ def _stage_start(root, runtime, params, job_id, preparation=None, prepared_param
     route = {key: value for key, value in target.config.items()
              if key in {"transport", "ssh_host", "ssh_config", "handler", "handler_environment", "work_root", "file_mode",
                         "connect_timeout_seconds", "command_timeout_seconds", "transfer_timeout_seconds"}}
-    target_digest = getattr(target, "target_config_digest", None)
-    target_driver = getattr(target, "driver", None)
-    target_scope = getattr(target, "scope", None)
-    target_cluster = getattr(target, "cluster_name", None)
+    target_digest = target.target_config_digest
+    target_driver = target.driver
+    target_scope = target.scope
+    target_cluster = target.cluster_name
     execution_content = {"command": list(spec.command), "inputs": input_manifest,
         "environment_digest": hashlib.sha256(json.dumps(dict(spec.env), sort_keys=True).encode()).hexdigest(),
         "outputs": [output.__dict__ for output in spec.outputs], "timeout_seconds": spec.timeout_seconds,
@@ -648,8 +662,7 @@ def _stage_start(root, runtime, params, job_id, preparation=None, prepared_param
                 "execution_fingerprint": execution_fingerprint,
                 "recovery": "Reuse job_status/collect or submit repeat with predecessor_job_id, reason and budget"}
 
-    from research_agent.jobs.config_contract import load_job_config
-    limit = load_job_config(_job_config_path())["targets"][target_name].get("limits", {}).get("max_in_flight")
+    limit = settings["targets"][target_name].get("limits", {}).get("max_in_flight")
     entry_active = [row for row in prior_intents if row["platform"] == target_name and active(row)]
     if limit is not None and len(entry_active) >= limit:
         return declined("execution_entry_capacity_reached", "entry", len(entry_active), limit, entry_active,
@@ -729,7 +742,7 @@ def _commit_dispatch(root, request):
     return intent
 
 
-def _start(root, runtime, params, preparation=None, *, prepared_repeat=False):
+def _start(root, runtime, params, preparation=None, *, prepared_repeat=False, settings=None):
     if not params.get("request_id"):
         raise ValueError("request_id_required: supply a stable request identity")
     coordinator = TransactionCoordinator(root)
@@ -760,9 +773,8 @@ def _start(root, runtime, params, preparation=None, *, prepared_repeat=False):
     # Validator expansion just observed the target; file/ref submissions carry
     # an older observation and require a new probe here.
     check_binding(prepared_params, probe=not bool(params.get("validator_id")))
-    runtime = _job_manager(root)
     with coordinator.locked():
-        prepared = _prepare_start(root, runtime, params, preparation, prepared_params)
+        prepared = _prepare_start(root, runtime, params, preparation, prepared_params, settings=settings)
     if isinstance(prepared, dict):
         return prepared
     spec, intent, request_id = prepared
@@ -779,16 +791,22 @@ def _start(root, runtime, params, preparation=None, *, prepared_repeat=False):
         bind(root, committed, params.get("session_id"))
         return result
     except Exception as error:
+        intent_update_error = None
         if receipt is None:
             failed = {**intent, "state": "unknown", "error": str(error)}
             try:
                 coordinator.commit_files(f"{request_id}:failed", "job.dispatch_failed", params, writes={_intent_path(root, spec.job_id): failed}, result=failed)
-            except Exception:
-                pass  # The durable dispatch intent still prevents resubmission.
+            except Exception as commit_exc:
+                # The durable dispatch intent still prevents resubmission, but
+                # surface why the failure marker could not be written.
+                intent_update_error = str(commit_exc)
+                sys.stderr.write(f"CoRAgent: failed to record dispatch failure for {spec.job_id}: {commit_exc}\n")
         failure = JobSubmissionError(
             f"submission_ambiguous: job {spec.job_id}: submission outcome requires reconciliation: {error}")
         failure.details = {"job_id": spec.job_id, "recovery": "job_reconcile",
                            "action_outcome": "unknown", "retryable_without_change": False}
+        if intent_update_error is not None:
+            failure.details["intent_update_error"] = intent_update_error
         if isinstance(getattr(error, "details", None), dict):
             failure.details["handler_error"] = error.details
         raise failure from error

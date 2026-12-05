@@ -35,8 +35,7 @@ async function run() {
   let retryMilliseconds = 1_000;
   while (!abortController.signal.aborted) {
     try {
-      await connectOnce();
-      retryMilliseconds = 1_000;
+      await connectOnce(() => { retryMilliseconds = 1_000; });
       if (!abortController.signal.aborted) throw new Error("CoRAgent Link disconnected");
     } catch (error) {
       if (abortController.signal.aborted) return;
@@ -47,7 +46,7 @@ async function run() {
   }
 }
 
-async function connectOnce() {
+async function connectOnce(onOpen = () => {}) {
   const token = (await readFile(options.tokenFile, "utf8")).trim();
   if (!new RegExp(`^${HOST_TOKEN_PREFIX}[A-Za-z0-9_-]{40,80}$`, "u").test(token)) throw new Error("Host token file is invalid");
   const socket = createWebSocket(linkWebSocketUrl(options.relayUrl), token);
@@ -76,7 +75,9 @@ async function connectOnce() {
       if (socket.protocol !== LINK_PROTOCOL) {
         socket.close(4000, "unexpected Link protocol");
         finish(new Error("Relay selected an unexpected WebSocket protocol"));
+        return;
       }
+      onOpen();
     });
     socket.addEventListener("message", (event) => {
       try {
@@ -120,6 +121,7 @@ function openLocalConnection(relay, connections, connectionId) {
     encode: (value) => encodeHostData(connectionId, value),
     send: (value) => relay.send(value),
     onOverflow: () => local.destroy(new Error("Relay backpressure limit exceeded")),
+    onError: (error) => local.destroy(error instanceof Error ? error : new Error(String(error))),
   });
   local.on("data", (chunk) => outgoing.enqueue(chunk));
   local.on("drain", () => flushLocalData(relay, connection));

@@ -9,6 +9,7 @@ from contextlib import contextmanager
 import fcntl
 import os
 from pathlib import Path
+import sys
 
 from research_agent.foundation.io import now_iso, read_json, write_json
 from research_agent.foundation.path_safety import lexical_path, path_has_symlink
@@ -107,17 +108,25 @@ class WorkspaceCatalog:
                     for child in sorted(root.iterdir()):
                         if child.name.startswith(".") or not child.is_dir() or child.is_symlink():
                             continue
+                        manifest_path = child / "workspace_manifest.json"
+                        if not manifest_path.exists() and not manifest_path.is_symlink():
+                            continue
                         try:
                             row = self._row(child)
-                        except (OSError, ValueError):
+                        except (OSError, ValueError) as exc:
+                            sys.stderr.write(f"CoRAgent: skipping invalid workspace {child}: {exc}\n")
                             continue
                         prior = rows.get(row["workspace_id"])
                         self._merge(rows, {**row, **({"label": prior["label"], "registered_at": prior["registered_at"]} if prior else {})})
             result = []
             for identity, row in rows.items():
+                source_root = Path(row["source_root"])
+                if not source_root.exists() and not source_root.is_symlink():
+                    continue
                 try:
                     current = self._row(row["source_root"], row)
-                except (OSError, ValueError):
+                except (OSError, ValueError) as exc:
+                    sys.stderr.write(f"CoRAgent: skipping unavailable registered workspace {identity} ({source_root}): {exc}\n")
                     continue
                 if current["workspace_id"] != identity:
                     raise WorkspaceCatalogError("Registered workspace identity changed: " + identity)

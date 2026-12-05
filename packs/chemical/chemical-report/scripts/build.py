@@ -60,6 +60,20 @@ def main():
                  'Source file digests and input bindings are in report.json.'])
     with (out/'report.md').open('x') as stream:
         stream.write('\n'.join(text)+'\n')
+    manifest_files = []
+    for name in ('report.json', 'report.md'):
+        member = out / name
+        manifest_files.append({
+            'ref': name,
+            'sha256': 'sha256:' + hashlib.sha256(member.read_bytes()).hexdigest(),
+            'size_bytes': member.stat().st_size,
+        })
+    manifest = {
+        'schema_version': 'ts-report-package/5',
+        'files': manifest_files,
+    }
+    with (out/'package_manifest.json').open('x') as stream:
+        stream.write(json.dumps(manifest, indent=2, ensure_ascii=False, allow_nan=False) + '\n')
 
 
 if __name__=='__main__':main()

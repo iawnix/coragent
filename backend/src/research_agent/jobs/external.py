@@ -45,6 +45,10 @@ class ExternalJobPlatform(StagedJobPlatform):
         root = config.get("work_root")
         if not isinstance(root, str) or not Path(root).is_absolute():
             raise ValueError("external target requires an absolute work_root")
+        self.driver = "external"
+        self.scope = "local"
+        self.cluster_name = None
+        self.target_config_digest = None
         super().__init__({**config, "transport": transport}, platform_name=platform_name)
 
     def _invoke(self, request):
@@ -142,8 +146,8 @@ class ExternalJobPlatform(StagedJobPlatform):
                     "file_mode": self.file_mode, "remote_dir": directory, "scratch_path": scratch,
                     "execution_timeout_seconds": timeout, "external_request": request,
                     "transport": self.transport.name, "driver": "external", "target_name": self.name,
-                    "scope": getattr(self, "scope", "local"), "cluster_name": getattr(self, "cluster_name", None),
-                    "target_config_digest": getattr(self, "target_config_digest", None)}
+                    "scope": self.scope, "cluster_name": self.cluster_name,
+                    "target_config_digest": self.target_config_digest}
         self._write(spec.cwd / "spec.json", {"command": list(spec.command), "cwd": str(spec.cwd),
                     "outputs": [output.__dict__ for output in spec.outputs], "metadata": metadata,
                     "workspace_id": spec.workspace_id, "remote_dir": directory})
@@ -172,7 +176,7 @@ class ExternalJobPlatform(StagedJobPlatform):
             'workspace_id': spec.workspace_id, 'metadata': {
                 **spec.metadata, 'file_mode': self.file_mode, 'driver': 'external',
                 'target_name': self.name, 'transport': self.transport.name,
-                'target_config_digest': getattr(self, 'target_config_digest', None)}}
+                'target_config_digest': self.target_config_digest}}
         metadata = {**saved['metadata'], 'submission_error': error}
         # Save evidence before the receipt so an interrupted receipt write can
         # recover locally, without contacting an unavailable submission host.
@@ -191,7 +195,7 @@ class ExternalJobPlatform(StagedJobPlatform):
         if metadata.get('file_mode', 'staged') != self.file_mode:
             raise ValueError('external file_mode changed; restore the original target to reconcile')
         recorded = metadata.get("target_config_digest")
-        if recorded != getattr(self, "target_config_digest", None):
+        if recorded != self.target_config_digest:
             raise ValueError("external target configuration changed; restore the original target to reconcile")
 
     def recover_receipt(self, job_id, cwd):
@@ -218,21 +222,34 @@ class ExternalJobPlatform(StagedJobPlatform):
     def status(self, receipt):
         try:
             self._check_target(receipt.metadata)
-            rejected = receipt.metadata.get('submission_error')
-            if rejected:
-                return JobStatus(receipt.job_id, JobState.FAILED, self.name, finished_at=receipt.submitted_at,
-                                 error=rejected['message'], diagnostics={'submission_error': rejected})
-            path = Path(receipt.cwd) / "status.json"
-            if path.exists():
+        except ValueError as exc:
+            return JobStatus(receipt.job_id, JobState.UNKNOWN, self.name, error=str(exc))
+        rejected = receipt.metadata.get('submission_error')
+        if rejected:
+            return JobStatus(receipt.job_id, JobState.FAILED, self.name, finished_at=receipt.submitted_at,
+                             error=rejected['message'], diagnostics={'submission_error': rejected})
+        path = Path(receipt.cwd) / "status.json"
+        if path.exists():
+            try:
                 saved = json.loads(path.read_text())
-                if saved.get("job_id") == receipt.job_id and JobState(saved["state"]) in TERMINAL:
-                    if self.shared and JobState(saved['state']) == JobState.SUCCEEDED:
+                if not isinstance(saved, dict) or not isinstance(saved.get("state"), str):
+                    raise ValueError("invalid cached status.json")
+                saved_state = JobState(saved["state"])
+                if saved.get("job_id") == receipt.job_id and saved_state in TERMINAL:
+                    if self.shared and saved_state == JobState.SUCCEEDED:
                         self.shared.check_receipt(receipt, success=True)
-                    return JobStatus(**{**saved, "state": JobState(saved["state"])})
-            value = self._invoke(self._request(receipt, "status"))
+                    return JobStatus(**{**saved, "state": saved_state})
+            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+                return JobStatus(receipt.job_id, JobState.UNKNOWN, self.name, error=str(exc))
+        request = self._request(receipt, "status")
+        try:
+            value = self._invoke(request)
             if self._identity(value) != receipt.metadata["scheduler_id"]:
                 raise ValueError("external status identity mismatch")
-            state = JobState(value["state"])
+            raw_state = value.get("state")
+            if not isinstance(raw_state, str):
+                raise ValueError("external status missing state")
+            state = JobState(raw_state)
             if state == JobState.COLLECTED:
                 raise ValueError("collection is owned by the Job manager")
             if state == JobState.CREATED:
@@ -257,7 +274,7 @@ class ExternalJobPlatform(StagedJobPlatform):
         except ExternalHandlerError as exc:
             return JobStatus(receipt.job_id, JobState.UNKNOWN, self.name, error=str(exc),
                              diagnostics={'handler_error': exc.details})
-        except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError) as exc:
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
             return JobStatus(receipt.job_id, JobState.UNKNOWN, self.name, error=str(exc))
 
     def cancel(self, receipt):

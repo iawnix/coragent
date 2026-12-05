@@ -13,25 +13,23 @@ from typing import Any
 def _email_scripts() -> Path:
     configured = os.environ.get("CORAGENT_EMAIL_SKILL", "").strip()
     if configured:
-        return Path(configured).expanduser().resolve(strict=True)
+        path = Path(configured).expanduser().resolve(strict=True)
+        if not (path / "notify_lib").is_dir():
+            raise FileNotFoundError(f"CORAGENT_EMAIL_SKILL does not contain notify_lib: {path}")
+        return path
     candidates: list[Path] = []
     package_root = os.environ.get("CORAGENT_PACKAGE_ROOT", "").strip()
     if package_root:
         candidates.append(Path(package_root).expanduser() / "skills" / "core" / "email" / "scripts")
     install_root = os.environ.get("CORAGENT_INSTALL_ROOT", "").strip()
     if install_root:
-        root = Path(install_root).expanduser()
-        candidates.append(root / "current" / "agent" / "skills" / "core" / "email" / "scripts")
-        candidates.append(root / "current" / "skills" / "core" / "email" / "scripts")
+        candidates.append(Path(install_root).expanduser() / "current" / "agent" / "skills" / "core" / "email" / "scripts")
     here = Path(__file__).resolve()
     if len(here.parents) > 4:
         # Source checkout: packs/chemical/chemical-report/scripts/email_delivery.py -> <repo>/skills/core/email/scripts
         candidates.append(here.parents[4] / "skills" / "core" / "email" / "scripts")
         # Installed pack: <install_root>/packs/chemical/chemical-report/scripts/email_delivery.py -> <install_root>/current/agent/...
         candidates.append(here.parents[4] / "current" / "agent" / "skills" / "core" / "email" / "scripts")
-    if len(here.parents) > 3:
-        # Legacy skills/chemical/ layout fallback.
-        candidates.append(here.parents[3] / "core" / "email" / "scripts")
     for candidate in candidates:
         if (candidate / "notify_lib").is_dir():
             return candidate.resolve()
@@ -40,13 +38,14 @@ def _email_scripts() -> Path:
     )
 
 
-EMAIL_SCRIPTS = _email_scripts()
-if str(EMAIL_SCRIPTS) not in sys.path:
-    sys.path.insert(0, str(EMAIL_SCRIPTS))
-
-from notify_lib import delivery  # noqa: E402
-from notify_lib.errors import notification_error_payload  # noqa: E402
-from notify_lib.artifacts import workspace_path, sha256_path  # noqa: E402
+def _notify_lib():
+    scripts_dir = _email_scripts()
+    if str(scripts_dir) not in sys.path:
+        sys.path.insert(0, str(scripts_dir))
+    from notify_lib import delivery
+    from notify_lib.artifacts import sha256_path, workspace_path
+    from notify_lib.errors import notification_error_payload
+    return delivery, notification_error_payload, workspace_path, sha256_path
 
 
 REPORT_EVENTS = frozenset({
@@ -59,6 +58,7 @@ REPORT_EVENTS = frozenset({
 
 
 def _report_request(path: Path, workspace: Path) -> dict[str, Any]:
+    delivery, _, _, _ = _notify_lib()
     value = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(value, dict):
         raise ValueError("report email request must be an object")
@@ -88,6 +88,7 @@ def _validated_report_refs(
     workspace: Path,
     refs: Any,
 ) -> tuple[list[str], list[dict[str, str]]]:
+    _, _, workspace_path, sha256_path = _notify_lib()
     if not isinstance(refs, list) or len(refs) > 8:
         raise ValueError("report_refs must be an array with at most 8 entries")
     attachments: list[str] = []
@@ -103,6 +104,7 @@ def _validated_report_refs(
 
 
 def _validate_report_manifest(workspace: Path, ref: str, path: Path) -> None:
+    _, _, workspace_path, sha256_path = _notify_lib()
     parts = ref.split("/")
     if len(parts) < 3:
         raise ValueError("report email attachments must belong to a report package")
@@ -110,11 +112,8 @@ def _validate_report_manifest(workspace: Path, ref: str, path: Path) -> None:
     member_ref = "/".join(parts[2:])
     manifest_ref = f"{package_ref}/package_manifest.json"
     _, manifest_path = workspace_path(workspace, manifest_ref, must_exist=False, allow_existing=True)
-    # Legacy report builders may emit a report directory without a package
-    # manifest. The report layer still pins the file digest; once a manifest
-    # exists, membership and its digest are mandatory.
     if not manifest_path.exists():
-        return
+        raise ValueError(f"report package manifest is missing: {manifest_ref}")
     try:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
@@ -133,6 +132,7 @@ def _validate_report_manifest(workspace: Path, ref: str, path: Path) -> None:
 
 
 def prepare_report_email(root: Path, request_file: Path) -> dict[str, Any]:
+    delivery, _, _, _ = _notify_lib()
     workspace = root.resolve(strict=True)
     request = _report_request(request_file, workspace)
     generic = {
@@ -152,6 +152,7 @@ def prepare_report_email(root: Path, request_file: Path) -> dict[str, Any]:
 
 def _validate_prepared_report_email(root: Path, request_file: Path) -> dict[str, Any]:
     """Validate the domain contract carried by a prepared generic message."""
+    delivery, _, _, _ = _notify_lib()
     value = json.loads(request_file.read_text(encoding="utf-8"))
     if not isinstance(value, dict):
         raise ValueError("prepared report email must be an object")
@@ -181,11 +182,13 @@ def _validate_prepared_report_email(root: Path, request_file: Path) -> dict[str,
 
 def send_report_email(root: Path, request_file: Path) -> dict[str, Any]:
     """Revalidate report policy, then delegate delivery to generic SMTP."""
+    delivery, _, _, _ = _notify_lib()
     _validate_prepared_report_email(root, request_file)
     return delivery.send_email(root, request_file)
 
 
 def _journal(root: Path, command: str, result: dict[str, Any], request_file: Path | None) -> dict[str, Any]:
+    _, _, workspace_path, _ = _notify_lib()
     try:
         from research_agent.application.delivery_evidence import record_delivery_evidence
 
@@ -206,7 +209,7 @@ def _journal(root: Path, command: str, result: dict[str, Any], request_file: Pat
                                          receipt_ref=receipt_ref, identity=identity)
         if error:
             return {**result, "journal_error": error}
-    except Exception as error:
+    except (OSError, ValueError, RuntimeError) as error:
         return {**result, "journal_error": str(error)}
     return result
 
@@ -219,6 +222,7 @@ def main() -> int:
     parser.add_argument("--output", required=True)
     parser.add_argument("--receipt-ref")
     args = parser.parse_args()
+    delivery, notification_error_payload, workspace_path, _ = _notify_lib()
     root = Path(args.root).resolve()
     request_file = Path(args.request_file) if args.request_file else None
     try:

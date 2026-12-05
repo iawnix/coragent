@@ -20,7 +20,10 @@ export function createJobEvents({ listWorkspaces, clients, epoch }) {
         const root = join(project.root, "operations", "monitors");
         if (!await isPhysicalDirectory(root)) continue;
         let registrations;
-        try { registrations = await readdir(root, { withFileTypes: true }); } catch { continue; }
+        try { registrations = await readdir(root, { withFileTypes: true }); } catch (error) {
+          if (error?.code !== "ENOENT") process.stderr.write(`CoRAgent Host: failed to list monitors in ${root}: ${error?.message || error}\n`);
+          continue;
+        }
         for (const registration of registrations) {
           if (!registration.isDirectory() || !MONITOR_ID.test(registration.name)) continue;
           const registrationRoot = join(root, registration.name);
@@ -28,12 +31,18 @@ export function createJobEvents({ listWorkspaces, clients, epoch }) {
           const registrationPath = join(registrationRoot, "binding.json");
           if (!await isPhysicalFile(registrationPath)) continue;
           let binding;
-          try { binding = JSON.parse(await readFile(registrationPath, "utf8")); } catch { continue; }
+          try { binding = JSON.parse(await readFile(registrationPath, "utf8")); } catch (error) {
+            if (error?.code !== "ENOENT") process.stderr.write(`CoRAgent Host: skipping unreadable monitor binding ${registrationPath}: ${error?.message || error}\n`);
+            continue;
+          }
           if (!validMonitorBinding(binding, registration.name, identity)) continue;
           const eventsRoot = join(registrationRoot, "events");
           if (!await isPhysicalDirectory(eventsRoot)) continue;
           let entries;
-          try { entries = await readdir(eventsRoot, { withFileTypes: true }); } catch { continue; }
+          try { entries = await readdir(eventsRoot, { withFileTypes: true }); } catch (error) {
+            if (error?.code !== "ENOENT") process.stderr.write(`CoRAgent Host: failed to list monitor events in ${eventsRoot}: ${error?.message || error}\n`);
+            continue;
+          }
           for (const entry of entries) {
             if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
             const eventId = entry.name.slice(0, -5);
@@ -46,7 +55,10 @@ export function createJobEvents({ listWorkspaces, clients, epoch }) {
             const marker = `${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}:${bindingMarker}`;
             if (monitorFiles.get(path) === marker) continue;
             let event;
-            try { event = JSON.parse(await readFile(path, "utf8")); } catch { continue; }
+            try { event = JSON.parse(await readFile(path, "utf8")); } catch (error) {
+              if (error?.code !== "ENOENT") process.stderr.write(`CoRAgent Host: skipping unreadable monitor event ${path}: ${error?.message || error}\n`);
+              continue;
+            }
             // A workspace can contain hand-written or stale monitor files.
             // Do not relay them to Phone clients unless the file, registration,
             // and workspace identity all agree.
@@ -75,7 +87,10 @@ async function isPhysicalDirectory(path) {
   try {
     const info = await lstat(path);
     return info.isDirectory() && !info.isSymbolicLink() && await realpath(path) === path;
-  } catch {
+  } catch (error) {
+    if (error?.code !== "ENOENT" && error?.code !== "ENOTDIR") {
+      process.stderr.write(`CoRAgent Host: failed to stat directory ${path}: ${error?.message || error}\n`);
+    }
     return false;
   }
 }
@@ -84,7 +99,10 @@ async function isPhysicalFile(path) {
   try {
     const info = await lstat(path);
     return info.isFile() && !info.isSymbolicLink() && await realpath(path) === path;
-  } catch {
+  } catch (error) {
+    if (error?.code !== "ENOENT" && error?.code !== "ENOTDIR") {
+      process.stderr.write(`CoRAgent Host: failed to stat file ${path}: ${error?.message || error}\n`);
+    }
     return false;
   }
 }
@@ -94,7 +112,10 @@ async function physicalFileInfo(path) {
     const info = await lstat(path);
     if (!info.isFile() || info.isSymbolicLink() || await realpath(path) !== path) return null;
     return info;
-  } catch {
+  } catch (error) {
+    if (error?.code !== "ENOENT" && error?.code !== "ENOTDIR") {
+      process.stderr.write(`CoRAgent Host: failed to stat file ${path}: ${error?.message || error}\n`);
+    }
     return null;
   }
 }
@@ -108,7 +129,10 @@ async function monitorWorkspaceIdentity(project) {
     if (manifest.state !== "ready") return null;
     const canonical = manifest.workspace_id;
     return { route: project.workspace_id, canonical };
-  } catch {
+  } catch (error) {
+    if (error?.code !== "ENOENT") {
+      process.stderr.write(`CoRAgent Host: skipping workspace manifest ${manifestPath}: ${error?.message || error}\n`);
+    }
     return null;
   }
 }

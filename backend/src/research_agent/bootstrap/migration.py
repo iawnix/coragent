@@ -13,6 +13,7 @@ import stat
 import sys
 import tempfile
 
+from research_agent.bootstrap.installation_maintenance import InstallationMaintenance
 from research_agent.bootstrap.layout import SCHEMA, paths as app_paths
 from research_agent.configuration.configuration import atomic_write
 
@@ -73,16 +74,13 @@ def _remove_readonly_tree(path: Path) -> int:
     if path.is_symlink() or path.is_file():
         try:
             reclaimed = path.lstat().st_size
-        except OSError:
-            pass
-        path.unlink(missing_ok=True)
+            path.unlink()
+        except FileNotFoundError:
+            return 0
         return reclaimed
     for current, dirs, files in os.walk(path, topdown=False, followlinks=False):
         current_path = Path(current)
-        try:
-            current_path.chmod(0o700)
-        except OSError:
-            pass
+        current_path.chmod(0o700)
         for name in files:
             target = current_path / name
             try:
@@ -90,7 +88,7 @@ def _remove_readonly_tree(path: Path) -> int:
                 if not target.is_symlink():
                     target.chmod(0o600)
                 target.unlink()
-            except OSError:
+            except FileNotFoundError:
                 pass
         for name in dirs:
             target = current_path / name
@@ -100,12 +98,14 @@ def _remove_readonly_tree(path: Path) -> int:
                 else:
                     target.chmod(0o700)
                     target.rmdir()
-            except OSError:
+            except FileNotFoundError:
                 pass
     try:
         path.rmdir()
-    except OSError:
-        shutil.rmtree(path, ignore_errors=True)
+    except FileNotFoundError:
+        pass
+    if path.exists() or path.is_symlink():
+        raise OSError(f"failed to remove directory tree: {path}")
     return reclaimed
 
 
@@ -210,10 +210,46 @@ def backup_installation(
     }
 
 
+def _rewrite_path_string(value: str, old_cwd: str, new_cwd: str) -> str:
+    if value == old_cwd:
+        return new_cwd
+    if value.startswith(old_cwd + "/"):
+        return new_cwd + value[len(old_cwd):]
+    return value
+
+
+def _rewrite_json_paths(value: object, old_cwd: str, new_cwd: str, *, key_name: str | None = None) -> tuple[object, bool]:
+    # Never rewrite free-form conversation message text.
+    if key_name in {"content", "text", "prompt", "message", "messages", "reasoning", "thinking"}:
+        return value, False
+    if isinstance(value, str):
+        updated = _rewrite_path_string(value, old_cwd, new_cwd)
+        return updated, updated != value
+    if isinstance(value, list):
+        changed = False
+        result = []
+        for item in value:
+            new_item, item_changed = _rewrite_json_paths(item, old_cwd, new_cwd)
+            result.append(new_item)
+            changed = changed or item_changed
+        return (result if changed else value), changed
+    if isinstance(value, dict):
+        changed = False
+        result = {}
+        for key, item in value.items():
+            new_item, item_changed = _rewrite_json_paths(item, old_cwd, new_cwd, key_name=str(key).lower())
+            result[key] = new_item
+            changed = changed or item_changed
+        return (result if changed else value), changed
+    return value, False
+
+
 def _rebind_sqlite_cwd(db_path: Path, old_cwd: str, new_cwd: str, *, dry_run: bool) -> int:
     """Update persisted workspace cwd strings inside a Pi 1.4 durable SQLite database."""
     if not db_path.is_file() or db_path.is_symlink() or old_cwd == new_cwd:
         return 0
+    old_prefix = old_cwd.rstrip("/") or "/"
+    new_prefix = new_cwd.rstrip("/") or "/"
     conn = sqlite3.connect(str(db_path), timeout=15)
     updated_rows = 0
     try:
@@ -221,16 +257,29 @@ def _rebind_sqlite_cwd(db_path: Path, old_cwd: str, new_cwd: str, *, dry_run: bo
         updates: list[tuple[str, str, list[tuple[int, str]]]] = []
         for table in tables:
             columns = [row[1] for row in conn.execute(f'PRAGMA table_info("{table}")')]
-            text_cols = [col for col in columns if col.lower() in {"cwd", "data", "payload", "body", "value", "doc", "json", "state", "content", "meta"}]
+            text_cols = [col for col in columns if col.lower() in {"cwd", "data", "payload", "value", "doc", "json", "state", "meta"}]
             if not text_cols:
                 continue
             for col in text_cols:
-                try:
-                    rows = conn.execute(f'SELECT rowid, "{col}" FROM "{table}" WHERE typeof("{col}") = "text" AND instr("{col}", ?) > 0', (old_cwd,)).fetchall()
-                except sqlite3.Error:
-                    continue
-                if rows:
-                    replaced = [(rowid, text.replace(old_cwd, new_cwd)) for rowid, text in rows]
+                rows = conn.execute(
+                    f'SELECT rowid, "{col}" FROM "{table}" WHERE typeof("{col}") = "text" AND instr("{col}", ?) > 0',
+                    (old_prefix,),
+                ).fetchall()
+                replaced: list[tuple[int, str]] = []
+                for rowid, text in rows:
+                    if col.lower() == "cwd":
+                        new_text = _rewrite_path_string(text, old_prefix, new_prefix)
+                    else:
+                        try:
+                            parsed = json.loads(text)
+                        except ValueError:
+                            new_text = _rewrite_path_string(text, old_prefix, new_prefix)
+                        else:
+                            rewritten, changed = _rewrite_json_paths(parsed, old_prefix, new_prefix)
+                            new_text = json.dumps(rewritten, ensure_ascii=False) if changed else text
+                    if new_text != text:
+                        replaced.append((rowid, new_text))
+                if replaced:
                     updates.append((table, col, replaced))
                     updated_rows += len(replaced)
         if updates and not dry_run:
@@ -255,6 +304,28 @@ def rebind_installation(
 ) -> dict[str, object]:
     """Rebind installation metadata, workspace manifests, catalog, and Pi sessions to new paths."""
     layout = app_paths(install_root)
+    maintenance = None if dry_run else InstallationMaintenance(layout.root).acquire(defer=True)
+    try:
+        if maintenance is not None and maintenance.repairing:
+            raise RuntimeError("installation_maintenance_required: finish or repair the installation before rebinding")
+        return _rebind_installation_unlocked(
+            layout,
+            new_workspace_root=new_workspace_root,
+            old_workspace_root=old_workspace_root,
+            dry_run=dry_run,
+        )
+    finally:
+        if maintenance is not None:
+            maintenance.close()
+
+
+def _rebind_installation_unlocked(
+    layout,
+    *,
+    new_workspace_root: str | Path | None = None,
+    old_workspace_root: str | Path | None = None,
+    dry_run: bool = False,
+) -> dict[str, object]:
     doc = layout.configuration.read(required=False)
     prior_ws_root = (
         Path(old_workspace_root).expanduser().resolve()
@@ -398,6 +469,22 @@ def gc_installation(
     if keep_releases < 1:
         raise ValueError("keep_releases must be >= 1")
     layout = app_paths(install_root)
+    maintenance = None if dry_run else InstallationMaintenance(layout.root).acquire(defer=True)
+    try:
+        if maintenance is not None and maintenance.repairing:
+            raise RuntimeError("installation_maintenance_required: finish or repair the installation before running gc")
+        return _gc_installation_locked(layout, keep_releases=keep_releases, dry_run=dry_run)
+    finally:
+        if maintenance is not None:
+            maintenance.close()
+
+
+def _gc_installation_locked(
+    layout,
+    *,
+    keep_releases: int = 2,
+    dry_run: bool = False,
+) -> dict[str, object]:
     active_release: str | None = None
     if layout.current.is_symlink():
         active_release = layout.current.resolve().name
@@ -405,18 +492,22 @@ def gc_installation(
     active_kernels: set[str] = set()
 
     if layout.install_state.is_file():
-        try:
-            state = json.loads(layout.install_state.read_text(encoding="utf-8"))
-            if isinstance(state.get("current_release_id"), str):
-                active_release = active_release or state["current_release_id"]
-            manifest_path = state.get("runtime_manifest")
-            if isinstance(manifest_path, str) and Path(manifest_path).is_file():
-                env_doc = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
-                kernel = env_doc.get("kernel_env_prefix")
-                if isinstance(kernel, str):
-                    active_kernels.add(Path(kernel).name)
-        except (OSError, ValueError):
-            pass
+        state = json.loads(layout.install_state.read_text(encoding="utf-8"))
+        if not isinstance(state, dict):
+            raise ValueError(f"invalid installation state file: {layout.install_state}")
+        if isinstance(state.get("current_release_id"), str):
+            active_release = active_release or state["current_release_id"]
+        manifest_path = state.get("runtime_manifest")
+        if isinstance(manifest_path, str):
+            manifest = Path(manifest_path)
+            if not manifest.is_file():
+                raise FileNotFoundError(f"referenced runtime manifest is missing: {manifest}")
+            env_doc = json.loads(manifest.read_text(encoding="utf-8"))
+            if not isinstance(env_doc, dict):
+                raise ValueError(f"invalid runtime manifest: {manifest}")
+            kernel = env_doc.get("kernel_env_prefix")
+            if isinstance(kernel, str):
+                active_kernels.add(Path(kernel).name)
 
     removed_releases: list[str] = []
     removed_pi: list[str] = []
@@ -426,12 +517,16 @@ def gc_installation(
     kept_releases: set[str] = set()
     if active_release:
         kept_releases.add(active_release)
+    pi_pins_complete = True
     if layout.releases.is_dir():
         candidates = sorted(
             (p for p in layout.releases.iterdir() if p.is_dir() and not p.is_symlink() and not p.name.startswith(".")),
             key=lambda p: p.stat().st_mtime,
             reverse=True,
         )
+        candidate_names = {rel.name for rel in candidates}
+        if active_release and active_release not in candidate_names:
+            pi_pins_complete = False
         for rel in candidates:
             if len(kept_releases) < keep_releases:
                 kept_releases.add(rel.name)
@@ -439,26 +534,27 @@ def gc_installation(
             if rel.name in kept_releases:
                 pin_file = rel / "agent/packaging/coragent_packaging/pi/source.json"
                 if pin_file.is_file():
-                    try:
-                        commit = json.loads(pin_file.read_text(encoding="utf-8")).get("commit")
-                        if isinstance(commit, str):
-                            active_pi_commits.add(commit)
-                    except (OSError, ValueError):
-                        pass
+                    pin_doc = json.loads(pin_file.read_text(encoding="utf-8"))
+                    commit = pin_doc.get("commit") if isinstance(pin_doc, dict) else None
+                    if not isinstance(commit, str) or not commit:
+                        raise ValueError(f"invalid Pi pin file: {pin_file}")
+                    active_pi_commits.add(commit)
+                else:
+                    pi_pins_complete = False
                 continue
-            removed_releases.append(rel.name)
             if not dry_run:
                 reclaimed_bytes += _remove_readonly_tree(rel)
+            removed_releases.append(rel.name)
 
-    if layout.pi_runtime.is_dir() and active_pi_commits:
+    if layout.pi_runtime.is_dir() and pi_pins_complete and active_pi_commits:
         for entry in sorted(layout.pi_runtime.iterdir()):
             if not entry.is_dir() or entry.is_symlink() or entry.name.startswith("."):
                 continue
             if entry.name in active_pi_commits:
                 continue
-            removed_pi.append(entry.name)
             if not dry_run:
                 reclaimed_bytes += _remove_readonly_tree(entry)
+            removed_pi.append(entry.name)
 
     kernels_dir = layout.env_root / "kernels"
     if kernels_dir.is_dir() and active_kernels:
@@ -467,9 +563,9 @@ def gc_installation(
                 continue
             if entry.name in active_kernels:
                 continue
-            removed_kernels.append(entry.name)
             if not dry_run:
                 reclaimed_bytes += _remove_readonly_tree(entry)
+            removed_kernels.append(entry.name)
 
     return {
         "ok": True,

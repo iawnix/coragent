@@ -45,7 +45,7 @@ export function createRequestStore(stateRoot) {
       let previous;
       try { previous = JSON.parse(await readFile(path, "utf8")); } catch (error) { if (error.code !== "ENOENT") throw error; }
       if (previous && previous.digest !== digest) throw protocolError("request_id_reused", "An idempotency key was reused with different parameters");
-      if (["completed", "uncertain"].includes(previous?.state)) return { ...previous.result, duplicate: true };
+      if (previous?.state === "completed") return { ...previous.result, duplicate: true };
       // Input never enters this store. Other Host mutations retain uncertainty
       // after a crash instead of silently repeating a side effect.
       if (previous?.state === "pending") throw protocolError("request_uncertain", "Host stopped while applying this request; inspect current state before retrying");

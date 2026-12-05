@@ -37,6 +37,7 @@ export function createWebSocketForwarder({
   lowWaterBytes = LINK_LOW_WATER_BYTES,
   maxQueueBytes = MAX_BUFFERED_BYTES,
   onOverflow = () => {},
+  onError = (error) => { throw error; },
 }) {
   const pauseOwner = {};
   const queue = [];
@@ -71,6 +72,11 @@ export function createWebSocketForwarder({
     onOverflow();
   };
 
+  const fail = (error) => {
+    stop();
+    onError(error);
+  };
+
   const flush = () => {
     if (closed) return;
     if (!targetOpen()) {
@@ -88,8 +94,8 @@ export function createWebSocketForwarder({
         queuedBytes -= value.byteLength;
         send(value);
       }
-    } catch {
-      overflow();
+    } catch (error) {
+      fail(error);
       return;
     }
     if (queue.length > 0 || targetBuffered() > lowWaterBytes) {
@@ -102,13 +108,7 @@ export function createWebSocketForwarder({
 
   const enqueue = (value) => {
     if (closed || !targetOpen()) return false;
-    let encoded;
-    try {
-      encoded = encode(value);
-    } catch {
-      overflow();
-      return false;
-    }
+    const encoded = encode(value);
     if (queue.length > 0 || targetBuffered() >= maxBufferedBytes) {
       if (queuedBytes + encoded.byteLength > maxQueueBytes) {
         overflow();
@@ -122,8 +122,8 @@ export function createWebSocketForwarder({
     }
     try {
       send(encoded);
-    } catch {
-      overflow();
+    } catch (error) {
+      fail(error);
       return false;
     }
     if (targetBuffered() >= maxBufferedBytes) {

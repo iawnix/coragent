@@ -184,6 +184,10 @@ export function createRelayServer({ statePath, listenHost = "127.0.0.1", port = 
       target: socket,
       send: (value) => socket.send(value, { binary: true }),
       onOverflow: () => socket.close(4002, "Link backpressure limit exceeded"),
+      onError: (error) => {
+        logger.warn?.(`CoRAgent Link Relay failed to forward to device: ${safeMessage(error)}`);
+        socket.close(1011, "Link forward failed");
+      },
     });
     active.deviceToHost = createWebSocketForwarder({
       source: socket,
@@ -191,6 +195,10 @@ export function createRelayServer({ statePath, listenHost = "127.0.0.1", port = 
       encode: (value) => encodeHostData(connectionId, value),
       send: (value) => host.socket.send(value, { binary: true }),
       onOverflow: () => socket.close(4002, "Link backpressure limit exceeded"),
+      onError: (error) => {
+        logger.warn?.(`CoRAgent Link Relay failed to forward to host: ${safeMessage(error)}`);
+        socket.close(1011, "Link forward failed");
+      },
     });
     devices.set(identity.deviceId, active);
     host.connections.set(connectionId, active);

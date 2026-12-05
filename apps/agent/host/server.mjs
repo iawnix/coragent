@@ -32,7 +32,7 @@ export async function startCoRAgentHost(options) {
     jobToken,
   } = options;
   if (!sessionBackend) throw protocolError("native_backend_required", "CoRAgent Host requires the Native Pi Harness backend");
-  sessionBackend.setHostSocket?.(socketPath);
+  sessionBackend.setHostSocket(socketPath);
   for (const [name, value] of Object.entries({ socketPath, workspaceRoot, stateRoot })) {
     if (typeof value !== "string" || !value.startsWith("/")) throw new TypeError(`${name} must be absolute`);
   }
@@ -107,6 +107,7 @@ export async function startCoRAgentHost(options) {
     clients.add(client);
     client.peer.on("close", () => {
       clients.delete(client);
+      sessions.onClientClose(client);
     });
   });
   let monitorTimer = null;
@@ -143,7 +144,9 @@ export async function startCoRAgentHost(options) {
     // the cursor before accepting clients so restarting Host does not replay
     // historical monitor files; clients recover state through monitor/overview.
     await scanMonitorFiles({ notify: false });
-    monitorTimer = monitorAvailable && monitorPollMs > 0 ? setInterval(() => void pollMonitors().catch(() => {}), monitorPollMs) : null;
+    monitorTimer = monitorAvailable && monitorPollMs > 0 ? setInterval(() => void pollMonitors().catch(cause => {
+      process.stderr.write(`CoRAgent Host: monitor poll failed: ${cause?.message || cause}\n`);
+    }), monitorPollMs) : null;
     monitorTimer?.unref();
   } catch (cause) {
     await rollbackStartup();

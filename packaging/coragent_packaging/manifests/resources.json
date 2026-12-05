@@ -20,7 +20,7 @@
     "skills/core/batch-schedulers/references/tri.md": "sha256:7e91d325ba4b9e53f5b38d44d6af4e097aebfa93362e060f4570c2a376ad1b97",
     "skills/core/batch-schedulers/references/tri.zh-CN.md": "sha256:d1e64bbbc29d9b94a95e43a8c3c2e185bdf499f918258c3afaa394c278216bfd",
     "skills/core/batch-schedulers/scripts/batch.py": "sha256:1b60789e4360822a5f2dc70142c95462d6160b009d239998ee8739053739d624",
-    "skills/core/batch-schedulers/scripts/tri.py": "sha256:af577fcb2f3076b128100873c40d5e09bd0d2001fa0b86f7f820266a5465063d",
+    "skills/core/batch-schedulers/scripts/tri.py": "sha256:f19df1fc94b4aea733897065988d28f839156d925282fea3229b061df554a5c9",
     "skills/core/email/SKILL.md": "sha256:0742bf0c82877dba8b899671e368da7cafcfb58774fe5544019f5108942046b6",
     "skills/core/email/SKILL.zh-CN.md": "sha256:0cd941e7d36494c55c5417549390845635670c7697a9ddb38542b8fa12584e64",
     "skills/core/email/references/email_delivery.md": "sha256:8ab5c7a18d0d0bb4237ca2e84fb01cb2a096b8a97724202e765cd7e5ea9da66d",

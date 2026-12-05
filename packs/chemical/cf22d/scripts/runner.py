@@ -286,29 +286,35 @@ def run_pyscf(config: PyscfRunConfig) -> dict[str, Any]:
         }
         try:
             _write_result(config.output_dir / "pyscf_result.json", failure)
-        except Exception:
-            pass
+        except OSError as write_exc:
+            print(f"PYSCF_RESULT_WRITE_FAILED {write_exc}", file=sys.stderr, flush=True)
         print(f"PYSCF_RUN_FAILED {json.dumps(failure['error'], sort_keys=True)}", file=sys.stderr, flush=True)
         raise
     finally:
-        try:
-            from pyscf import lib
+        if old_threads is not None or old_max_memory is not None or old_tmpdir is not None:
+            try:
+                from pyscf import lib
 
-            if old_threads is not None:
-                lib.num_threads(old_threads)
-            if old_max_memory is not None:
-                lib.param.MAX_MEMORY = old_max_memory
-            if old_tmpdir is not None:
-                lib.param.TMPDIR = old_tmpdir
-        except Exception:
-            pass
+                if old_threads is not None:
+                    lib.num_threads(old_threads)
+                if old_max_memory is not None:
+                    lib.param.MAX_MEMORY = old_max_memory
+                if old_tmpdir is not None:
+                    lib.param.TMPDIR = old_tmpdir
+            except (ImportError, OSError, RuntimeError, AttributeError) as restore_exc:
+                print(f"PYSCF_STATE_RESTORE_FAILED {restore_exc}", file=sys.stderr, flush=True)
         for key, value in old_env.items():
             if value is None:
                 os.environ.pop(key, None)
             else:
                 os.environ[key] = value
         if scratch is not None and not config.keep_scratch:
-            shutil.rmtree(scratch, ignore_errors=True)
+            try:
+                shutil.rmtree(scratch)
+            except FileNotFoundError:
+                pass
+            except OSError as cleanup_exc:
+                print(f"PYSCF_SCRATCH_CLEANUP_FAILED {cleanup_exc}", file=sys.stderr, flush=True)
 
 
 def build_config(args: Any) -> PyscfRunConfig:
@@ -363,7 +369,7 @@ def _load_runtime():
         import geometric
 
         geometric_version = getattr(geometric, "__version__", "unknown")
-    except Exception:
+    except (ImportError, AttributeError):
         geometric_version = "unknown"
     # ``pyscf-dispersion`` installs its Python package below the PySCF
     # namespace.  There is intentionally no top-level ``pyscf_dispersion``
@@ -535,7 +541,7 @@ def _candidate_convergence(value: Any) -> dict[str, bool | None]:
     for key in ("converged", "is_converged", "success"):
         try:
             candidate = getattr(value, key)
-        except Exception:
+        except AttributeError:
             continue
         if isinstance(candidate, bool):
             return {

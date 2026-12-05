@@ -27,7 +27,46 @@ export function createHostSessions({ sessionBackend, workspace, deduplicate, cli
     return sessionBackend.readSession(workspaceId, sessionId);
   }
 
-  const eventConsumers = new Set();
+  const eventConsumers = new Map();
+
+  function addEventConsumer(sessionKey, client) {
+    let consumers = eventConsumers.get(sessionKey);
+    if (!consumers) {
+      consumers = new Set();
+      eventConsumers.set(sessionKey, consumers);
+    }
+    consumers.add(client);
+  }
+
+  function removeEventConsumer(sessionKey, client) {
+    const consumers = eventConsumers.get(sessionKey);
+    if (consumers) {
+      consumers.delete(client);
+      if (consumers.size === 0) eventConsumers.delete(sessionKey);
+    }
+    if (!eventConsumers.has(sessionKey) && !hasEventSubscribers(sessionKey)) {
+      const record = live.get(sessionKey);
+      if (record) {
+        record.history = [];
+        record.historyBytes = 0;
+      }
+    }
+  }
+
+  function onClientClose(client) {
+    for (const [sessionKey, consumers] of [...eventConsumers.entries()]) {
+      if (consumers.has(client)) removeEventConsumer(sessionKey, client);
+    }
+    for (const sessionKey of client.subscriptions) {
+      if (!eventConsumers.has(sessionKey) && !hasEventSubscribers(sessionKey)) {
+        const record = live.get(sessionKey);
+        if (record) {
+          record.history = [];
+          record.historyBytes = 0;
+        }
+      }
+    }
+  }
 
   function hasEventSubscribers(sessionKey) {
     for (const client of clients) if (client.subscriptions.has(sessionKey)) return true;
@@ -149,6 +188,7 @@ export function createHostSessions({ sessionBackend, workspace, deduplicate, cli
         const stream = createViewStream();
         const frame = stream.next(liveRecord?.view ?? initial);
         client.subscriptions.delete(key);
+        removeEventConsumer(key, client);
         (client.viewSubscriptions ??= new Map()).set(key, stream);
         return { frame };
       }
@@ -159,8 +199,8 @@ export function createHostSessions({ sessionBackend, workspace, deduplicate, cli
       const afterSequence = sameEpoch ? requestedCursor.sequence : 0;
       const result = await readSession(params.workspace_id, params.session_id);
       const sessionKey = keyFor(params.workspace_id, params.session_id);
-      eventConsumers.add(sessionKey);
       if (method === "session/attach") {
+        addEventConsumer(sessionKey, client);
         client.viewSubscriptions?.delete(sessionKey);
         client.subscriptions.add(sessionKey);
       }
@@ -179,8 +219,10 @@ export function createHostSessions({ sessionBackend, workspace, deduplicate, cli
     if (method === "session/detach") {
       await workspace(params.workspace_id);
       validateId(params.session_id, "session_id");
-      client.subscriptions.delete(keyFor(params.workspace_id, params.session_id));
-      client.viewSubscriptions?.delete(keyFor(params.workspace_id, params.session_id));
+      const sessionKey = keyFor(params.workspace_id, params.session_id);
+      client.subscriptions.delete(sessionKey);
+      client.viewSubscriptions?.delete(sessionKey);
+      removeEventConsumer(sessionKey, client);
       return { accepted: true };
     }
     if (method === "session/create" || method === "session/resume") {
@@ -191,7 +233,7 @@ export function createHostSessions({ sessionBackend, workspace, deduplicate, cli
           ? await sessionBackend.createSession({ workspace_id: params.workspace_id, session_id: params.session_id, model: params.model })
           : await sessionBackend.resumeSession({ workspace_id: params.workspace_id, session_id: params.session_id, model: params.model });
         const sessionKey = keyFor(params.workspace_id, result.session.session_id);
-        if (params.presentation !== "terminal") eventConsumers.add(sessionKey);
+        if (params.presentation !== "terminal") addEventConsumer(sessionKey, client);
         acceptBackendEvent({ workspace_id: params.workspace_id, session_id: result.session.session_id, snapshot: result.snapshot, session: result.session, event: null });
         const createdRecord = live.get(sessionKey);
         return sanitizeClientResult({ ...result, cursor: { epoch, sequence: createdRecord.sequence } }, params.presentation === "terminal");
@@ -257,7 +299,7 @@ export function createHostSessions({ sessionBackend, workspace, deduplicate, cli
     }
     throw protocolError("method_not_found", `Unsupported Host method: ${method}`);
   }
-  return { handle };
+  return { handle, onClientClose };
 }
 
 function sanitizeSnapshot(snapshot) {
