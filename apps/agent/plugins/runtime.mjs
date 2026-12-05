@@ -39,9 +39,9 @@ export async function loadPluginRuntime(plugins, options = {}) {
         const module = await import(pathToFileURL(join(plugin.root, entry)).href);
         if (typeof module.default !== 'function') throw new Error('Durable entrypoint must export a factory');
         const contribution = await module.default(host);
+        if (typeof contribution?.dispose === 'function') owned.push(() => contribution.dispose());
         if (!contribution || typeof contribution !== 'object' || Object.keys(contribution).some(k => !['tools', 'hooks', 'sections', 'dispose'].includes(k))) throw new Error('Invalid Durable contribution');
         if (contribution.dispose !== undefined && typeof contribution.dispose !== 'function') throw new Error('Invalid Durable disposer');
-        if (contribution.dispose) owned.push(() => contribution.dispose());
         if (['tools', 'hooks', 'sections'].some(key => contribution[key] !== undefined && !Array.isArray(contribution[key]))) throw new Error('Invalid Durable contribution array');
         for (const tool of contribution.tools ?? []) {
           if (typeof tool.name !== 'string' || !tool.name || typeof tool.execute !== 'function' || !['read', 'external_write'].includes(tool.metadata?.effect)) throw new Error('Plugin tool needs a name, implementation and effect');
@@ -118,6 +118,12 @@ export async function loadPluginRuntime(plugins, options = {}) {
             });
           }
         }
+      }
+      const names = new Set(tools.map(tool => tool.name));
+      for (const tool of pluginTools) {
+        validateHarnessToolDefinition(tool);
+        if (names.has(tool.name)) throw new Error('Duplicate plugin tool');
+        names.add(tool.name);
       }
       tools.push(...pluginTools); extensions.push(...pluginExtensions); closers.push(...owned);
       available.add(plugin.id);

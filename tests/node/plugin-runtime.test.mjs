@@ -7,12 +7,13 @@ import { join, resolve } from 'node:path';
 import { createServer } from 'node:http';
 import { verifyPlugin } from '../../apps/agent/resources/plugins.mjs';
 import { loadPluginRuntime, capabilityName } from '../../apps/agent/plugins/runtime.mjs';
+import { bindRuntimeSurface } from '../../apps/agent/plugins/session.mjs';
 
-async function fixture(t, capabilities, files) {
+async function fixture(t, capabilities, files, name = 'example.extension') {
   const root = await mkdtemp(join(tmpdir(), 'extension-runtime-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const manifest = { $schema: 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json',
-    name: 'example.extension', version: '1.0.0', extensions: { 'org.coragent': capabilities } };
+    name, version: '1.0.0', extensions: { 'org.coragent': capabilities } };
   const inventory = {};
   for (const [name, content] of Object.entries({ ...files, 'plugin.json': JSON.stringify(manifest) })) {
     await writeFile(join(root, name), content);
@@ -88,6 +89,7 @@ test('capability names distinguish punctuation and remain within model tool limi
 
 test('MCP HTTP uses installation configuration headers and defaults to external write', async t => {
   let authenticated = false;
+  let expectedToken = 'fake-fixture-token';
   const server = createServer(async (request, response) => {
     if (request.method !== 'POST') { response.writeHead(405).end(); return; }
     let raw = '';
@@ -99,7 +101,7 @@ test('MCP HTTP uses installation configuration headers and defaults to external 
       capabilities: { tools: {} }, serverInfo: { name: 'http-fixture', version: '1' } };
     if (message.method === 'tools/list') result = { tools: [{ name: 'Inspect', inputSchema: { type: 'object', properties: {} } }] };
     if (message.method === 'tools/call') {
-      authenticated = request.headers.authorization === 'Bearer fake-fixture-token';
+      authenticated = request.headers.authorization === `Bearer ${expectedToken}`;
       result = { content: [{ type: 'text', text: 'local HTTP fixture' }] };
     }
     response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', id: message.id, result }));
@@ -124,7 +126,17 @@ test('MCP HTTP uses installation configuration headers and defaults to external 
   assert.match(runtime.tools[0].name, /^[a-z][a-z0-9_]*$/);
   assert.equal((await runtime.tools[0].execute({}, {}, {})).content[0].text, 'local HTTP fixture');
   assert.equal(authenticated, true);
+  await bindRuntimeSurface(data, plugin.digest, runtime);
   await runtime.cleanup();
+  expectedToken = 'rotated-fixture-token'; authenticated = false;
+  await writeFile(config, '[headers]\nAuthorization="Bearer rotated-fixture-token"\n');
+  const rotated = await loadPluginRuntime([plugin], { workspaceRoot: data, dataRoot: data, configRoot: data });
+  t.after(() => rotated.cleanup());
+  await bindRuntimeSurface(data, plugin.digest, rotated);
+  await rotated.tools[0].execute({}, {}, {});
+  assert.equal(authenticated, true);
+  const binding = await readFile(join(data, 'extension-capabilities.json'), 'utf8');
+  assert.equal(binding.includes('fixture-token'), false);
 });
 
 test('official email check resolves a configured credential variable without sending', async t => {
@@ -144,4 +156,86 @@ test('official email check resolves a configured credential variable without sen
   const result = await tool.execute({}, { coragent: { workspace_root: root, session_id: 'fixture', operation_id: 'fixture' } }, {});
   assert.equal(result.details.result.recipient, 'reader@example.invalid');
   assert.equal(JSON.stringify(result).includes('deterministic-fake-password'), false);
+});
+
+test('invalid factory releases its disposer and partial tools; dependants fail while independent plugins start', async t => {
+  const bad = await fixture(t, { durable: ['bad.mjs'], tools:[{name:'partial',description:'Partial',effect:'read',
+    parameters:{type:'object',properties:{}},command:['{python}','{plugin}/stub.py']}] }, {
+    'stub.py':'print("unused")',
+    'bad.mjs':`import {writeFile} from 'node:fs/promises';
+      export default host => ({invalid:true,dispose:()=>writeFile(host.workspaceRoot+'/disposed','yes')});`,
+  }, 'broken');
+  const dependent = await fixture(t, {requires:{broken:'*'}}, {}, 'dependent');
+  const healthy = await fixture(t, {durable:['good.mjs']}, {
+    'good.mjs':`export default () => ({tools:[{name:'inspect',description:'Inspect',parameters:{type:'object',properties:{}},
+      metadata:{effect:'read'},execute:async()=>({content:[{type:'text',text:'healthy'}]})}]});`,
+  }, 'healthy');
+  const runtime = await loadPluginRuntime([bad.plugin,dependent.plugin,healthy.plugin], {workspaceRoot:bad.data,dataRoot:bad.data});
+  t.after(() => runtime.cleanup());
+  assert.deepEqual(runtime.diagnostics.map(item=>item.id), ['broken','dependent']);
+  assert.equal(await readFile(join(bad.data,'disposed'),'utf8'), 'yes');
+  assert.equal(runtime.tools.length,1);
+  assert.equal((await runtime.tools[0].execute({})).content[0].text,'healthy');
+});
+
+for (const action of ['disconnect','shutdown']) {
+  test(`MCP ${action} settles a pending external write without replay`, async t => {
+    const {plugin,data} = await fixture(t, {}, {
+      'server.mjs':server.replace("if(r.params.arguments.wait) continue;", `if(r.params.arguments.wait) {
+        const {appendFileSync}=await import('node:fs'); appendFileSync(process.env.PLUGIN_DATA+'/calls','once\\n');
+        ${action === 'disconnect' ? 'process.exit(0);' : 'continue;'} }`),
+      'mcp.json':JSON.stringify({$schema:'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json',mcpServers:{fixture:{
+        type:'stdio',command:process.execPath,args:['${PLUGIN_ROOT}/server.mjs']}}}),
+    });
+    const runtime = await loadPluginRuntime([plugin],{workspaceRoot:data,dataRoot:data});
+    t.after(()=>runtime.cleanup());
+    assert.deepEqual(runtime.diagnostics,[]);
+    const tool=runtime.tools[0];
+    const pid=(await tool.execute({}, {}, {})).details.result.pid;
+    const pending=assert.rejects(tool.execute({wait:true},{},{}), error =>
+      error.action_outcome==='unknown' && error.retry_safe===false && error.failure_class==='ambiguous');
+    const calls=join(data,plugin.id,'calls');
+    for(let i=0;i<200;i++) {
+      if(await readFile(calls,'utf8').catch(()=>null)) break;
+      await new Promise(resolve=>setTimeout(resolve,10));
+    }
+    if(action==='shutdown') await runtime.cleanup();
+    await pending;
+    await runtime.cleanup();
+    assert.equal(await readFile(calls,'utf8'),'once\n');
+    assert.throws(()=>process.kill(pid,0),{code:'ESRCH'});
+  });
+}
+
+test('source-only tools example loads process, Durable and MCP capabilities together', async t => {
+  const data=await mkdtemp(join(tmpdir(),'example-tools-'));
+  t.after(()=>rm(data,{recursive:true,force:true}));
+  const plugin=await verifyPlugin(resolve('examples/plugins/tools'));
+  const runtime=await loadPluginRuntime([plugin],{workspaceRoot:data,dataRoot:data});
+  t.after(()=>runtime.cleanup());
+  assert.deepEqual(runtime.diagnostics,[]);
+  assert.equal(runtime.tools.length,3);
+  const echo=runtime.tools.find(tool=>tool.name===capabilityName(plugin.id,'local','echo'));
+  assert.equal((await echo.execute({text:'local fixture'},{},{})).content[0].text,'local fixture');
+  const version=runtime.tools.find(tool=>tool.name===capabilityName(plugin.id,'tool','version'));
+  assert.equal((await version.execute({})).content[0].text,'1.0.0');
+});
+
+test('MCP partial startup failure closes earlier clients and discards all plugin contributions', async t => {
+  const {plugin,data}=await fixture(t, {durable:['extension.mjs']}, {
+    'extension.mjs':`import {writeFile} from 'node:fs/promises';
+      export default host=>({dispose:()=>writeFile(host.workspaceRoot+'/disposed','yes')});`,
+    'server.mjs':`import {writeFileSync} from 'node:fs'; writeFileSync(process.env.PLUGIN_DATA+'/pid',String(process.pid));\n`+server,
+    'mcp.json':JSON.stringify({$schema:'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json',mcpServers:{
+      first:{type:'stdio',command:process.execPath,args:['${PLUGIN_ROOT}/server.mjs']},
+      second:{type:'stdio',command:'/nonexistent-fixture-mcp-server',args:[]},
+    }}),
+  });
+  const runtime=await loadPluginRuntime([plugin],{workspaceRoot:data,dataRoot:data});
+  t.after(()=>runtime.cleanup());
+  assert.deepEqual(runtime.diagnostics.map(item=>item.id),[plugin.id]);
+  assert.deepEqual(runtime.tools,[]); assert.deepEqual(runtime.extensions,[]);
+  assert.equal(await readFile(join(data,'disposed'),'utf8'),'yes');
+  const pid=Number(await readFile(join(data,plugin.id,'pid'),'utf8'));
+  assert.throws(()=>process.kill(pid,0),{code:'ESRCH'});
 });

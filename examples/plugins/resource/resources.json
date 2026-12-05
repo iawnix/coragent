@@ -1,0 +1,7 @@
+{
+  "schema_version": "coragent-resources/1",
+  "files": {
+    "plugin.json": "sha256:c2a87c7f66c629c0270d16dee8563d2aaf3176f9fac7ed77f961e15eb4120ae5",
+    "provider.py": "sha256:1c8e9d3360128c017a544fb8956b4585fa2ce7aaf41449a08dc00caafd8516b0"
+  }
+}

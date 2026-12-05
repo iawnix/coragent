@@ -75,6 +75,7 @@ def main():
                                '--test','--test-concurrency=1','--test-reporter=tap',
                                str(ROOT/'tests/node/native/pi-session-worker-startup.test.mjs'),
                                str(ROOT/'tests/node/native/worker-research-flow.test.mjs'),
+                               str(ROOT/'tests/node/native/plugin-session-recovery.test.mjs'),
                                str(ROOT/'tests/node/native/worker-task-continuation.test.mjs')],
                               cwd=external,env=clean,stdout=log,stderr=subprocess.STDOUT)
     native_text=native_report.read_text()
@@ -85,7 +86,7 @@ def main():
         raise RuntimeError('Installed native Worker acceptance failed; see private installed-native report')
     if hashlib.sha256(artifact.read_bytes()).hexdigest()!=before: raise RuntimeError('Release bytes changed during acceptance')
     report={'artifact_sha256':before,'wheel':descriptor,'installer':'passed','external_cwd':'passed',
-            'native_worker':'passed','seven_tools':'passed','task_continuation':'passed','native_counts':counts,'phone':'not-run','live_model':'not-authorized','remote_platform':'not-authorized'}
+            'native_worker':'passed','seven_tools':'passed','task_continuation':'passed','plugin_recovery':'passed','native_counts':counts,'phone':'not-run','live_model':'not-authorized','remote_platform':'not-authorized'}
     # Always use the installed uninstaller; the source checkout must not repair
     # omissions in the installation under test.
     uninstaller=package/'packaging/coragent_packaging/installer/uninstall.py'

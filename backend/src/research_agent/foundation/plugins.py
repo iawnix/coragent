@@ -371,7 +371,13 @@ def discover_plugin_roots(*, package_root=None, install_root=None, plugin_dirs=N
 
 
 def discover_plugins(*, package_root=None, install_root=None, plugin_dirs=None,
-                     verify_resources=True, strict=True, diagnostics=None):
+                     verify_resources=True, strict=True, diagnostics=None, use_session=True):
+    if use_session and plugin_dirs is None and install_root is None and os.environ.get('CORAGENT_SESSION_PLUGIN_LOCK'):
+        from research_agent.foundation.plugin_sessions import restore_plugins
+        plugins, binding = restore_plugins(os.environ['CORAGENT_SESSION_PLUGIN_LOCK'])
+        if diagnostics is not None:
+            diagnostics.extend(binding['diagnostics'])
+        return plugins
     diagnostics = diagnostics if diagnostics is not None else []
     plugins, seen, conflicted = [], set(), set()
     for root in discover_plugin_roots(package_root=package_root, install_root=install_root,

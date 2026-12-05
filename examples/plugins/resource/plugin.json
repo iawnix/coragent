@@ -1,0 +1,18 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "example.resource",
+  "version": "1.0.0",
+  "extensions": {
+    "org.coragent": {
+      "api": 1,
+      "providers": {
+        "marker": {
+          "command": [
+            "{python}",
+            "{plugin}/provider.py"
+          ]
+        }
+      }
+    }
+  }
+}

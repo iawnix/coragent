@@ -163,6 +163,7 @@ def install_uninstaller(install_root: Path, source_root: Path) -> Path:
         "backend/src/research_agent/foundation/plugins.py",
         "backend/src/research_agent/foundation/plugin_manifest.py",
         "backend/src/research_agent/foundation/plugin_mcp.py",
+        "backend/src/research_agent/foundation/plugin_sessions.py",
         "backend/src/research_agent/foundation/path_safety.py",
         "backend/src/research_agent/configuration/__init__.py",
         "backend/src/research_agent/configuration/configuration.py",

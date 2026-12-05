@@ -32,5 +32,5 @@ def require_enabled_adapter(config):
     if not config.get('adapter'):
         return
     plugin_id = config['adapter'].rpartition('.')[0]
-    if not any(p['id'] == plugin_id and p['digest'] == config['adapter_pin']['digest'] for p in discover_plugins(strict=False)):
+    if not any(p['id'] == plugin_id and p['digest'] == config['adapter_pin']['digest'] for p in discover_plugins(strict=False, use_session=False)):
         raise ValueError('adapter revision is no longer enabled for new submissions')

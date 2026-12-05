@@ -5,6 +5,7 @@ import { compactionOutcome } from "./compaction.mjs";
 import { inspectRuntime, retryRuntimeTask } from "./inspection.mjs";
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import { createViewStream } from "../transport/view-stream.mjs";
+import { sessionPlugins } from '../plugins/session.mjs';
 
 if (!process.send) throw new Error("Session worker requires a supervised IPC channel");
 process.umask(0o077);
@@ -25,12 +26,14 @@ async function open({ metadata, model }) {
       retries: { retries: 35, minTimeout: 1000, maxTimeout: 1000 },
       onCompromised: error => { console.error(error.message); process.exit(1); } });
     const databasePath = join(metadata.path, "session.sqlite");
+    const extensions = await sessionPlugins(metadata);
+    process.env.CORAGENT_SESSION_PLUGIN_LOCK = extensions.bindingPath;
     await backupBeforeMigration(databasePath);
     const [{ createCoRAgentHarness }, { BACKGROUND_CONTEXT }] = await Promise.all([
       import("./setup.mjs"), import("@earendil-works/chord/context"),
     ]);
     context = BACKGROUND_CONTEXT;
-    runtime = await createCoRAgentHarness(databasePath, { metadata, provider: model?.provider, model: model?.id });
+    runtime = await createCoRAgentHarness(databasePath, { metadata, extensions, provider: model?.provider, model: model?.id });
     watch = await runtime.conversation.watch(context);
     latestView = watch.value;
     watch.start(async value => {
@@ -119,7 +122,10 @@ process.on("message", message => {
   if (!message || !Number.isSafeInteger(message.id) || typeof message.method !== "string") return;
   void (async () => {
     try { await send({ id: message.id, result: await handle(message.method, message.params ?? {}) }); }
-    catch (error) { await send({ id: message.id, error: { code: error.code || "worker_error", message: error.message } }); }
+    catch (error) {
+      if (process.env.CORAGENT_DEBUG === '1') console.error(error);
+      await send({ id: message.id, error: { code: error.code || "worker_error", message: error.message } });
+    }
     if (message.method === "close") process.disconnect();
   })().catch(() => shutdown());
 });

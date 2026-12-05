@@ -22,6 +22,11 @@ export function verifyPlugin(directory) {
   return requestResolver({ action: 'verify', root: resolve(directory) });
 }
 
+export function bindSessionPlugins({ directory, sessionId, workspaceId, installRoot, pluginDirs }) {
+  return requestResolver({ action: 'bind_session', directory, session_id: sessionId, workspace_id: workspaceId,
+    options: { ...(installRoot ? { install_root: installRoot } : {}), ...(pluginDirs ? { plugin_dirs: pluginDirs } : {}) } });
+}
+
 export function pluginEnvironment(plugin, tool, configDir) {
   if (!tool.config_environment?.length || !configDir) return Promise.resolve({});
   return requestResolver({ action: 'environment', root: plugin.root, tool: tool.name, config_dir: configDir });

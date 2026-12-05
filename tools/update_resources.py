@@ -57,8 +57,9 @@ def generated(root: Path) -> dict[Path, str]:
             files[path.relative_to(root).as_posix()] = "sha256:" + hashlib.sha256(content).hexdigest()
     output[root / "packaging/coragent_packaging/manifests/resources.json"] = json.dumps({"schema_version": "coragent-resources/1", "files": files}, indent=2) + "\n"
 
-    packs_root = root / "packs"
-    if packs_root.is_dir():
+    for packs_root in (root / "packs", root / "examples/plugins"):
+        if not packs_root.is_dir():
+            continue
         for pack_dir in sorted(p for p in packs_root.iterdir() if p.is_dir() and (p / "plugin.json").is_file()):
             manifest = json.loads((pack_dir / "plugin.json").read_text())["extensions"]["org.coragent"]
             _update_declarations(

@@ -22,6 +22,7 @@ import { createCodingTools } from "./coding-tools.mjs";
 import { loadProductSkills } from "../resources/skills.mjs";
 import { createCoreTools } from "../tools/registry.mjs";
 import { loadPluginRuntime } from "../plugins/runtime.mjs";
+import { bindRuntimeSurface } from '../plugins/session.mjs';
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { TODO_CONTEXT as PI_TODO_CONTEXT } from "@earendil-works/chord/context";
 import { createSystemPromptManifest } from "./prompt.mjs";
@@ -59,13 +60,17 @@ export async function createCoRAgentHarness(databasePath, options) {
       modelRuntime,
       options.model === undefined ? undefined : { provider: options.provider, model: options.model },
     );
-    const loadedSkills = await loadProductSkills();
+    const loadedSkills = await loadProductSkills({ plugins: options.extensions.plugins });
     pluginRuntime = await loadPluginRuntime(loadedSkills.plugins, {
       workspaceRoot: cwd,
       dataRoot: process.env.CORAGENT_INSTALL_ROOT ? join(process.env.CORAGENT_INSTALL_ROOT, 'state/plugins') : undefined,
       getTaskBinding: context => taskController.binding(context),
       configRoot: process.env.CORAGENT_PLUGIN_CONFIG_ROOT ?? (process.env.CORAGENT_INSTALL_ROOT
         ? join(process.env.CORAGENT_INSTALL_ROOT, "generated/plugins") : undefined),
+    });
+    await bindRuntimeSurface(dirname(databasePath), options.extensions.digest, {
+      ...pluginRuntime, skills: loadedSkills.skills.filter(skill => skill.plugin_id),
+      diagnostics: [...loadedSkills.diagnostics, ...pluginRuntime.diagnostics],
     });
     const unavailablePlugins = new Set(pluginRuntime.diagnostics.map(item => item.id));
     loadedSkills.skills = loadedSkills.skills.filter(skill => !unavailablePlugins.has(skill.name.split('/')[0]));

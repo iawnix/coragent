@@ -27,12 +27,12 @@ async function regularTree(root, path, files) {
 }
 
 /** Integrity belongs to the installation; parsing and prompt syntax belong to Pi. */
-export async function loadProductSkills({ packageRoot = installedRoot, installRoot, pluginDirs } = {}) {
+export async function loadProductSkills({ packageRoot = installedRoot, installRoot, pluginDirs, plugins: selectedPlugins } = {}) {
   const [manifest, inventory, { loadSkills }, packs] = await Promise.all([
     readFile(join(packageRoot, "package.json"), "utf8").then(JSON.parse),
     readFile(join(packageRoot, "packaging/coragent_packaging/manifests/resources.json"), "utf8").then(JSON.parse),
     loadPi("skills"),
-    loadInstalledPlugins({ packageRoot, installRoot, pluginDirs }),
+    selectedPlugins ?? loadInstalledPlugins({ packageRoot, installRoot, pluginDirs }),
   ]);
   if (inventory.schema_version !== "coragent-resources/1") throw new Error("Invalid resource inventory");
   const skillRoots = manifest.pi.skills.map(value => ownedPath(packageRoot, value));

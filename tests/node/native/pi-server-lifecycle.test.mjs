@@ -14,6 +14,7 @@ import { startCoRAgentHost } from '../../../apps/agent/host/server.mjs';
 import { connectHost } from '../../../apps/agent/transport/host-client.mjs';
 import { backupBeforeMigration } from '../../../apps/agent/runtime/storage.mjs';
 import { subscribeSession } from '../../../apps/agent/terminal/connection.mjs';
+import { sessionPlugins, bindRuntimeSurface } from '../../../apps/agent/plugins/session.mjs';
 
 async function fixture(t) {
   const root=await mkdtemp(join(TEST_ROOT,'lifecycle-'));
@@ -81,6 +82,10 @@ test('SQLite upgrade takes a WAL-consistent v1 backup and never overwrites it',{
   const {options,cwd}=await fixture(t);
   const catalog=createSessionCatalog(options.sessionDir);
   const metadata=await catalog.create({workspaceId:'work',sessionId:'legacy',cwd});
+  // This test covers SQLite schema migration with a known capability contract.
+  // Databases lacking a plugin binding are deliberately rejected by the Worker.
+  const extensions=await sessionPlugins(metadata);
+  await bindRuntimeSurface(metadata.path,extensions.digest,{tools:[],extensions:[],diagnostics:[]});
   const database=join(metadata.path,'session.sqlite');
   const {createSqliteMigrations}=await import(pathToFileURL(join(pinnedPiSource(),'packages/durable/src/storage/sqlite/migrations.ts')));
   const {DEFAULT_SQLITE_SCHEMA}=await import(pathToFileURL(join(pinnedPiSource(),'packages/durable/src/storage/sqlite/schema.ts')));

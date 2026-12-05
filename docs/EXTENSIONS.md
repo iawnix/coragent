@@ -26,7 +26,7 @@ an explicit source checkout. Core distributions contain no official plugins.
 Use independent archives with an installed Core.
 
 `plugins/<name>.json` selects an immutable `plugins/.versions/<name>/<digest>/`.
-Installing another revision atomically updates this selection. New Workers load
+Installing another revision atomically updates this selection. New sessions load
 new selections; running Workers retain their snapshot. Disable/remove stops new
 selection but retains old revisions for recovery. Automatic revision garbage
 collection is deliberately unavailable: old Jobs, resources and sessions may still
@@ -160,3 +160,40 @@ Environment recipes retain the separate `compute attach/prepare/verify` workflow
 The generic uninstaller retires recorded resources before removing plugin code;
 failed retirement retains ownership and the maintenance entrypoint. Retained workspace or resource history also retains plugin revision files. See [Qrun](QRUN.md)
 for its provider specification. No Qrun-specific installation CLI remains.
+
+## Session binding and recovery
+
+A new session records its plugin IDs, versions, SHA-256 digests and immutable
+revision paths in private `extensions.json` before opening Pi storage. It also
+records the actual tool names, schemas, descriptions, effect/replay metadata and
+extension section keys and plugin Skill digests in `extension-capabilities.json`. Worker recovery uses
+these records, including an empty selection. Python capability consumers within
+the Worker use the same selection. Backup both files with `session.sqlite`;
+plugin revision directories must remain at their recorded paths.
+
+Updating, disabling or removing a plugin changes **new sessions**. Existing
+sessions retain the originally trusted revision after restart. Disabling a plugin
+is not revocation of an existing session; stop/remove those sessions separately
+if that is required. New Job submissions still require their adapter revision to
+be currently enabled. Historical Jobs and owned resources retain pinned recovery.
+
+Missing/corrupt records, changed code, missing revisions, and runtime tool or
+section interface drift fail recovery of that session explicitly. Other sessions
+remain usable. There is no migration from an old database lacking these records:
+restore a matching backup or start a new session. A failed plugin at first startup
+is recorded as unavailable; changing that selection also requires a new session.
+Development directories modified in place cannot restore the old revision; use
+installed immutable packages for persistent sessions. Revisions are retained;
+no automatic revision garbage collector is implemented.
+
+Secrets and live connections are not serialized in the bindings. Private config
+is read anew on startup and credentials can rotate as long as the registered
+interface remains identical. Do not put secrets in tool descriptions or schemas.
+For remote MCP, this verifies the exposed interface, not remote implementation
+bytes or behavior: deploy/version-pin the server separately. Transport failure
+or cancellation of an external write is an unknown outcome, never an automatic
+retry. Reconcile with the service before explicitly retrying.
+
+Source-only, independently packaged starters are in
+[`examples/plugins`](../examples/plugins/README.md): Skill, process Tool/MCP and
+Durable factory, scheduler adapter, and owned resource Provider.

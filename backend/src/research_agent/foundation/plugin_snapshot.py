@@ -28,6 +28,11 @@ def main():
     request = json.load(sys.stdin)
     if request.get('action') == 'verify':
         result = describe(verify_plugin(request['root']))
+    elif request.get('action') == 'bind_session':
+        from research_agent.foundation.plugin_sessions import bind_session
+        plugins, binding, path = bind_session(request['directory'], request['session_id'], request['workspace_id'], **request.get('options', {}))
+        result = {'schema_version': 'coragent-capabilities/1', 'plugins': [describe(p) for p in plugins],
+                  'diagnostics': binding['diagnostics'], 'digest': binding['digest'], 'binding_path': str(path)}
     elif request.get('action') == 'environment':
         plugin = verify_plugin(request['root'])
         tool = next(t for t in plugin['tools'] if t['name'] == request['tool'])
