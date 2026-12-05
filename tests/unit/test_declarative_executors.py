@@ -114,6 +114,36 @@ def test_previously_loaded_catalog_does_not_authorize_changed_executor_resources
         prepare(config, {'platform': 'local', 'scheduler_entry': 'main'}, "external.copy", "3", {"data": source})
 
 
+def test_input_resolution_reuses_catalog_validation_only_within_one_operation(tmp_path, monkeypatch):
+    from research_agent.application import execution_catalog
+    from research_agent.application.execution import InputSourceResolver
+    catalog(tmp_path / 'catalog', monkeypatch)
+    original = execution_catalog.installed_catalogs
+    calls = []
+    def discover():
+        calls.append(True)
+        return original()
+    monkeypatch.setattr(execution_catalog, 'installed_catalogs', discover)
+    inputs = InputSourceResolver(tmp_path / 'workspace')
+    source = tmp_path / 'catalog/run.sh'
+    for _ in range(20):
+        assert inputs.resolve(str(source)) == source
+    assert len(calls) == 1
+    source.write_text('exit 23\n')
+    with pytest.raises(ValueError, match='execution_resource_changed'):
+        InputSourceResolver(tmp_path / 'workspace').resolve(str(source))
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize('paths', [('data', 'data/input'), ('data/input', 'data'), ('data', 'data')])
+def test_catalog_destination_index_rejects_duplicates_and_ancestors(paths):
+    from research_agent.application.execution_catalog import _DestinationIndex, _destination
+    destinations = _DestinationIndex()
+    _destination(paths[0], destinations)
+    with pytest.raises(ValueError, match='overlap'):
+        _destination(paths[1], destinations)
+
+
 def test_unregistered_version_or_undeclared_input_cannot_prepare(tmp_path, monkeypatch):
     catalog(tmp_path / "catalog", monkeypatch)
     config = tmp_path / "job.toml"

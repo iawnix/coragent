@@ -47,9 +47,22 @@ def _verify(root, relative, expected):
         raise ValueError('execution_resource_changed: ' + relative)
 
 
+class _DestinationIndex:
+    def __init__(self):
+        self.files = set()
+        self.parents = set()
+
+    def overlaps(self, path):
+        return path in self.files or path in self.parents or any(parent in self.files for parent in path.parents)
+
+    def add(self, path):
+        self.files.add(path)
+        self.parents.update(path.parents)
+
+
 def _destination(value, destinations, *, reserved=_RESERVED):
     path = _relative(value)
-    if path.parts[0] in reserved or any(path == other or path in other.parents or other in path.parents for other in destinations):
+    if path.parts[0] in reserved or destinations.overlaps(path):
         raise ValueError('execution_destinations_overlap_or_reserved')
     destinations.add(path)
 
@@ -58,7 +71,7 @@ def _executor(root, entry):
     validate_requirements(entry.get('requirements', {}), entry['runtime'])
     resources = entry['resources']
     _module_paths(entry, resources)
-    destinations = set()
+    destinations = _DestinationIndex()
     for relative, expected in resources.items():
         _destination(relative, destinations)
         _verify(root, relative, expected)
@@ -89,7 +102,7 @@ def _validator(root, entry):
     validate_requirements(entry.get('requirements', {}), 'python')
     _verify(root, entry['entry'], entry['sha256'])
     _module_paths(entry, entry.get('resources', {}))
-    destinations = set()
+    destinations = _DestinationIndex()
     reserved = _RESERVED | {'validator.py', 'validator_inputs.json', 'validator_result.json'}
     for destination, resource in entry.get('resources', {}).items():
         _destination(destination, destinations, reserved=reserved)

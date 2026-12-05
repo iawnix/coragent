@@ -105,13 +105,14 @@ def read_prepared_file(root, params=None):
     if not isinstance(inputs, list):
         raise ReferenceError("prepared_request_invalid", "inputs must be an array")
     pinned = []
+    from .execution import InputSourceResolver
+    sources = InputSourceResolver(root)
     for item in inputs:
         item = {"source": item} if isinstance(item, str) else copy.deepcopy(item)
         if not isinstance(item, dict) or not isinstance(item.get("source"), str):
             raise ReferenceError("prepared_request_invalid", "each input needs a source path")
-        from .execution import resolve_input_source
         try:
-            source = resolve_input_source(root, item["source"])
+            source = sources.resolve(item["source"])
         except ValueError as error:
             raise ReferenceError("prepared_input_forbidden", str(error)) from error
         if not source.exists():

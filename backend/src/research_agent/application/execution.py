@@ -72,25 +72,36 @@ def resolve_input_source(root: Path, source: str) -> Path:
     """Resolve a Job input source and confine it to trusted origins.
 
     Sources may come from the workspace, from an installed execution catalog
-    (Core or Domain Pack resources), or be one of the pinned runtime helpers.
+    (Core or Plugin resources), or be one of the pinned runtime helpers.
     Anything else (for example ~/.ssh or the installation credentials store)
     is rejected so model-authored requests cannot stage host secrets off-host.
     """
-    if not isinstance(source, str) or not source:
-        raise ValueError("job_input_source_invalid: each input needs a source path")
-    requested = Path(source).expanduser()
-    path = (requested if requested.is_absolute() else root / requested).resolve()
-    if path in _TRUSTED_RUNTIME_INPUTS.values():
+    return InputSourceResolver(root).resolve(source)
+
+
+class InputSourceResolver:
+    """Reuse verified catalog roots only within one input-validation operation."""
+
+    def __init__(self, root: Path):
+        self.root = root.resolve()
+        self.catalog_roots = None
+
+    def resolve(self, source: str) -> Path:
+        if not isinstance(source, str) or not source:
+            raise ValueError("job_input_source_invalid: each input needs a source path")
+        requested = Path(source).expanduser()
+        path = (requested if requested.is_absolute() else self.root / requested).resolve()
+        if path in _TRUSTED_RUNTIME_INPUTS.values():
+            return path
+        if not path.is_relative_to(self.root):
+            if self.catalog_roots is None:
+                from .execution_catalog import installed_catalogs
+                self.catalog_roots = [Path(catalog["root"]).resolve() for catalog in installed_catalogs()]
+            if not any(path.is_relative_to(base) for base in self.catalog_roots):
+                raise ValueError("job_input_source_forbidden: inputs must come from the workspace or an installed execution catalog")
+        if path.is_dir() and any(item.is_symlink() for item in path.rglob("*")):
+            raise ValueError("job_input_source_symlink: directory inputs must not contain symbolic links")
         return path
-    allowed = [root.resolve()]
-    if not path.is_relative_to(allowed[0]):
-        from .execution_catalog import installed_catalogs
-        allowed.extend(Path(catalog["root"]).resolve() for catalog in installed_catalogs())
-    if not any(path.is_relative_to(base) for base in allowed):
-        raise ValueError("job_input_source_forbidden: inputs must come from the workspace or an installed execution catalog")
-    if path.is_dir() and any(item.is_symlink() for item in path.rglob("*")):
-        raise ValueError("job_input_source_symlink: directory inputs must not contain symbolic links")
-    return path
 
 
 def _root(params: dict[str, Any]) -> Path:
@@ -161,9 +172,10 @@ def _spec(root: Path, params: dict[str, Any]) -> JobSpec:
     inputs = []
     staged_sources = {}
     destinations = set()
+    sources = InputSourceResolver(root)
     for value in params.get("inputs", []):
         source = value.get("source") if isinstance(value, dict) else value
-        path = resolve_input_source(root, source)
+        path = sources.resolve(source)
         destination = value.get("destination", path.name) if isinstance(value, dict) else path.name
         rel = Path(destination)
         if rel.is_absolute() or ".." in rel.parts or str(rel) in {".", ""}:
