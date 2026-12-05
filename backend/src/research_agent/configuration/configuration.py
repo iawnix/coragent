@@ -9,8 +9,8 @@ import tempfile
 import tomllib
 
 SCHEMA = 1
-SECTIONS = {'schema_version', 'paths', 'service', 'models', 'execution', 'notifications',
-            'name_resolver', 'packs', 'web', 'remote_host', 'phone', 'runtime'}
+SECTIONS = {'schema_version', 'paths', 'service', 'models', 'execution',
+            'plugins', 'web', 'remote_host', 'phone', 'runtime'}
 
 
 def _thinking_levels(value, *, encode):
@@ -126,6 +126,10 @@ class Configuration:
         return value
 
     def write(self, value):
+        unknown = set(value) - SECTIONS
+        if unknown:
+            raise ValueError(f'unsupported configuration section(s): {sorted(unknown)}')
+        validate_settings(value)
         if 'models' in value:
             value = {**value, 'models': _thinking_levels(value['models'], encode=True)}
         atomic_write(self.path, toml_text(value))
@@ -201,10 +205,10 @@ def validate_settings(document):
         for key in keys:
             if key in document.get(section, {}) and type(document[section][key]) is not bool:
                 raise ValueError(f'{section}.{key} must be a boolean')
-    packs_table = document.get('packs')
+    packs_table = document.get('plugins')
     if packs_table is not None:
         if not isinstance(packs_table, dict):
-            raise ValueError('packs must be a table')
+            raise ValueError('plugins must be a table')
         for pack_id, pack_cfg in packs_table.items():
             if not isinstance(pack_id, str) or not pack_id.strip() or not isinstance(pack_cfg, dict):
-                raise ValueError(f'packs.{pack_id} must be a table')
+                raise ValueError(f'plugins.{pack_id} must be a table')

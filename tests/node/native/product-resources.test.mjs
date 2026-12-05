@@ -8,7 +8,7 @@ import { TEST_ROOT } from "./test-environment.mjs";
 import { loadProductSkills } from "../../../apps/agent/resources/skills.mjs";
 import { createSystemPromptManifest } from "../../../apps/agent/runtime/prompt.mjs";
 
-test("installed core works alone and chemical Domain Pack uses the same discovery without duplicate Skills", async t => {
+test("installed core works alone and chemical Plugin uses the same discovery without duplicate Skills", async t => {
   const source = fileURLToPath(new URL("../../../", import.meta.url));
   for (const withChemical of [false, true]) {
     const root = await mkdtemp(join(TEST_ROOT, "skill-groups-"));
@@ -22,17 +22,19 @@ test("installed core works alone and chemical Domain Pack uses the same discover
     await cp(join(source, "package.json"), join(root, "package.json"));
     await cp(join(source, "packaging/coragent_packaging/manifests/resources.json"), join(root, "packaging/coragent_packaging/manifests/resources.json"));
     if (withChemical) {
-      await mkdir(join(installRoot, "packs"), { recursive: true });
-      await cp(join(source, "packs/chemical"), join(installRoot, "packs/chemical"), { recursive: true });
+      await mkdir(join(installRoot, "plugins"), { recursive: true });
+      await cp(join(source, "packs/chemical"), join(installRoot, "plugins/chemical"), { recursive: true });
     }
     const loaded = await loadProductSkills({ packageRoot: root, installRoot });
     const names = loaded.skills.map(skill => skill.name);
     assert.equal(new Set(names).size, names.length);
-    for (const name of ["research-workflow", "research-memory", "batch-schedulers", "email"]) {
+    for (const name of ["research-workflow", "research-memory", "execution-platforms"]) {
       assert.ok(names.includes(name));
     }
-    assert.equal(names.includes("gaussian"), withChemical);
-    assert.equal(names.includes("chemical-report"), withChemical);
+    assert.equal(names.includes("chemical/gaussian"), withChemical);
+    assert.equal(names.includes("chemical/chemical-report"), withChemical);
+    assert.equal(names.includes("email/email"), false);
+    assert.equal(names.includes("batch-schedulers/batch-schedulers"), false);
     assert.equal(names.includes("report"), false);
     assert.equal(names.includes("tri-operations"), false);
     assert.equal(names.includes("_shared"), false);

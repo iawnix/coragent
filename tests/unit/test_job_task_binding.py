@@ -108,7 +108,7 @@ def test_pinned_route_change_rejected_before_any_dispatch(tmp_path, prepared):
         path.write_text(json.dumps(request))
         request = {'request_file': str(path), 'request_sha256': hashlib.sha256(path.read_bytes()).hexdigest()}
     config = Path(os.environ['CORAGENT_JOB_CONFIG'])
-    config.write_text(config.read_text().replace('executor = "qrun"', 'executor = "external"\nschedulers.main.handler = ["/bin/true"]'))
+    config.write_text(config.read_text().replace('executor = "qrun"', 'executor = "external"').replace('["qrun", "handler"]', '["/bin/true"]'))
     with pytest.raises(ValueError, match='execution_target_changed'):
         dispatch('start', {**request, 'root': str(tmp_path), 'execution_context': bound_context(selected), 'user_task_id': 'task_1'})
     assert not list((tmp_path / 'runs/jobs').glob('job_*'))

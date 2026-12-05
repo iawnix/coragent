@@ -30,7 +30,7 @@ def configured(tmp_path, *, external=None):
                        "printf '%s\\n' ' #p M062X/6-31G** SP SCF=Tight Int=UltraFine' ' ----------------' "
                        "' SCF Done: E(RM062X) = -76.0 A.U.' ' Normal termination of Gaussian'\n")
     program.chmod(0o700)
-    target = {**(external or {'executor': 'qrun', 'transport': 'local', 'work_root': '/fixture/qrun/jobs'}),
+    target = {**(external or {'handler': ['qrun', 'handler'], 'executor': 'qrun', 'transport': 'local', 'work_root': '/fixture/qrun/jobs'}),
               'python': python, 'submission': {'resources': {'cpus': 4, 'memory_mb': 4096}},
               'bindings': {key: {'command': str(program)} for key in ('gaussian', 'xtb', 'crest', 'path_gaussian', 'path_xtb')},
               }

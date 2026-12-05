@@ -51,9 +51,8 @@ def test_generated_inputs_refresh_but_credentials_are_not_overwritten(layout):
     layout.initialize()
     config = layout.configuration
     config.update(models={'providers': {'test': {'apiKey': 'credential:provider_key'}}},
-                  execution=execution_config('local', {'local': {'executor': 'qrun', 'transport': 'local', 'work_root': '/fixture/qrun/jobs'}}),
-                  notifications={'email': {'enabled':True, 'provider':'smtp', 'preset':'custom', 'host':'smtp.example.test',
-                      'username':'sender@example.test', 'recipient':'recipient@example.test', 'password':'credential:smtp'}})
+                  execution=execution_config('local', {'local': {'handler': ['qrun', 'handler'], 'executor': 'qrun', 'transport': 'local', 'work_root': '/fixture/qrun/jobs'}}),
+)
     original = {'models': {'test': {'type':'oauth', 'access':'refreshed-fake-token'}},
                 'secrets': {'provider_key':'fake-key', 'smtp':'fake-password'}}
     layout.credentials.write_text(json.dumps(original))
@@ -61,8 +60,6 @@ def test_generated_inputs_refresh_but_credentials_are_not_overwritten(layout):
     assert json.loads((layout.pi_config/'models.json').read_text())['providers']['test']['apiKey'] == 'fake-key'
     assert not (layout.pi_config/'auth.json').exists()
     assert json.loads(layout.credentials.read_text()) == original
-    assert 'fake-password' not in layout.email_config.read_text()
-    assert (layout.generated/'secrets/smtp-password').read_text().strip() == 'fake-password'
     config.update(models={'providers': {}})
     layout.materialize()
     assert json.loads((layout.pi_config/'models.json').read_text()) == {'providers': {}}
@@ -136,8 +133,8 @@ def test_unsupported_model_thinking_levels_survive_configuration_and_projection(
 def test_install_preview_uses_one_config_without_writing_runtime_files(layout, capsys):
     from coragent_packaging.installer.install_wizard import parse_args, show_dry_run
     layout.configuration.update(execution=execution_config('local', {
-        'local': {'executor': 'qrun', 'bindings': {}, 'transport': 'local', 'work_root': '/fixture/qrun/jobs'}}),
-        web={'enabled':False}, notifications={'email':{'enabled':False}})
+        'local': {'handler': ['qrun', 'handler'], 'executor': 'qrun', 'bindings': {}, 'transport': 'local', 'work_root': '/fixture/qrun/jobs'}}),
+        web={'enabled':False})
     args = parse_args(['--config', str(layout.config_file), '--dry-run', '--service-scope', 'none'])
     show_dry_run(args)
     result = json.loads(capsys.readouterr().out)['plan']
@@ -182,25 +179,19 @@ def test_explicit_service_options_override_unified_config(layout):
     assert args.service_scope == 'none'
 
 
-def test_disabled_notification_needs_no_recipient_or_credentials(layout, monkeypatch):
-    from types import SimpleNamespace
-    from research_agent.bootstrap.launcher import configure_notifications
+def test_disabled_email_plugin_needs_no_credentials(layout):
+    from coragent_packaging.installer._plugins import install_plugin
     layout.initialize()
-    layout.configuration.update(notifications={'email':{'enabled':False}})
-    layout.materialize()
-    monkeypatch.delenv('CORAGENT_NOTIFICATION_CONFIG', raising=False)
-    configure_notifications(SimpleNamespace(notification_config_default=layout.email_config))
-    import os
-    assert os.environ['CORAGENT_NOTIFICATION_DISPLAY_TARGET'] == 'disabled'
+    install_plugin(layout.root, 'email')
+    layout.configuration.update(plugins={'email': {'smtp': {'enabled': False}}})
+    layout.materialize(strict=True)
+    import tomllib
+    assert tomllib.loads((layout.generated / 'plugins/email/smtp.toml').read_text()) == {'enabled': False}
 
 
-def test_invalid_notification_configuration_is_rejected_before_install(layout):
-    from coragent_packaging.installer.install_wizard import parse_args, show_dry_run
-    layout.configuration.update(notifications={'email':{'enabled':'true'}})
-    args = parse_args(['--config', str(layout.config_file), '--dry-run'])
-    with pytest.raises(ValueError, match='boolean'):
-        show_dry_run(args)
-    assert not layout.state.exists()
+def test_old_notification_configuration_is_rejected(layout):
+    with pytest.raises(ValueError, match='unsupported'):
+        layout.configuration.update(notifications={'email': {'enabled': False}})
 
 
 def test_install_prepare_preserves_live_component_inputs_until_cutover(layout):
@@ -209,7 +200,7 @@ def test_install_prepare_preserves_live_component_inputs_until_cutover(layout):
     layout.initialize()
     layout.job_config.write_text('live configuration')
     layout.configuration.update(execution=execution_config('local', {
-        'local':{'executor': 'qrun', 'transport': 'local', 'work_root': '/fixture/qrun/jobs'}}))
+        'local':{'handler': ['qrun', 'handler'], 'executor': 'qrun', 'transport': 'local', 'work_root': '/fixture/qrun/jobs'}}))
     prepare(SimpleNamespace(install_root=str(layout.root)))
     assert layout.job_config.read_text() == 'live configuration'
 
@@ -231,21 +222,21 @@ def test_runtime_store_cannot_overlap_operator_data(layout, monkeypatch, name):
         _ = layout.env_root
 
 
-def test_installer_reads_email_from_main_config_without_generated_files(layout):
-    from coragent_packaging.installer.install_wizard import parse_args, _load_existing_email_defaults, validate_email_options
-    layout.configuration.update(notifications={'email':{'provider':'smtp', 'preset':'custom',
-        'host':'smtp.example.test', 'username':'sender@example.test', 'recipient':'recipient@example.test',
-        'password':'credential:smtp'}})
+def test_plugin_projection_resolves_credentials_without_mutating_source(layout):
+    from coragent_packaging.installer._plugins import install_plugin
+    layout.initialize()
+    install_plugin(layout.root, 'email')
+    layout.configuration.update(plugins={'email': {'smtp': {'provider': 'smtp', 'preset': 'custom',
+        'host': 'smtp.example.test', 'username': 'sender@example.test', 'recipient': 'recipient@example.test',
+        'password': 'credential:smtp'}}})
     from research_agent.configuration.configuration import atomic_write
-    atomic_write(layout.credentials, json.dumps({'models':{},'secrets':{'smtp':'fake-password'}}))
-    args = parse_args(['--config',str(layout.config_file)])
-    _load_existing_email_defaults(args, layout.root)
-    validate_email_options(args)
-    assert args.email_recipient == 'recipient@example.test'
-    assert not layout.state.exists()
-    layout.initialize().materialize()
-    import tomllib
-    assert tomllib.loads(layout.email_config.read_text())['notifications']['email']['enabled'] is True
+    atomic_write(layout.credentials, json.dumps({'models': {}, 'secrets': {'smtp': 'fake-password'}}))
+    original = layout.config_file.read_bytes()
+    layout.materialize(strict=True)
+    projected = layout.generated / 'plugins/email/smtp.toml'
+    assert 'fake-password' in projected.read_text()
+    assert projected.stat().st_mode & 0o077 == 0
+    assert layout.config_file.read_bytes() == original
 
 
 def test_generated_edits_are_not_imported_and_explicit_candidates_preserve_secret_references(layout):
@@ -328,77 +319,58 @@ def test_root_removal_requires_explicit_backup_purge(tmp_path, monkeypatch):
 
 
 def test_invalid_optional_projection_does_not_block_core_or_reuse_old_secret(layout):
+    from coragent_packaging.installer._plugins import install_plugin
     layout.initialize()
-    layout.configuration.update(notifications={'email': {'provider': 'smtp', 'preset': 'custom',
-        'host': 'smtp.example.test', 'username': 'sender@example.test', 'recipient': 'recipient@example.test',
-        'password': 'credential:missing'}})
-    layout.email_config.write_text('obsolete email configuration')
-    (layout.generated / 'secrets/smtp-password').write_text('obsolete test secret')
-    (layout.generated / 'secrets/service.env').write_text('OLD_SMTP_PASSWORD="obsolete"\n')
+    install_plugin(layout.root, 'email')
+    layout.configuration.update(plugins={'email': {'smtp': {'password': 'credential:missing'}}})
+    projected = layout.generated / 'plugins/email/smtp.toml'
+    projected.parent.mkdir(parents=True, exist_ok=True)
+    projected.write_text('obsolete secret')
     layout.materialize()
-    assert not layout.email_config.exists()
-    assert not (layout.generated / 'secrets/smtp-password').exists()
-    assert not (layout.generated / 'secrets/service.env').exists()
+    assert not projected.exists()
     status = json.loads((layout.generated / 'configuration-status.json').read_text())
-    assert status['email']['state'] == 'invalid'
+    assert status['plugins.email.smtp']['state'] == 'invalid'
     assert status['execution']['state'] == 'not_configured'
-    assert paths(layout.root).workspace_root == layout.workspace_root
-    with pytest.raises(ValueError, match='email configuration is invalid'):
+    with pytest.raises(ValueError, match='plugin email configuration is invalid'):
         layout.materialize(strict=True)
 
 
-def test_resolver_projection_uses_domain_validation_and_recovers_after_repair(layout, monkeypatch):
-    from research_agent.bootstrap.name_resolver_config import parse_config
-    from research_agent.foundation.packs import PACK_DIRS_ENV
+def test_resolver_projection_uses_plugin_validation_and_recovers_after_repair(layout):
+    from coragent_packaging.installer._plugins import install_plugin
     layout.initialize()
-    invalid = {'default_resolver': 'invalid-resolver'}
-    layout.configuration.update(name_resolver=invalid)
-    layout.resolver_config.write_text('obsolete resolver configuration')
-    # Without an installed pack declaring the section, the config is invalid, not silently ignored.
+    install_plugin(layout.root, 'chemical')
+    layout.configuration.update(plugins={'chemical': {'name_resolver': {'default_resolver': 'invalid'}}})
     layout.materialize()
-    status_path = layout.generated / 'configuration-status.json'
-    assert not layout.resolver_config.exists()
-    assert 'no installed Domain Pack' in json.loads(status_path.read_text())['name_resolver']['error']
-    monkeypatch.setenv(PACK_DIRS_ENV, str(Path(__file__).resolve().parents[2] / 'packs'))
-    with pytest.raises(ValueError) as domain_error:
-        parse_config(invalid)
-
-    layout.materialize()
-
-    assert not layout.resolver_config.exists()
-    assert json.loads(status_path.read_text())['name_resolver']['state'] == 'invalid'
-    with pytest.raises(ValueError, match=str(domain_error.value)):
+    projected = layout.generated / 'plugins/chemical/name-resolver.toml'
+    assert not projected.exists()
+    with pytest.raises(ValueError, match='plugin chemical configuration is invalid'):
         layout.materialize(strict=True)
     repaired = {'default_resolver': 'opsin', 'backends': {'opsin': {'cache': False}}}
-    layout.configuration.update(name_resolver=repaired)
+    layout.configuration.update(plugins={'chemical': {'name_resolver': repaired}})
     layout.materialize(strict=True)
     import tomllib
-    assert tomllib.loads(layout.resolver_config.read_text()) == repaired
-    assert json.loads(status_path.read_text())['name_resolver']['state'] == 'configured'
+    assert tomllib.loads(projected.read_text()) == repaired
 
 
 @pytest.mark.parametrize('email', [None, {'enabled': False}, {
     'provider': 'smtp', 'preset': 'qq', 'username': 'sender@qq.com',
     'recipient': 'receiver@example.test', 'password_env': 'EXTERNAL_SMTP_PASSWORD'}])
-def test_email_environment_is_external_and_never_restored_from_generated_capture(layout, email, monkeypatch):
+def test_email_environment_stays_external(layout, email, monkeypatch):
+    from coragent_packaging.installer._plugins import install_plugin
     layout.initialize()
+    install_plugin(layout.root, 'email')
     if email is not None:
-        layout.configuration.update(notifications={'email': email})
-    obsolete = layout.generated / 'secrets/service.env'
-    obsolete.write_text('EXTERNAL_SMTP_PASSWORD="obsolete"\n')
+        layout.configuration.update(plugins={'email': {'smtp': email}})
     monkeypatch.setenv('EXTERNAL_SMTP_PASSWORD', 'current-external-value')
     original = layout.credentials.read_bytes()
-
     layout.materialize(strict=True)
-
-    assert not obsolete.exists()
     assert layout.credentials.read_bytes() == original
     assert not (layout.generated / 'secrets/smtp-password').exists()
 
 
 def test_disposable_component_inputs_rebuild_without_changing_main_config(layout):
     layout.initialize()
-    layout.configuration.update(execution=execution_config('local', {'local': {
+    layout.configuration.update(execution=execution_config('local', {'local': {'handler': ['qrun', 'handler'],
         'executor': 'qrun', 'transport': 'local', 'work_root': '/fixture/qrun/jobs'}}))
     original = layout.config_file.read_bytes()
     layout.materialize(strict=True)

@@ -66,6 +66,7 @@
 
 ["execution"."platforms"."local"."schedulers"."qrun"]
 "executor" = "qrun"
+"handler" = ["qrun", "handler"]
 
 ["execution"."platforms"."local"."schedulers"."qrun"."submission"]
 

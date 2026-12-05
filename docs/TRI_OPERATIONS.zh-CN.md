@@ -2,7 +2,7 @@
 
 ## 范围
 
-本部署文档使用已安装的 TRI 与系统服务命令。Job 提交、资源转换、取消与恢复使用 [batch-schedulers](../skills/core/batch-schedulers/SKILL.zh-CN.md)。
+本部署文档使用已安装的 TRI 与系统服务命令。Job 提交、资源转换、取消与恢复使用 [batch-schedulers](../packs/batch-schedulers/batch-schedulers/SKILL.zh-CN.md)。
 
 [English version](TRI_OPERATIONS.md)
 
@@ -20,9 +20,9 @@
 
 ## 验证维护结果
 
-修改服务或容量后，核对节点注册、已有 attempt，并执行部署说明中的有限诊断任务。登录主机检查不能证明计算节点软件就绪，逐节点检查使用[软件验收流程](../skills/core/batch-schedulers/references/tri.zh-CN.md)。
+修改服务或容量后，核对节点注册、已有 attempt，并执行部署说明中的有限诊断任务。登录主机检查不能证明计算节点软件就绪，逐节点检查使用[软件验收流程](../packs/batch-schedulers/batch-schedulers/references/tri.zh-CN.md)。
 
-交付时说明受影响服务/节点和验证结果。单个排队、失败、失联或取消 Job 的分析见[TRI 任务诊断](../skills/core/batch-schedulers/references/tri-diagnosis.zh-CN.md)，维护时保留已有执行身份。
+交付时说明受影响服务/节点和验证结果。单个排队、失败、失联或取消 Job 的分析见[TRI 任务诊断](../packs/batch-schedulers/batch-schedulers/references/tri-diagnosis.zh-CN.md)，维护时保留已有执行身份。
 
 ## 服务部署与维护
 
@@ -88,7 +88,7 @@ tri sub --json --name ops-check --request-id "$TRI_CHECK_ID" \
 
 升级前记录活跃任务及 attempt。使用 SQLite backup API 获取一致备份，或停服务端后离线备份并保留 SQLite 附属文件状态。同时保存配置与程序版本。每次请求会检查协议兼容性，因此协调服务端与客户端升级。重启后检查节点注册、已有 attempt 和诊断任务。回退时核对旧程序与数据库的兼容性；恢复历史数据库前需要核对快照之后启动的任务。
 
-CoRAgent Job 接入和逐节点软件验收见[批处理调度器](../skills/core/batch-schedulers/references/tri.zh-CN.md)。
+CoRAgent Job 接入和逐节点软件验收见[批处理调度器](../packs/batch-schedulers/batch-schedulers/references/tri.zh-CN.md)。
 
 ### 历史保留
 

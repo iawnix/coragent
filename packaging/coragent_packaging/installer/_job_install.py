@@ -84,41 +84,52 @@ def resource(root, relative):
     return source
 
 
-def profiles(package, *, pack_dirs=None, install_root=None):
-    from research_agent.foundation.packs import discover_packs
+def profiles(package, *, plugin_dirs=None, install_root=None, strict=False, diagnostics=None):
+    from research_agent.foundation.plugins import discover_plugins
 
     metadata = json.loads((package / 'package.json').read_text())
-    sources = [resource(package, relative) for relative in metadata.get('coragent', {}).get('environments', [])]
-    for pack in discover_packs(package_root=package, install_root=install_root, pack_dirs=pack_dirs):
-        sources.extend(pack['environments'])
+    sources = [(None, resource(package, relative)) for relative in metadata.get('coragent', {}).get('environments', [])]
+    for pack in discover_plugins(package_root=package, install_root=install_root, plugin_dirs=plugin_dirs, strict=strict, diagnostics=diagnostics):
+        sources.extend((pack['id'], path) for path in pack['environments'])
     result = {}
-    for path in sources:
-        document = json.loads(path.read_text())
-        if document.get('schema_version') != 'coragent-environments/1':
-            raise ValueError('unsupported environment profile schema')
-        for identifier, profile in document['profiles'].items():
-            if identifier in result or not re.fullmatch(r'[A-Za-z0-9_.-]+', identifier):
-                raise ValueError('duplicate or invalid environment profile')
-            if not isinstance(profile.get('backends'), list) or not profile['backends'] or any(
-                    not isinstance(name, str) or not re.fullmatch(r'[A-Za-z0-9_.-]+', name) for name in profile['backends']):
-                raise ValueError('environment profile needs named backends')
-            platform = profile.get('platform', {})
-            if (platform.get('system') != 'Linux' or not isinstance(platform.get('machines'), list)
-                    or not platform['machines'] or not re.fullmatch(r'\d+\.\d+', str(platform.get('glibc', '')))):
-                raise ValueError('environment profile needs a supported platform declaration')
-            for name, checksum in profile['resources'].items():
-                if 'sha256:' + digest(resource(path.parent, name).read_bytes()) != checksum:
-                    raise ValueError('environment profile resource changed: ' + name)
-            if profile['lock'] not in profile['resources']:
-                raise ValueError('environment lock must be a pinned resource')
-            requirements = Path(profile['lock']).with_suffix('.requirements.txt').as_posix()
-            if (path.parent / requirements).exists() and requirements not in profile['resources']:
-                raise ValueError('environment pip requirements must be a pinned resource')
-            for check in profile.get('checks', []):
-                if (check.get('backend') not in profile['backends'] or bool(check.get('script')) == bool(check.get('executor'))
-                        or (check.get('script') and check['script'] not in profile['resources'])):
-                    raise ValueError('invalid or unpinned environment acceptance check')
-            result[identifier] = {**profile, 'root': str(path.parent)}
+    for plugin_id, path in sources:
+        pending = {}
+        try:
+            document = json.loads(path.read_text())
+            if document.get('schema_version') != 'coragent-environments/1':
+                raise ValueError('unsupported environment profile schema')
+            for identifier, profile in document['profiles'].items():
+                if plugin_id:
+                    identifier = plugin_id + '.' + identifier
+                if identifier in result or not re.fullmatch(r'[A-Za-z0-9_.-]+', identifier):
+                    raise ValueError('duplicate or invalid environment profile')
+                if not isinstance(profile.get('backends'), list) or not profile['backends'] or any(
+                        not isinstance(name, str) or not re.fullmatch(r'[A-Za-z0-9_.-]+', name) for name in profile['backends']):
+                    raise ValueError('environment profile needs named backends')
+                platform = profile.get('platform', {})
+                if (platform.get('system') != 'Linux' or not isinstance(platform.get('machines'), list)
+                        or not platform['machines'] or not re.fullmatch(r'\d+\.\d+', str(platform.get('glibc', '')))):
+                    raise ValueError('environment profile needs a supported platform declaration')
+                for name, checksum in profile['resources'].items():
+                    if 'sha256:' + digest(resource(path.parent, name).read_bytes()) != checksum:
+                        raise ValueError('environment profile resource changed: ' + name)
+                if profile['lock'] not in profile['resources']:
+                    raise ValueError('environment lock must be a pinned resource')
+                requirements = Path(profile['lock']).with_suffix('.requirements.txt').as_posix()
+                if (path.parent / requirements).exists() and requirements not in profile['resources']:
+                    raise ValueError('environment pip requirements must be a pinned resource')
+                for check in profile.get('checks', []):
+                    if (check.get('backend') not in profile['backends'] or bool(check.get('script')) == bool(check.get('executor'))
+                            or (check.get('script') and check['script'] not in profile['resources'])):
+                        raise ValueError('invalid or unpinned environment acceptance check')
+                pending[identifier] = {**profile, 'root': str(path.parent)}
+        except Exception:
+            if strict or plugin_id is None:
+                raise
+            if diagnostics is not None:
+                diagnostics.append({'id': plugin_id, 'state': 'unavailable', 'error': 'Invalid environment profile'})
+            continue
+        result.update(pending)
     return result
 
 
@@ -145,14 +156,34 @@ def read_input(path, inputs, *, required=False):
 
 
 def plan(args, package=ROOT):
+    from coragent_packaging.installer._plugins import resolve_preview_plugin_dirs
+    root = Path(args.install_root).expanduser().resolve()
+    source_root = Path(getattr(args, 'source_root', None) or ROOT).expanduser().resolve()
+    with resolve_preview_plugin_dirs(getattr(args, 'plugin', None), install_root=root, source_root=source_root) as plugin_dirs:
+        result = _plan(args, package, plugin_dirs)
+        # Planning may use extracted archives. Carry verified resource bytes so
+        # no later provisioning operation depends on a deleted temporary path.
+        for profile in result['profiles'].values():
+            profile['resource_contents'] = {name: base64.b64encode(resource(Path(profile['root']), name).read_bytes()).decode()
+                                            for name in profile['resources']}
+        return result
+
+
+def profile_resource(profile, name):
+    if 'resource_contents' in profile:
+        content = base64.b64decode(profile['resource_contents'][name], validate=True)
+        if 'sha256:' + digest(content) != profile['resources'][name]:
+            raise ValueError('environment resource changed')
+        return content
+    return resource(Path(profile['root']), name).read_bytes()
+
+
+def _plan(args, package, plugin_dirs):
     root = Path(args.install_root or Path.home() / 'soft/coragent').expanduser().resolve()
     inputs = {}
     layout = app_paths(root)
     read_input(layout.config_file, inputs)
     document = layout.configuration.read(required=False)
-    source_root = Path(args.source_root).expanduser().resolve() if getattr(args, 'source_root', None) else ROOT
-    from coragent_packaging.installer._packs import resolve_preview_pack_dirs
-    pack_dirs = resolve_preview_pack_dirs(getattr(args, 'pack', None), install_root=root, source_root=source_root)
     from research_agent.bootstrap.layout import load_execution_dropins, merge_execution_config
     dropins = load_execution_dropins(layout.execution_dir)
     for filename, _ in dropins:
@@ -166,11 +197,6 @@ def plan(args, package=ROOT):
         effective = layout.effective_execution(resolve_credentials=True)
         raw = toml_bytes({'execution': effective}) if effective is not None else None
     previous_effective = layout.effective_execution(resolve_credentials=False)
-    resolver = (read_input(args.name_resolver_config, inputs, required=True) if args.name_resolver_config
-                else toml_bytes(document['name_resolver']) if 'name_resolver' in document else None)
-    if resolver is not None:
-        from research_agent.bootstrap.name_resolver_config import parse_config
-        parse_config(tomllib.loads(resolver.decode()), package_root=package, pack_dirs=pack_dirs, install_root=root)
     if raw is None:
         if any(getattr(args, option, None) for option in (
                 'job_profile', 'manage_qrun', 'job_conda', 'verify_job_target', 'job_software_root',
@@ -178,8 +204,7 @@ def plan(args, package=ROOT):
             raise ValueError('execution configuration required: the requested target is not configured')
         return {'schema_version': 'coragent-job-install/1', 'settings': None, 'qrun': [],
                 'environments': [], 'targets': [], 'inputs': inputs, 'dropin_platforms': dropin_platforms,
-                'resolver': resolver.decode() if resolver else None,
-                'resolver_bindings': [], 'pack_env_bindings': [], 'remote_resolvers': {}, 'configuration_source': 'not_configured',
+                'plugin_env_bindings': [], 'remote_plugin_configs': {}, 'configuration_source': 'not_configured',
                 'profiles': {}, 'install_root': str(root),
                 'previous_execution_sha256': execution_digest(previous_effective) if previous_effective is not None else None}
     settings = contract().validate_job_config(tomllib.loads(raw.decode()))
@@ -193,20 +218,10 @@ def plan(args, package=ROOT):
         if not isinstance(row, dict) or not {'target', 'kind', 'profile', 'backends', 'binding', 'managed', 'store'} <= row.keys():
             raise ValueError('incomplete managed environment record: ' + str(app_paths(root).state / RECORD))
         contract().validate_python(row['binding'])
-    available = profiles(package, pack_dirs=pack_dirs, install_root=root)
+    available = profiles(package, plugin_dirs=plugin_dirs, install_root=root)
     core_only = bool(getattr(args, 'core_only', False))
     selections = [] if core_only else list(getattr(args, 'job_profile', None) or [])
     # Scientific environments are provisioned only by an explicit maintenance request.
-    # A managed selection persists across upgrades, provided its bindings have
-    # not been edited by the operator since the last publication.
-    # --core-only never provisions or verifies compute environments.
-    if not core_only:
-        for row in previous['environments']:
-            target = settings['targets'].get(row['target'], {})
-            if row.get('managed') and all(target.get('backends', {}).get(backend, {}).get('python') == row['binding']
-                                         for backend in row['backends']):
-                if target.get('kind') == 'local':
-                    selections.append(row['target'] + ':' + row['profile'])
     roots = assignments(getattr(args, 'job_software_root', None), '--job-software-root')
     condas = assignments(getattr(args, 'job_conda', None), '--job-conda')
     if (roots.keys() | condas.keys()) - settings['targets'].keys():
@@ -265,74 +280,51 @@ def plan(args, package=ROOT):
         selected_targets.update(name for name, target in settings['targets'].items() if target['kind'] == 'local')
     if selected_targets - settings['targets'].keys():
         raise ValueError('verification target is not configured')
-    resolver_bindings, pack_env_bindings, remote_resolvers = [], [], {}
-    from research_agent.foundation.packs import discover_pack_config_sections, validate_pack_config_section
-    pack_sections = discover_pack_config_sections(package_root=package, install_root=root, pack_dirs=pack_dirs)
-    pack_config_injections = []
-    packs_doc = document.get('packs', {}) if isinstance(document.get('packs'), dict) else {}
-    for section_name, section_spec in pack_sections.items():
-        pack_table = packs_doc.get(section_spec['pack_id'], {})
-        if isinstance(pack_table, dict) and section_name in pack_table:
-            raw_section = pack_table[section_name]
-        elif section_name == 'name_resolver' and resolver is not None:
-            raw_section = tomllib.loads(resolver.decode())
-        elif section_name in document:
-            raw_section = document[section_name]
-        else:
+    plugin_env_bindings, remote_plugin_configs = [], {}
+    from research_agent.foundation.plugins import discover_plugin_config_sections, validate_plugin_config_section
+    sections = discover_plugin_config_sections(package_root=package, install_root=root, plugin_dirs=plugin_dirs)
+    plugins_doc = document.get('plugins', {})
+    for (plugin_id, section_name), spec in sections.items():
+        configured = plugins_doc.get(plugin_id, {})
+        if section_name not in configured:
             continue
-        resolved_section = layout.configuration.resolve_credentials(raw_section)
-        validate_pack_config_section(section_name, resolved_section, spec=section_spec)
-        filename = section_spec['generated_filename']
-        pack_config_injections.append((
-            section_spec,
-            toml_bytes(resolved_section),
-            app_paths(root).generated / 'packs' / section_spec['pack_id'] / filename,
-        ))
-    for section_spec, raw_bytes, local_path in pack_config_injections:
-        env_var = section_spec.get('env_var')
-        inject_backends = section_spec.get('inject_backends') or []
-        if not env_var or not inject_backends:
+        resolved = layout.configuration.resolve_credentials(configured[section_name])
+        validate_plugin_config_section(section_name, resolved, spec=spec)
+        content = toml_bytes(resolved)
+        env_var = spec.get('env_var')
+        if not env_var:
             continue
-        cache_subdir = section_spec.get('remote_cache_subdir')
-        filename = section_spec['generated_filename']
+        filename = spec['generated_filename']
+        local_path = layout.generated / 'plugins' / plugin_id / filename
         for name, target in settings['targets'].items():
-            for backend_name in inject_backends:
-                backend_cfg = target.get('backends', {}).get(backend_name)
-                if backend_cfg is None:
+            for backend in spec.get('inject_backends', []):
+                binding = target.get('backends', {}).get(backend)
+                if binding is None:
                     continue
-                variables = backend_cfg.setdefault('environment', {})
-                if {env_var, 'CORAGENT_INSTALL_ROOT'} & variables.keys():
+                variables = binding.setdefault('environment', {})
+                if env_var in variables:
+                    # An explicit operator binding remains authoritative.
                     continue
-                row = next((item for item in rows if item['target'] == name and item['store'] and item.get('prepare')), None)
                 if target['kind'] == 'local':
                     variables[env_var] = str(local_path)
-                    resolver_bindings.append(name)
-                    pack_env_bindings.append({
-                        'target': name,
-                        'backend': backend_name,
-                        'env_var': env_var,
-                        'filename': filename,
-                        'content': raw_bytes.decode(),
-                    })
-                elif row:
-                    remote_configuration = tomllib.loads(raw_bytes.decode())
-                    if cache_subdir and isinstance(remote_configuration.get('backends'), dict):
-                        for backend, backend_settings in remote_configuration['backends'].items():
-                            if isinstance(backend_settings, dict):
-                                backend_settings['cache_dir'] = str(PurePosixPath(row['store']) / cache_subdir / backend)
-                    remote_content = toml_bytes(remote_configuration)
-                    variables[env_var] = str(PurePosixPath(row['store']) / section_spec['section'] /
-                        digest(remote_content) / filename)
-                    remote_resolvers[name] = {'path': variables[env_var], 'content': remote_content.decode()}
-                    resolver_bindings.append(name)
+                    plugin_env_bindings.append({'target': name, 'backend': backend, 'env_var': env_var,
+                                                'plugin_id': plugin_id, 'section': section_name,
+                                                'filename': filename, 'content': content.decode()})
+                else:
+                    row = next((row for row in rows if row['target'] == name and row.get('store') and row.get('prepare')), None)
+                    if row is None:
+                        continue  # Existing remote environments use explicit operator bindings.
+                    path = str(PurePosixPath(row['store']) / 'plugins' / plugin_id / section_name / digest(content) / filename)
+                    variables[env_var] = path
+                    configs = remote_plugin_configs.setdefault(name, {})
+                    configs[plugin_id + '/' + section_name] = {'path': path, 'content': content.decode()}
     contract().validate_job_config(settings)
     from coragent_packaging.installer import _qrun_install
-    pools = _qrun_install.plan(args, settings)
+    pools = _qrun_install.plan(args, settings) if getattr(args, 'manage_qrun', None) else []
     return {'schema_version': 'coragent-job-install/1', 'settings': settings, 'qrun': pools,
             'environments': rows, 'targets': sorted(selected_targets), 'inputs': inputs,
             'dropin_platforms': dropin_platforms, 'core_only': core_only,
-            'resolver': resolver.decode() if resolver is not None else None, 'resolver_bindings': resolver_bindings,
-            'pack_env_bindings': pack_env_bindings, 'remote_resolvers': remote_resolvers,
+            'plugin_env_bindings': plugin_env_bindings, 'remote_plugin_configs': remote_plugin_configs,
             'configuration_source': 'supplied' if args.job_config else 'preserved' if raw else 'generated',
             'profiles': available, 'install_root': str(root),
             'previous_execution_sha256': execution_digest(previous_effective) if previous_effective is not None else None}
@@ -425,29 +417,25 @@ def prepare(value, args, package, python):
         if not row['managed'] or not row.get('prepare'):
             continue
         profile = value['profiles'][row['profile']]
-        files = {name: base64.b64encode(resource(Path(profile['root']), name).read_bytes()).decode()
+        files = {name: base64.b64encode(profile_resource(profile, name)).decode()
                  for name in profile['resources'] if name == profile['lock'] or name.endswith('.requirements.txt')}
         target = value['settings']['targets'][row['target']]
         request = {'store': row['store'], 'binding': row['binding'], 'files': files,
                    'profile': {key: profile[key] for key in ('lock', 'platform')},
                    'owner': digest(os.fsencode(root))[:16], 'offline': bool(getattr(args, 'job_offline', False))}
-        if row['target'] in value['remote_resolvers']:
-            request['resolver'] = value['remote_resolvers'][row['target']]
+        request['plugin_configs'] = list(value['remote_plugin_configs'].get(row['target'], {}).values())
         log_path = stage / (row['target'].replace('/', '-') + '-' + row['profile'] + '-provision.log')
         try:
             row['receipt'] = invoke_target(target, request, package, log_path=log_path)
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
             raise RuntimeError(str(error) + '; target preparation log: ' + str(log_path)) from error
     candidate = copy.deepcopy(value['settings'])
-    resolver = stage / 'name-resolver.toml'
-    if value['resolver'] is not None:
-        write_private(resolver, value['resolver'].encode())
-    # Candidate Jobs read staged Domain Pack configs; publication uses the final
+    # Candidate Jobs read staged Plugin configs; publication uses the final
     # installation path and is checked again before any service activation.
-    for entry in value.get('pack_env_bindings', []):
+    for entry in value.get('plugin_env_bindings', []):
         target = candidate['targets'].get(entry['target'])
         if target and target['kind'] == 'local':
-            staged_cfg = stage / entry['filename']
+            staged_cfg = stage / 'plugins' / entry['plugin_id'] / entry['section'] / entry['filename']
             write_private(staged_cfg, entry['content'].encode())
             target['backends'][entry['backend']]['environment'][entry['env_var']] = str(staged_cfg)
     config = stage / 'job.toml'
@@ -457,11 +445,13 @@ def prepare(value, args, package, python):
         value['stage'] = str(stage)
         value['package_root'] = str(package)
         return value
+    profile_file = stage / 'profiles.json'
+    write_private(profile_file, (json.dumps(value['profiles']) + '\n').encode())
     report = stage / 'readiness.json'
     command = [python, '-B', str(package / 'packaging/coragent_packaging/installer/_job_acceptance.py'), '--config', str(config),
                '--package-root', str(package), '--directory', str(stage / 'jobs'), '--report', str(report),
-               '--targets', json.dumps(value['targets']), '--timeout', str(getattr(args, 'job_check_timeout', 180))]
-    completed = subprocess.run(command, text=True, capture_output=True, env=acceptance_environment(package, python))
+               '--targets', json.dumps(value['targets']), '--profiles-file', str(profile_file), '--timeout', str(getattr(args, 'job_check_timeout', 180))]
+    completed = subprocess.run(command, text=True, capture_output=True, env=acceptance_environment(package, python, install_root=root))
     write_private(stage / 'acceptance.log', (completed.stdout + '\n' + completed.stderr).encode())
     if report.is_file():
         value['readiness'] = json.loads(report.read_text())
@@ -478,8 +468,6 @@ def publish(value):
     layout = app_paths(root)
     from coragent_packaging.installer._configuration import commit_sections
     sections = {}
-    if value['resolver'] is not None:
-        sections['name_resolver'] = tomllib.loads(value['resolver'])
     if value['settings'] is not None:
         dropin_set = set(value.get('dropin_platforms', []))
         doc_exec = contract().configuration_document(value['settings'])['execution']
@@ -495,9 +483,7 @@ def publish(value):
     else:
         layout.materialize()
     if value['settings'] is None:
-        return {'job': {'status': 'not_configured', 'path': str(layout.job_config)},
-                'name_resolver': {'status': 'configured' if value['resolver'] else 'not_configured',
-                                  'path': str(layout.resolver_config)}}
+        return {'job': {'status': 'not_configured', 'path': str(layout.job_config)}}
     record = {key: value[key] for key in ('schema_version', 'environments', 'readiness', 'configuration_source')}
     write_private(layout.state / RECORD, (json.dumps(record, indent=2) + '\n').encode())
     effective = layout.effective_execution(resolve_credentials=False)
@@ -505,8 +491,7 @@ def publish(value):
     previous_digest = value['previous_execution_sha256']
     return {'job': {'status': 'configured', 'path': str(layout.job_config), 'readiness': value['readiness'],
                     'sha256': current_digest, 'previous_sha256': previous_digest,
-                    'configuration_changed': previous_digest is not None and previous_digest != current_digest},
-            'name_resolver': {'status': 'configured' if value['resolver'] else 'not_configured', 'path': str(layout.resolver_config)}}
+                    'configuration_changed': previous_digest is not None and previous_digest != current_digest}}
 
 
 def verify_publication(value, python, *, timeout):
@@ -518,8 +503,6 @@ def verify_publication(value, python, *, timeout):
     )
     if published_doc != contract().configuration_document(value['settings']):
         raise RuntimeError('published Job configuration changed')
-    if value['resolver'] is not None and tomllib.loads(app_paths(root).resolver_config.read_text()) != tomllib.loads(value['resolver']):
-        raise RuntimeError('published resolver configuration changed')
     stage, package = Path(value['stage']), Path(value['package_root'])
     targets = [name for name in value['targets'] if value['settings']['targets'][name]['kind'] == 'local']
     if not targets:
@@ -532,8 +515,9 @@ def verify_publication(value, python, *, timeout):
     report = stage / 'published-readiness.json'
     command = [python, '-B', str(package / 'packaging/coragent_packaging/installer/_job_acceptance.py'), '--config', str(app_paths(root).job_config),
                '--package-root', str(package), '--directory', str(stage / 'published-jobs'), '--report', str(report),
-               '--targets', json.dumps(targets), '--timeout', str(timeout), '--bindings-only']
-    result = subprocess.run(command, text=True, capture_output=True, env=acceptance_environment(package, python))
+               '--targets', json.dumps(targets), '--profiles-file', str(stage / 'profiles.json'),
+               '--timeout', str(timeout), '--bindings-only']
+    result = subprocess.run(command, text=True, capture_output=True, env=acceptance_environment(package, python, install_root=root))
     write_private(stage / 'published-acceptance.log', (result.stdout + '\n' + result.stderr).encode())
     if result.returncode:
         raise RuntimeError('published Job binding verification failed; local report: ' + str(report))
@@ -544,11 +528,13 @@ def verify_publication(value, python, *, timeout):
     write_private(record_path, (json.dumps(record, indent=2) + '\n').encode())
 
 
-def acceptance_environment(package, python):
+def acceptance_environment(package, python, *, install_root=None):
     environment = dict(os.environ)
     for key in ('PYTHONPATH', 'PYTHONHOME', 'CORAGENT_INSTALL_ROOT', 'CORAGENT_RUNTIME_MANIFEST',
                 'CORAGENT_WORKSPACE_ROOT'):
         environment.pop(key, None)
+    if install_root is not None:
+        environment["CORAGENT_INSTALL_ROOT"] = str(install_root)
     environment.update(CORAGENT_PACKAGE_ROOT=str(package), CORAGENT_PYTHON=python,
                        PYTHONNOUSERSITE='1', PYTHONDONTWRITEBYTECODE='1')
     return environment

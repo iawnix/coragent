@@ -70,7 +70,7 @@ Rebuild uses immutable records and results to restore Node/map indexes, search a
 
 Scientific command builders and parsers live in
 `packs/chemical/<skill>/scripts/`, with shared helpers in
-`packs/chemical/_shared/`. `packs/chemical/` is an optional, self-contained Domain Pack
+`packs/chemical/_shared/`. `packs/chemical/` is an optional, self-contained Plugin
 selectable via `--core-only` or `--pack` in the installer. Core packages
 (`backend/src/research_agent/`, `skills/core/`, `apps/`) must remain domain-neutral
 without hardcoded domain config sections, quantum-chemistry thread/GPU assumptions,
@@ -86,7 +86,7 @@ Compute platform definitions support zero-restart hot reload via `execution.d` d
 and standalone `coragent compute` (`attach`/`detach`/`list`/`verify`) and `qrun`
 (`sub`/`wait`, GPU probing, CPU pinning) CLIs. Scheduler adapters—including TriQueue v4
 (`tri node --json` per-node resource reporting), Slurm, and PBS—are maintained under
-`skills/core/batch-schedulers/`. Every Artifact needs
+`packs/batch-schedulers/batch-schedulers/`. Every Artifact needs
 a content digest and a verified location. Preserve earlier evidence when
 recording scheduler state, Job identity, commands, and collection results.
 
@@ -119,7 +119,7 @@ Maintain English `SKILL.md` and Chinese translations together: English is the di
 - [INSTALLATION.md](INSTALLATION.md) — installer, services, upgrades, and recovery.
 - [TERMINAL.md](TERMINAL.md) — Native Pi TUI, Host, Phone, and Monitor usage.
 - [EXECUTION_PLATFORMS.md](EXECUTION_PLATFORMS.md), [QRUN.md](QRUN.md), [TRI_OPERATIONS.md](TRI_OPERATIONS.md) — compute platforms, `execution.d`, Qrun, and TRI operations.
-- [EXTENSIONS.md](EXTENSIONS.md) — Skill discovery, prompt assembly, and Domain Pack execution declarations.
+- [EXTENSIONS.md](EXTENSIONS.md) — Skill discovery, prompt assembly, and Plugin execution declarations.
 - [PI_1_4_MIGRATION.zh-CN.md](PI_1_4_MIGRATION.zh-CN.md), [PI_RUNTIME_PATCHES.md](PI_RUNTIME_PATCHES.md) — pinned Pi 1.4 runtime integration, patches, and rollback boundaries.
 - `skills/core/` and `packs/chemical/` — user-facing core procedures, scientific methods, and references.
 - `contracts/coragent-web/` — optional browser transport schemas for Memory context, Nodes, Results and records.
@@ -136,8 +136,8 @@ broker, or alternate session owner.
 | CoRAgent Host protocol or service | `apps/agent/`, launcher tests, CoRHub client, architecture docs |
 | Pinned Pi source or patches | `packaging/coragent_packaging/pi/`, `apps/agent/runtime/source.mjs`, `PI_RUNTIME_PATCHES.md`, `PI_1_4_MIGRATION.zh-CN.md`, `native-pi` suite |
 | Workspace schema | Research Memory runtime contract, bootstrap, validation tests, workspace references |
-| Compute platforms / schedulers / `execution.d` / Qrun | `skills/core/batch-schedulers/`, `backend/src/research_agent/jobs/`, `EXECUTION_PLATFORMS*.md`, `QRUN*.md`, `TRI_OPERATIONS*.md` |
-| Domain Pack and Core boundary | `packs/<name>/`, `tools/update_resources.py`, `tools/lint_architecture.py`, `EXTENSIONS*.md` |
+| Compute platforms / schedulers / `execution.d` / Qrun | `packs/batch-schedulers/batch-schedulers/`, `backend/src/research_agent/jobs/`, `EXECUTION_PLATFORMS*.md`, `QRUN*.md`, `TRI_OPERATIONS*.md` |
+| Plugin and Core boundary | `packs/<name>/`, `tools/update_resources.py`, `tools/lint_architecture.py`, `EXTENSIONS*.md` |
 | Scientific software | Skill scripts/parsers, environment configuration, focused Skill references, tests |
 | Scientific analysis | script, validator/profile manifest when applicable, input and output validation, scientific counterexamples, execution and Skill resource digests |
 | Job execution and recovery | dispatch and receipt transactions, native tools, restart and reconciliation tests |

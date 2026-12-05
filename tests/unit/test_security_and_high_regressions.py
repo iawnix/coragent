@@ -181,7 +181,7 @@ def test_gaussian_irc_parses_over_250_atoms_without_truncation():
 # ---------------------------------------------------------------------------
 
 def test_batch_pbs_empty_and_unknown_job_handling(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    batch = _load_module("test_batch_pbs", "skills/core/batch-schedulers/scripts/batch.py")
+    batch = _load_module("test_batch_pbs", "packs/batch-schedulers/batch-schedulers/scripts/batch.py")
     monkeypatch.setattr(batch, "command", lambda *a, **k: SimpleNamespace(returncode=0, stdout="{}", stderr=""))
     assert batch.pbs_records("pbs") == []
     monkeypatch.setattr(batch, "command", lambda *a, **k: SimpleNamespace(returncode=0, stdout="", stderr=""))
@@ -195,7 +195,7 @@ def test_batch_pbs_empty_and_unknown_job_handling(tmp_path: Path, monkeypatch: p
 
 
 def test_batch_slurm_uses_me_omits_starttime_on_status_and_persists_recovery(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    batch = _load_module("test_batch_slurm", "skills/core/batch-schedulers/scripts/batch.py")
+    batch = _load_module("test_batch_slurm", "packs/batch-schedulers/batch-schedulers/scripts/batch.py")
     calls: list[tuple[str, tuple]] = []
     req_id = "coragent-" + "a" * 64
 
@@ -375,7 +375,7 @@ def test_not_submitted_job_transitions_execution_record_to_failed(tmp_path: Path
     job_cfg.write_text(
         '[execution]\nschema_version = 2\ndefault_platform = "local"\n'
         '[execution.platforms.local]\ndefault_scheduler = "main"\n'
-        'schedulers.main.executor = "qrun"\ntransport = "local"\n'
+        'schedulers.main.executor = "qrun"\nschedulers.main.handler = ["qrun", "handler"]\ntransport = "local"\n'
         f'storage.work_root = "{tmp_path / "work"}"\n'
     )
     monkeypatch.setenv("CORAGENT_JOB_CONFIG", str(job_cfg))

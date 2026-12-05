@@ -96,16 +96,16 @@ def run_job(root, request, timeout):
             platform.run_command('rm -rf -- ' + shlex.quote(remote))
 
 
-def accept(config, package, directory, targets, timeout, *, bindings_only=False, expected_node=None):
+def accept(config, package, directory, targets, timeout, *, bindings_only=False, expected_node=None, profile_data=None):
     os.environ['CORAGENT_PACKAGE_ROOT'] = str(package)
     with scoped_job_config(config):
-        return _accept_scoped(config, package, directory, targets, timeout, bindings_only=bindings_only, expected_node=expected_node)
+        return _accept_scoped(config, package, directory, targets, timeout, bindings_only=bindings_only, expected_node=expected_node, profile_data=profile_data)
 
 
-def _accept_scoped(config, package, directory, targets, timeout, *, bindings_only=False, expected_node=None):
+def _accept_scoped(config, package, directory, targets, timeout, *, bindings_only=False, expected_node=None, profile_data=None):
     settings = load_job_config(config)
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-    available = profiles(package)
+    available = profiles(package) if profile_data is None else profile_data
     report = {'schema_version': 'coragent-job-readiness/1', 'checked_at': datetime.now(timezone.utc).isoformat(),
               'configuration_sha256': binding_digest(settings), 'external_services': 'not_checked', 'targets': {}}
     for name, target in configured_targets(settings).items():
@@ -142,7 +142,9 @@ def _accept_scoped(config, package, directory, targets, timeout, *, bindings_onl
                     if backend not in target.get('backends', {}):
                         continue
                     if check.get('script'):
-                        script = resource(Path(profile['root']), check['script'])
+                        from coragent_packaging.installer._job_install import profile_resource
+                        script = root / f"acceptance-{backend}-{Path(check['script']).name}"
+                        write_private(script, profile_resource(profile, check['script']))
                         request = prepare_script(config, target_identity(name), backend, script, check.get('arguments', []),
                                                  collect=check.get('collect', []))
                     else:
@@ -201,8 +203,10 @@ def main():
     p.add_argument('--targets', type=json.loads, required=True)
     p.add_argument('--timeout', type=int, default=180)
     p.add_argument('--bindings-only', action='store_true')
+    p.add_argument('--profiles-file', type=Path)
     args = p.parse_args()
-    report = accept(args.config, args.package_root, args.directory, args.targets, args.timeout, bindings_only=args.bindings_only)
+    report = accept(args.config, args.package_root, args.directory, args.targets, args.timeout, bindings_only=args.bindings_only,
+                    profile_data=json.loads(args.profiles_file.read_text()) if args.profiles_file else None)
     write_private(args.report, (json.dumps(report, indent=2) + '\n').encode())
     return int(any(row['status'] == 'failed' for row in report['targets'].values()))
 

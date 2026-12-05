@@ -4,11 +4,11 @@
 
 ## batch-schedulers
 
-[batch-schedulers](../skills/core/batch-schedulers/SKILL.zh-CN.md) · [操作入口](../skills/core/batch-schedulers/references/commands.zh-CN.md)
+[batch-schedulers](../packs/batch-schedulers/batch-schedulers/SKILL.zh-CN.md) · [操作入口](../packs/batch-schedulers/batch-schedulers/references/commands.zh-CN.md)
 
 ## email
 
-[email](../skills/core/email/SKILL.zh-CN.md)
+[email](../packs/email/email/SKILL.zh-CN.md)
 
 ## research-memory
 

@@ -74,7 +74,7 @@ Use the layout doctor below to obtain the resolved paths. A platform's configure
 implicit replacement for that setting.
 
 Edit `config.toml` and adjacent `credentials.json`. `generated/job.toml`,
-`generated/email.toml`, `generated/name-resolver.toml` and `pi/agent/models.json`
+`generated/plugins/email/smtp.toml`, `generated/plugins/chemical/name-resolver.toml` and `pi/agent/models.json`
 are materialized component inputs (`pi/agent` remains under the state root). Editing them does not
 update the operator configuration; the next materialization can replace them.
 Runtime commands receive `CORAGENT_JOB_CONFIG` and the other resolved paths.

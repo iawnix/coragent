@@ -74,7 +74,7 @@ def test_unregistered_native_binding_can_be_verified_without_claiming_a_method()
 
 
 def native_platforms():
-    return {'execution': execution_config('first', {name: {
+    return {'execution': execution_config('first', {name: {'handler': ['qrun', 'handler'],
         'transport': 'local', 'executor': 'qrun', 'work_root': '/fixture/' + name,
         'bindings': {'native': {'command': '/bin/true'}}}
         for name in ('first', 'second', 'third')})}

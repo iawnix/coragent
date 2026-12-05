@@ -110,40 +110,18 @@ def test_failed_install_cleans_only_the_new_owned_relay(tmp_path, monkeypatch):
     assert not marker.exists()
 
 
-def test_configuration_cli_overrides_directory_and_email_secrets_wait_for_confirmation(tmp_path):
-    config = tmp_path / "config"
+def test_configuration_cli_overrides_directory_without_importing_plugin_services(tmp_path):
+    config = tmp_path / 'config'
     config.mkdir()
-    (config / "job.toml").write_text("directory-config")
-    (config / "email.toml").write_text((ROOT / "config/email.example.toml").read_text())
-    (config / "smtp-password").write_text("fake-smtp-password")
-    (config / "smtp-password").chmod(0o600)
-    root = tmp_path / "installation"
-    args = install_wizard.parse_args([
-        "--import-config", str(config), "--install-root", str(root),
-        "--job-config", str(tmp_path / "explicit-job.toml"), "--email-recipient", "override@example.invalid",
-    ])
+    (config / 'job.toml').write_text('directory-config')
+    (config / 'email.toml').write_text('plugin-owned service input')
+    root = tmp_path / 'installation'
+    args = install_wizard.parse_args(['--import-config', str(config), '--install-root', str(root),
+                                     '--job-config', str(tmp_path / 'explicit-job.toml')])
     _install_inputs.apply_config_directory(args)
-    assert args.job_config == str(tmp_path / "explicit-job.toml")
-    assert args.email_recipient == "override@example.invalid"
-    assert args.email_username == "sender@example.invalid"
+    assert args.job_config == str(tmp_path / 'explicit-job.toml')
+    assert not hasattr(args, 'email_recipient')
     assert not root.exists()
-
-    existing = app_paths(root).email_config
-    existing.parent.mkdir(parents=True)
-    existing.write_text('[notifications.email]\nenabled=true\nprovider="smtp"\nrecipient="old@example.invalid"\n')
-    install_wizard._load_existing_email_defaults(args, root)
-    assert args.email_recipient == "override@example.invalid"
-    assert args.email_username == "sender@example.invalid"
-
-    # A CLI credential reference supersedes the directory's password file,
-    # including when that file is absent on this machine.
-    (config / "smtp-password").unlink()
-    overridden = install_wizard.parse_args([
-        "--import-config", str(config), "--email-password-env", "EXAMPLE_SMTP_PASSWORD",
-    ])
-    _install_inputs.apply_config_directory(overridden)
-    assert overridden.email_password_file is None
-    assert overridden.email_password_env == "EXAMPLE_SMTP_PASSWORD"
 
 
 def test_private_config_does_not_affect_local_source_provenance(tmp_path):

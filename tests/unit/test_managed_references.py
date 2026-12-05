@@ -83,7 +83,7 @@ def test_artifact_ids_are_scoped_to_the_workspace(tmp_path):
     first.mkdir(); other.mkdir()
     workspace(first); workspace(other)
     evidence("create", {"root": str(first), "name": "note", "content": "result"})
-    with pytest.raises(ValueError, match="payload does not exist"):
+    with pytest.raises(ValueError, match="artifact_not_found"):
         evidence("read", {"root": str(other), "artifact_id": "art_1"})
 
 
@@ -93,7 +93,7 @@ def test_preparation_cli_emits_only_a_file_and_digest_in_workspace(tmp_path):
     config = tmp_path / "job.toml"
     from research_agent.jobs.config_contract import load_job_config
     python = load_job_config(config)['targets']['local/main']['backends']['validation']['python']
-    config.write_text('[execution]\nschema_version = 2\ndefault_platform = "local"\n[execution.platforms.local]\ndefault_scheduler = "main"\nschedulers.main.executor = "qrun"\ntransport = "local"\nstorage.work_root = "/fixture/qrun/jobs"\nsubmission = {resources = {cpus = 1, memory_mb = 512}}\n[execution.platforms.local.python]\nmanager = "conda"\nconda_executable = CONDA_PATH\nprefix = PREFIX_PATH\nlock_ref = LOCK_PATH\n[execution.platforms.local.bindings.xtb]\ncommand = ["/bin/true"]\n'.replace('CONDA_PATH', json.dumps(python['conda_executable']))
+    config.write_text('[execution]\nschema_version = 2\ndefault_platform = "local"\n[execution.platforms.local]\ndefault_scheduler = "main"\nschedulers.main.executor = "qrun"\nschedulers.main.handler = ["qrun", "handler"]\ntransport = "local"\nstorage.work_root = "/fixture/qrun/jobs"\nsubmission = {resources = {cpus = 1, memory_mb = 512}}\n[execution.platforms.local.python]\nmanager = "conda"\nconda_executable = CONDA_PATH\nprefix = PREFIX_PATH\nlock_ref = LOCK_PATH\n[execution.platforms.local.bindings.xtb]\ncommand = ["/bin/true"]\n'.replace('CONDA_PATH', json.dumps(python['conda_executable']))
        .replace('PREFIX_PATH', json.dumps(python['prefix'])).replace('LOCK_PATH', json.dumps(python['lock_ref'])))
     xyz = tmp_path / "water.xyz"
     xyz.write_text("1\nH\nH 0 0 0\n")

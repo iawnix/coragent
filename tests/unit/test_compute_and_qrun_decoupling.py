@@ -1,4 +1,4 @@
-"""Tests for decoupled Qrun CLI, compute CLI, --core-only, and generic Domain Pack config_sections."""
+"""Tests for decoupled Qrun CLI, compute CLI, --core-only, and generic Plugin config_sections."""
 from __future__ import annotations
 
 import hashlib
@@ -12,10 +12,10 @@ import sys
 import pytest
 
 from research_agent.bootstrap.layout import paths as app_paths
-from research_agent.foundation.packs import (
-    PACK_DIRS_ENV,
-    discover_pack_config_sections,
-    validate_pack_config_section,
+from research_agent.foundation.plugins import (
+    PLUGIN_DIRS_ENV,
+    discover_plugin_config_sections,
+    validate_plugin_config_section,
 )
 from coragent_packaging.installer import (
     _job_install,
@@ -44,7 +44,7 @@ def _make_pack_with_config_section(base: Path) -> Path:
         encoding="utf-8",
     )
     manifest = {
-        "schema_version": "coragent-domain-pack/1",
+        "schema_version": "coragent-plugin/1",
         "id": "materials",
         "name": "Materials Pack",
         "version": "1.0.0",
@@ -58,12 +58,11 @@ def _make_pack_with_config_section(base: Path) -> Path:
                 "generated_filename": "materials-db.toml",
                 "env_var": "CORAGENT_MATERIALS_DB_CONFIG",
                 "inject_backends": ["dft_prep"],
-                "remote_cache_subdir": "cache/materials-db",
             }
         },
         "resources": "resources.json",
     }
-    (pack / "pack.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    (pack / "plugin.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     files = {}
     for path in sorted(pack.rglob("*")):
         if path.is_file():
@@ -78,23 +77,25 @@ def _make_pack_with_config_section(base: Path) -> Path:
 
 def test_generic_pack_config_section_validation_and_dynamic_env_injection(tmp_path: Path, monkeypatch):
     pack = _make_pack_with_config_section(tmp_path / "packs")
-    monkeypatch.setenv(PACK_DIRS_ENV, str(pack))
+    monkeypatch.setenv(PLUGIN_DIRS_ENV, str(pack))
 
-    sections = discover_pack_config_sections(package_root=ROOT)
-    assert "materials_db" in sections
-    assert sections["materials_db"]["env_var"] == "CORAGENT_MATERIALS_DB_CONFIG"
-    assert sections["materials_db"]["inject_backends"] == ["dft_prep"]
+    sections = discover_plugin_config_sections(package_root=ROOT)
+    assert ("materials", "materials_db") in sections
+    assert sections[("materials", "materials_db")]["env_var"] == "CORAGENT_MATERIALS_DB_CONFIG"
+    assert sections[("materials", "materials_db")]["inject_backends"] == ["dft_prep"]
 
-    assert validate_pack_config_section("materials_db", {"endpoint": "https://db.local"}, package_root=ROOT) == {
+    assert validate_plugin_config_section("materials_db", {"endpoint": "https://db.local"}, plugin_id="materials", package_root=ROOT) == {
         "endpoint": "https://db.local"
     }
-    with pytest.raises(ValueError, match="invalid materials endpoint"):
-        validate_pack_config_section("materials_db", {"endpoint": "bad"}, package_root=ROOT)
+    with pytest.raises(ValueError, match="plugin configuration validator failed"):
+        validate_plugin_config_section("materials_db", {"endpoint": "bad"}, plugin_id="materials", package_root=ROOT)
 
-    # Generic [packs.<pack_id>] table in config.toml drives dynamic env injection in _job_install.plan()
+    # Generic [plugins.<pack_id>] table in config.toml drives dynamic env injection in _job_install.plan()
     install_root = tmp_path / "inst"
     layout = app_paths(install_root).initialize()
-    layout.configuration.update(packs={"materials": {"materials_db": {"endpoint": "https://db.local"}}})
+    from coragent_packaging.installer._plugins import install_plugin
+    install_plugin(install_root, str(pack))
+    layout.configuration.update(plugins={"materials": {"materials_db": {"endpoint": "https://db.local"}}})
     job_toml = tmp_path / "job.toml"
     job_toml.write_text(
         '[execution]\nschema_version = 2\ndefault_platform = "local"\n'
@@ -105,28 +106,28 @@ def test_generic_pack_config_section_validation_and_dynamic_env_injection(tmp_pa
         encoding="utf-8",
     )
     args = install_wizard.parse_args(
-        ["--install-root", str(install_root), "--job-config", str(job_toml), "--pack", str(pack), "--core-only"],
+        ["--install-root", str(install_root), "--job-config", str(job_toml), "--plugin", str(pack), "--core-only"],
         use_environment=False,
     )
     plan = _job_install.plan(args, ROOT)
     env = plan["settings"]["targets"]["local/main"]["backends"]["dft_prep"]["environment"]
-    assert env["CORAGENT_MATERIALS_DB_CONFIG"].endswith("generated/packs/materials/materials-db.toml")
+    assert env["CORAGENT_MATERIALS_DB_CONFIG"].endswith("generated/plugins/materials/materials-db.toml")
 
-    # AppLayout.materialize() generically projects & validates any Domain Pack's config_sections.
+    # AppLayout.materialize() generically projects & validates any Plugin's config_sections.
     import tomllib
     layout.materialize(strict=True)
-    projected = layout.generated / "packs" / "materials" / "materials-db.toml"
+    projected = layout.generated / "plugins" / "materials" / "materials-db.toml"
     assert projected.is_file()
     assert tomllib.loads(projected.read_text(encoding="utf-8")) == {"endpoint": "https://db.local"}
     status_doc = json.loads((layout.generated / "configuration-status.json").read_text(encoding="utf-8"))
-    assert status_doc["materials_db"] == {"state": "configured", "pack_id": "materials"}
+    assert status_doc["plugins.materials.materials_db"] == {"state": "configured", "plugin_id": "materials"}
 
-    layout.configuration.update(packs={"materials": {"materials_db": {"endpoint": "bad"}}})
+    layout.configuration.update(plugins={"materials": {"materials_db": {"endpoint": "bad"}}})
     layout.materialize(strict=False)
     assert not projected.exists()
     bad_status = json.loads((layout.generated / "configuration-status.json").read_text(encoding="utf-8"))
-    assert bad_status["materials_db"]["state"] == "invalid"
-    with pytest.raises(ValueError, match="invalid materials endpoint"):
+    assert bad_status["plugins.materials.materials_db"]["state"] == "invalid"
+    with pytest.raises(ValueError, match="configuration is invalid"):
         layout.materialize(strict=True)
 
 
@@ -175,7 +176,7 @@ def test_compute_cli_prepare_dry_run_and_core_only_guard(tmp_path: Path):
     job_toml = tmp_path / "job.toml"
     job_toml.write_text(
         '[execution]\nschema_version = 2\ndefault_platform = "local"\n'
-        '[execution.platforms.local]\ndefault_scheduler = "main"\nschedulers.main.executor = "qrun"\n'
+        '[execution.platforms.local]\ndefault_scheduler = "main"\nschedulers.main.executor = "qrun"\nschedulers.main.handler = ["qrun", "handler"]\n'
         'transport = "local"\nstorage.work_root = "/fixture/jobs"\n'
         'submission = {resources = {cpus = 1, memory_mb = 512}}\n'
         '[execution.platforms.local.bindings.xtb]\ncommand = "/usr/bin/xtb"\n',
@@ -188,8 +189,8 @@ def test_compute_cli_prepare_dry_run_and_core_only_guard(tmp_path: Path):
             sys.executable, "-B", str(INSTALLER_CLI), "install", "compute", "prepare",
             "--install-root", str(inst_root),
             "--job-config", str(job_toml),
-            "--pack", "chemical",
-            "--job-profile", "local/main:wrapper",
+            "--plugin", "chemical",
+            "--job-profile", "local/main:chemical.wrapper",
             "--dry-run", "--json",
         ],
         capture_output=True, text=True, check=True,
@@ -199,7 +200,7 @@ def test_compute_cli_prepare_dry_run_and_core_only_guard(tmp_path: Path):
     assert payload["action"] == "compute_prepare"
     assert payload["scientific_execution"]["qrun_pools"] == []
     assert len(payload["scientific_execution"]["environments"]) == 1
-    assert payload["scientific_execution"]["environments"][0]["profile"] == "wrapper"
+    assert payload["scientific_execution"]["environments"][0]["profile"] == "chemical.wrapper"
 
     # --core-only sets without_managed_qrun and rejects conflicting compute/qrun flags
     core_args = install_wizard.parse_args(
@@ -433,6 +434,7 @@ def _qrun_publication_fixture(tmp_path: Path, monkeypatch):
             "storage": {"work_root": str(tmp_path / "work")},
             "schedulers": {"qrun": {
                 "executor": "qrun",
+                "handler": ["qrun", "handler"],
                 "handler_environment": {"TRI_AUTH_TOKEN": "credential:tri.token"},
             }},
         }},
@@ -486,7 +488,7 @@ def test_effective_execution_unifies_dropins_for_qrun_verify_tri_and_job_install
     p1 = tmp_path / "p1.toml"
     p1.write_text(
         '[platforms.p1]\ndefault_scheduler = "qrun"\ntransport = "local"\n'
-        'storage.work_root = "/fixture/p1"\nschedulers.qrun.executor = "qrun"\n'
+        'storage.work_root = "/fixture/p1"\nschedulers.qrun.executor = "qrun"\nschedulers.qrun.handler = ["qrun", "handler"]\n'
         'submission = {resources = {cpus = 2, memory_mb = 1024}}\n',
         encoding="utf-8",
     )
@@ -629,10 +631,10 @@ def test_wizard_rollback_removes_newly_installed_packs_and_generated_pack_config
     snapshot = install_wizard.snapshot_install_configuration(inst_root, args)
 
     # Simulate pack installation + generated pack config after snapshot.
-    new_pack = layout.packs / "demo"
-    new_pack.mkdir(parents=True)
-    (new_pack / "pack.json").write_text("{}\n", encoding="utf-8")
-    gen_pack = layout.generated / "packs" / "demo"
+    layout.plugins.mkdir(parents=True, exist_ok=True)
+    new_pack = layout.plugins / "demo.json"
+    new_pack.write_text("{}\n", encoding="utf-8")
+    gen_pack = layout.generated / "plugins" / "demo"
     gen_pack.mkdir(parents=True)
     (gen_pack / "demo.toml").write_text("secret = 'x'\n", encoding="utf-8")
 

@@ -2,7 +2,7 @@
 
 ## Scope
 
-This deployment guide uses installed TRI and system service commands. Job submission, resource translation, cancellation and recovery use [batch schedulers](../skills/core/batch-schedulers/SKILL.md).
+This deployment guide uses installed TRI and system service commands. Job submission, resource translation, cancellation and recovery use [batch schedulers](../packs/batch-schedulers/batch-schedulers/SKILL.md).
 
 [简体中文](TRI_OPERATIONS.zh-CN.md)
 
@@ -20,9 +20,9 @@ Use `tri node --json`, `tri node --check` and `tri-client --check` to inspect re
 
 ## Verify maintenance
 
-After a service or capacity change, check node registration, existing attempts and the bounded diagnostic Job in the setup reference. A login-host check does not establish compute-node software readiness; use the [per-node acceptance procedure](../skills/core/batch-schedulers/references/tri.md#verify-each-compute-node-and-backend) for that purpose.
+After a service or capacity change, check node registration, existing attempts and the bounded diagnostic Job in the setup reference. A login-host check does not establish compute-node software readiness; use the [per-node acceptance procedure](../packs/batch-schedulers/batch-schedulers/references/tri.md#verify-each-compute-node-and-backend) for that purpose.
 
-Report affected services/nodes and verification results. Diagnose individual queued, failed, lost or cancelled Jobs through [TRI task diagnosis](../skills/core/batch-schedulers/references/tri-diagnosis.md), preserving their execution identities during maintenance.
+Report affected services/nodes and verification results. Diagnose individual queued, failed, lost or cancelled Jobs through [TRI task diagnosis](../packs/batch-schedulers/batch-schedulers/references/tri-diagnosis.md), preserving their execution identities during maintenance.
 
 ## Service setup and maintenance
 
@@ -88,7 +88,7 @@ For development tests, set socket, server address, database, data, scratch, buil
 
 Record active tasks and attempts before an upgrade. Take a consistent SQLite backup using the SQLite backup API, or stop the server for an offline backup that preserves its SQLite sidecar state. Preserve configuration and binary versions. Coordinate server/client upgrades because every request checks protocol compatibility. After restart, check node registration, existing attempts and the diagnostic job. For rollback, check database compatibility with the previous binary; restoring a historical database requires reconciling tasks launched since that snapshot.
 
-CoRAgent Job integration and per-node software acceptance are documented in [batch schedulers](../skills/core/batch-schedulers/references/tri.md).
+CoRAgent Job integration and per-node software acceptance are documented in [batch schedulers](../packs/batch-schedulers/batch-schedulers/references/tri.md).
 
 ### History retention
 

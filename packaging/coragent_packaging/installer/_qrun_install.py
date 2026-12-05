@@ -16,7 +16,7 @@ from research_agent.bootstrap.layout import paths as app_paths
 from coragent_packaging.installer._job_install import write_private
 
 REGISTRY = 'installation/qrun-pools.json'
-SOURCE = 'backend/src/research_agent/jobs/qrun.py'
+SOURCE = 'packs/qrun/scripts/qrun.py'
 
 
 def options(parser):
@@ -172,11 +172,15 @@ def plan(args, settings):
     return list(pools.values())
 
 
-def program(package):
+def program(package, *, install_root=None):
+    from research_agent.foundation.plugins import discover_plugins
+    for plugin in discover_plugins(install_root=install_root, strict=False):
+        if plugin['id'] == 'qrun':
+            return plugin['root'] / 'scripts/qrun.py'
     path = Path(package) / SOURCE
     if path.is_file():
         return path
-    return Path(__file__).resolve().parents[3] / SOURCE
+    raise ValueError('Qrun plugin is not installed; install the qrun plugin before managing queues')
 
 
 def _local_qrun_python(configured=None):

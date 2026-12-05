@@ -15,7 +15,7 @@ The catalog intentionally distinguishes those roles. A catalog classification
 uses categorized executor paths as the canonical interfaces. Convenience entries in
 `execution.json` do not set a capability ceiling.
 
-`core/` groups domain-independent workflow, memory, queue management and email Skills. `chemical/` groups chemistry methods, software adapters, validation and reports, with their executor catalog, environment profiles and shared code. Both groups use the same discovery mechanism. Core has no chemical dependency; chemical Skills consume the generic workflow and task-selected execution target.
+`core/` contains the built-in workflow, memory and execution-platform Skills. Chemistry, email, batch-scheduler guidance and Qrun are optional plugins under `packs/` and become available after explicit installation. Plugins supply their own Skills, tools and resources; compute environments are attached or prepared separately. Core can run with zero plugins.
 
 ### Scientific operations and evidence
 
@@ -55,7 +55,7 @@ adapters.
 
 | Skill | Purpose |
 | --- | --- |
-| [email](core/email/SKILL.md) | Provide generic SMTP email delivery with durable idempotent receipts. |
+| [email](../packs/email/email/SKILL.md) | Provide generic SMTP email delivery with durable idempotent receipts. |
 | [geometry-preflight](../packs/chemical/geometry-preflight/SKILL.md) | Apply a cross-task coordinate safety screen before electronic-structure jobs while allowing declared reaction-center non-equilibrium geometry. |
 | [method-selection](../packs/chemical/method-selection/SKILL.md) | Coordinate scientific method and backend selection with a named compute environment, including fixed-method execution preparation. |
 | [chemical-report](../packs/chemical/chemical-report/SKILL.md) | Write illustrated research reports from evidence, with molecular structures, energy plots, data tables, methods, conclusions, and traceable sources. |
@@ -66,6 +66,6 @@ adapters.
 
 | Skill | Purpose |
 | --- | --- |
-| [batch-schedulers](core/batch-schedulers/SKILL.md) | Configure Qrun, TRI, PBS, Torque and Slurm targets, select resources and diagnose native queue/accounting results. |
+| [batch-schedulers](../packs/batch-schedulers/batch-schedulers/SKILL.md) | Configure Qrun, TRI, PBS, Torque and Slurm targets, select resources and diagnose native queue/accounting results. |
 
 - [execution-platforms](core/execution-platforms/SKILL.md): Named platforms, entries, environments, storage and multi-platform plans.

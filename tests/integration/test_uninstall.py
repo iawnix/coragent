@@ -375,7 +375,8 @@ def test_purge_config_removes_local_uninstaller_and_ownership_marker(tmp_path: P
     web_token = app_paths(root).generated / 'web/auth.token'
     web_token.parent.mkdir(parents=True, exist_ok=True)
     web_token.write_text("w" * 43)
-    resolver_config = app_paths(root).resolver_config
+    resolver_config = paths(root).generated / 'plugins/chemical/name-resolver.toml'
+    resolver_config.parent.mkdir(parents=True, exist_ok=True)
     resolver_config.write_text("default_resolver = 'pubchem'\n", encoding="utf-8")
 
     result = uninstall(_args(root, purge_config=True))
@@ -443,7 +444,7 @@ def test_installed_uninstaller_removes_owned_relay_without_source_tree(tmp_path:
 @pytest.mark.parametrize('purge', [False, True])
 def test_recovery_uninstaller_removes_qrun_without_application_runtime(tmp_path, monkeypatch, purge):
     from coragent_packaging.installer import _qrun_install
-    from research_agent.jobs import qrun
+    from tests.support.qrun_module import qrun
     root = tmp_path / 'installation'
     options = _args(root)
     monkeypatch.setenv('XDG_CONFIG_HOME', str(tmp_path / 'unit-config'))

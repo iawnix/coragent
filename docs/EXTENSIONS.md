@@ -1,40 +1,104 @@
-# Skills and the scientific execution catalog
+# Installable plugins
 
 [English](EXTENSIONS.md) | [简体中文](EXTENSIONS.zh-CN.md)
 
-Method guidance, convenience executors, and compute environments are maintained
-separately. The Agent can write inputs and scripts for a research question and
-execute them through generic Jobs. Bundled entries neither define an exhaustive
-capability list nor prescribe research steps.
+Core starts with zero plugins. Sessions, model access, task permissions, Jobs,
+research records and artifacts belong to Core. Domain Skills, external tools, scientific
+executors, validators, scheduler adapters and environment recipes belong to
+optional plugins. Installing a plugin never installs its compute environments.
 
-## Skill discovery and language
+## Install, activate and remove
 
-Root `package.json.pi.skills` declares `skills/core/`. Optional Domain Packs
-(such as `packs/chemical/`, each declaring `pack.json` with schema
-`coragent-domain-pack/1` and its own `resources.json`) are installed separately
-under `<install_root>/packs/<id>/` via `--pack <id-or-path>` or
-`./install.sh pack install <id-or-path>` (or pointed to via `CORAGENT_PACK_DIRS`).
-`apps/agent/resources/skills.mjs` verifies core release resources plus all
-installed Domain Packs and invokes Pi's `loadSkills` with default discovery
-disabled. Pi discovers a skill through its `SKILL.md`, which is currently
-English. Names, descriptions, and paths support selection; the Agent reads the
-body and then references on demand.
+```sh
+./install.sh plugin install chemical --install-root /absolute/coragent
+./install.sh plugin install /absolute/my-skill --install-root /absolute/coragent
+./install.sh plugin install /absolute/plugin.tar.gz --install-root /absolute/coragent
+./install.sh plugin list --install-root /absolute/coragent
+./install.sh plugin disable chemical --install-root /absolute/coragent
+./install.sh plugin enable chemical --install-root /absolute/coragent
+./install.sh plugin remove chemical --install-root /absolute/coragent
+```
 
-`SKILL.zh-CN.md` is a Chinese translation for reading and maintenance. A Chinese
-user message or system locale does not replace the English entrypoint, and the
-translation is not automatically loaded as a second skill. The Agent may explicitly
-read it when needed; response and report language follows the user's request.
-Maintain both languages together: fixing only the translation leaves the default
-instructions unchanged. See the [Skill catalog](../skills/README.md).
+An ordinary directory with `SKILL.md` is sufficient for a guidance-only plugin;
+the installer generates its manifest and resource inventory in a temporary copy.
+Its frontmatter `name` becomes the plugin ID. Source files are not modified.
+Official source plugins live in `packs/`; installed selections live in
+`plugins/<id>.json` and point to verified `plugins/.versions/<id>/<digest>/`.
+Short names such as `chemical` resolve from a source checkout. For an installed
+Core release, supply the independent plugin directory or archive explicitly.
+Updating or removing a selection retains revision files used by running workers
+and prepared Jobs. New workers discover the active selection. No legacy manifest,
+CLI or top-level domain configuration aliases are supported.
 
+`CORAGENT_PLUGIN_DIRS` explicitly supplies development roots when no installation
+root is selected. Core never falls back to bundled source plugins. Corrupt optional
+plugins are reported as unavailable; healthy plugins and Core continue loading.
 
-## Resource groups
+## Manifest and namespaces
 
-`skills/core/` owns domain-independent task workflow, memory, scheduling and delivery. Optional Domain Packs such as `packs/chemical/` own domain methods, software adapters, scientific validation and reports. Both use the same Skill loader; grouping changes neither instruction priority nor execution permissions. Core CoRAgent installs and runs without any Domain Pack.
+```json
+{
+  "schema_version": "coragent-plugin/1",
+  "requires_core_api": 1,
+  "id": "example",
+  "name": "Example plugin",
+  "version": "1.0.0",
+  "skills": ["guide"],
+  "execution": [],
+  "environments": [],
+  "resources": "resources.json",
+  "tools": [{
+    "name": "inspect",
+    "description": "Inspect the current workspace.",
+    "parameters": {"type": "object", "properties": {}, "additionalProperties": false},
+    "command": ["python3", "{plugin}/scripts/inspect.py"],
+    "effect": "read",
+    "timeout_seconds": 60,
+    "pass_environment": []
+  }]
+}
+```
 
-Each Domain Pack owns its own `pack.json`, `resources.json`, `execution.json`, `environments/manifest.json` and `_shared/` script dependencies. These are self-contained executable/environment resources, not additional Skills. Catalog paths are relative to the catalog directory; environment lock/check paths are relative to the environment manifest. Installed target bindings decide where and with which software a Job runs; a domain Skill never selects TRI, Slurm or direct execution.
+`resources.json` uses `coragent-resources/1` with a `files` mapping from normalized
+relative paths to `sha256:<hex>`. It includes `plugin.json` and every resource except
+the inventory itself. Symlinks, path traversal, missing or changed files are rejected.
+Plugin IDs use lowercase letters, digits and hyphens, starting with a letter,
+with at most 32 characters. Skills are named `<plugin-id>/<skill-name>`; tools
+are named `p_<plugin-id with hyphens replaced by underscores>__<tool-name>`.
+Execution IDs must start with `<plugin-id>.`; environment selections use
+`PLATFORM/ENTRY:<plugin-id>.<profile>`.
 
-Each script-owning Skill links its local operation entrypoints and contracts. [The script index](skill-script-routing.md) provides navigation without duplicating those contracts.
+`config_sections` maps plugin-local section names to a verified Python `validator`,
+`validator_function`, optional `generated_filename`, optional `env_var` and
+`inject_backends`. Validators run in a bounded isolated Python process and must
+use the standard library. Operator data belongs to `[plugins.<id>.<section>]`;
+private projections belong exclusively to `generated/plugins/<id>/<filename>`.
+Two plugins may both use a section named `settings` or a file named `job.toml`.
+Neither can replace the core Job configuration. Credentials use ordinary
+`credential:NAME` references and are resolved only in private projections.
+
+## Process tool protocol
+
+The tool reads one JSON request from stdin and writes one JSON response to stdout.
+Requests use `coragent-plugin-tool-request/1`, with `tool`, `arguments`, `plugin`
+(`id`, `version`, `digest`) and trusted `context` (`workspace_root`, `session_id`,
+`operation_id`, `task`, and `config_dir` when installed). These context fields come
+from the Harness, never model arguments.
+
+Responses use `coragent-plugin-tool-response/1`, with `ok: true` and `result`, or
+`ok: false` and `error`. Keep diagnostics off stdout. The process has a bounded
+response size and timeout; cancellation terminates its process group. Environment
+forwarding is explicit through `pass_environment`. Tools use Core permission and
+task gates; external writes are not automatically replayed. Failed or malformed
+responses after a write may mean an unknown outcome and require reconciliation.
+Plugins execute as the service account; resource verification is an integrity
+check, not an operating-system sandbox.
+
+Official `email`, `batch-schedulers`, `qrun` and `chemical` plugins provide the
+optional integrations. SMTP settings belong to `[plugins.email.smtp]`; resolver
+settings belong to `[plugins.chemical.name_resolver]`. Every scheduler binding
+supplies its own `handler` argv. Adapter-specific resource rules belong to the
+adapter. Prepare environments separately with `install.sh compute prepare`.
 
 ## System prompt
 
@@ -73,7 +137,7 @@ Command catalogs use `coragent-command-catalog/2`; update callers and generated 
 
 ## What execution.json does
 
-Each installed Domain Pack declares its execution catalogs in `pack.json`
+Each installed Plugin declares its execution catalogs in `plugin.json`
 (for example `packs/chemical/execution.json`). Python independently discovers
 and validates installed packs and their catalogs in
 `backend/src/research_agent/application/execution_catalog.py`. It declares:

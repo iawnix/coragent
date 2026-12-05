@@ -1,0 +1,9 @@
+{
+  "schema_version": "coragent-plugin/1",
+  "id": "qrun",
+  "name": "CoRAgent Qrun",
+  "version": "0.19.0",
+  "skills": [
+    "qrun"
+  ]
+}

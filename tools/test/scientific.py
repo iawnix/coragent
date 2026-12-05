@@ -11,7 +11,7 @@ from tools.test.environment import locked, repair_conda_pycache_entries
 
 
 def prepare(package: Path, root: Path, names: list[str]):
-    available = profiles(package)
+    available = profiles(package, plugin_dirs=[package / "packs"])
     conda = os.environ.get('CORAGENT_TEST_CONDA') or shutil.which('conda')
     if not conda:
         raise ValueError('Set CORAGENT_TEST_CONDA before preparing scientific caches')

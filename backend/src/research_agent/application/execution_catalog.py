@@ -13,7 +13,7 @@ from pathlib import Path, PurePosixPath
 
 from jsonschema import Draft202012Validator
 
-from research_agent.foundation.packs import discover_packs
+from research_agent.foundation.plugins import discover_plugins
 from research_agent.foundation.path_safety import resolve_package_root
 from research_agent.jobs.environment import validate_requirements
 
@@ -111,40 +111,56 @@ def _module_paths(entry, resources):
             raise ValueError('execution_module_path_unstaged')
 
 
-def installed_catalogs(package_root=None, *, pack_dirs=None, install_root=None):
+def installed_catalogs(package_root=None, *, plugin_dirs=None, install_root=None, strict=False, diagnostics=None):
     package = resolve_package_root(package_root)
     metadata = json.loads((package / 'package.json').read_text())
     declarations = metadata.get('coragent', {}).get('execution', [])
     if not isinstance(declarations, list) or any(not isinstance(path, str) for path in declarations) or len(set(declarations)) != len(declarations):
         raise ValueError('execution_catalog_declarations_invalid')
-    sources: list[tuple[Path, str | None]] = [(_owned_file(package, declaration), None) for declaration in declarations]
-    for pack in discover_packs(package_root=package, install_root=install_root, pack_dirs=pack_dirs):
-        for path in pack['execution']:
-            sources.append((path, pack['id']))
+    groups = [(None, [_owned_file(package, declaration) for declaration in declarations])]
+    groups.extend((plugin['id'], plugin['execution']) for plugin in discover_plugins(
+        package_root=package, install_root=install_root, plugin_dirs=plugin_dirs, strict=strict, diagnostics=diagnostics))
     catalogs, names = [], set()
     identities = {kind: set() for kind in ('executors', 'validators', 'acceptance_profiles')}
-    for path, pack_id in sources:
-        catalog = json.loads(path.read_text())
-        _VALIDATOR.validate(catalog)
-        if catalog['name'] in names:
-            raise ValueError('execution_catalog_name_duplicate')
-        names.add(catalog['name'])
-        root = path.parent
-        for kind, seen in identities.items():
-            for entry in catalog[kind]:
-                identity = (entry['id'], entry['version'])
-                if identity in seen:
-                    raise ValueError('execution_catalog_identity_duplicate')
-                seen.add(identity)
-                if kind == 'executors':
-                    _executor(root, entry)
-                elif kind == 'validators':
-                    _validator(root, entry)
-                else:
-                    checks = entry['checks']
-                    if len({check['id'] for check in checks}) != len(checks):
-                        raise ValueError('acceptance_check_duplicate')
-        catalogs.append({**catalog, 'root': str(root), **({'pack_id': pack_id} if pack_id else {})})
+    for plugin_id, sources in groups:
+        pending, group_names = [], set()
+        group_ids = {kind: set() for kind in identities}
+        try:
+            for path in sources:
+                catalog = json.loads(path.read_text())
+                _VALIDATOR.validate(catalog)
+                catalog_key = (plugin_id, catalog['name'])
+                if catalog_key in names | group_names:
+                    raise ValueError('execution_catalog_name_duplicate')
+                group_names.add(catalog_key)
+                root = path.parent
+                for kind, seen in identities.items():
+                    for entry in catalog[kind]:
+                        if plugin_id and not entry['id'].startswith(plugin_id + '.'):
+                            raise ValueError('execution_identity_requires_plugin_namespace')
+                        identity = (entry['id'], entry['version'])
+                        if identity in seen | group_ids[kind]:
+                            raise ValueError('execution_catalog_identity_duplicate')
+                        group_ids[kind].add(identity)
+                        if kind == 'executors':
+                            _executor(root, entry)
+                        elif kind == 'validators':
+                            _validator(root, entry)
+                        else:
+                            checks = entry['checks']
+                            if len({check['id'] for check in checks}) != len(checks):
+                                raise ValueError('acceptance_check_duplicate')
+                pending.append({**catalog, 'root': str(root), **({'plugin_id': plugin_id} if plugin_id else {})})
+        except Exception as error:
+            if strict or plugin_id is None:
+                raise
+            if diagnostics is not None:
+                diagnostics.append({'id': plugin_id, 'state': 'unavailable', 'error': 'Invalid execution catalog'})
+            continue
+        names.update(group_names)
+        for kind in identities:
+            identities[kind].update(group_ids[kind])
+        catalogs.extend(pending)
     return catalogs
 
 

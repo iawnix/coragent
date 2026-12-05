@@ -8,7 +8,7 @@ from notify_lib import delivery
 
 
 def load_adapter():
-    path = Path(__file__).resolve().parents[2] / "packs/chemical/chemical-report/scripts/email_delivery.py"
+    path = Path(__file__).resolve().parents[2] / "packs/email/email/scripts/email_delivery.py"
     spec = importlib.util.spec_from_file_location("report_email_delivery_fixture", path)
     module = importlib.util.module_from_spec(spec)
     assert spec.loader is not None
@@ -99,7 +99,7 @@ def test_email_delivery_resolves_core_email_scripts_standalone():
     import sys
 
     repo_root = Path(__file__).resolve().parents[2]
-    script = repo_root / "packs/chemical/chemical-report/scripts/email_delivery.py"
+    script = repo_root / "packs/email/email/scripts/email_delivery.py"
     clean_env = {k: v for k, v in os.environ.items() if k not in {
         "CORAGENT_EMAIL_SKILL", "CORAGENT_PACKAGE_ROOT", "CORAGENT_INSTALL_ROOT", "PYTHONPATH",
     }}

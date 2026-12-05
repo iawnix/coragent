@@ -93,19 +93,18 @@ def provision(request):
         os.environ['PIP_CACHE_DIR'] = str(cache / 'pip')
         result = install(binding, package_cache=cache / 'pip-packages', offline=request.get('offline', False))
         pending.unlink(missing_ok=True)
-        if request.get('resolver'):
-            resolver = request['resolver']
+        for resolver in request.get('plugin_configs', []):
             path = Path(resolver['path'])
             data = resolver['content'].encode()
             expected_digest = hashlib.sha256(data).hexdigest()
             try:
                 rel = path.relative_to(store)
             except ValueError as exc:
-                raise ValueError('target_resolver_path_mismatch') from exc
-            if (len(rel.parts) != 3 or rel.parts[1] != expected_digest
-                    or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,63}', rel.parts[0])
-                    or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\.toml', rel.parts[2])):
-                raise ValueError('target_resolver_path_mismatch')
+                raise ValueError('target_plugin_config_path_mismatch') from exc
+            if (len(rel.parts) != 5 or rel.parts[0] != 'plugins' or rel.parts[3] != expected_digest
+                    or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,63}', rel.parts[1]) or not re.fullmatch(r'[a-z][a-z0-9_]{0,63}', rel.parts[2])
+                    or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\.toml', rel.parts[4])):
+                raise ValueError('target_plugin_config_path_mismatch')
             private_file(path, data)
         return {'status': 'environment_verified', 'lock_sha256': result['lock_sha256'],
                 'inventory_sha256': result['inventory_sha256']}

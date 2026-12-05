@@ -58,7 +58,7 @@ def qrun_execution_fixture(tmp_path, tmp_path_factory, monkeypatch, isolate_inst
     import sys
     import time
     import threading
-    from research_agent.jobs import qrun
+    from tests.support.qrun_module import qrun
     from research_agent.jobs.external import ExternalJobPlatform
 
     original = ExternalJobPlatform.__init__

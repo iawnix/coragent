@@ -13,7 +13,7 @@ import pytest
 
 from research_agent.bootstrap import layout as layout_module
 from research_agent.bootstrap import migration
-from research_agent.jobs import qrun
+from tests.support.qrun_module import qrun
 from research_agent.jobs.external import ExternalJobPlatform
 from research_agent.jobs.models import JobOutput, JobReceipt, JobSpec, JobState
 from research_agent.jobs.staged import StagedJobPlatform
@@ -271,7 +271,7 @@ def test_chemical_helpers_reject_silent_defaults(tmp_path):
     # 3. email_delivery requires package_manifest.json (and build.py produces it).
     spec = importlib.util.spec_from_file_location(
         "batch3_email_delivery",
-        REPO_ROOT / "packs/chemical/chemical-report/scripts/email_delivery.py",
+        REPO_ROOT / "packs/email/email/scripts/email_delivery.py",
     )
     email_mod = importlib.util.module_from_spec(spec)
     assert spec.loader is not None

@@ -41,9 +41,9 @@ test("Worker reads installed Skills, runs a Job, publishes a Node result after a
     const python = managedPython();
     await mkdir(agentDir); await mkdir(workspaceRoot);
     const config = join(root, "email.toml");
-    await writeFile(config, '[notifications.email]\nenabled=true\nprovider="smtp"\npreset="custom"\nhost="127.0.0.1"\nport=9\nsecurity="ssl"\nusername="sender@example.test"\nrecipient="reader@example.test"\npassword_env="FIXTURE_MAIL_PASSWORD"\n', { mode: 0o600 });
+    await writeFile(config, 'enabled=true\nprovider="smtp"\npreset="custom"\nhost="127.0.0.1"\nport=9\nsecurity="ssl"\nusername="sender@example.test"\nrecipient="reader@example.test"\npassword_env="FIXTURE_MAIL_PASSWORD"\n', { mode: 0o600 });
     Object.assign(process.env, { PI_CODING_AGENT_DIR: agentDir, PI_AGENT_DIR: agentDir, CORAGENT_PYTHON: python,
-      PYTHONDONTWRITEBYTECODE: "1", CORAGENT_NOTIFICATION_CONFIG: config });
+      PYTHONDONTWRITEBYTECODE: "1", CORAGENT_PLUGIN_DIRS: join(packageRoot, "packs"), CORAGENT_PLUGIN_EMAIL_CONFIG: config });
     const jobConfig = join(root, "job.toml");
     closeQueue = await startQrunFixture(jobConfig, root);
     process.env.CORAGENT_JOB_CONFIG = jobConfig;
@@ -64,9 +64,9 @@ test("Worker reads installed Skills, runs a Job, publishes a Node result after a
         "packs/chemical/energetics/references/kinetics_execution.md",
         "packs/chemical/gaussian/references/electronic_states.md",
         "packs/chemical/surface-crossing/SKILL.md",
-        "skills/core/email/scripts/email_cli.py"].map(path => call("read", { path: join(packageRoot, path) })),
-      call("read", { path: join(packageRoot, "skills/core/email/SKILL.md") }),
-      call("bash", { command: [python, join(packageRoot, "skills/core/email/scripts/email_cli.py"), "check", "--root", workspace, "--output", join(workspace, "reports/email-check.json")].map(quote).join(" ") }),
+        "packs/email/email/scripts/email_cli.py"].map(path => call("read", { path: join(packageRoot, path) })),
+      call("read", { path: join(packageRoot, "packs/email/email/SKILL.md") }),
+      call("bash", { command: [python, join(packageRoot, "packs/email/email/scripts/email_cli.py"), "check", "--root", workspace, "--output", join(workspace, "reports/email-check.json")].map(quote).join(" ") }),
       call("read", { path: join(packageRoot, "packs/chemical/material-preparation/references/reaction_mapping.md") }),
       call("write", {path: join(workspace, "工具 verification.txt"), content: "initial marker\n"}),
       call("edit", {path: join(workspace, "工具 verification.txt"), edits: [{oldText: "initial marker", newText: "verified native tools"}]}),

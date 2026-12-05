@@ -9,5 +9,5 @@
 固定附件摘要，并在 metadata 中保留事件与清单摘要。科学结果、完成声明和局限必须依据报告证据表述；
 运输层接受邮件不代表科学结论已认证。
 
-使用 `scripts/email_delivery.py` 执行这层编排。它调用通用 email Skill 负责 SMTP 和回执，并在存在研究日志时
+安装 `email` 插件，使用其 `email/scripts/email_delivery.py` 执行这层编排。它调用通用 email Skill 负责 SMTP 和回执，并在存在研究日志时
 登记交付。重试使用同一个 `notification_id`；运输结果不确定时先核查再重试。

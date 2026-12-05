@@ -27,7 +27,7 @@ description: 持久保存研究问题、尝试、证据、关系和不可变结�
 
 `research_result` 的同名 `as_assessment=true` 可原子发布并选定可复用结论。阶段性、负面和未定 Result 都有效，不必等整个研究结束。最新 note 或 Result 从不自动成为当前判断。选择同一 Node 已有的作者记录或 Result 时才用 `assessment_ref`，不要与 `as_assessment=true` 同时提供。同一发现保存在适用记录中，不另写重复的进展文件。
 
-Brief 是导航投影：`state_digest` 和 `brief_digest` 标明它看到的状态，Node、note、Result、Job 和 Artifact 才是权威来源。运行时选择并组装已保存事实，不再调用第二个模型综合摘要。当前判断作为完整单元纳入，放不下时明确要求读取原记录，不推断省略内容。近期 note 只作补充，不因更新较晚而替换已选判断；依赖旧判断前检查新证据复核提示。长字段按分页读取，版本冲突后重新读取再替换。工作区路径、版本和不可变文件见[存储与恢复](references/storage.zh-CN.md)，研究拆分见[规划](references/planning.zh-CN.md)，任务控制和 Job 策略见[研究工作流](../research-workflow/SKILL.zh-CN.md)。
+Brief 是导航投影：`state_digest` 和 `brief_digest` 标明它看到的状态，Node、note、Result、Job 和 Artifact 才是权威来源。运行时选择并组装已保存事实，不再调用第二个模型综合摘要。当前判断作为完整单元纳入，放不下时明确要求读取原记录，不推断省略内容。近期 note 只作补充，不因更新较晚而替换已选判断；依赖旧判断前检查新证据复核提示。长字段按分页读取，版本冲突后重新读取再替换。工作区路径、版本和不可变文件见[存储与恢复](references/storage.zh-CN.md)，研究拆分见[规划](references/planning.zh-CN.md)，任务控制和 Job 策略见`研究工作流`。
 
 ## 工作模式
 

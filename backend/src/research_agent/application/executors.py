@@ -58,7 +58,7 @@ def list_recipes(*, executor=None, version=None, backend=None, skill=None, detai
 def _load_cli(base, descriptor):
     # Catalog verification pins this standard-library-only contract; never
     # import the scientific entrypoint in the control interpreter.
-    from research_agent.foundation.packs import load_verified_module
+    from research_agent.foundation.plugins import load_verified_module
     relative = descriptor['cli']
     return load_verified_module(base / relative, descriptor['resources'][relative], "research_agent_executor_cli")
 

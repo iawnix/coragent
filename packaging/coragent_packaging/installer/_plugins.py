@@ -1,0 +1,281 @@
+"""Install immutable plugin revisions and atomically select their active version."""
+from __future__ import annotations
+
+import argparse
+import contextlib
+import hashlib
+import json
+import os
+from pathlib import Path, PurePosixPath
+import re
+import shutil
+import tarfile
+import tempfile
+
+from research_agent.bootstrap.layout import paths as app_paths
+from research_agent.configuration.configuration import atomic_write
+from research_agent.foundation.plugins import (
+    PLUGIN_ID_PATTERN, discover_plugins, verify_plugin,
+)
+from research_agent.foundation.path_safety import path_has_symlink
+from coragent_packaging.installer import _configuration
+
+ROOT = Path(__file__).resolve().parents[3]
+
+
+def _safe_extract_archive(archive: Path, destination: Path) -> Path:
+    with tarfile.open(archive, 'r:*') as tar:
+        for member in tar:
+            rel = PurePosixPath(member.name)
+            if member.issym() or member.islnk() or member.isdev() or rel.is_absolute() or '..' in rel.parts:
+                raise ValueError('plugin archive contains unsafe entry')
+            target = destination / rel
+            if member.isdir():
+                target.mkdir(parents=True, exist_ok=True)
+            elif member.isfile():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with tar.extractfile(member) as source, target.open('wb') as out:
+                    shutil.copyfileobj(source, out)
+                target.chmod(0o700 if member.mode & 0o111 else 0o600)
+    if any((destination / name).is_file() for name in ('plugin.json', 'SKILL.md')):
+        return destination
+    children = list(destination.iterdir())
+    if len(children) == 1 and children[0].is_dir() and any((children[0] / name).is_file() for name in ('plugin.json', 'SKILL.md')):
+        return children[0]
+    raise ValueError('plugin archive needs one plugin or Skill root')
+
+
+def _wrap_skill(source, destination):
+    # A plain Skill needs no plugin SDK or hand-maintained inventory.
+    text = (source / 'SKILL.md').read_text()
+    match = re.search(r'^name:\s*([a-z][a-z0-9-]{0,31})\s*$', text, re.M)
+    if not match:
+        raise ValueError('standalone Skill requires a valid name in its frontmatter')
+    for path in source.rglob('*'):
+        if path.is_symlink():
+            raise ValueError('standalone Skill cannot contain symlinks')
+    shutil.copytree(source, destination, ignore=shutil.ignore_patterns('__pycache__', '*.pyc', '*.pyo'))
+    metadata = {'schema_version': 'coragent-plugin/1', 'id': match[1], 'name': match[1],
+                'version': '1.0.0', 'skills': ['.']}
+    (destination / 'plugin.json').write_text(json.dumps(metadata, indent=2) + '\n')
+    inventory = {p.relative_to(destination).as_posix(): 'sha256:' + hashlib.sha256(p.read_bytes()).hexdigest()
+                 for p in sorted(destination.rglob('*')) if p.is_file() and p.relative_to(destination).as_posix() != 'resources.json'}
+    (destination / 'resources.json').write_text(json.dumps({'schema_version': 'coragent-resources/1', 'files': inventory}, indent=2) + '\n')
+    return destination
+
+
+def resolve_plugin_source(spec, *, source_root=None):
+    value = str(spec).strip()
+    if not value:
+        raise ValueError('plugin source is required')
+    raw = Path(value).expanduser()
+    if PLUGIN_ID_PATTERN.fullmatch(value) and not raw.exists():
+        raw = Path(source_root or ROOT) / 'packs' / value
+    if path_has_symlink(raw):
+        raise ValueError('plugin source cannot contain symlinks')
+    source = raw.resolve()
+    temporary = None
+    try:
+        if source.is_file() and source.name.endswith(('.tar', '.tar.gz', '.tgz')):
+            temporary = tempfile.TemporaryDirectory(prefix='coragent-plugin-')
+            extract = Path(temporary.name) / 'extract'
+            extract.mkdir()
+            source = _safe_extract_archive(source, extract)
+        if not source.is_dir():
+            raise ValueError('plugin source must be a directory or tar archive')
+        if not (source / 'plugin.json').is_file():
+            if not (source / 'SKILL.md').is_file():
+                raise ValueError('plugin.json or SKILL.md is required')
+            temporary = temporary or tempfile.TemporaryDirectory(prefix='coragent-skill-')
+            source = _wrap_skill(source, Path(temporary.name) / 'plugin')
+        verify_plugin(source)
+        return source, temporary
+    except BaseException:
+        if temporary:
+            temporary.cleanup()
+        raise
+
+
+@contextlib.contextmanager
+def resolve_preview_plugin_dirs(specs, *, install_root=None, source_root=None):
+    """Keep archive/Skill resources alive for the entire planning operation."""
+    with contextlib.ExitStack() as stack:
+        selected = {}
+        for spec in specs or []:
+            root, temporary = resolve_plugin_source(spec, source_root=source_root)
+            if temporary:
+                stack.callback(temporary.cleanup)
+            plugin = verify_plugin(root)
+            if plugin['id'] in selected:
+                raise ValueError('duplicate plugin requested: ' + plugin['id'])
+            selected[plugin['id']] = root
+        # Planning paths are materialized into a persistent installation staging
+        # directory by the caller if provisioning must outlive this context.
+        for plugin in discover_plugins(install_root=install_root, strict=False):
+            selected.setdefault(plugin['id'], plugin['root'])
+        yield list(selected.values())
+
+
+def _selector(layout, plugin_id):
+    if not PLUGIN_ID_PATTERN.fullmatch(plugin_id):
+        raise ValueError('invalid plugin id')
+    path = layout.plugins / (plugin_id + '.json')
+    if path_has_symlink(path):
+        raise ValueError('plugin selection cannot contain symlinks')
+    return path
+
+
+def _publish_selection(layout, plugin_id, selection):
+    selector = _selector(layout, plugin_id)
+    if selection is not None and (selection.get('schema_version') != 'coragent-plugin-selection/1'
+            or type(selection.get('enabled')) is not bool
+            or not re.fullmatch(r'[a-f0-9]{64}', str(selection.get('digest', '')))):
+        raise ValueError('invalid plugin selection')
+    previous = selector.read_text() if selector.exists() else None
+    try:
+        if selection is None:
+            selector.unlink(missing_ok=True)
+        else:
+            atomic_write(selector, json.dumps(selection, indent=2) + '\n')
+        # Validate only the selected plugin; a broken unrelated plugin must not
+        # prevent installing, disabling or removing a healthy one.
+        if selection and selection['enabled']:
+            from research_agent.foundation.plugins import validate_plugin_config_section
+            revision = layout.plugins / '.versions' / plugin_id / selection['digest']
+            plugin = verify_plugin(revision)
+            if plugin['id'] != plugin_id or plugin['digest'] != 'sha256:' + selection['digest']:
+                raise ValueError('plugin revision identity mismatch')
+            configured = layout.configuration.read().get('plugins', {}).get(plugin_id, {})
+            if set(configured) - plugin['config_sections'].keys():
+                raise ValueError('unknown plugin configuration section')
+            for name, value in configured.items():
+                try:
+                    validate_plugin_config_section(name, layout.configuration.resolve_credentials(value),
+                                                   spec=plugin['config_sections'][name])
+                except Exception as error:
+                    raise ValueError(f'plugin {plugin_id} configuration is invalid: {name}') from error
+        layout.materialize()
+    except BaseException:
+        if previous is None:
+            selector.unlink(missing_ok=True)
+        else:
+            atomic_write(selector, previous)
+        raise
+
+
+def install_plugin(install_root, spec, *, source_root=None):
+    """Publish a selection only after verifying a complete immutable revision.
+
+    Caller holds the installation publication lock. Old revisions remain so
+    existing Workers and submitted Jobs retain their pinned resources.
+    """
+    layout = app_paths(install_root).initialize()
+    source, temporary = resolve_plugin_source(spec, source_root=source_root)
+    try:
+        plugin = verify_plugin(source)
+        digest = plugin['digest'].removeprefix('sha256:')
+        target = layout.plugins / '.versions' / plugin['id'] / digest
+        if path_has_symlink(target):
+            raise ValueError('plugin revision cannot contain symlinks')
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if not target.exists():
+            with tempfile.TemporaryDirectory(prefix='.stage-', dir=target.parent) as directory:
+                stage = Path(directory) / 'plugin'
+                shutil.copytree(source, stage, ignore=shutil.ignore_patterns('__pycache__', '*.pyc', '*.pyo'))
+                verify_plugin(stage)
+                stage.rename(target)
+        verified = verify_plugin(target)
+        if verified['digest'] != plugin['digest']:
+            raise ValueError('plugin revision digest mismatch')
+        selection = {'schema_version': 'coragent-plugin-selection/1', 'enabled': True, 'digest': digest}
+        _publish_selection(layout, plugin['id'], selection)
+        return {'id': plugin['id'], 'name': plugin['name'], 'version': plugin['version'],
+                'digest': plugin['digest'], 'path': str(target),
+                'execution_count': len(plugin['execution']), 'environment_count': len(plugin['environments'])}
+    finally:
+        if temporary:
+            temporary.cleanup()
+
+
+def remove_plugin(install_root, plugin_id):
+    layout = app_paths(install_root)
+    selector = _selector(layout, plugin_id)
+    existed = selector.exists()
+    _publish_selection(layout, plugin_id, None)
+    return {'id': plugin_id, 'removed': existed, 'retained_revisions': True}
+
+
+def set_enabled(install_root, plugin_id, enabled):
+    layout = app_paths(install_root)
+    selector = _selector(layout, plugin_id)
+    selection = json.loads(selector.read_text())
+    selection['enabled'] = enabled
+    _publish_selection(layout, plugin_id, selection)
+    return {'id': plugin_id, 'enabled': enabled}
+
+
+def list_plugins(install_root):
+    layout = app_paths(install_root)
+    diagnostics = []
+    plugins = discover_plugins(plugin_dirs=[layout.plugins], strict=False, diagnostics=diagnostics)
+    result = [{'id': p['id'], 'name': p['name'], 'version': p['version'], 'digest': p['digest'],
+               'path': str(p['root']), 'state': 'enabled', 'execution_count': len(p['execution']),
+               'environment_count': len(p['environments'])} for p in plugins]
+    for selector in sorted(layout.plugins.glob('*.json')):
+        if selector.is_symlink():
+            continue
+        try:
+            if json.loads(selector.read_text()).get('enabled') is False:
+                result.append({'id': selector.stem, 'state': 'disabled'})
+        except (OSError, ValueError):
+            pass
+    return sorted([*result, *diagnostics], key=lambda row: row['id'])
+
+
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(prog='install.sh plugin', description='Manage optional CoRAgent plugins.')
+    sub = parser.add_subparsers(dest='action', required=True)
+    for action in ('list', 'install', 'remove', 'enable', 'disable'):
+        cmd = sub.add_parser(action)
+        cmd.add_argument('--install-root', default=os.environ.get('CORAGENT_INSTALL_ROOT'))
+        cmd.add_argument('--config')
+        cmd.add_argument('--json', action='store_true')
+        if action != 'list':
+            cmd.add_argument('plugin')
+            cmd.add_argument('--dry-run', action='store_true')
+        if action == 'install':
+            cmd.add_argument('--source-root')
+    return parser.parse_args(argv)
+
+
+def main(argv=None):
+    args = parse_args(argv)
+    layout = app_paths(args.install_root, config_file=args.config)
+    if args.action == 'list':
+        print(json.dumps({'install_root': str(layout.root), 'plugins': list_plugins(layout.root)}, indent=2))
+        return 0
+    if args.dry_run:
+        result = {'action': args.action, 'plugin': args.plugin, 'dry_run': True}
+        if args.action == 'install':
+            source, temporary = resolve_plugin_source(args.plugin, source_root=args.source_root)
+            try:
+                plugin = verify_plugin(source)
+                result.update(id=plugin['id'], version=plugin['version'], digest=plugin['digest'])
+            finally:
+                if temporary:
+                    temporary.cleanup()
+        print(json.dumps(result, indent=2))
+        return 0
+    with _configuration.locked_publication(layout.root):
+        if args.action == 'install':
+            result = install_plugin(layout.root, args.plugin, source_root=args.source_root)
+        elif args.action == 'remove':
+            result = remove_plugin(layout.root, args.plugin)
+        else:
+            result = set_enabled(layout.root, args.plugin, args.action == 'enable')
+    print(json.dumps({'ok': True, **result}, indent=2))
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

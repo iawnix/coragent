@@ -30,11 +30,12 @@ def catalog(root, monkeypatch):
     declaration_path.write_text(json.dumps(declaration))
     (root / "package.json").write_text(json.dumps({"coragent": {"execution": ["execution.json"]}}))
     monkeypatch.setenv("CORAGENT_PACKAGE_ROOT", str(root))
+    monkeypatch.setenv("CORAGENT_PLUGIN_DIRS", "")
     return declaration_path
 
 
 def binding(path):
-    text = '[execution]\nschema_version = 2\ndefault_platform="local"\n[execution.platforms.local]\ndefault_scheduler = "main"\nschedulers.main.executor = "qrun"\ntransport = "local"\nstorage.work_root = "/fixture/qrun/jobs"\nsubmission = {resources = {cpus = 1, memory_mb = 512}}\n[execution.platforms.local.bindings.shell]\ncommand="/bin/sh"\n'
+    text = '[execution]\nschema_version = 2\ndefault_platform="local"\n[execution.platforms.local]\ndefault_scheduler = "main"\nschedulers.main.executor = "qrun"\nschedulers.main.handler = ["qrun", "handler"]\ntransport = "local"\nstorage.work_root = "/fixture/qrun/jobs"\nsubmission = {resources = {cpus = 1, memory_mb = 512}}\n[execution.platforms.local.bindings.shell]\ncommand="/bin/sh"\n'
     path.write_text(text)
     return text
 
@@ -159,8 +160,7 @@ def test_task_specific_script_uses_explicit_binding_and_pinned_dependencies(tmp_
     assert request["metadata"]["execution_binding"]["backend"] == "structure"
     assert "executor" not in request["metadata"]
     assert request["metadata"]["script"]["sha256"] == "sha256:" + hashlib.sha256(script.read_bytes()).hexdigest()
-    root = tmp_path / "workspace"
-    root.mkdir()
+    root = tmp_path
     workspace(root)
     path = root / "request.json"
     path.write_text(json.dumps(request))
@@ -196,8 +196,9 @@ def test_validator_on_remote_default_uses_remote_python_and_selected_resources(t
             "input_contract": {"schema_version": "validator-input/1", "roles": [{"name": "input", "source": "registered_artifact"}]}}]}))
     (root / "package.json").write_text(json.dumps({"coragent": {"execution": ["execution.json"]}}))
     monkeypatch.setenv("CORAGENT_PACKAGE_ROOT", str(root))
+    monkeypatch.setenv("CORAGENT_PLUGIN_DIRS", "")
     config = tmp_path / "job.toml"
-    config.write_text('[execution]\nschema_version = 2\ndefault_platform="cluster"\n[execution.platforms.cluster]\ndefault_scheduler = "main"\nschedulers.main.executor = "external"\ntransport="ssh"\nschedulers.main.handler=["/bin/true"]\nssh_host="fixture"\nstorage.work_root="/scratch/jobs"\n[execution.platforms.cluster.schedulers.main.submission]\nqueue="science"\n[execution.platforms.cluster.schedulers.main.submission.resources]\ncpus=3\n[execution.platforms.cluster.bindings.validation]\n[execution.platforms.cluster.bindings.validation.python]\nmanager="conda"\nconda_executable="/cluster/conda/bin/conda"\nprefix="/cluster/validation"\nlock_ref="/cluster/validation.lock"\n[execution.platforms.local]\ndefault_scheduler = "main"\nschedulers.main.executor = "qrun"\ntransport = "local"\nstorage.work_root = "/fixture/qrun/jobs"\nsubmission = {resources = {cpus = 1, memory_mb = 512}}\n')
+    config.write_text('[execution]\nschema_version = 2\ndefault_platform="cluster"\n[execution.platforms.cluster]\ndefault_scheduler = "main"\nschedulers.main.executor = "external"\ntransport="ssh"\nschedulers.main.handler=["/bin/true"]\nssh_host="fixture"\nstorage.work_root="/scratch/jobs"\n[execution.platforms.cluster.schedulers.main.submission]\nqueue="science"\n[execution.platforms.cluster.schedulers.main.submission.resources]\ncpus=3\n[execution.platforms.cluster.bindings.validation]\n[execution.platforms.cluster.bindings.validation.python]\nmanager="conda"\nconda_executable="/cluster/conda/bin/conda"\nprefix="/cluster/validation"\nlock_ref="/cluster/validation.lock"\n[execution.platforms.local]\ndefault_scheduler = "main"\nschedulers.main.executor = "qrun"\nschedulers.main.handler = ["qrun", "handler"]\ntransport = "local"\nstorage.work_root = "/fixture/qrun/jobs"\nsubmission = {resources = {cpus = 1, memory_mb = 512}}\n')
     artifact = evidence("create", {"root": str(tmp_path), "content": "registered input"})
     params = {"validator_id": "external.validator", "validator_version": "1", "input_artifact_ids": [artifact["artifact_id"]]}
     request = prepare_validator(tmp_path, params)
@@ -264,7 +265,7 @@ def test_recursive_collection_rejects_escape_and_empty_required_directory(tmp_pa
     outside = tmp_path / "outside.txt"
     outside.write_text("outside")
     (root / "results/link.txt").symlink_to(outside)
-    with pytest.raises(ValueError, match="output escapes job cwd"):
+    with pytest.raises(ValueError, match="symlink"):
         collect_outputs(root, declaration)
 
 
@@ -278,7 +279,7 @@ def test_one_executor_resolves_explicit_local_and_remote_targets(tmp_path, monke
     monkeypatch.setattr('research_agent.application.executors.probe_binding', probe)
     catalog(tmp_path / 'catalog', monkeypatch)
     config = tmp_path / 'job.toml'
-    config.write_text('[execution]\nschema_version = 2\ndefault_platform="local"\n[execution.platforms.local]\ndefault_scheduler = "main"\nschedulers.main.executor = "qrun"\ntransport = "local"\nstorage.work_root = "/fixture/qrun/jobs"\nsubmission = {resources = {cpus = 1, memory_mb = 512}}\n[execution.platforms.local.bindings.shell]\ncommand="/bin/sh"\n[execution.platforms.cluster]\ndefault_scheduler = "main"\nschedulers.main.executor = "external"\ntransport="ssh"\nschedulers.main.handler=["/bin/true"]\nssh_host="fixture"\nstorage.work_root="/scratch/jobs"\n[execution.platforms.cluster.schedulers.main.submission]\nqueue="science"\n[execution.platforms.cluster.bindings.shell]\ncommand="/cluster/bin/sh"\n[execution.platforms.empty]\ndefault_scheduler = "main"\nschedulers.main.executor = "external"\ntransport="local"\nstorage.work_root="/scratch/empty"\nschedulers.main.handler=["/bin/true"]\n')
+    config.write_text('[execution]\nschema_version = 2\ndefault_platform="local"\n[execution.platforms.local]\ndefault_scheduler = "main"\nschedulers.main.executor = "qrun"\nschedulers.main.handler = ["qrun", "handler"]\ntransport = "local"\nstorage.work_root = "/fixture/qrun/jobs"\nsubmission = {resources = {cpus = 1, memory_mb = 512}}\n[execution.platforms.local.bindings.shell]\ncommand="/bin/sh"\n[execution.platforms.cluster]\ndefault_scheduler = "main"\nschedulers.main.executor = "external"\ntransport="ssh"\nschedulers.main.handler=["/bin/true"]\nssh_host="fixture"\nstorage.work_root="/scratch/jobs"\n[execution.platforms.cluster.schedulers.main.submission]\nqueue="science"\n[execution.platforms.cluster.bindings.shell]\ncommand="/cluster/bin/sh"\n[execution.platforms.empty]\ndefault_scheduler = "main"\nschedulers.main.executor = "external"\ntransport="local"\nstorage.work_root="/scratch/empty"\nschedulers.main.handler=["/bin/true"]\n')
     source = tmp_path / 'input.txt'
     source.write_text('same scientific input')
     local = prepare(config, {'platform': 'local', 'scheduler_entry': 'main'}, 'external.copy', '3', {'data': source})
@@ -345,14 +346,16 @@ def test_installed_resolver_is_used_by_an_isolated_name_resolution_job(tmp_path,
         try:
             root = tmp_path / 'install'
             layout = app_paths(root).initialize()
-            job, resolver = layout.job_config, layout.resolver_config
+            from coragent_packaging.installer._plugins import install_plugin
+            install_plugin(root, 'chemical')
+            job, resolver = layout.job_config, layout.generated / 'plugins/chemical/name-resolver.toml'
             settings = tomllib.loads(Path(os.environ['CORAGENT_JOB_CONFIG']).read_text())
             local = settings['execution']['platforms']['local']
             local['bindings'] = {'structure': local['bindings']['structure']}
             local['bindings']['structure']['environment'] = {'CORAGENT_NAME_RESOLVER_CONFIG': str(resolver)}
-            layout.configuration.update(execution=settings['execution'], name_resolver={
+            layout.configuration.update(execution=settings['execution'], plugins={'chemical': {'name_resolver': {
                 'default_resolver': 'opsin', 'backends': {'opsin': {
-                    'cache': False, 'endpoint': f'http://127.0.0.1:{server.server_port}/opsin'}}})
+                    'cache': False, 'endpoint': f'http://127.0.0.1:{server.server_port}/opsin'}}}}})
             wizard.configure_backend_configs(SimpleNamespace(install_root=str(root)))
             monkeypatch.setenv('CORAGENT_JOB_CONFIG', str(job))
             # Ambient Host configuration must not substitute for the installed binding.

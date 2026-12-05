@@ -12,7 +12,7 @@ def binding(prefix):
 
 def config():
     return validate_job_config({"execution": execution_config("local", {
-        "local": {'executor': 'qrun', 'transport': 'local', 'work_root': '/fixture/qrun/jobs'},
+        "local": {'handler': ['qrun', 'handler'], 'executor': 'qrun', 'transport': 'local', 'work_root': '/fixture/qrun/jobs'},
         "remote": {'executor': 'external', 'transport': 'ssh', 'ssh_host': 'fixture', 'work_root': '/scratch/jobs', 'handler': ['/bin/true'], 'submission': {'queue': 'test'}, 'python': binding('/opt/runner'), 'bindings': {'xtb': {'command': ['/opt/xtb']}, 'pyscf': {'python': binding('/opt/cf22d')}}}})})
 
 
@@ -27,7 +27,7 @@ def test_conda_selection_and_host_python_isolation():
 
 def test_legacy_interpreter_is_not_a_second_configuration_protocol():
     c = {"execution": execution_config("local", {
-        "local": {'executor': 'qrun', 'transport': 'local', 'work_root': '/fixture/qrun/jobs'},
+        "local": {'handler': ['qrun', 'handler'], 'executor': 'qrun', 'transport': 'local', 'work_root': '/fixture/qrun/jobs'},
         "remote": {'executor': 'external', 'transport': 'ssh', 'ssh_host': 'fixture', 'work_root': '/scratch/jobs', 'handler': ['/bin/true'], 'python': '/usr/bin/python3'}})}
     with pytest.raises(ValueError, match="migrate legacy"):
         validate_job_config(c)

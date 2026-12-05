@@ -10,7 +10,7 @@
 Skill 提供科学操作、方法/后端适配和研究协调方面的指导，可以调用随附脚本，
 也可以编写任务所需的输入和分析脚本。目录明确区分这些职责；脚本按分类目录提供唯一的执行器路径；`execution.json` 的便捷入口不构成能力上限。
 
-`core/` 收纳不依赖领域的工作流、记录、队列管理与邮件 Skill；`chemical/` 收纳化学方法、软件适配、验证和报告，以及配套执行目录、环境清单和共享代码。两组使用同一发现机制。Core 不依赖化学组；化学 Skill 使用通用工作流和任务选定的执行目标。
+`core/` 收纳内置的工作流、研究记录和执行平台 Skill。化学、邮件、批处理调度指引和 Qrun 位于 `packs/`，作为可选插件显式安装后才可使用。插件自带 Skill、工具和资源，计算环境单独绑定或准备。Core 可在零插件状态运行。
 
 ### 科学操作与证据
 
@@ -46,7 +46,7 @@ Skill 提供科学操作、方法/后端适配和研究协调方面的指导，�
 
 | Skill | 用途 |
 | --- | --- |
-| [email](core/email/SKILL.zh-CN.md) | 提供通用 SMTP 邮件运输和持久、幂等的发送回执。 |
+| [email](../packs/email/email/SKILL.zh-CN.md) | 提供通用 SMTP 邮件运输和持久、幂等的发送回执。 |
 | [geometry-preflight](../packs/chemical/geometry-preflight/SKILL.zh-CN.md) | 在电子结构 Job 前执行跨任务坐标安全检查，同时允许声明的反应中心处于非平衡几何。 |
 | [method-selection](../packs/chemical/method-selection/SKILL.zh-CN.md) | 协调科学方法、后端与命名计算环境，包括已指定方法时的执行准备。 |
 | [chemical-report](../packs/chemical/chemical-report/SKILL.zh-CN.md) | 根据研究证据编写图文报告，包含分子结构、能量曲线、数据表、方法、结论和可追溯的来源。 |
@@ -57,6 +57,6 @@ Skill 提供科学操作、方法/后端适配和研究协调方面的指导，�
 
 | Skill | 用途 |
 | --- | --- |
-| [batch-schedulers](core/batch-schedulers/SKILL.zh-CN.md) | 配置 Qrun、TRI、PBS、Torque、Slurm 执行目标，查询资源并诊断作业状态、日志和恢复。 |
+| [batch-schedulers](../packs/batch-schedulers/batch-schedulers/SKILL.zh-CN.md) | 配置 Qrun、TRI、PBS、Torque、Slurm 执行目标，查询资源并诊断作业状态、日志和恢复。 |
 
 - [execution-platforms](core/execution-platforms/SKILL.zh-CN.md): 命名平台、调度入口、环境、存储与多平台计划。

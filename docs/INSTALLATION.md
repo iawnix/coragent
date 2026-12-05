@@ -43,7 +43,7 @@ paths to the service account. Keep configuration directories private (0700) and
 credentials at 0600.
 
 Sections cover paths, service and Web settings, models, execution targets,
-notifications, optional name resolution and remote terminal profiles. Merge the
+plugin configuration namespaces and remote terminal profiles. Merge the
 `[execution]` table from `config/job.execution.example.toml` directly; do not nest
 an additional `execution` table. `models.providers` uses native Pi provider definitions.
 
@@ -63,21 +63,17 @@ operation checks the external resources it needs.
 Credentials have `models` and `secrets` objects. `models` contains native Pi
 provider credentials, including refreshed OAuth credentials. `secrets` contains
 named strings; reference them as `credential:NAME` in configuration fields.
-For SMTP, set `notifications.email.password = "credential:smtp_password"`, or use
+For SMTP, set `plugins.email.smtp.password = "credential:smtp_password"`, or use
 an explicit external `password_file`/`password_env`. External credential files are
 not removed during uninstall. Pi updates its credential section under the canonical
 file lock while preserving other sections; startup never copies stale auth back.
 In a model's `thinkingLevelMap`, use `false` for an unsupported thinking level;
 generated Pi configuration restores its native `null` value.
 
-`password_env` names an external variable in the running Host's environment;
-installation never captures its value into generated files or credentials.
-Generated systemd units use `PassEnvironment=NAME`. For a user service, supply
-the value to the user manager, for example with `systemctl --user set-environment
-NAME=VALUE`, then restart `coragent.service`. Choose an injection method that
-keeps the secret out of shell history. A shell export alone does not update an
-already running systemd manager or Host. To keep an installation-owned password,
-import a private password file or enter it interactively; these use credentials.json.
+Email process tools forward only `CORAGENT_SMTP_PASSWORD`. To use `password_env`,
+choose this name and list it explicitly in `service.pass_environment`; supply its
+value through the service manager. Installation never captures that value.
+Alternatively use a credential reference or an absolute private `password_file`.
 
 ## Install and update
 
@@ -93,17 +89,17 @@ nor starts services and does not print credentials.
 
 The installer prepares CoRAgent's own Python/Pi runtime and generated services,
 and checks configured execution bindings. By default it installs **core only**
-(`skills/core/` without domain packs). Pass `--pack chemical` (or a local pack
-directory / `.tar.gz` archive) to install an optional Domain Pack under
-`<install_root>/packs/<id>/`, or manage packs after installation with:
+(`skills/core/` without plugins). Pass `--plugin chemical` (or a local pack
+directory / `.tar.gz` archive) to install an optional Plugin under
+`<install_root>/plugins/`, or manage packs after installation with:
 
 ```sh
-./install.sh pack install chemical --install-root /absolute/coragent
-./install.sh pack list --install-root /absolute/coragent
-./install.sh pack remove chemical --install-root /absolute/coragent
+./install.sh plugin install chemical --install-root /absolute/coragent
+./install.sh plugin list --install-root /absolute/coragent
+./install.sh plugin remove chemical --install-root /absolute/coragent
 ```
 
-CoRAgent Core, Domain Packs, Qrun queues, and compute-node software environments
+CoRAgent Core, Plugins, Qrun queues, and compute-node software environments
 have independent lifecycles. Pass `--core-only` to `./install.sh` to install or
 upgrade CoRAgent Core without touching Qrun daemons or compute environments, and
 manage Qrun or compute environments independently:
@@ -115,7 +111,7 @@ manage Qrun or compute environments independently:
 ./install.sh compute attach ./com30.toml --install-root /absolute/coragent --verify
 ./install.sh compute list --install-root /absolute/coragent
 ./install.sh compute detach com30 --install-root /absolute/coragent
-./install.sh compute prepare --install-root /absolute/coragent --pack chemical --job-profile local/main:structure
+./install.sh compute prepare --install-root /absolute/coragent --plugin chemical --job-profile local/main:chemical.structure
 ./install.sh compute verify --install-root /absolute/coragent
 ./install.sh compute verify-tri --config /absolute/path/config.toml --platform cluster --nodes '["node1"]' --directory /absolute/verify-dir
 ```
@@ -134,20 +130,15 @@ separately and bind their paths in `execution.platforms.<platform>.bindings`
 Platform selection and Qrun options use `PLATFORM/ENTRY`; see [execution platforms](EXECUTION_PLATFORMS.md). See
 [Scientific operations](SCIENTIFIC_CAPABILITIES_OPERATIONS.md) for environment preparation.
 
-There is no implicit import from `~/.pi/agent`. Explicit one-time component
-imports use `--import-config DIRECTORY`, `--agent-config-dir`, `--job-config` or
-`--name-resolver-config`. Imported inputs are consolidated into the main
-configuration; their original files are not runtime configuration sources.
-An explicitly imported SMTP password file is copied into the private credentials
-store as a named secret, and the main configuration retains its reference.
-Imported model definitions are stored in `config.toml`; provider authentication
-is stored in `credentials.json`. Editing a generated file cannot override them.
+There is no implicit import from `~/.pi/agent`. Import model and execution settings
+explicitly with `--agent-config-dir` and `--job-config`. Configure optional services
+under `[plugins.<id>.<section>]`. Legacy `--pack`, email flags,
+`--name-resolver-config`, and top-level notification/resolver sections are rejected.
 
-To use online chemical name lookup, import the desired resolver configuration
-with `--name-resolver-config` or configure `[name_resolver]` directly. Bind
-`CORAGENT_NAME_RESOLVER_CONFIG` explicitly in the structure backend's environment.
-Its path must be readable on the selected platform; local settings do not imply
-a remote path or enable an external service automatically.
+Online name lookup belongs to `[plugins.chemical.name_resolver]`; its local
+projection is `generated/plugins/chemical/name-resolver.toml`. Remote bindings
+must reference a path readable on the compute node. Installing a plugin does not
+provision compute environments or start remote services.
 
 Restart the Host after changing model or notification configuration. Rerun the
 installer to apply service settings such as service scope or Web listen addresses.

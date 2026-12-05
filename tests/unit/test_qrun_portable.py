@@ -9,7 +9,7 @@ import time
 
 import pytest
 
-from research_agent.jobs import qrun
+from tests.support.qrun_module import qrun
 from coragent_packaging.installer import _qrun_install
 from tests.unit.test_qrun import request
 

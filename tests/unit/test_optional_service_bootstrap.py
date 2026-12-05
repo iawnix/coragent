@@ -21,18 +21,10 @@ import json, pathlib, sys
 maintenance = pathlib.Path(sys.argv[1])
 source = pathlib.Path(sys.argv[2])
 sys.path[:0] = [str(maintenance / 'backend/src'), str(maintenance / 'packaging')]
-from research_agent.integrations.email_config import parse_email_config
-from research_agent.bootstrap.name_resolver_config import parse_config
+from research_agent.foundation.plugins import discover_plugins
 from coragent_packaging.installer import _configuration
 from coragent_packaging.installer.uninstall import parse_args
-missing_pack_error = None
-try:
-    parse_config({'backends': {}}, package_root=maintenance)
-except ValueError as exc:
-    missing_pack_error = str(exc)
-print(json.dumps({'email': parse_email_config({'enabled': False}),
-                  'missing_pack_error': missing_pack_error,
-                  'resolver': parse_config({'backends': {}}, package_root=source),
+print(json.dumps({'plugins': discover_plugins(install_root=maintenance),
                   'has_locked_publication': hasattr(_configuration, 'locked_publication'),
                   'site_loaded': 'site' in sys.modules}))
 """
@@ -40,8 +32,6 @@ print(json.dumps({'email': parse_email_config({'enabled': False}),
                             cwd=tmp_path, env=env, capture_output=True, text=True, timeout=10)
     assert result.returncode == 0, result.stderr
     payload = json.loads(result.stdout)
-    assert payload["email"] == {"enabled": False}
-    assert "Domain Pack" in (payload["missing_pack_error"] or "")
-    assert payload["resolver"] == {"default_resolver": "auto", "backends": {}}
+    assert payload["plugins"] == []
     assert payload["has_locked_publication"] is True
     assert payload["site_loaded"] is False

@@ -421,12 +421,12 @@ def test_path_environment_profile_is_opt_in_and_preserves_wrapper_bindings(tmp_p
     from coragent_packaging.installer import _job_install as jobs
     from tests.unit.test_job_installation import options
     config=tmp_path/'job.toml'
-    config.write_text('[execution]\nschema_version = 2\ndefault_platform="local"\n[execution.platforms.local]\ndefault_scheduler = "main"\nschedulers.main.executor = "qrun"\ntransport = "local"\nstorage.work_root = "/fixture/qrun/jobs"\nsubmission = {resources = {cpus = 1, memory_mb = 512}}\n[execution.platforms.local.bindings.xtb]\ncommand="/native/xtb"\n[execution.platforms.local.bindings.path_xtb]\ncommand="/native/xtb"\n')
-    value=jobs.plan(options(tmp_path,'--job-config',str(config),'--job-profile','local/main:path'))
+    config.write_text('[execution]\nschema_version = 2\ndefault_platform="local"\n[execution.platforms.local]\ndefault_scheduler = "main"\nschedulers.main.executor = "qrun"\nschedulers.main.handler = ["qrun", "handler"]\ntransport = "local"\nstorage.work_root = "/fixture/qrun/jobs"\nsubmission = {resources = {cpus = 1, memory_mb = 512}}\n[execution.platforms.local.bindings.xtb]\ncommand="/native/xtb"\n[execution.platforms.local.bindings.path_xtb]\ncommand="/native/xtb"\n')
+    value=jobs.plan(options(tmp_path,'--job-config',str(config),'--job-profile','local/main:chemical.path'))
     assert len(value['environments'])==1
     row=value['environments'][0]
     assert row['backends']==['path_xtb']
-    assert row['profile']=='path'
+    assert row['profile']=='chemical.path'
 
 
 @pytest.mark.parametrize('backend',['xtb','gaussian'])

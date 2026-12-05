@@ -39,8 +39,8 @@ CoRAgent 采用一份主配置 `config.toml` 和相邻的 `credentials.json`。
 - `service`、`web`：服务范围及 Web 监听设置。
 - `models`：Pi 模型提供方定义。
 - `execution`：默认执行目标、调度接入和计算环境绑定。
-- `notifications.email`：通知邮箱设置。
-- `name_resolver`、`remote_host`：可选的名称解析和 SSH 终端设置。
+- `plugins.email.smtp`：通知邮箱设置。
+- `plugins.chemical.name_resolver`、`remote_host`：可选的名称解析和 SSH 终端设置。
 
 `execution` 使用 `config/job.execution.example.toml` 的目标格式，直接合并其 `[execution]` 表。
 不要再套一层 `[execution.execution]`。
@@ -57,7 +57,7 @@ CoRAgent 采用一份主配置 `config.toml` 和相邻的 `credentials.json`。
 `secrets` 对象保存命名字符串。主配置使用 `credential:名称` 引用，例如：
 
 ```toml
-[notifications.email]
+[plugins.email.smtp]
 enabled = true
 provider = "smtp"
 preset = "custom"
@@ -73,12 +73,9 @@ password = "credential:smtp_password"
 模型认证直接在同一份凭据文件内加锁更新，启动时不复制旧认证覆盖刷新结果。
 模型的 `thinkingLevelMap` 中用 `false` 表示不支持的思考档位；生成 Pi 配置时会转换为其原生 `null`。
 
-`password_env` 指运行中 Host 环境里的外部变量，安装器不会把其值保存到生成文件或凭据库。
-生成的 systemd 单元使用 `PassEnvironment=变量名`。用户服务可通过
-`systemctl --user set-environment 变量名=值` 等外部方式向用户管理器提供变量，随后重启
-`coragent.service`；注入方式应避免让密码进入 shell 历史。只在 shell 中 export 不会更新
-已运行的 systemd 管理器或 Host。需要由安装管理密码时，导入私有密码文件或交互输入，
-其值统一保存在 credentials.json。
+邮件插件的工具仅透传 `CORAGENT_SMTP_PASSWORD`：使用 `password_env` 时设置为该名字，
+并在 `service.pass_environment` 中显式列出它；通过服务管理器注入，安装器不捕获变量值。
+也可使用 `credential:名称` 或私有绝对路径 `password_file`。
 
 ## 安装、检查与更新
 
@@ -91,17 +88,17 @@ password = "credential:smtp_password"
 无交互安装增加 `--non-interactive --yes`。`--dry-run` 不下载、安装或启动服务，且不输出凭据。
 
 安装器准备 CoRAgent 自身的 Python/Pi 运行环境、生成服务并检查已配置的执行环境。
-默认**仅安装核心**（`skills/core/`，不安装领域包）。如需启用化学等可选领域包（Domain Pack），
-可在安装时传入 `--pack chemical`（或本地领域包目录 / `.tar.gz` 归档），安装到
-`<install_root>/packs/<id>/`；也可在安装后单独管理：
+默认**仅安装核心**（`skills/core/`，不安装插件）。如需启用化学等可选插件（Plugin），
+可在安装时传入 `--plugin chemical`（或本地插件目录 / `.tar.gz` 归档），安装到
+`<install_root>/plugins/`；也可在安装后单独管理：
 
 ```sh
-./install.sh pack install chemical --install-root /absolute/coragent
-./install.sh pack list --install-root /absolute/coragent
-./install.sh pack remove chemical --install-root /absolute/coragent
+./install.sh plugin install chemical --install-root /absolute/coragent
+./install.sh plugin list --install-root /absolute/coragent
+./install.sh plugin remove chemical --install-root /absolute/coragent
 ```
 
-CoRAgent 核心、领域包（Domain Pack）、Qrun 队列与计算节点软件环境彼此解耦、可独立运维。
+CoRAgent 核心、插件（Plugin）、Qrun 队列与计算节点软件环境彼此解耦、可独立运维。
 升级或安装核心时传入 `--core-only` 可跳过 Qrun 与计算环境编排，通过独立子命令分别管理：
 
 ```sh
@@ -111,7 +108,7 @@ CoRAgent 核心、领域包（Domain Pack）、Qrun 队列与计算节点软件�
 ./install.sh compute attach ./com30.toml --install-root /absolute/coragent --verify
 ./install.sh compute list --install-root /absolute/coragent
 ./install.sh compute detach com30 --install-root /absolute/coragent
-./install.sh compute prepare --install-root /absolute/coragent --pack chemical --job-profile local/main:structure
+./install.sh compute prepare --install-root /absolute/coragent --plugin chemical --job-profile local/main:chemical.structure
 ./install.sh compute verify --install-root /absolute/coragent
 ./install.sh compute verify-tri --config /absolute/path/config.toml --platform cluster --nodes '["node1"]' --directory /absolute/verify-dir
 ```
@@ -126,15 +123,13 @@ CoRAgent 核心、领域包（Domain Pack）、Qrun 队列与计算节点软件�
 [计算平台](EXECUTION_PLATFORMS.zh-CN.md)。环境准备详见
 [科学执行与运维](SCIENTIFIC_CAPABILITIES_OPERATIONS.zh-CN.md)。
 
-安装器不会隐式导入 `~/.pi/agent`。需要导入已有组件配置时，可以显式使用
-`--import-config DIRECTORY`，或 `--agent-config-dir`、`--job-config`、`--name-resolver-config`。
-导入内容会合并进主配置，来源文件不会成为后续运行的配置来源。
-显式导入的 SMTP 密码文件会进入私有凭据存储，主配置只保留凭据引用。
-模型定义保存到 `config.toml`，提供方认证保存到 `credentials.json`；编辑生成文件不能覆盖它们。
+安装器不会隐式导入 `~/.pi/agent`。模型和执行设置可通过 `--agent-config-dir`、
+`--job-config` 显式导入。插件配置直接写入 `[plugins.<插件ID>.<配置段>]`。
+旧 `--pack`、邮件参数、`--name-resolver-config` 和顶层通知/名称解析配置不受支持。
 
-需要在线化学名称查询时，显式使用 `--name-resolver-config` 导入，或配置 `[name_resolver]`。
-再在 structure 后端的环境设置中显式绑定 `CORAGENT_NAME_RESOLVER_CONFIG`，路径必须能被所选平台读取。
-本机设置不会自动变成远端路径，也不会自动启用外部服务。
+在线化学名称查询使用 `[plugins.chemical.name_resolver]`。本机投影位于
+`generated/plugins/chemical/name-resolver.toml`；远端绑定必须使用计算节点可读的路径。
+插件安装不会自动部署计算环境或启用远端服务。
 
 模型和通知设置修改后重启 Host 生效；服务范围、Web 地址等服务设置修改后，重新运行安装器应用。
 同一安装的更新复用主配置，通过本地维护记录保护服务停止、版本切换与失败恢复。

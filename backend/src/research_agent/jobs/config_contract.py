@@ -97,22 +97,8 @@ def validate_python(binding, label="python"):
     return binding
 
 
-# This module also runs standalone during installation. Keep the built-in
-# scheduler definitions here so normalization, validation and editor schemas
-# share one source without importing a scheduler or its runtime dependencies.
-SCHEDULERS = {
-    "qrun": {"default_handler": ("qrun", "handler"),
-             "unsupported_submission": ("queue", "account", "qos", "constraint", "gres", "extra_args"),
-             "unsupported_resources": ("select",)},
-    "pbs": {"unsupported_submission": ("qos", "constraint", "gres")},
-    "torque": {"unsupported_submission": ("qos", "constraint"),
-               "unsupported_resources": ("select",)},
-    "slurm": {"unsupported_resources": ("select",)},
-    "tri": {"unsupported_submission": ("queue", "account", "qos", "constraint", "gres", "extra_args"),
-            "unsupported_resources": ("select",)},
-    "external": {},
-}
-EXECUTORS = frozenset(SCHEDULERS)
+# Handler executors are opaque operator/plugin identifiers. Scheduler-specific
+# flags and semantics are validated by the external adapter, never by core.
 CONNECTION_FIELDS = {"transport", "ssh_host", "ssh_config", *TIMEOUT_LIMITS}
 SHARED_FIELDS = {"python", "bindings", "submission", "allowed_queues", "storage"}
 ENTRY_FIELDS = {"executor", "handler", "handler_environment", "cluster_name", "limits", *SHARED_FIELDS}
@@ -155,8 +141,8 @@ def _merge(platform, entry):
 
 def _validate_effective_target(name, target):
     executor = target.get('executor')
-    if not isinstance(executor, str) or executor not in SCHEDULERS:
-        raise ValueError('executor must be one of: ' + ', '.join(SCHEDULERS))
+    if not isinstance(executor, str) or not re.fullmatch(NAME_PATTERN, executor):
+        raise ValueError('executor must be a named external adapter')
     _keys(target, {"executor", "transport", "file_mode", "work_root", "handler", "handler_environment",
                    "cluster_name", "ssh_host", "ssh_config", "submission", "bindings", "python",
                    "allowed_queues", "scratch_root", "platform", "scheduler_entry", "limits", *TIMEOUT_LIMITS}, f"execution.platforms.{name}")
@@ -164,8 +150,6 @@ def _validate_effective_target(name, target):
     if transport not in {'local', 'ssh'}:
         raise ValueError('executor requires transport=local or transport=ssh')
     scope = 'remote' if transport == 'ssh' else 'local'
-    if 'default_handler' in SCHEDULERS[executor]:
-        target.setdefault('handler', list(SCHEDULERS[executor]['default_handler']))
     for field, limit in TIMEOUT_LIMITS.items():
         if field in target and (type(target[field]) is not int or not 1 <= target[field] <= limit):
             raise ValueError(f"external target {field} must be between 1 and {limit}")
@@ -308,7 +292,7 @@ def target_route_digest(settings, name):
 
 def resolve_selection(settings, requested=None, *, scheduler=None, source_text=None):
     if source_text:
-        mentioned = {executor for executor in EXECUTORS - {"external"}
+        mentioned = {executor for executor in {target["executor"] for target in settings["targets"].values()} - {"external"}
                      if re.search(r"(?<![A-Za-z0-9_])" + re.escape(executor) + r"(?![A-Za-z0-9_])", source_text, re.I)}
         if len(mentioned) > 1:
             raise ValueError("execution_intent_ambiguous: quote one affirmative placement instruction")
@@ -626,12 +610,6 @@ def validate_submission(result, *, allowed_queues=(), executor=None):
     resources = result.get("resources", {})
     if not isinstance(resources, dict):
         raise ValueError("submission.resources must be a table")
-    if executor is not None:
-        definition = SCHEDULERS[executor]
-        unsupported = (set(definition.get('unsupported_submission', ())) & result.keys()
-                       | set(definition.get('unsupported_resources', ())) & resources.keys())
-        if unsupported:
-            raise ValueError(executor.title() + ' does not support: ' + ', '.join(sorted(unsupported)))
     if set(resources) - {"cpus", "memory_mb", "gpus", "walltime", "select"}:
         raise ValueError("unsupported submission resource")
     if "select" in resources and (not isinstance(resources['select'], str)
@@ -640,8 +618,6 @@ def validate_submission(result, *, allowed_queues=(), executor=None):
     if 'select' in resources:
         if {'cpus', 'memory_mb', 'gpus'} & resources.keys():
             raise ValueError('use PBS select or cpus/memory_mb/gpus, not both')
-    if 'gres' in result and 'gpus' in resources and executor in ('slurm', 'torque'):
-        raise ValueError(f'use {executor.title()} submission.gres or resources.gpus, not both')
     for field in ("cpus", "memory_mb", "gpus"):
         if field in resources and (type(resources[field]) is not int or resources[field] < 1):
             raise ValueError("submission.resources." + field + " must be positive")
@@ -719,26 +695,10 @@ def job_config_schema():
               'submission': submission, 'allowed_queues': queues}
     limits = record({'max_in_flight': integer(), 'cpus': integer(), 'memory_mb': integer(),
                      'gpus': integer(), 'walltime': resources['properties']['walltime']})
-    entry = record({**shared, 'executor': {'enum': sorted(EXECUTORS)},
+    entry = record({**shared, 'executor': text('^' + NAME_PATTERN + '$'),
                     'handler': {'type': 'array', 'minItems': 1, 'items': text()},
                     'handler_environment': backend['properties']['environment'],
-                    'cluster_name': text('^' + NAME_PATTERN + '$'), 'limits': limits}, ('executor',))
-    entry['allOf'] = []
-    for name, definition in SCHEDULERS.items():
-        scheduler_submission = {}
-        if definition.get('unsupported_submission'):
-            scheduler_submission['not'] = {'anyOf': [
-                {'required': [key]} for key in definition['unsupported_submission']]}
-        if definition.get('unsupported_resources'):
-            scheduler_submission['properties'] = {'resources': {'not': {'anyOf': [
-                {'required': [key]} for key in definition['unsupported_resources']]}}}
-        if scheduler_submission:
-            entry['allOf'].append({'if': {'properties': {'executor': {'const': name}}},
-                'then': {'properties': {'submission': scheduler_submission,
-                    'bindings': {'additionalProperties': {'properties': {'submission': scheduler_submission}}}}}})
-    entry['allOf'].append({'if': {'properties': {'executor': {'enum': [
-        name for name, definition in SCHEDULERS.items() if 'default_handler' in definition]}}},
-        'else': {'required': ['handler']}})
+                    'cluster_name': text('^' + NAME_PATTERN + '$'), 'limits': limits}, ('executor', 'handler'))
     platform = record({**shared, 'display_name': text(), 'enabled': {'type': 'boolean'},
         'aliases': {'type': 'array', 'uniqueItems': True, 'items': text('^' + NAME_PATTERN + '$')},
         'transport': {'enum': ['local', 'ssh']},

@@ -19,7 +19,7 @@ from research_agent.jobs.external import ExternalJobPlatform
 
 
 ROOT = Path(__file__).resolve().parents[2]
-HANDLER = ROOT / "skills/core/batch-schedulers/scripts/tri.py"
+HANDLER = ROOT / "packs/batch-schedulers/batch-schedulers/scripts/tri.py"
 
 
 @pytest.fixture
@@ -622,7 +622,7 @@ def test_execution_preserves_assigned_gpu_but_scrubs_provider_env(queue, tmp_pat
 def test_external_config_supports_multiple_local_clusters_and_gpu(queue, tmp_path):
     config, state = queue
     value = {"execution": execution_config("tri", {
-        "tri": config, "second": config, "direct": {'executor': 'qrun', 'transport': 'local', 'work_root': '/fixture/qrun/jobs'}})}
+        "tri": config, "second": config, "direct": {'handler': ['qrun', 'handler'], 'executor': 'qrun', 'transport': 'local', 'work_root': '/fixture/qrun/jobs'}})}
     Draft202012Validator(job_config_schema()).validate(value)
     normalized = validate_job_config(value)
     assert validate_catalog_bindings(value, []) == {"tri/main": {}, "second/main": {}, "direct/main": {}}
@@ -790,7 +790,8 @@ def test_node_acceptance_checks_each_selected_node_and_keeps_unverified_backends
             assert row['tested_backends'] == []
             assert row['untested_backends'] == ['fixture', 'uncovered']
             assert ('acceptance_node_mismatch' if failure == 'wrong_node' else 'acceptance_job_failed') in row['error']
-            assert Path(row['retained_config']).is_file()
+            assert 'retained_config' not in row
+            assert not (tmp_path / 'acceptance' / node / 'config.toml').exists()
             assert Path(row['retained_workspace']).is_dir()
         else:
             assert row['status'] == 'execution_verified'

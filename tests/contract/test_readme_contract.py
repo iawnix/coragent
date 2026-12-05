@@ -27,7 +27,7 @@ FOCUSED_SKILLS = {
         "candidate-generation", "validation", "energetics", "method-selection",
         "cf22d", "xtb", "crest", "qbics", "gaussian", "reaction-investigation", "material-preparation",
     )},
-    "email": ROOT / "skills" / "core" / "email",
+    "email": ROOT / "packs" / "email" / "email",
 }
 
 

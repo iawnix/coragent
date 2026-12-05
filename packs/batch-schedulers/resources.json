@@ -1,0 +1,26 @@
+{
+  "schema_version": "coragent-resources/1",
+  "files": {
+    "batch-schedulers/SKILL.md": "sha256:ea384ee002456ea435abd3519d9c2a68d2103d07ad0badfd0199464992dbc35f",
+    "batch-schedulers/SKILL.zh-CN.md": "sha256:868fe1c6a22336a5828646bc5c3918df24c280c2b232a0a179b0ea6750556964",
+    "batch-schedulers/references/commands.md": "sha256:df086306d00c4c5a85057be1440f45651ad8ebe4d6e65532035269cdbdd6193b",
+    "batch-schedulers/references/commands.zh-CN.md": "sha256:dfd62309e65fc6f49d65e81f95d149788352ced74f9a90fc331d6d2ea29cd41f",
+    "batch-schedulers/references/pbs.md": "sha256:158c0f4ef1a94f5062acfeac382fcc61d0536371b422dc0ab0aab834ed3043e4",
+    "batch-schedulers/references/pbs.zh-CN.md": "sha256:096947d13246c14b199c70337ec05cd9571f5bdb4ab8d7db842a3f2065793291",
+    "batch-schedulers/references/qrun.md": "sha256:9e7c64bd4cd0d908f442f03ac24514317bf885b149cbffc83ea021b592aa9181",
+    "batch-schedulers/references/qrun.zh-CN.md": "sha256:9dc506751b4b20e4063b02d366a41cb6cede96151440bcd31db863198096581c",
+    "batch-schedulers/references/slurm.md": "sha256:b0cbf4807910202ebf8aa943ebccdd3c734c5ee8b61fb46bdce16f9a5081f4f8",
+    "batch-schedulers/references/slurm.zh-CN.md": "sha256:45cf30c1328123c6a656ba252731dd2ebabeef1467fb2b9381abece4f0b17950",
+    "batch-schedulers/references/targets.md": "sha256:3bddd37009487752d81fd3a6cd8904772b66d27319889ee173b07649bcaa5b90",
+    "batch-schedulers/references/targets.zh-CN.md": "sha256:532480ded6066825bee5b95f84901d83acffaa2ad6025f3411f9a7aa604edcc9",
+    "batch-schedulers/references/torque.md": "sha256:726285289b53ede3bc939504085e336cc0351f3f0c688d01cfa41c9390106a22",
+    "batch-schedulers/references/torque.zh-CN.md": "sha256:e0fec2a53b7e4ffbc0fc628dad22b4cb2e8a2b2fa377dce75fb9ba99b34dff08",
+    "batch-schedulers/references/tri-diagnosis.md": "sha256:b04dcbe59b6b11944ceaa5fcf654ffbc66d70fac20243fdbafccfe2f15df9b02",
+    "batch-schedulers/references/tri-diagnosis.zh-CN.md": "sha256:3354e5b42a18a384cadfc8126d86dfe73ebdf74447c1fdd8074269cd11374e04",
+    "batch-schedulers/references/tri.md": "sha256:7e91d325ba4b9e53f5b38d44d6af4e097aebfa93362e060f4570c2a376ad1b97",
+    "batch-schedulers/references/tri.zh-CN.md": "sha256:d1e64bbbc29d9b94a95e43a8c3c2e185bdf499f918258c3afaa394c278216bfd",
+    "batch-schedulers/scripts/batch.py": "sha256:1b60789e4360822a5f2dc70142c95462d6160b009d239998ee8739053739d624",
+    "batch-schedulers/scripts/tri.py": "sha256:8662c6255436dc80dbfad8018779a50cbc9738ce5659545386db5e30854edc4e",
+    "plugin.json": "sha256:d3f34a81e72cdec913d9ca62648047dff3b1f85e2fe7d8daa4d37e2e45a16310"
+  }
+}

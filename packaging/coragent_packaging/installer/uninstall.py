@@ -88,7 +88,7 @@ def validate_root(path: Path) -> Path:
     resolved = path.expanduser().resolve()
     if resolved == Path("/") or resolved == Path.home() or resolved == Path.home().parent:
         raise ValueError(f"refusing to remove broad path: {resolved}")
-    for relative in ("releases", "runtimes", "libexec", "packs"):
+    for relative in ("releases", "runtimes", "libexec", "plugins"):
         if (resolved / relative).is_symlink():
             raise ValueError(f"installation state directory cannot be a symbolic link: {resolved / relative}")
     installation_identity(resolved)
@@ -411,7 +411,7 @@ def uninstall(args: argparse.Namespace, *, show_progress: bool = False) -> dict[
         service_units = remove_service_units(args, root)
         activity.update("Removing installed application files")
         removed = remove_entrypoints(root)
-        managed = [root / "releases", root / "runtimes/pi", root / "packs", app_paths(root).cache,
+        managed = [root / "releases", root / "runtimes/pi", root / "plugins", app_paths(root).cache,
                    app_paths(root).install_state,
                    app_paths(root).state / 'installation/source-provenance.json']
         retained_job_environments = []

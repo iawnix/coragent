@@ -42,10 +42,11 @@ port = 8766
 
 # Execution is optional. Import job.execution.example.toml or job.qrun.example.toml
 # explicitly after choosing your platforms; installation does not create a default queue.
-# Name lookup is also optional: import name-resolver.example.toml explicitly when needed.
+# Name lookup belongs to [plugins.chemical.name_resolver] after installing chemical.
 
-[notifications.email]
-enabled = false
+# Optional: install the email plugin before configuring it.
+# [plugins.email.smtp]
+# enabled = false
 # provider = "smtp"
 # preset = "custom"
 # host = "smtp.example.com"

@@ -21,6 +21,7 @@ import {
 import { createCodingTools } from "./coding-tools.mjs";
 import { loadProductSkills } from "../resources/skills.mjs";
 import { createCoreTools } from "../tools/registry.mjs";
+import { createPluginTools } from "../plugins/tools.mjs";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { TODO_CONTEXT as PI_TODO_CONTEXT } from "@earendil-works/chord/context";
 import { createSystemPromptManifest } from "./prompt.mjs";
@@ -59,6 +60,11 @@ export async function createCoRAgentHarness(databasePath, options) {
       options.model === undefined ? undefined : { provider: options.provider, model: options.model },
     );
     const loadedSkills = await loadProductSkills();
+    const pluginTools = createPluginTools(loadedSkills.plugins, {
+      getTaskBinding: context => taskController.binding(context),
+      configRoot: process.env.CORAGENT_PLUGIN_CONFIG_ROOT ?? (process.env.CORAGENT_INSTALL_ROOT
+        ? join(process.env.CORAGENT_INSTALL_ROOT, "generated/plugins") : undefined),
+    });
     commandBridge = create_python_runtime_bridge({ workspace_root: cwd, workspace_id: workspaceId });
     queryBridge = create_query_runtime_bridge({ workspace_root: cwd, workspace_id: workspaceId });
     const transactionCoordinator = createTransactionCoordinator({ bridge: commandBridge, workspaceRoot: cwd });
@@ -92,6 +98,7 @@ export async function createCoRAgentHarness(databasePath, options) {
     });
     const durableTools = [
       ...businessTools,
+      ...pluginTools,
       ...createTaskTools(() => taskController),
     ].map((tool) => wrapToolForHarness(tool, {
       toolContext,
@@ -126,6 +133,11 @@ export async function createCoRAgentHarness(databasePath, options) {
       }),
     }));
     registry.install(defineExtension({ name: "coragent-tools", tools: durableTools }));
+    if (loadedSkills.diagnostics.length) {
+      registry.install(defineExtension({ name: "plugin-diagnostics", sections: [section("unavailable_plugins",
+        () => `Unavailable plugins: ${loadedSkills.diagnostics.map(item => item.id).join(", ")}. Their capabilities are unavailable; use plugin list for diagnostics.`,
+        { tag: false })] }));
+    }
     registry.install(defineExtension({
       name: "coragent-prompt",
       sections: [section("research_agent_system_prompt", () => promptManifest.effective, { tag: false })],

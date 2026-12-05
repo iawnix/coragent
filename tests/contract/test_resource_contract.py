@@ -5,7 +5,7 @@ from pathlib import Path
 from jsonschema import Draft202012Validator
 
 from coragent_packaging.manifests._resources import validate_resources
-from research_agent.foundation.packs import discover_packs
+from research_agent.foundation.plugins import discover_plugins
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -18,7 +18,7 @@ def test_resources_are_complete_and_match_their_bytes():
         for path in (ROOT / directory).rglob("*"):
             if path.is_file() and "__pycache__" not in path.parts:
                 assert path.relative_to(ROOT).as_posix() in inventory
-    packs = discover_packs(package_root=ROOT, verify_resources=True)
+    packs = discover_plugins(package_root=ROOT, plugin_dirs=[ROOT / 'packs'], verify_resources=True)
     assert any(pack["id"] == "chemical" for pack in packs)
 
 
@@ -28,7 +28,7 @@ def test_execution_catalog_uses_its_own_schema_and_resources():
     package = json.loads((ROOT / "package.json").read_text())
     assert package["pi"]["extensions"] == []
     catalog_paths = [ROOT / relative for relative in package["coragent"]["execution"]]
-    for pack in discover_packs(package_root=ROOT, verify_resources=True):
+    for pack in discover_plugins(package_root=ROOT, plugin_dirs=[ROOT / 'packs'], verify_resources=True):
         catalog_paths.extend(pack["execution"])
     assert catalog_paths
     for catalog_path in catalog_paths:

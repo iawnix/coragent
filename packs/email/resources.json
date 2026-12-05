@@ -1,0 +1,18 @@
+{
+  "schema_version": "coragent-resources/1",
+  "files": {
+    "email/SKILL.md": "sha256:f7e30ceed5bd8896679cec9d08920094142b542e685fcbc59d3e5aa82ad213b0",
+    "email/SKILL.zh-CN.md": "sha256:b25174c10306bc86be3469c16fcb69ee307484eb0e6476e6d67f354d6e973f45",
+    "email/references/email_delivery.md": "sha256:8ab5c7a18d0d0bb4237ca2e84fb01cb2a096b8a97724202e765cd7e5ea9da66d",
+    "email/references/email_delivery.zh-CN.md": "sha256:eecf0da926f1b823bfcfaa82f2fbbee4cba0c7a0410c67e539463113477f5527",
+    "email/scripts/email_cli.py": "sha256:ff9ed4b352f10f7fa1e0994b005b37eba5d11e031d94391c7097bced34cf5f3c",
+    "email/scripts/email_delivery.py": "sha256:8cd788a2766460ced48ad275163be03becfd8b51806999fe3d3345776548cf8e",
+    "email/scripts/notify_lib/__init__.py": "sha256:2c1bb32d89a73fc171c0c282b31b68d4ddf87665fe563cd654969e7a73578bf7",
+    "email/scripts/notify_lib/artifacts.py": "sha256:5b2319de3389564c466e6e9b3ff45cf9aa610cbee79edd6a10cff9b35f3674a9",
+    "email/scripts/notify_lib/configuration.py": "sha256:c6e0458fb08830dafadcd68e4e90ace7985fcbdbd6f4502fe02d37db02b23098",
+    "email/scripts/notify_lib/delivery.py": "sha256:7f2293ebc711e499609020b528aeaced3fe545739c53db071e3fae861c41e641",
+    "email/scripts/notify_lib/errors.py": "sha256:7dc09f5a7ed33bcf17deac92ee1b0a0e4261382e15ab19845b231eb3b8551d12",
+    "email/scripts/tool.py": "sha256:ef8005c4cbdfd466729d091289df15c95464eb27ce0bcb30d9ad5c8e43b2eaf8",
+    "plugin.json": "sha256:fe9b449f590988b71177d67d657f6067dcf41ec44e138e9aac52696aed51ef1c"
+  }
+}

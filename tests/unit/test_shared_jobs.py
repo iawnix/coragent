@@ -75,7 +75,7 @@ def test_shared_recovery_and_pending_cancellation(queue, monkeypatch):
     assert len(tasks(state)) == 1
     update_task(state, state='run', started_at='earlier', lease_id='lease')
     assert platform.cancel(receipt).state == JobState.RUNNING
-    update_task(state, finished_at='now', lease_id=None, exit_code=-15)
+    update_task(state, finished_at='now', lease_id=None, exit_code=-15, cancel_confirmed=True)
     assert shared_platform(config, monkeypatch).collect(receipt)['status']['state'] == JobState.CANCELLED
     assert request.cwd.is_dir()
 
@@ -251,7 +251,7 @@ def test_shared_acceptance_retains_failed_or_interrupted_workspace(queue, tmp_pa
     monkeypatch.setattr(acceptance, 'check_environments', lambda _, *, targets: {'compute/main':{}})
     monkeypatch.setattr(acceptance, 'profiles', lambda _: {'check':{'root':str(tmp_path),
         'checks':[{'backend':'shell','script':'example.py'}]}})
-    monkeypatch.setattr(acceptance, 'resource', lambda *args: Path('/bin/true'))
+    (tmp_path / 'example.py').write_text('print("acceptance fixture")\n')
     monkeypatch.setattr(acceptance, 'prepare_script', lambda *args, **kwargs: {})
     def pending(root, request, timeout):
         (root / 'pending-job').write_text('retain for recovery')

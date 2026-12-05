@@ -16,7 +16,7 @@ import socket
 import pytest
 from jsonschema import Draft202012Validator
 
-from research_agent.jobs import qrun
+from tests.support.qrun_module import qrun
 from research_agent.jobs.config_contract import (validate_job_config, job_config_schema,
     configuration_document, resolve_submission, binding_digest)
 from research_agent.jobs.external import ExternalJobPlatform
@@ -307,7 +307,7 @@ def test_real_timeout_terminates_job(pool):
 
 @pytest.mark.parametrize('transport', ['local', 'ssh'])
 def test_unified_configuration_normalizes_qrun(transport):
-    target = {'executor': 'qrun', 'transport': transport, 'work_root': '/srv/jobs',
+    target = {'handler': ['qrun', 'handler'], 'executor': 'qrun', 'transport': transport, 'work_root': '/srv/jobs',
               'submission': {'resources': {'cpus': 2, 'memory_mb': 1024}}}
     if transport == 'ssh':
         target['ssh_host'] = 'agent.com30'
@@ -322,16 +322,18 @@ def test_unified_configuration_normalizes_qrun(transport):
 
 
 @pytest.mark.parametrize('field', [{'queue': 'batch'}, {'resources': {'select': '1:ncpus=1'}}])
-def test_qrun_resource_capabilities_match_schema(field):
-    document = {'execution': execution_config('compute', {'compute': {
+def test_qrun_resource_capabilities_are_validated_by_the_adapter(field, pool):
+    document = {'execution': execution_config('compute', {'compute': {'handler': ['qrun', 'handler'],
         'executor': 'qrun', 'transport': 'local', 'work_root': '/srv/jobs', 'submission': field}})}
-    assert not Draft202012Validator(job_config_schema()).is_valid(document)
-    with pytest.raises(ValueError, match='Qrun'):
-        validate_job_config(document)
+    Draft202012Validator(job_config_schema()).validate(document)
+    validate_job_config(document)
+    queue, runtime, work = pool
+    with pytest.raises(qrun.RequestError, match='Qrun'):
+        queue.validate_request({**request(work), **field})
 
 
 def test_qrun_gpu_configuration_is_accepted_by_schema():
-    document = {'execution': execution_config('compute', {'compute': {
+    document = {'execution': execution_config('compute', {'compute': {'handler': ['qrun', 'handler'],
         'executor': 'qrun', 'transport': 'local', 'work_root': '/srv/jobs',
         'submission': {'resources': {'cpus': 2, 'memory_mb': 1024, 'gpus': 1}}}})}
     Draft202012Validator(job_config_schema()).validate(document)
@@ -343,8 +345,8 @@ def test_qrun_gpu_configuration_is_accepted_by_schema():
     {'driver': 'process', 'type': 'local'}, {'driver': 'systemd', 'type': 'local'},
     {'driver': 'local', 'type': 'local'}, {'driver': 'external', 'transport': 'local'},
     {'executor': 'process', 'transport': 'local'}, {'executor': 'systemd', 'transport': 'local'},
-    {'executor': 'qrun', 'transport': 'local', 'supervisor': 'systemd'},
-    {'executor': 'qrun', 'transport': 'local', 'scheduler': 'qrun'},
+    {'handler': ['qrun', 'handler'], 'executor': 'qrun', 'transport': 'local', 'supervisor': 'systemd'},
+    {'handler': ['qrun', 'handler'], 'executor': 'qrun', 'transport': 'local', 'scheduler': 'qrun'},
 ])
 def test_removed_execution_configuration_is_rejected(fields):
     document = {'execution': execution_config('local', {'local': {**fields, 'work_root': '/srv/jobs'}})}
@@ -354,7 +356,7 @@ def test_removed_execution_configuration_is_rejected(fields):
 
 
 def test_multiple_local_qrun_targets():
-    target = {'executor': 'qrun', 'transport': 'local', 'work_root': '/srv/jobs'}
+    target = {'handler': ['qrun', 'handler'], 'executor': 'qrun', 'transport': 'local', 'work_root': '/srv/jobs'}
     document = {'execution': execution_config('first', {'first': target, 'second': target})}
     assert len(validate_job_config(document)['targets']) == 2
 
@@ -437,7 +439,7 @@ def test_real_daemon_socket_handler_and_restart_preserve_accepted_jobs(tmp_path,
     root, work = tmp_path / 'queue', tmp_path / 'work'
     qrun.initialize(root, 1, 512, [str(work)])
     program = ('import sys; sys.path[:0]=' + repr(sys.path) + '; '
-               'from pathlib import Path; from research_agent.jobs import qrun; '
+               'from pathlib import Path; from tests.support.qrun_module import qrun; '
                'from tests.unit.test_qrun import Runtime; qrun.Systemd=Runtime; '
                'qrun.serve(Path(' + repr(str(root)) + '))')
     def start():

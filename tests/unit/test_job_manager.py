@@ -87,7 +87,7 @@ def test_job_runtime_preserves_research_identity_without_domain_parsing(tmp_path
 def test_execution_targets_support_one_local_and_multiple_ssh_targets(tmp_path: Path) -> None:
     config = tmp_path / "job.toml"
     config.write_text(
-        '[execution]\nschema_version = 2\ndefault_platform = "local"\n\n[execution.platforms.local]\ndefault_scheduler = "main"\nschedulers.main.executor = "qrun"\ntransport = "local"\nstorage.work_root = "/fixture/qrun/jobs"\nsubmission = {resources = {cpus = 1, memory_mb = 512}}\n\n[execution.platforms.cluster_1w]\ndefault_scheduler = "main"\nschedulers.main.executor = "external"\ntransport = "ssh"\nschedulers.main.handler = ["/usr/bin/python3", "/opt/coragent/skills/core/batch-schedulers/scripts/batch.py", "pbs"]\nschedulers.main.cluster_name = "1w"\nssh_host = "login.1w"\nstorage.work_root = "/scratch/coragent"\n\n[execution.platforms.cluster_2w]\ndefault_scheduler = "main"\nschedulers.main.executor = "external"\ntransport = "ssh"\nschedulers.main.handler = ["/usr/bin/python3", "/opt/coragent/skills/core/batch-schedulers/scripts/batch.py", "pbs"]\nschedulers.main.cluster_name = "2w"\nssh_host = "login.2w"\nstorage.work_root = "/scratch/coragent"\n',
+        '[execution]\nschema_version = 2\ndefault_platform = "local"\n\n[execution.platforms.local]\ndefault_scheduler = "main"\nschedulers.main.executor = "qrun"\nschedulers.main.handler = ["qrun", "handler"]\ntransport = "local"\nstorage.work_root = "/fixture/qrun/jobs"\nsubmission = {resources = {cpus = 1, memory_mb = 512}}\n\n[execution.platforms.cluster_1w]\ndefault_scheduler = "main"\nschedulers.main.executor = "external"\ntransport = "ssh"\nschedulers.main.handler = ["/usr/bin/python3", "/opt/coragent/packs/batch-schedulers/batch-schedulers/scripts/batch.py", "pbs"]\nschedulers.main.cluster_name = "1w"\nssh_host = "login.1w"\nstorage.work_root = "/scratch/coragent"\n\n[execution.platforms.cluster_2w]\ndefault_scheduler = "main"\nschedulers.main.executor = "external"\ntransport = "ssh"\nschedulers.main.handler = ["/usr/bin/python3", "/opt/coragent/packs/batch-schedulers/batch-schedulers/scripts/batch.py", "pbs"]\nschedulers.main.cluster_name = "2w"\nssh_host = "login.2w"\nstorage.work_root = "/scratch/coragent"\n',
         encoding="utf-8",
     )
     platforms, default = platforms_from_config(config)
@@ -102,7 +102,7 @@ def test_execution_targets_support_one_local_and_multiple_ssh_targets(tmp_path: 
 def test_execution_target_identity_is_persisted_in_local_receipt(tmp_path: Path) -> None:
     config = tmp_path / "job.toml"
     config.write_text(
-        '[execution]\nschema_version = 2\ndefault_platform = "local"\n\n[execution.platforms.local]\ndefault_scheduler = "main"\nschedulers.main.executor = "qrun"\ntransport = "local"\nstorage.work_root = "/fixture/qrun/jobs"\nsubmission = {resources = {cpus = 1, memory_mb = 512}}\n',
+        '[execution]\nschema_version = 2\ndefault_platform = "local"\n\n[execution.platforms.local]\ndefault_scheduler = "main"\nschedulers.main.executor = "qrun"\nschedulers.main.handler = ["qrun", "handler"]\ntransport = "local"\nstorage.work_root = "/fixture/qrun/jobs"\nsubmission = {resources = {cpus = 1, memory_mb = 512}}\n',
         encoding="utf-8",
     )
     platforms, default = platforms_from_config(config)

@@ -15,7 +15,7 @@ import pytest
 from coragent_packaging.installer import install_wizard as wizard
 from research_agent.bootstrap.installation_maintenance import InstallationMaintenance, assert_installation_available
 
-CONFIG = '[execution]\nschema_version = 2\ndefault_platform = "local"\n[execution.platforms.local]\ndefault_scheduler = "main"\nschedulers.main.executor = "qrun"\ntransport = "local"\nstorage.work_root = "/fixture/qrun/jobs"\nsubmission = {resources = {cpus = 1, memory_mb = 512}}\n'
+CONFIG = '[execution]\nschema_version = 2\ndefault_platform = "local"\n[execution.platforms.local]\ndefault_scheduler = "main"\nschedulers.main.executor = "qrun"\nschedulers.main.handler = ["qrun", "handler"]\ntransport = "local"\nstorage.work_root = "/fixture/qrun/jobs"\nsubmission = {resources = {cpus = 1, memory_mb = 512}}\n'
 
 
 def test_exclusive_installation_and_durable_activation_window(tmp_path):
@@ -86,7 +86,7 @@ def installation(tmp_path, monkeypatch):
     job_config = app_paths(root).job_config
     job_config.parent.mkdir(parents=True, exist_ok=True)
     from research_agent.configuration.configuration import Configuration
-    Configuration(app_paths(root).config_file).update(execution=execution_config('local', {'local':{'executor': 'qrun', 'transport': 'local', 'work_root': '/fixture/qrun/jobs'}}))
+    Configuration(app_paths(root).config_file).update(execution=execution_config('local', {'local':{'handler': ['qrun', 'handler'], 'executor': 'qrun', 'transport': 'local', 'work_root': '/fixture/qrun/jobs'}}))
     job_config.write_text('# original fixture configuration\n'+CONFIG)
     (workspace/'research_map').mkdir(parents=True)
     original = {'workspace_id':'t001', 'nodes':[{'id':'n1','dependencies':[]}],
@@ -165,7 +165,7 @@ def installation(tmp_path, monkeypatch):
     monkeypatch.setattr(wizard,'install_uninstaller',lambda *_a:None)
     for name in ('provision_pi_agent_configuration','configure_workspace_root',
                  'configure_service_runtime','configure_remote_host','configure_phone_connection',
-                 'provision_service_credentials','configure_notification_config','configure_backend_configs'):
+                 'provision_service_credentials','configure_backend_configs'):
         monkeypatch.setattr(wizard,name,lambda *_a,**_k:{})
     monkeypatch.setattr(wizard,'prepare_app_server_runtime',lambda _root, **_k:root/'runtimes/pi')
     monkeypatch.setattr(wizard,'bind_pi_runtime_node_modules',lambda *_a:None)

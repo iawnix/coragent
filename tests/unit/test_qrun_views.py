@@ -8,7 +8,7 @@ import sqlite3
 
 import pytest
 
-from research_agent.jobs import qrun
+from tests.support.qrun_module import qrun
 from tests.unit.test_qrun import pool, request
 
 

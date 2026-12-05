@@ -45,7 +45,7 @@ def cluster(tmp_path, monkeypatch):
         del local[index:index+2]
         local = [value.removeprefix('fixture:') for value in local]
         return original_capture(local, timeout=timeout)
-    config = {'executor': 'external', 'transport': 'ssh', 'ssh_host': 'fixture', 'work_root': str(target), 'handler': [sys.executable, str(Path(__file__).resolve().parents[2] / 'skills/core/batch-schedulers/scripts/batch.py'), 'torque'], 'allowed_queues': ['batch'], 'transfer_timeout_seconds': 900}
+    config = {'executor': 'external', 'transport': 'ssh', 'ssh_host': 'fixture', 'work_root': str(target), 'handler': [sys.executable, str(Path(__file__).resolve().parents[2] / 'packs/batch-schedulers/batch-schedulers/scripts/batch.py'), 'torque'], 'allowed_queues': ['batch'], 'transfer_timeout_seconds': 900}
     # All runtime-created transports (including installation acceptance) use the simulation.
     original_init = SSHTransport.__init__
     def init(self, config, **kwargs):
@@ -152,7 +152,7 @@ def test_raw_job_submission_resolves_defaults_before_recording_attempt(tmp_path,
     initialize_workspace(root, 'resources_test', 'research')
     admit_research_workspace(root)
     config = tmp_path / 'defaults.toml'
-    config.write_text('[execution]\nschema_version = 2\ndefault_platform="local"\n[execution.platforms.local]\ndefault_scheduler = "main"\nschedulers.main.executor = "qrun"\ntransport = "local"\nstorage.work_root = "/fixture/qrun/jobs"\n[execution.platforms.local.schedulers.main.submission.resources]\ncpus=1\nmemory_mb=256\nwalltime="00:00:15"\n')
+    config.write_text('[execution]\nschema_version = 2\ndefault_platform="local"\n[execution.platforms.local]\ndefault_scheduler = "main"\nschedulers.main.executor = "qrun"\nschedulers.main.handler = ["qrun", "handler"]\ntransport = "local"\nstorage.work_root = "/fixture/qrun/jobs"\n[execution.platforms.local.schedulers.main.submission.resources]\ncpus=1\nmemory_mb=256\nwalltime="00:00:15"\n')
     monkeypatch.setenv('CORAGENT_JOB_CONFIG', str(config))
     request = {'root': str(root), 'request_id': 'job_1',
                'command': ['/bin/true'], 'metadata': {'resources': {'memory_mb': 128}}}
@@ -179,6 +179,14 @@ def test_runtime_and_schema_agree_on_scheduler_resource_errors(executor, transpo
     if transport == 'ssh':
         target['ssh_host'] = 'fixture'
     config = {'execution': execution_config('test', {'test': target})}
+    if executor == 'qrun':
+        # Core treats adapter names as opaque. Qrun owns its constraints.
+        from tests.support.qrun_module import qrun
+        validate_job_config(config)
+        assert not list(Draft202012Validator(job_config_schema()).iter_errors(config))
+        with pytest.raises(qrun.RequestError, match='Qrun'):
+            qrun.Queue.validate_request(None, submission)
+        return
     with pytest.raises(ValueError, match='Qrun|use PBS|walltime'):
         validate_job_config(config)
     assert list(Draft202012Validator(job_config_schema()).iter_errors(config))

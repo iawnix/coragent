@@ -27,7 +27,7 @@ def options(tmp_path, *extra, packs=('chemical',)):
     for value in iterator:
         if value == '--job-profile': profiles.append(next(iterator))
         else: remaining.append(value)
-    pack_args = [item for pack in packs for item in ('--pack', pack)]
+    pack_args = [item for pack in packs for item in ('--plugin', pack)]
     args = wizard.parse_args(['--install-root', str(tmp_path/'install'), '--conda-root', str(tmp_path/'conda'),
                               *pack_args, *remaining], use_environment=False)
     args.job_profile = profiles
@@ -38,7 +38,7 @@ def test_fresh_installation_has_no_execution_services_or_environment_provisionin
     args = options(tmp_path, packs=())
     monkeypatch.setattr(subprocess, 'run', lambda *_a, **_k: pytest.fail('empty installation must not run commands'))
     plan = jobs.plan(args)
-    assert plan['settings'] is None and plan['resolver'] is None
+    assert plan['settings'] is None
     assert plan['qrun'] == []
     assert plan['environments'] == []
     assert plan['targets'] == []
@@ -47,10 +47,10 @@ def test_fresh_installation_has_no_execution_services_or_environment_provisionin
     layout = app_paths(args.install_root).initialize()
     prepared = jobs.prepare(jobs.plan(args), args, ROOT, '/unused/python')
     result = jobs.publish(prepared)
-    assert result['job']['status'] == result['name_resolver']['status'] == 'not_configured'
+    assert result['job']['status'] == 'not_configured'
     assert 'execution' not in layout.configuration.read()
     assert 'name_resolver' not in layout.configuration.read()
-    assert not layout.job_config.exists() and not layout.resolver_config.exists()
+    assert not layout.job_config.exists()
     assert not (layout.cache / 'job-install').exists()
     assert not (layout.state / jobs.RECORD).exists()
 
@@ -75,7 +75,7 @@ def test_explicit_execution_import_repairs_invalid_previous_configuration(tmp_pa
         'work_root': '/fixture/jobs', 'handler': ['/fixture/tri-handler']}})
     scheduler = previous['platforms']['cluster']['schedulers']['main']
     if old_configuration == 'malformed':
-        scheduler['executor'] = 'unsupported'
+        scheduler['executor'] = 'invalid adapter id'
     else:
         scheduler['handler_environment'] = {'TRI_AUTH_TOKEN': 'credential:missing_token'}
     layout.configuration.update(execution=previous)
@@ -98,27 +98,12 @@ def test_explicit_execution_import_repairs_invalid_previous_configuration(tmp_pa
     assert result['previous_sha256'] != result['sha256']
 
 
-@pytest.mark.parametrize('source', ['configuration', 'import'])
-def test_resolver_configuration_is_validated_without_execution(tmp_path, source):
-    args = options(tmp_path)
-    layout = app_paths(args.install_root).initialize()
-    invalid = {'default_resolver': 'unsupported'}
-    if source == 'configuration':
-        layout.configuration.update(name_resolver=invalid)
-    else:
-        imported = tmp_path/'resolver.toml'
-        imported.write_bytes(jobs.toml_bytes(invalid))
-        args.name_resolver_config = str(imported)
-
-    with pytest.raises(ValueError, match='default_resolver'):
-        jobs.plan(args)
-    assert not layout.job_config.exists() and not layout.resolver_config.exists()
 
 
 def test_profile_completes_partial_native_binding_and_rejects_unknown_target(tmp_path):
     config = tmp_path/'job.toml'
-    config.write_text('[execution]\nschema_version = 2\ndefault_platform="local"\n[execution.platforms.local]\ndefault_scheduler = "main"\nschedulers.main.executor = "qrun"\ntransport = "local"\nstorage.work_root = "/fixture/qrun/jobs"\nsubmission = {resources = {cpus = 1, memory_mb = 512}}\n[execution.platforms.local.bindings.xtb]\ncommand="/native/xtb"\n')
-    value = jobs.plan(options(tmp_path, '--job-config',str(config),'--job-profile','local/main:wrapper'))
+    config.write_text('[execution]\nschema_version = 2\ndefault_platform="local"\n[execution.platforms.local]\ndefault_scheduler = "main"\nschedulers.main.executor = "qrun"\nschedulers.main.handler = ["qrun", "handler"]\ntransport = "local"\nstorage.work_root = "/fixture/qrun/jobs"\nsubmission = {resources = {cpus = 1, memory_mb = 512}}\n[execution.platforms.local.bindings.xtb]\ncommand="/native/xtb"\n')
+    value = jobs.plan(options(tmp_path, '--job-config',str(config),'--job-profile','local/main:chemical.wrapper'))
     wizard._validate_job_config(jobs.contract().configuration_document(value['settings']))
     assert value['settings']['targets']['local/main']['backends']['xtb']['command'] == '/native/xtb'
     with pytest.raises(ValueError, match='target is not configured'):
@@ -127,36 +112,36 @@ def test_profile_completes_partial_native_binding_and_rejects_unknown_target(tmp
 
 def test_core_installer_rejects_cluster_provisioning_options(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match='separately'):
-        wizard.parse_args(['--job-profile','local/main:structure'])
-    monkeypatch.setenv('CORAGENT_JOB_PROFILE','local/main:render')
+        wizard.parse_args(['--job-profile','local/main:chemical.structure'])
+    monkeypatch.setenv('CORAGENT_JOB_PROFILE','local/main:chemical.render')
     with pytest.raises(ValueError, match='separately'):
         wizard.parse_args([])
 
 
 def test_existing_bindings_are_preserved_and_remote_is_not_contacted(tmp_path, monkeypatch):
     config = tmp_path/'job.toml'
-    config.write_text('[execution]\nschema_version = 2\ndefault_platform="local"\n[execution.platforms.local]\ndefault_scheduler = "main"\nschedulers.main.executor = "qrun"\ntransport = "local"\nstorage.work_root = "/fixture/qrun/jobs"\nsubmission = {resources = {cpus = 1, memory_mb = 512}}\n[execution.platforms.local.bindings.shell]\ncommand="/bin/sh"\n[execution.platforms.cluster]\ndefault_scheduler = "main"\nschedulers.main.executor = "external"\ntransport="ssh"\nssh_host="fixture"\nstorage.work_root="/jobs"\nschedulers.main.handler=["/bin/true"]\n[execution.platforms.cluster.schedulers.main.submission]\nqueue="batch"\n')
+    config.write_text('[execution]\nschema_version = 2\ndefault_platform="local"\n[execution.platforms.local]\ndefault_scheduler = "main"\nschedulers.main.executor = "qrun"\nschedulers.main.handler = ["qrun", "handler"]\ntransport = "local"\nstorage.work_root = "/fixture/qrun/jobs"\nsubmission = {resources = {cpus = 1, memory_mb = 512}}\n[execution.platforms.local.bindings.shell]\ncommand="/bin/sh"\n[execution.platforms.cluster]\ndefault_scheduler = "main"\nschedulers.main.executor = "external"\ntransport="ssh"\nssh_host="fixture"\nstorage.work_root="/jobs"\nschedulers.main.handler=["/bin/true"]\n[execution.platforms.cluster.schedulers.main.submission]\nqueue="batch"\n')
     monkeypatch.setattr(subprocess, 'run', lambda *_a, **_k: pytest.fail('planning must not run commands'))
     value = jobs.plan(options(tmp_path, '--job-config', str(config)))
     assert jobs.contract().configuration_document(value['settings'])['execution']['platforms']['cluster']['storage']['work_root'] == '/jobs'
     assert value['targets'] == ['local/main']
     assert value['environments'] == []
     with pytest.raises(ValueError, match='job-software-root'):
-        jobs.plan(options(tmp_path, '--job-config', str(config), '--job-profile', 'cluster/main:pyscf'))
-    remote = jobs.plan(options(tmp_path, '--job-config', str(config), '--job-profile', 'cluster/main:pyscf',
+        jobs.plan(options(tmp_path, '--job-config', str(config), '--job-profile', 'cluster/main:chemical.pyscf'))
+    remote = jobs.plan(options(tmp_path, '--job-config', str(config), '--job-profile', 'cluster/main:chemical.pyscf',
                               '--job-software-root', 'cluster/main=/remote/envs', '--job-conda', 'cluster/main=/remote/conda/bin/conda'))
     row = remote['environments'][0]
-    assert row['binding']['prefix'].startswith('/remote/envs/pyscf-')
+    assert row['binding']['prefix'].startswith('/remote/envs/chemical.pyscf-')
     assert remote['targets'] == ['cluster/main', 'local/main']
 
 
 def test_managed_upgrade_reuses_identity_and_detects_concurrent_config_change(tmp_path):
-    args = options(tmp_path, '--job-profile', 'local/qrun:structure')
+    args = options(tmp_path, '--job-profile', 'local/qrun:chemical.structure')
     args.job_software_root = ['local/qrun=' + str(tmp_path/'software')]
     layout = app_paths(args.install_root).initialize()
     layout.configuration.update(execution={'schema_version': 2, 'default_platform': 'local',
         'platforms': {'local': {'transport': 'local', 'default_scheduler': 'qrun',
-            'storage': {'work_root': str(layout.jobs)}, 'schedulers': {'qrun': {'executor': 'qrun'}}}}})
+            'storage': {'work_root': str(layout.jobs)}, 'schedulers': {'qrun': {'executor': 'qrun', 'handler': ['qrun', 'handler']}}}}})
     first = jobs.plan(args)
     first['readiness'] = {'targets': {}}
     jobs.publish(first)
@@ -170,7 +155,7 @@ def test_managed_upgrade_reuses_identity_and_detects_concurrent_config_change(tm
 
 def test_bootstrap_validation_works_without_site_packages(tmp_path):
     config = tmp_path/'job.toml'
-    config.write_text('[execution]\nschema_version = 2\ndefault_platform="local"\n[execution.platforms.local]\ndefault_scheduler = "main"\nschedulers.main.executor = "qrun"\ntransport = "local"\nstorage.work_root = "/fixture/qrun/jobs"\nsubmission = {resources = {cpus = 1, memory_mb = 512}}\n[execution.platforms.local.bindings.shell]\ncommand="/bin/sh"\n')
+    config.write_text('[execution]\nschema_version = 2\ndefault_platform="local"\n[execution.platforms.local]\ndefault_scheduler = "main"\nschedulers.main.executor = "qrun"\nschedulers.main.handler = ["qrun", "handler"]\ntransport = "local"\nstorage.work_root = "/fixture/qrun/jobs"\nsubmission = {resources = {cpus = 1, memory_mb = 512}}\n[execution.platforms.local.bindings.shell]\ncommand="/bin/sh"\n')
     result = subprocess.run([sys.executable, '-S', '-B', str(ROOT/'packaging/coragent_packaging/installer/installer.py'), 'install',
                              '--source', 'local', '--dry-run', '--job-config', str(config),
                              '--install-root', str(tmp_path/'install')], capture_output=True, text=True)
@@ -180,7 +165,7 @@ def test_bootstrap_validation_works_without_site_packages(tmp_path):
 
 
 @pytest.mark.skipif(importlib.util.find_spec('numpy') is None, reason='fixture environment lacks NumPy for structure acceptance')
-def test_candidate_and_published_config_work_inside_real_jobs(tmp_path):
+def test_candidate_and_published_config_work_inside_real_jobs(tmp_path, monkeypatch):
     config = tomllib.loads(Path(os.environ['CORAGENT_JOB_CONFIG']).read_text())
     local = config['execution']['platforms']['local']
     local['bindings'] = {'structure': local['bindings']['structure']}
@@ -192,8 +177,12 @@ def test_candidate_and_published_config_work_inside_real_jobs(tmp_path):
     local['schedulers']['main'].update({key: route[key] for key in ('handler', 'handler_environment')})
     source = tmp_path/'job.toml'
     source.write_bytes(jobs.toml_bytes(config))
-    args = options(tmp_path, '--job-config', str(source))
+    args = options(tmp_path, '--job-config', str(source), packs=())
     app_paths(args.install_root).initialize()
+    from coragent_packaging.installer._plugins import main as plugin_main
+    plugin_main(['install', str(ROOT / 'packs/chemical'), '--install-root', args.install_root])
+    monkeypatch.delenv('CORAGENT_PLUGIN_DIRS', raising=False)
+    monkeypatch.setenv('CORAGENT_INSTALL_ROOT', args.install_root)
     plan = jobs.prepare(jobs.plan(args), args, ROOT, sys.executable)
     report = plan['readiness']
     assert report['targets']['local/main']['status'] == 'execution_verified', report
@@ -209,7 +198,7 @@ def test_candidate_and_published_config_work_inside_real_jobs(tmp_path):
 @pytest.mark.parametrize('timeout', [37, 300])
 def test_candidate_and_publication_acceptance_share_operator_timeout(tmp_path, monkeypatch, timeout):
     config = tmp_path / 'job.toml'
-    config.write_bytes(jobs.toml_bytes({'execution': execution_config('local', {'local': {
+    config.write_bytes(jobs.toml_bytes({'execution': execution_config('local', {'local': {'handler': ['qrun', 'handler'],
         'transport': 'local', 'executor': 'qrun', 'work_root': str(tmp_path / 'jobs'),
         'bindings': {'shell': {'command': '/bin/sh'}}}})}))
     args = options(tmp_path, '--job-config', str(config), '--job-check-timeout', str(timeout))
@@ -337,7 +326,7 @@ def test_acceptance_probes_each_selected_target_once_and_isolates_failures(tmp_p
     from coragent_packaging.installer import _job_acceptance as acceptance
     from research_agent.application import environment_check
     config = tmp_path / 'job.toml'
-    config.write_bytes(jobs.toml_bytes({'execution': execution_config('first', {name: {
+    config.write_bytes(jobs.toml_bytes({'execution': execution_config('first', {name: {'handler': ['qrun', 'handler'],
         'transport': 'local', 'executor': 'qrun', 'work_root': '/fixture/' + name,
         'bindings': {'native': {'command': '/bin/true'}}}
         for name in ('first', 'offline', 'last')})}))

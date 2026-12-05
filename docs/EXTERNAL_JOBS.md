@@ -28,7 +28,7 @@ schedulers.main.executor = "tri"
 transport = "local"
 schedulers.main.cluster_name = "compute"
 storage.work_root = "/absolute/shared/coragent-jobs"
-schedulers.main.handler = ["/usr/bin/python3", "/absolute/coragent/current/agent/skills/core/batch-schedulers/scripts/tri.py"]
+schedulers.main.handler = ["/usr/bin/python3", "/absolute/coragent/current/agent/packs/batch-schedulers/batch-schedulers/scripts/tri.py"]
 
 [execution.platforms.compute.schedulers.main.handler_environment]
 TRI_SOCKET = "/absolute/runtime/tri/server.sock"
@@ -40,7 +40,7 @@ memory_mb = 4096
 
 Replace example paths with this installation's paths and create `work_root`.
 Here `/absolute/coragent` is the software root; in a source checkout the handler
-is `<checkout>/skills/core/batch-schedulers/scripts/tri.py`. For SSH, use the
+is `<checkout>/packs/batch-schedulers/batch-schedulers/scripts/tri.py`. For SSH, use the
 verified handler path on the submission host, which may have its own installation.
 Add scientific software bindings under `execution.platforms.compute.bindings` as
 for other execution targets. `transport = "local"` means commands run on the
@@ -81,7 +81,7 @@ schedulers.main.executor = "tri"
 transport = "local"
 storage.file_mode = "shared"
 storage.work_root = "/home/USER/DATA/coragent/workspaces"
-schedulers.main.handler = ["/usr/bin/python3", "/absolute/coragent/current/agent/skills/core/batch-schedulers/scripts/tri.py"]
+schedulers.main.handler = ["/usr/bin/python3", "/absolute/coragent/current/agent/packs/batch-schedulers/batch-schedulers/scripts/tri.py"]
 ```
 
 Merge this target into `config.toml`; retain the required connection environment
@@ -181,14 +181,14 @@ Describe resource selection, job-script conventions and native CLI usage in the
 Skill. Use a small helper only where persistent observation requires conversion
 to this protocol. A helper can be written in any executable language.
 
-The bundled [TRI helper](../skills/core/batch-schedulers/scripts/tri.py) calls
+The bundled [TRI helper](../packs/batch-schedulers/batch-schedulers/scripts/tri.py) calls
 the unified `tri` CLI (`tri sub`, `tri ls`, `tri show` and `tri cancel`) and uses
 TRI's external identity for recovery.
-Its [usage reference](../skills/core/batch-schedulers/references/tri.md)
+Its [usage reference](../packs/batch-schedulers/batch-schedulers/references/tri.md)
 documents command overrides and node selection.
 
-The [batch scheduler Skill](../skills/core/batch-schedulers/SKILL.md) owns both the TRI
-handler and the PBS/Torque/Slurm handler. Its [target reference](../skills/core/batch-schedulers/references/targets.md)
+The [batch scheduler Skill](../packs/batch-schedulers/batch-schedulers/SKILL.md) owns both the TRI
+handler and the PBS/Torque/Slurm handler. Its [target reference](../packs/batch-schedulers/batch-schedulers/references/targets.md)
 covers native commands, retained accounting and durable submission recovery.
 Scheduler-specific changes belong in these scripts and their documentation.
 

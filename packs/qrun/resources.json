@@ -1,0 +1,9 @@
+{
+  "schema_version": "coragent-resources/1",
+  "files": {
+    "plugin.json": "sha256:b5d045de0fb1b4cdedf1af0c370282978009afdd5d9112aa1a4ffd01a5291319",
+    "qrun/SKILL.md": "sha256:4693f70d095085a49a074ab37aa4d955ef4459d95ad12c3ecdc2f4d0377b2020",
+    "qrun/SKILL.zh-CN.md": "sha256:dcb9714417937f0dc29a5193d23779079d98d8008a886cb179312c4cece6679e",
+    "scripts/qrun.py": "sha256:ff8948bb5722f351c6465a64e5b6cbacb38760da760365ff76661e0283553994"
+  }
+}

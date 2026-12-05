@@ -15,7 +15,7 @@ event and manifest digests in metadata. A scientific result, completion claim,
 or limitation must be stated from the report evidence; sending acceptance does
 not certify the science.
 
-Use `scripts/email_delivery.py` for this orchestration. It calls the generic
+Install the `email` plugin and use its `email/scripts/email_delivery.py` for this orchestration. It calls the generic
 email Skill for SMTP and receipt handling, then registers the delivery in the
 research journal when that journal is present. A retry uses the same
 `notification_id`; an uncertain transport result is reconciled before retrying.

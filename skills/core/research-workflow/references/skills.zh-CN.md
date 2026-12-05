@@ -10,4 +10,4 @@ Pi 加载已安装 Skill 描述，Agent 按需读取 SKILL.md。CoRAgent 校验�
 
 TRI 服务部署、节点/资源配置或调度故障排查参阅 [TRI 部署文档](../../../../docs/TRI_OPERATIONS.zh-CN.md)。研究计算继续通过选定执行目标和 Job 工作流执行。
 
-TRI、PBS、Torque 或 Slurm 的资源选择、目标配置和队列诊断使用 [batch-schedulers](../../batch-schedulers/SKILL.zh-CN.md)。
+TRI、PBS、Torque 或 Slurm 的资源选择、目标配置和队列诊断使用 `batch-schedulers`。

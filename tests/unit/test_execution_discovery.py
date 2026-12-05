@@ -16,7 +16,7 @@ from tests.unit.test_declarative_executors import binding, catalog
 
 def targets():
     return validate_job_config({'execution': execution_config('local', {
-        'local': {'executor': 'qrun', 'bindings': {'shell': {'command': '/bin/sh'}}, 'transport': 'local', 'work_root': '/fixture/qrun/jobs'},
+        'local': {'handler': ['qrun', 'handler'], 'executor': 'qrun', 'bindings': {'shell': {'command': '/bin/sh'}}, 'transport': 'local', 'work_root': '/fixture/qrun/jobs'},
         'cluster': {'executor': 'external', 'transport': 'ssh', 'ssh_host': 'unreachable.invalid', 'work_root': '/scratch/jobs', 'handler': ['/bin/true'], 'submission': {'queue': 'science'}, 'bindings': {'shell': {'command': '/cluster/bin/sh'}}},
         'empty': {'executor': 'external', 'transport': 'local', 'work_root': '/scratch/empty', 'handler': ['/bin/true']}})})
 

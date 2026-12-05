@@ -30,6 +30,6 @@ description: 开始或恢复持续研究任务、选择执行目标、管理 Job
 
 ## 验收与交付
 
-申请完成前读取[任务验收与交付](references/acceptance.zh-CN.md)。以固定证据逐项评估当前条件；完整与部分交付有不同要求。报告或失败候选不能代替用户要求的工作。使用适用的领域 Skill 组装交付物。已获授权的邮件交付使用 [email Skill](../email/SKILL.zh-CN.md)，并保留回执。
+申请完成前读取[任务验收与交付](references/acceptance.zh-CN.md)。以固定证据逐项评估当前条件；完整与部分交付有不同要求。报告或失败候选不能代替用户要求的工作。使用适用的领域 Skill 组装交付物。已获授权的邮件交付使用 `email Skill`，并保留回执。
 
 通过 [Skill 资源](references/skills.zh-CN.md)定位已安装能力。参数与前置条件以可调用工具 schema 为准。

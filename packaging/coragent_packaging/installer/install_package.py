@@ -250,9 +250,6 @@ def _install_captured_package(
                 if staging.exists():
                     remove_staging_tree(staging)
 
-        if activate:
-            ensure_name_resolver_config(install_root, target)
-
         if "pi_runtime" in manifest["components"]:
             pi_descriptor = manifest["components"]["pi_runtime"]
             pi_archive = verify_archive_descriptor(
@@ -344,23 +341,11 @@ def activate_prepared_package(install_root: Path, result: dict, *, guarded=True)
     if not runtime._manifest_matches_spec(target / 'agent', prepared.manifest):
         raise SuiteReleaseError('prepared runtime does not match the release')
     with guard_installation_upgrade(root) if guarded else nullcontext():
-        ensure_name_resolver_config(root, target)
         launchers = _activate_release(root, root, target, prepared, pending['state'], publish_runtime,
                                      manifest['components'], manifest['schema_version'])
     return {**result, 'launchers': launchers, 'current': str(root / 'current')}
 
 
-def ensure_name_resolver_config(install_root: Path, release_root: Path) -> None:
-    """Derive an explicitly configured resolver without inventing a provider."""
-    layout = app_paths(install_root)
-    resolver = layout.configuration.read().get('name_resolver')
-    if resolver is None:
-        layout.resolver_config.unlink(missing_ok=True)
-        return
-    from research_agent.bootstrap.name_resolver_config import parse_config
-    from research_agent.configuration.configuration import atomic_write, toml_text
-    parse_config(resolver)
-    atomic_write(layout.resolver_config, toml_text(layout.configuration.resolve_credentials(resolver)))
 
 
 def _activate_release(

@@ -13,7 +13,7 @@ from research_agent.jobs.config_contract import job_config_schema, validate_job_
 from tests.unit.test_remote_job_execution import cluster
 
 ROOT = Path(__file__).resolve().parents[2]
-HANDLER = ROOT / 'skills/core/batch-schedulers/scripts/batch.py'
+HANDLER = ROOT / 'packs/batch-schedulers/batch-schedulers/scripts/batch.py'
 
 
 @pytest.fixture(params=['pbs', 'torque', 'slurm'])
@@ -147,7 +147,7 @@ def test_old_distributions_are_never_loaded(tmp_path, monkeypatch):
     from importlib import metadata
     monkeypatch.setattr(metadata, 'entry_points', lambda **kw: pytest.fail('must not discover Python execution plugins'))
     path = tmp_path / 'job.toml'
-    path.write_text('[execution]\nschema_version = 2\ndefault_platform="local"\n[execution.platforms.local]\ndefault_scheduler = "main"\nschedulers.main.executor = "qrun"\ntransport = "local"\nstorage.work_root = "/fixture/qrun/jobs"\nsubmission = {resources = {cpus = 1, memory_mb = 512}}\n')
+    path.write_text('[execution]\nschema_version = 2\ndefault_platform="local"\n[execution.platforms.local]\ndefault_scheduler = "main"\nschedulers.main.executor = "qrun"\nschedulers.main.handler = ["qrun", "handler"]\ntransport = "local"\nstorage.work_root = "/fixture/qrun/jobs"\nsubmission = {resources = {cpus = 1, memory_mb = 512}}\n')
     assert platforms_from_config(path)[1] == 'local/main'
 
 

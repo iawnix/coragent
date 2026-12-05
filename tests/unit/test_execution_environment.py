@@ -162,7 +162,7 @@ def test_native_target_needs_no_python_and_checks_activation_before_sourcing(tmp
     binary.chmod(0o700)
     activation = tmp_path / 'activate.sh'
     activation.write_text('export SCIENCE_MODE=test\n')
-    settings = {'execution': execution_config('local', {'local': { 'executor': 'qrun', 'bindings': {'native': {'command': str(binary), 'activation_script': str(activation)}}, 'transport': 'local', 'work_root': '/fixture/qrun/jobs'}})}
+    settings = {'execution': execution_config('local', {'local': {'handler': ['qrun', 'handler'],  'executor': 'qrun', 'bindings': {'native': {'command': str(binary), 'activation_script': str(activation)}}, 'transport': 'local', 'work_root': '/fixture/qrun/jobs'}})}
     from research_agent.jobs.config_contract import validate_job_config
     settings = validate_job_config(settings)
     selected = resolve_binding(settings, 'local/main', 'native', runtime='native')
@@ -184,7 +184,7 @@ def test_submission_rejects_drift_before_attempt_but_replay_returns_original_rec
     root = tmp_path / 'workspace'
     root.mkdir()
     workspace(root)
-    prepared = request(tmp_path)
+    prepared = request(root)
     params = {**prepared}
     selected = prepared['metadata']['execution_binding']
     receipt = Path(selected['python']['prefix']) / 'coragent-environment.json'
@@ -212,7 +212,7 @@ def test_target_probe_does_not_hold_state_lock(tmp_path, monkeypatch):
     root = tmp_path / 'workspace'
     root.mkdir()
     workspace(root)
-    prepared = request(tmp_path)
+    prepared = request(root)
     from research_agent.application import execution_environment
     original = execution_environment.probe_binding
     entered, release = threading.Event(), threading.Event()

@@ -14,11 +14,11 @@ def document():
             'bindings': {'xtb': {'command': '/soft/xtb'}},
             'submission': {'resources': {'cpus': 2, 'memory_mb': 2048}},
             'schedulers': {'tri': {'executor': 'tri', 'handler': ['/bin/true']},
-                'qrun': {'executor': 'qrun', 'submission': {'resources': {'cpus': 4}},
+                'qrun': {'handler': ['qrun', 'handler'], 'executor': 'qrun', 'submission': {'resources': {'cpus': 4}},
                     'limits': {'cpus': 8, 'memory_mb': 4096}}}},
         'Com30': {'transport': 'ssh', 'ssh_host': 'agent.com30', 'default_scheduler': 'qrun',
             'storage': {'work_root': '/home/agent/soft/Qrun/jobs'},
-            'schedulers': {'qrun': {'executor': 'qrun'}}},
+            'schedulers': {'qrun': {'executor': 'qrun', 'handler': ['qrun', 'handler']}}},
         '1WCluster': {'transport': 'ssh', 'ssh_host': 'agent.1w', 'enabled': False},
     }}}
 
@@ -103,7 +103,7 @@ def test_source_intent_rejects_executor_contradiction():
 
 def test_unconfigured_scheduler_in_source_does_not_silently_use_default():
     with pytest.raises(ValueError, match='scheduler_ambiguous_or_missing'):
-        resolve_selection(validate_job_config(document()), {'platform': 'Com30'}, source_text='Use PBS')
+        resolve_selection(validate_job_config(document()), {'platform': 'Com30'}, scheduler='pbs', source_text='Use PBS')
 
 
 def test_discovery_explains_shared_and_overridden_values_without_credentials():

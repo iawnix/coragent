@@ -1,10 +1,8 @@
-# Optional one-time input for --name-resolver-config; no resolver is enabled by default.
-# The installer imports it into config.toml's [name_resolver] section and generates
-# generated/name-resolver.toml (0600). Bind CORAGENT_NAME_RESOLVER_CONFIG explicitly
-# in the structure backend environment to a path readable on its selected platform.
+# Merge into config.toml after installing the chemical plugin.
+[plugins.chemical.name_resolver]
 default_resolver = "auto"
 
-[backends.pubchem]
+[plugins.chemical.name_resolver.backends.pubchem]
 enabled = true
 endpoint = "https://pubchem.ncbi.nlm.nih.gov/rest/pug"
 timeout_seconds = 10
@@ -14,7 +12,7 @@ user_agent = "CoRAgent-chemical-name-resolver/1"
 
 # OPSIN provides deterministic IUPAC parsing when PubChem does not index a
 # name. Auto lookup tries PubChem, then OPSIN, with an explicit default_resolver first.
-[backends.opsin]
+[plugins.chemical.name_resolver.backends.opsin]
 enabled = true
 endpoint = "https://opsin.ch.cam.ac.uk/opsin"
 timeout_seconds = 10

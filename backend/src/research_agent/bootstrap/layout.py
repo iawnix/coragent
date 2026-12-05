@@ -124,7 +124,7 @@ class AppLayout:
                 selected = str(legacy)
             root = Configuration(initial).read(required=False).get('paths', {}).get('software_root')
         self.root = _dedicated(root or Path.home() / 'soft/coragent', 'software root')
-        for name in ('config', 'state', 'generated', 'jobs', 'backups', 'packs'):
+        for name in ('config', 'state', 'generated', 'jobs', 'backups', 'plugins'):
             if (self.root / name).is_symlink():
                 raise ValueError(f'installation directory cannot be a symlink: {self.root / name}')
         self.locator = self.root / 'installation.json'
@@ -170,7 +170,7 @@ class AppLayout:
     @property
     def current(self): return self.root / 'current'
     @property
-    def packs(self): return self.root / 'packs'
+    def plugins(self): return self.root / 'plugins'
     @property
     def state(self): return self._state
     @property
@@ -201,10 +201,6 @@ class AppLayout:
     def pi_config(self): return self.state / 'pi/agent'
     @property
     def job_config(self): return self.generated / 'job.toml'
-    @property
-    def email_config(self): return self.generated / 'email.toml'
-    @property
-    def resolver_config(self): return self.generated / 'name-resolver.toml'
     @property
     def remote_config(self): return self.generated / 'remote-host.json'
     @property
@@ -268,7 +264,7 @@ class AppLayout:
         value = _dedicated(configured or os.environ.get('CORAGENT_HOST_ENV_ROOT', self.root / 'host-envs'), 'Host environment store')
         if value == self.root or self.root.is_relative_to(value):
             raise ValueError('Host environment store must be a dedicated directory')
-        for protected in (self.config, self.state, self.generated, self.jobs, self.backups, self.packs, self.workspace_root):
+        for protected in (self.config, self.state, self.generated, self.jobs, self.backups, self.plugins, self.workspace_root):
             if value == protected or value.is_relative_to(protected) or protected.is_relative_to(value):
                 raise ValueError('Host environment store must be separate from configuration, state and workspaces')
         return value
@@ -298,124 +294,79 @@ class AppLayout:
         if not self.credentials.exists(): atomic_write(self.credentials, '{"models": {}, "secrets": {}}\n')
         return self
 
-    def materialize(self, *, strict=False):
+    def materialize(self, *, strict=False, plugin_strict=False):
         """Build disposable inputs from the operator document in one direction.
 
         Optional component errors do not prevent reading the research workspace.
         Installation uses strict mode before activation; runtime diagnostics keep
         the component error explicit without retaining an obsolete projection.
         """
-        from research_agent.integrations.email_config import project_notification_config
         document = self.configuration.read()
-        # Environment passwords belong to the caller or service environment;
-        # a previous generated capture must never become a second secret source.
-        projections = {self.generated / 'secrets/service.env': None}
-        status = {}
-        secret_path = self.generated / 'secrets/smtp-password'
-        for component, section, target in (
-                ('execution', 'execution', self.job_config),
-                ('email', 'notifications', self.email_config)):
-            if component != 'execution' and section not in document:
-                projections[target] = None
-                status[component] = {'state': 'not_configured'}
-                if component == 'email':
-                    projections[secret_path] = None
-                continue
-            try:
-                dropin_names = []
-                if component == 'execution':
-                    dropins = load_execution_dropins(self.execution_dir)
-                    if section not in document and not dropins:
-                        projections[target] = None
-                        status[component] = {'state': 'not_configured'}
-                        continue
-                    dropin_names = [name for name, _ in dropins]
-                    raw = merge_execution_config(document.get(section), dropins)
-                else:
-                    raw = document[section]
-                if component == 'email':
-                    # Disabled email never reads a password reference.
-                    from research_agent.integrations.email_config import parse_notification_config
-                    parsed = parse_notification_config({'notifications': raw}, base_dir=self.config)
-                    resolved = self.configuration.resolve_credentials({'email': parsed})
-                    value, password = project_notification_config({'notifications': resolved}, password_path=secret_path)
-                    projections[secret_path] = password + '\n' if password is not None else None
-                    state = 'configured' if parsed['enabled'] else 'disabled'
-                else:
-                    resolved = self.configuration.resolve_credentials(raw)
-                    value = {'execution': resolved}
-                    from research_agent.jobs.config_contract import validate_job_config
-                    validate_job_config(value)
-                    state = 'configured'
-                projections[target] = toml_text(value)
-                status[component] = {'state': state, **({'dropins': dropin_names} if dropin_names else {})}
-            except ValueError as error:
-                if strict:
-                    raise ValueError(f'{component} configuration is invalid: {error}') from error
-                projections[target] = None
-                if component == 'email':
-                    projections[secret_path] = None
-                status[component] = {'state': 'invalid',
-                    'error': f'{component} configuration is invalid; check config.toml and its credential references'}
-        # Project optional Domain Pack config_sections generically without hardcoding domain schemas in Core.
-        # Only integrity-verified packs installed under this root (or an explicit CORAGENT_PACK_DIRS) count.
-        from research_agent.foundation.packs import discover_pack_config_sections, validate_pack_config_section
-        pack_sections = discover_pack_config_sections(install_root=self.root)
-        installed_pack_ids = {spec['pack_id'] for spec in pack_sections.values()}
-        packs_doc = document.get('packs', {})
-        for pack_id in sorted(set(packs_doc) - installed_pack_ids):
-            status[f'packs.{pack_id}'] = {
-                'state': 'invalid', 'pack_id': pack_id,
-                'error': f'[packs.{pack_id}] is configured but Domain Pack {pack_id!r} is not installed',
-            }
+        projections, status = {}, {}
+        try:
+            dropins = load_execution_dropins(self.execution_dir)
+            effective = merge_execution_config(document.get('execution'), dropins)
+            if effective is None:
+                projections[self.job_config] = None
+                status['execution'] = {'state': 'not_configured'}
+            else:
+                from research_agent.jobs.config_contract import validate_job_config
+                value = {'execution': self.configuration.resolve_credentials(effective)}
+                validate_job_config(value)
+                projections[self.job_config] = toml_text(value)
+                status['execution'] = {'state': 'configured', 'dropins': [name for name, _ in dropins]}
+        except ValueError:
             if strict:
-                raise ValueError(status[f'packs.{pack_id}']['error'])
-        if 'name_resolver' in document and 'name_resolver' not in pack_sections:
-            status['name_resolver'] = {
-                'state': 'invalid',
-                'error': 'name_resolver is configured but no installed Domain Pack declares it',
-            }
-            if strict:
-                raise ValueError(status['name_resolver']['error'])
-        if 'name_resolver' not in pack_sections:
-            projections[self.resolver_config] = None
-        stale_pack_dirs = []
-        if (self.generated / 'packs').is_dir():
-            stale_pack_dirs = [path for path in (self.generated / 'packs').iterdir() if path.name not in installed_pack_ids]
-        for section_name, spec in pack_sections.items():
-            pack_id = spec['pack_id']
-            pack_target = self.generated / 'packs' / pack_id / spec['generated_filename']
-            legacy_target = self.generated / spec['generated_filename']
-            pack_table = packs_doc.get(pack_id, {})
-            has_pack_raw = section_name in pack_table
-            has_top_raw = section_name in document
-            if not has_pack_raw and not has_top_raw:
-                projections[pack_target] = None
-                if legacy_target.exists():
-                    projections[legacy_target] = None
-                status[section_name] = {'state': 'not_configured', 'pack_id': pack_id}
-                continue
-            try:
-                raw = pack_table[section_name] if has_pack_raw else document[section_name]
-                resolved = self.configuration.resolve_credentials(raw)
-                validate_pack_config_section(section_name, resolved, spec=spec)
-                rendered = toml_text(resolved)
-                projections[pack_target] = rendered
-                if has_top_raw:
-                    projections[legacy_target] = rendered
-                elif legacy_target.exists():
-                    projections[legacy_target] = None
-                status[section_name] = {'state': 'configured', 'pack_id': pack_id}
-            except ValueError as error:
-                if strict:
-                    raise ValueError(f'{section_name} configuration is invalid: {error}') from error
-                projections[pack_target] = None
-                projections[legacy_target] = None
-                status[section_name] = {
-                    'state': 'invalid',
-                    'pack_id': pack_id,
-                    'error': f'{section_name} configuration is invalid; check config.toml and its credential references',
-                }
+                raise
+            projections[self.job_config] = None
+            status['execution'] = {'state': 'invalid', 'error': 'Execution configuration is invalid'}
+        # Every plugin owns a separate configuration namespace and output tree.
+        from research_agent.foundation.plugins import discover_plugins, validate_plugin_config_section
+        plugin_diagnostics = []
+        plugins = discover_plugins(install_root=self.root, strict=plugin_strict, diagnostics=plugin_diagnostics)
+        installed_plugin_ids = {plugin['id'] for plugin in plugins}
+        plugins_doc = document.get('plugins', {})
+        expected_files = set()
+        for diagnostic in plugin_diagnostics:
+            status['plugins.' + diagnostic['id']] = diagnostic
+        for plugin_id in sorted(set(plugins_doc) - installed_plugin_ids):
+            status['plugins.' + plugin_id] = {'state': 'unavailable', 'plugin_id': plugin_id}
+        for plugin in plugins:
+            plugin_id = plugin['id']
+            configured = plugins_doc.get(plugin_id, {})
+            unknown = set(configured) - plugin['config_sections'].keys()
+            if unknown:
+                if strict or plugin_strict:
+                    raise ValueError(f'unknown configuration sections for plugin {plugin_id}: {sorted(unknown)}')
+                status['plugins.' + plugin_id] = {'state': 'invalid', 'plugin_id': plugin_id}
+            for section_name, spec in plugin['config_sections'].items():
+                target = self.generated / 'plugins' / plugin_id / spec['generated_filename']
+                expected_files.add(target)
+                key = f'plugins.{plugin_id}.{section_name}'
+                projections[target] = None
+                if section_name not in configured:
+                    status[key] = {'state': 'not_configured', 'plugin_id': plugin_id}
+                    continue
+                try:
+                    resolved = self.configuration.resolve_credentials(configured[section_name])
+                    validate_plugin_config_section(section_name, resolved, spec=spec)
+                    projections[target] = toml_text(resolved)
+                    status[key] = {'state': 'configured', 'plugin_id': plugin_id}
+                except Exception as error:
+                    if strict or plugin_strict:
+                        raise ValueError(f'plugin {plugin_id} configuration is invalid: {section_name}') from error
+                    status[key] = {'state': 'invalid', 'plugin_id': plugin_id,
+                                   'error': 'Plugin configuration validation failed'}
+        # Remove obsolete sections as well as removed plugins; no global aliases.
+        plugin_generated = self.generated / 'plugins'
+        if plugin_generated.is_symlink():
+            raise ValueError('plugin generated directory cannot be a symlink')
+        if plugin_generated.is_dir():
+            for path in plugin_generated.rglob('*'):
+                if path.is_symlink():
+                    raise ValueError('plugin generated configuration cannot contain symlinks')
+                if path.is_file() and path not in expected_files:
+                    projections[path] = None
         # Core model configuration remains a startup requirement when present.
         models = document.get('models')
         if models is not None:
@@ -459,12 +410,10 @@ class AppLayout:
                 target.unlink(missing_ok=True)
             else:
                 atomic_write(target, content)
-        # Generated config of removed Domain Packs may contain resolved secrets.
-        for path in stale_pack_dirs:
-            if path.is_symlink() or not path.is_dir():
-                path.unlink()
-            else:
-                shutil.rmtree(path)
+        if plugin_generated.is_dir():
+            for directory in sorted(plugin_generated.rglob('*'), reverse=True):
+                if directory.is_dir() and not any(directory.iterdir()):
+                    directory.rmdir()
         atomic_write(self.generated / 'configuration-status.json', json.dumps(status, indent=2) + '\n')
         return self
 

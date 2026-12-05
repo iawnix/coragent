@@ -194,9 +194,8 @@ def test_site_submission_config_schema_and_flags_for_slurm_pbs_torque():
 
     # Slurm rejects gres + resources.gpus together.
     with pytest.raises(ValueError, match="gres or resources.gpus"):
-        validate_job_config(_batch_config("slurm", {
-            "gres": "gpu:1", "resources": {"cpus": 4, "gpus": 1}
-        }))
+        handler.submit_arguments("slurm", {"cwd": "/fixture",
+            "gres": "gpu:1", "resources": {"cpus": 4, "gpus": 1}})
 
     # PBS: account + extra_args supported; qos/constraint/gres rejected.
     pbs_cfg = _batch_config("pbs", {
@@ -212,7 +211,8 @@ def test_site_submission_config_schema_and_flags_for_slurm_pbs_torque():
     })
     assert prog == "qsub" and "-A" in args and "P12345" in args and "-W" in args and "group_list=chem" in args
     with pytest.raises(ValueError, match="does not support"):
-        validate_job_config(_batch_config("pbs", {"qos": "normal", "resources": {"cpus": 2}}))
+        handler.submit_arguments("pbs", {"cwd": "/fixture",
+            "qos": "normal", "resources": {"cpus": 2}})
 
     # Torque: native GPUs (nodes=1:ppn=4:gpus=2), account, gres, extra_args.
     torque_gpu_cfg = _batch_config("torque", {
@@ -253,23 +253,20 @@ def test_site_submission_extra_args_security_and_scheduler_guards():
         with pytest.raises(ValueError, match="reserved scheduler flag"):
             validate_job_config(_batch_config("slurm", {"extra_args": [flag], "resources": {"cpus": 1}}))
 
-    # Torque rejects gres+gpus conflict and PBS select; PBS rejects select+gpus; TRI rejects queue/select.
-    with pytest.raises(ValueError, match="gres or resources.gpus"):
-        validate_job_config(_batch_config("torque", {"gres": "gpu:1", "resources": {"cpus": 2, "gpus": 1}}))
-    with pytest.raises(ValueError, match="does not support"):
-        validate_job_config(_batch_config("torque", {"resources": {"select": "1:ncpus=2"}}))
-    with pytest.raises(ValueError, match="select or cpus/memory_mb/gpus"):
-        validate_job_config(_batch_config("pbs", {"resources": {"select": "1:ncpus=2", "gpus": 1}}))
-    with pytest.raises(ValueError, match="does not support"):
-        validate_job_config(_batch_config("tri", {"queue": "gpu", "resources": {"cpus": 1, "memory_mb": 512}}))
-    with pytest.raises(ValueError, match="does not support"):
-        validate_job_config(_batch_config("tri", {"resources": {"select": "1:ncpus=1"}}))
-
-    # Qrun and TRI reject unsupported batch site fields.
-    with pytest.raises(ValueError, match="does not support"):
-        validate_job_config(_batch_config("qrun", {"account": "proj", "resources": {"cpus": 1, "memory_mb": 512}}))
-    with pytest.raises(ValueError, match="does not support"):
-        validate_job_config(_batch_config("tri", {"qos": "fast", "resources": {"cpus": 1, "memory_mb": 512}}))
+    # The core accepts opaque adapter configuration; native adapters enforce
+    # their own batch-site semantics at submission time.
+    batch = batch_module()
+    with pytest.raises(ValueError, match='use PBS select'):
+        validate_job_config(_batch_config('pbs', {
+            'resources': {'select': '1:ncpus=2', 'gpus': 1}}))
+    for scheduler, fields in (
+        ('torque', {'gres': 'gpu:1', 'resources': {'cpus': 2, 'gpus': 1}}),
+        ('torque', {'resources': {'select': '1:ncpus=2'}}),
+    ):
+        validate_job_config(_batch_config(scheduler, fields))
+        with pytest.raises(ValueError):
+            batch.submit_arguments(scheduler, {'cwd': '/fixture', 'script': '/fixture/run.sh',
+                'job_id': 'job_1', 'request_id': 'request_1', **fields})
 
 
 def test_audit_p0_regressions_resolver_path_and_catalog_rebind(tmp_path):
@@ -284,9 +281,9 @@ def test_audit_p0_regressions_resolver_path_and_catalog_rebind(tmp_path):
     store = tmp_path / "store"
     content = "[backends.pubchem]\ncache_dir = '/tmp/c'\n"
     digest = hashlib.sha256(content.encode()).hexdigest()
-    good_path = store / "name_resolver" / digest / "name-resolver.toml"
+    good_path = store / "plugins" / "chemical" / "name_resolver" / digest / "name-resolver.toml"
     rel = good_path.relative_to(store)
-    assert len(rel.parts) == 3 and rel.parts[1] == digest
+    assert len(rel.parts) == 5 and rel.parts[3] == digest
     # Directly verify private_file + validation path via mocked install().
     orig_install = _job_target.install
     target_platform = {"system": _platform.system(), "machines": [_platform.machine()], "glibc": "2.17"}
@@ -303,18 +300,18 @@ def test_audit_p0_regressions_resolver_path_and_catalog_rebind(tmp_path):
             "files": {"lock.txt": lock_b64},
             "profile": {"lock": "lock.txt", "platform": target_platform},
             "owner": "owner1",
-            "resolver": {"path": str(good_path), "content": content},
+            "plugin_configs": [{"path": str(good_path), "content": content, "plugin_id": "chemical", "section": "name_resolver"}],
         })
         assert res["status"] == "environment_verified"
         assert good_path.read_text() == content
-        with pytest.raises(ValueError, match="target_resolver_path_mismatch"):
+        with pytest.raises(ValueError, match="target_plugin_config_path_mismatch"):
             _job_target.provision({
                 "store": str(store),
                 "binding": {"manager": "conda", "conda_executable": "/bin/true", "prefix": str(prefix_path), "lock_ref": str(lock_path)},
                 "files": {"lock.txt": lock_b64},
                 "profile": {"lock": "lock.txt", "platform": target_platform},
                 "owner": "owner1",
-                "resolver": {"path": str(tmp_path / "escape.toml"), "content": content},
+                "plugin_configs": [{"path": str(tmp_path / "escape.toml"), "content": content, "plugin_id": "chemical", "section": "name_resolver"}],
             })
     finally:
         _job_target.install = orig_install

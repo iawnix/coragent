@@ -9,11 +9,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from research_agent.bootstrap.launcher import configure_notifications
 from research_agent.configuration.configuration import Configuration, toml_text
-from research_agent.integrations.email_config import (
-    parse_email_config, project_notification_config, validate_password_file,
-)
+from notify_lib.configuration import parse_email_config, validate_password_file
 
 
 def email_settings(**changes):
@@ -24,7 +21,7 @@ def email_settings(**changes):
 
 def notification_file(tmp_path, email):
     path = tmp_path / "email.toml"
-    path.write_text(toml_text({"notifications": {"email": email}}))
+    path.write_text(toml_text(email))
     path.chmod(0o600)
     return path
 
@@ -41,10 +38,8 @@ def test_email_configuration_does_not_read_secret_or_connect(tmp_path, monkeypat
     assert config["from_address"] == raw["username"]
     assert (config["port"], config["security"]) == (465, "ssl")
     path = notification_file(tmp_path, raw)
-    monkeypatch.setenv("CORAGENT_NOTIFICATION_CONFIG", str(path))
+    monkeypatch.setenv("CORAGENT_PLUGIN_EMAIL_CONFIG", str(path))
     monkeypatch.setattr(delivery, "_run_transport", lambda *a, **k: pytest.fail("startup must not send"))
-    configure_notifications(SimpleNamespace(notification_config_default=path))
-    assert os.environ["CORAGENT_NOTIFICATION_DISPLAY_TARGET"] == raw["recipient"]
     with pytest.raises(ValueError, match="regular file"):
         delivery.load_notification_config(path)
 
@@ -53,9 +48,7 @@ def test_disabled_email_needs_no_recipient_or_credentials(tmp_path, monkeypatch)
     from notify_lib import delivery
 
     path = notification_file(tmp_path, {"enabled": False})
-    monkeypatch.setenv("CORAGENT_NOTIFICATION_CONFIG", str(path))
-    configure_notifications(SimpleNamespace(notification_config_default=path))
-    assert os.environ["CORAGENT_NOTIFICATION_DISPLAY_TARGET"] == "disabled"
+    monkeypatch.setenv("CORAGENT_PLUGIN_EMAIL_CONFIG", str(path))
     assert delivery.load_notification_config(path).enabled is False
 
 
@@ -71,29 +64,19 @@ def test_same_invalid_settings_are_rejected_by_install_and_delivery(tmp_path, mo
     with pytest.raises(ValueError) as runtime:
         delivery.load_notification_config(path)
     assert str(runtime.value) == str(parsed.value)
-    monkeypatch.setenv("CORAGENT_NOTIFICATION_CONFIG", str(path))
-    configure_notifications(SimpleNamespace(notification_config_default=path))
-    assert os.environ["CORAGENT_NOTIFICATION_DISPLAY_TARGET"] == "configuration error"
-    assert "email operations are unavailable" in capsys.readouterr().err
+    monkeypatch.setenv("CORAGENT_PLUGIN_EMAIL_CONFIG", str(path))
 
 
 def test_main_configuration_reads_without_interpreting_optional_smtp(tmp_path):
     configuration = Configuration(tmp_path / "config.toml")
-    configuration.write({"schema_version": 1, "notifications": {"email": {"enabled": "invalid"}}})
-    assert configuration.read()["notifications"]["email"]["enabled"] == "invalid"
+    configuration.write({"schema_version": 1, "plugins": {"email": {"smtp": {"enabled": "invalid"}}}})
     with pytest.raises(ValueError, match="boolean"):
-        parse_email_config(configuration.read()["notifications"]["email"])
+        parse_email_config(configuration.read()["plugins"]["email"]["smtp"])
 
 
-def test_generated_email_failure_remains_visible_without_blocking_startup(tmp_path, monkeypatch, capsys):
-    path = tmp_path / "email.toml"
-    (tmp_path / "configuration-status.json").write_text(json.dumps({
-        "email": {"state": "invalid", "error": "email configuration is invalid; ValueError"}}))
-    monkeypatch.delenv("CORAGENT_NOTIFICATION_CONFIG", raising=False)
-    configure_notifications(SimpleNamespace(notification_config_default=path))
-    assert os.environ["CORAGENT_NOTIFICATION_DISPLAY_TARGET"] == "configuration error"
-    assert os.environ["CORAGENT_NOTIFICATION_CONFIG"] == str(path)
-    assert "email configuration is invalid" in capsys.readouterr().err
+def test_old_email_configuration_section_is_rejected(tmp_path):
+    with pytest.raises(ValueError, match="unsupported"):
+        Configuration(tmp_path / "config.toml").write({"schema_version": 1, "notifications": {}})
 
 
 def test_relative_password_path_uses_configuration_directory(tmp_path):
@@ -112,17 +95,14 @@ def test_relative_password_path_uses_configuration_directory(tmp_path):
         validate_password_file(secret)
 
 
-def test_email_projection_keeps_secret_out_of_derived_configuration(tmp_path):
+def test_inline_email_credential_is_not_exposed_by_runtime_repr(tmp_path):
+    from notify_lib import delivery
     raw = email_settings()
     raw.pop("password_env")
     raw["password"] = "fixture-secret"
-    path = tmp_path / "smtp-password"
-    projected, secret = project_notification_config({"notifications": {"email": raw}}, password_path=path)
-    assert secret == "fixture-secret"
-    assert projected["notifications"]["email"]["password_file"] == str(path)
-    assert "password" not in projected["notifications"]["email"]
-    assert not path.exists()
-    assert raw["password"] == "fixture-secret"
+    config = delivery.load_notification_config(notification_file(tmp_path, raw))
+    assert config.smtp_password == "fixture-secret"
+    assert "fixture-secret" not in repr(config)
 
 
 def test_name_resolver_contract_loads_without_scientific_runtime():

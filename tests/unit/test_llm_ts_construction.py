@@ -323,8 +323,7 @@ def test_e2e_code_as_geometry_preflight_qst3_and_attempt_diagnostics(tmp_path):
     from tests.unit.test_job_recovery import workspace
 
     pytest.importorskip("rdkit")
-    ws = tmp_path / "workspace"
-    ws.mkdir()
+    ws = tmp_path
     workspace(ws)
     target = {"platform": "local", "scheduler_entry": "main"}
     config = os.environ["CORAGENT_JOB_CONFIG"]
@@ -337,7 +336,8 @@ def test_e2e_code_as_geometry_preflight_qst3_and_attempt_diagnostics(tmp_path):
     node_id = node["id"]
 
     # 1. Job 1: LLM-authored Code-as-Geometry task script using ts_geometry_primitives.py.
-    builder = tmp_path / "build_da_ts.py"
+    builder = ws / "scripts" / "build_da_ts.py"
+    builder.parent.mkdir(parents=True, exist_ok=True)
     builder.write_text(
         '''import argparse, json, sys
 from pathlib import Path
@@ -475,7 +475,7 @@ if __name__ == "__main__":
     p_mat = _import_xyz(_artifact_path(col1, "/product.xyz"))
     ts_mat = _import_xyz(_artifact_path(col1, "/ts_guess.xyz"))
     mapping = [[a["atom_id"], a["atom_id"]] for a in r_mat["atoms"]]
-    qst3_file = tmp_path / "qst3.json"
+    qst3_file = ws / "qst3.json"
     qst3_file.write_text(json.dumps({
         "schema_version": "chemical-qst-input/1",
         "reactant": r_mat, "product": p_mat, "mapping": mapping,
@@ -497,7 +497,7 @@ if __name__ == "__main__":
     rxn_mode = [[0.0, 0.0, 0.0] for _ in range(n_atoms)]
     rxn_mode[0] = [0.0, 0.0, 0.5]; rxn_mode[3] = [0.0, 0.0, 0.5]
     rxn_mode[10] = [0.0, 0.0, -0.5]; rxn_mode[11] = [0.0, 0.0, -0.5]
-    diag_file = tmp_path / "diag.json"
+    diag_file = ws / "diag.json"
     diag_file.write_text(json.dumps({
         "schema_version": "chemical-attempt-diagnostics-input/1",
         "atom_ids": [a["atom_id"] for a in ts_mat["atoms"]],

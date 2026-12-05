@@ -38,5 +38,5 @@ routes for status, cancellation and collection after platform configuration chan
 
 For platform setup and inherited environment/storage configuration, read [configuration](references/configuration.md).
 For a task distributed across platforms, read [execution plans](references/plans.md) before creating its policy.
-Use [batch-schedulers](../batch-schedulers/SKILL.md) for native queue behavior. Installation and service ownership
+Use `batch-schedulers` for native queue behavior. Installation and service ownership
 belong to the main installer and ordinary operations documentation.

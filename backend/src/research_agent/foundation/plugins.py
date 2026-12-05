@@ -1,0 +1,456 @@
+"""Discovery and integrity verification for optional CoRAgent Plugins.
+
+Core CoRAgent runs with zero Plugins installed. Optional packs (such as
+``chemical``) are self-contained directories declaring ``plugin.json``
+(``coragent-plugin/1``) and a SHA-256 resource manifest
+(``resources.json``). Both Python and Node apply the same discovery order and
+integrity rules.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import sys
+import types
+import subprocess
+import signal
+import base64
+from pathlib import Path, PurePosixPath
+from typing import Any, Iterable
+
+from research_agent.foundation.path_safety import path_has_symlink, resolve_package_root
+
+PLUGIN_SCHEMA = "coragent-plugin/1"
+RESOURCES_SCHEMA = "coragent-resources/1"
+PLUGIN_DIRS_ENV = "CORAGENT_PLUGIN_DIRS"
+INSTALL_ROOT_ENV = "CORAGENT_INSTALL_ROOT"
+PLUGIN_ID_PATTERN = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
+SECTION_NAME_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+ENV_VAR_PATTERN = re.compile(r"^[A-Z][A-Z0-9_]{0,127}$")
+IDENTIFIER_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def validate_plugin_tools(value, root):
+    """Small process-tool ABI shared with the Node loader; no executable imports."""
+    if not isinstance(value, list):
+        raise ValueError("plugin tools must be an array")
+    seen = set()
+    for tool in value:
+        if not isinstance(tool, dict) or set(tool) - {
+            'name', 'description', 'parameters', 'command', 'effect', 'timeout_seconds', 'pass_environment',
+        }:
+            raise ValueError("invalid plugin tool declaration")
+        name = tool.get('name')
+        if not isinstance(name, str) or not re.fullmatch(r'[a-z][a-z0-9_]{0,23}', name) or name in seen:
+            raise ValueError("invalid or duplicate plugin tool name")
+        seen.add(name)
+        if not isinstance(tool.get('description'), str) or not tool['description'].strip():
+            raise ValueError("plugin tool description is required")
+        if not isinstance(tool.get('parameters'), dict) or tool['parameters'].get('type') != 'object':
+            raise ValueError("plugin tool parameters must be an object schema")
+        if tool.get('effect') not in ('read', 'external_write'):
+            raise ValueError("plugin tool effect must be read or external_write")
+        timeout = tool.get('timeout_seconds', 60)
+        if type(timeout) is not int or not 1 <= timeout <= 600:
+            raise ValueError("plugin tool timeout must be between 1 and 600 seconds")
+        names = _string_list(tool, 'pass_environment')
+        if any(not ENV_VAR_PATTERN.fullmatch(name) for name in names):
+            raise ValueError('invalid plugin tool environment variable')
+        command = tool.get('command')
+        if not isinstance(command, list) or not command or any(not isinstance(arg, str) or not arg or '\0' in arg for arg in command):
+            raise ValueError("plugin tool command must be a non-empty argv")
+        resources = [arg.removeprefix('{plugin}/') for arg in command if arg.startswith('{plugin}/')]
+        if not resources:
+            raise ValueError("plugin tool command must reference its own verified entrypoint")
+        for relative in resources:
+            if not _owned_relative(root, relative).is_file():
+                raise ValueError("plugin tool entrypoint is missing")
+    return value
+
+
+def _owned_relative(root: Path, value: str, *, allow_dot: bool = False) -> Path:
+    if not isinstance(value, str) or not value or "\\" in value:
+        raise ValueError(f"plugin path is invalid: {value!r}")
+    rel = PurePosixPath(value)
+    if rel.is_absolute() or ".." in rel.parts:
+        raise ValueError(f"plugin path escapes pack root: {value}")
+    if value == ".":
+        if not allow_dot:
+            raise ValueError("plugin file path cannot be '.'")
+        return root
+    if rel.as_posix() != value:
+        raise ValueError(f"plugin path must be normalized POSIX relative: {value}")
+    target = root / rel
+    current = target
+    while current != root:
+        if current.is_symlink():
+            raise ValueError(f"plugin resource cannot be a symlink: {value}")
+        current = current.parent
+    if not target.resolve().is_relative_to(root.resolve()):
+        raise ValueError(f"plugin path escapes pack root: {value}")
+    return target
+
+
+def _string_list(manifest: dict[str, Any], field: str) -> list[str]:
+    raw = manifest.get(field, [])
+    if not isinstance(raw, list) or any(not isinstance(item, str) or not item for item in raw):
+        raise ValueError(f"plugin field {field!r} must be a list of non-empty strings")
+    if len(set(raw)) != len(raw):
+        raise ValueError(f"plugin field {field!r} contains duplicate entries")
+    return list(raw)
+
+
+def _walk_regular_files(root: Path) -> list[Path]:
+    files: list[Path] = []
+    if root.is_symlink() or not root.is_dir():
+        raise ValueError(f"plugin root must be a physical directory: {root}")
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        current = Path(dirpath)
+        kept_dirs: list[str] = []
+        for name in sorted(dirnames):
+            if name == "__pycache__":
+                continue
+            child = current / name
+            if child.is_symlink():
+                raise ValueError(f"plugin cannot contain symlink directory: {child.relative_to(root).as_posix()}")
+            kept_dirs.append(name)
+        dirnames[:] = kept_dirs
+        for name in sorted(filenames):
+            if name.endswith((".pyc", ".pyo")):
+                continue
+            child = current / name
+            if child.is_symlink():
+                raise ValueError(f"plugin cannot contain symlink file: {child.relative_to(root).as_posix()}")
+            if not child.is_file():
+                raise ValueError(f"plugin entry is not a regular file: {child.relative_to(root).as_posix()}")
+            files.append(child)
+    return files
+
+
+def verify_plugin(pack_root: str | Path, *, verify_resources: bool = True) -> dict[str, Any]:
+    """Validate one Plugin directory and verify its SHA-256 resource manifest."""
+    raw = Path(pack_root).expanduser()
+    if path_has_symlink(raw):
+        raise ValueError(f"plugin path cannot contain symlinks: {raw}")
+    root = raw.resolve()
+    if not root.is_dir():
+        raise ValueError(f"plugin directory does not exist: {root}")
+    manifest_path = root / "plugin.json"
+    if manifest_path.is_symlink() or not manifest_path.is_file():
+        raise ValueError(f"plugin is missing plugin.json: {root}")
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError(f"invalid plugin manifest: {manifest_path}") from exc
+    if not isinstance(manifest, dict) or manifest.get("schema_version") != PLUGIN_SCHEMA:
+        raise ValueError(f"unsupported plugin schema in {manifest_path}")
+    if set(manifest) - {'schema_version', 'id', 'name', 'version', 'description', 'requires_core_api',
+                        'skills', 'execution', 'environments', 'config_sections', 'tools', 'resources'}:
+        raise ValueError('unsupported plugin manifest field')
+    plugin_id = manifest.get("id")
+    if not isinstance(plugin_id, str) or not PLUGIN_ID_PATTERN.fullmatch(plugin_id):
+        raise ValueError(f"invalid plugin id: {plugin_id!r}")
+    name = manifest.get("name")
+    version = manifest.get("version")
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError(f"plugin {plugin_id} requires a non-empty name")
+    if not isinstance(version, str) or not version.strip():
+        raise ValueError(f"plugin {plugin_id} requires a non-empty version")
+
+    if type(manifest.get("requires_core_api", 1)) is not int or manifest.get("requires_core_api", 1) != 1:
+        raise ValueError(f"plugin {plugin_id} requires an unsupported core API")
+    tools = validate_plugin_tools(manifest.get("tools", []), root)
+    skills = _string_list(manifest, "skills")
+    execution = _string_list(manifest, "execution")
+    environments = _string_list(manifest, "environments")
+    skill_paths = []
+    for item in skills:
+        target = _owned_relative(root, item, allow_dot=True)
+        if not target.is_dir():
+            raise ValueError(f"plugin {plugin_id} skill directory is missing: {item}")
+        skill_paths.append(target)
+    execution_paths = []
+    for item in execution:
+        target = _owned_relative(root, item)
+        if not target.is_file():
+            raise ValueError(f"plugin {plugin_id} execution catalog is missing: {item}")
+        execution_paths.append(target)
+    environment_paths = []
+    for item in environments:
+        target = _owned_relative(root, item)
+        if not target.is_file():
+            raise ValueError(f"plugin {plugin_id} environment manifest is missing: {item}")
+        environment_paths.append(target)
+
+    raw_sections = manifest.get("config_sections", {})
+    if not isinstance(raw_sections, dict):
+        raise ValueError(f"plugin {plugin_id} config_sections must be an object")
+    config_sections: dict[str, dict[str, Any]] = {}
+    filenames: set[str] = set()
+    for sec_name, spec in raw_sections.items():
+        if not isinstance(sec_name, str) or not SECTION_NAME_PATTERN.fullmatch(sec_name):
+            raise ValueError(f"plugin {plugin_id} has invalid config section name: {sec_name!r}")
+        if not isinstance(spec, dict) or set(spec) - {'validator', 'validator_function', 'generated_filename', 'env_var', 'inject_backends'}:
+            raise ValueError(f"plugin {plugin_id} config_sections.{sec_name} must be an object")
+        validator_rel = spec.get("validator")
+        validator_fn = spec.get("validator_function")
+        if not isinstance(validator_rel, str) or not validator_rel:
+            raise ValueError(f"plugin {plugin_id} config_sections.{sec_name}.validator is required")
+        if not isinstance(validator_fn, str) or not IDENTIFIER_PATTERN.fullmatch(validator_fn):
+            raise ValueError(f"plugin {plugin_id} config_sections.{sec_name}.validator_function is invalid")
+        validator_path = _owned_relative(root, validator_rel)
+        if not validator_path.is_file():
+            raise ValueError(f"plugin {plugin_id} config_sections.{sec_name}.validator is missing: {validator_rel}")
+        env_var = spec.get("env_var")
+        if env_var is not None and (not isinstance(env_var, str) or not ENV_VAR_PATTERN.fullmatch(env_var)):
+            raise ValueError(f"plugin {plugin_id} config_sections.{sec_name}.env_var is invalid: {env_var!r}")
+        inject_backends = _string_list(spec, "inject_backends")
+        generated_filename = spec.get("generated_filename", f"{sec_name}.toml")
+        if not isinstance(generated_filename, str) or "/" in generated_filename or "\\" in generated_filename or generated_filename in {"", ".", ".."}:
+            raise ValueError(f"plugin {plugin_id} config_sections.{sec_name}.generated_filename is invalid")
+        if generated_filename in filenames:
+            raise ValueError("duplicate plugin configuration filename")
+        filenames.add(generated_filename)
+        config_sections[sec_name] = {
+            "plugin_id": plugin_id,
+            "section": sec_name,
+            "validator": validator_rel,
+            "validator_path": validator_path,
+            "validator_function": validator_fn,
+            "env_var": env_var,
+            "inject_backends": inject_backends,
+            "generated_filename": generated_filename,
+        }
+
+    resources_rel = manifest.get("resources", "resources.json")
+    if not isinstance(resources_rel, str) or not resources_rel:
+        raise ValueError(f"plugin {plugin_id} resources manifest path is invalid")
+    resources_path = _owned_relative(root, resources_rel)
+    resources_files: dict[str, str] = {}
+    if verify_resources:
+        if not resources_path.is_file():
+            raise ValueError(f"plugin {plugin_id} is missing resource inventory: {resources_rel}")
+        try:
+            inventory = json.loads(resources_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ValueError(f"invalid plugin resource inventory: {resources_path}") from exc
+        if not isinstance(inventory, dict) or inventory.get("schema_version") != RESOURCES_SCHEMA or not isinstance(inventory.get("files"), dict):
+            raise ValueError(f"unsupported plugin resource inventory schema: {resources_path}")
+        resources_files = dict(inventory["files"])
+        observed: set[str] = set()
+        for file_path in _walk_regular_files(root):
+            key = file_path.relative_to(root).as_posix()
+            if key == resources_rel:
+                continue
+            observed.add(key)
+            digest = "sha256:" + hashlib.sha256(file_path.read_bytes()).hexdigest()
+            if resources_files.get(key) != digest:
+                raise ValueError(f"plugin {plugin_id} resource digest mismatch: {key}")
+        missing = sorted(set(resources_files) - observed)
+        if missing:
+            raise ValueError(f"plugin {plugin_id} resource is missing: {missing[0]}")
+        for section in config_sections.values():
+            section["validator_sha256"] = resources_files[section["validator"]]
+
+    return {
+        "schema_version": PLUGIN_SCHEMA,
+        "id": plugin_id,
+        "name": name,
+        "version": version,
+        "description": manifest.get("description", ""),
+        "root": root,
+        "manifest_path": manifest_path,
+        "resources_path": resources_path,
+        "resources": resources_files,
+        "skills": skill_paths,
+        "execution": execution_paths,
+        "environments": environment_paths,
+        "config_sections": config_sections,
+        "tools": tools,
+        "digest": "sha256:" + hashlib.sha256(resources_path.read_bytes()).hexdigest() if verify_resources else None,
+    }
+
+
+def _selection_root(directory: Path, selector: Path) -> Path | None:
+    if selector.is_symlink():
+        raise ValueError("plugin selector cannot be a symlink")
+    selection = json.loads(selector.read_text())
+    plugin_id = selector.stem
+    if (not PLUGIN_ID_PATTERN.fullmatch(plugin_id) or not isinstance(selection, dict)
+            or selection.get("schema_version") != "coragent-plugin-selection/1"
+            or type(selection.get("enabled")) is not bool
+            or not re.fullmatch(r"[a-f0-9]{64}", str(selection.get("digest", "")))):
+        raise ValueError(f"invalid plugin selection: {plugin_id}")
+    if not selection["enabled"]:
+        return None
+    return directory / ".versions" / plugin_id / selection["digest"]
+
+
+def discover_plugin_roots(*, package_root=None, install_root=None, plugin_dirs=None,
+                          strict=True, diagnostics=None) -> list[Path]:
+    """Resolve explicit sources or installed immutable revisions. No implicit bundled plugins."""
+    diagnostics = diagnostics if diagnostics is not None else []
+    if plugin_dirs is None and install_root is not None:
+        plugin_dirs = [Path(install_root).expanduser() / "plugins"]
+    if plugin_dirs is None:
+        env_dirs = os.environ.get(PLUGIN_DIRS_ENV)
+        if env_dirs is not None:
+            plugin_dirs = [item for item in env_dirs.split(os.pathsep) if item.strip()]
+        else:
+            selected = install_root or os.environ.get(INSTALL_ROOT_ENV)
+            plugin_dirs = [Path(selected).expanduser() / "plugins"] if selected else []
+    roots = []
+    def failed(identity, error):
+        if strict:
+            raise error
+        diagnostics.append({"id": str(identity), "state": "unavailable", "error": str(error)})
+    for value in plugin_dirs:
+        entry = Path(value).expanduser()
+        try:
+            if path_has_symlink(entry):
+                raise ValueError(f"plugin search directory cannot contain symlinks: {entry}")
+            if not entry.exists():
+                continue
+            if not entry.is_dir():
+                raise ValueError("plugin search path must be a directory")
+            if (entry / "plugin.json").exists():
+                roots.append(entry.resolve())
+                continue
+            for child in sorted(entry.iterdir()):
+                if child.name.startswith('.') or child.name == '__pycache__':
+                    continue
+                try:
+                    if child.is_symlink():
+                        raise ValueError("plugin directory cannot be a symlink")
+                    if child.suffix == '.json' and child.is_file():
+                        root = _selection_root(entry, child)
+                        if root is not None:
+                            roots.append(root)
+                    elif child.is_dir() and (child / 'plugin.json').exists():
+                        roots.append(child.resolve())
+                except (OSError, ValueError) as error:
+                    failed(child.stem, error)
+        except (OSError, ValueError) as error:
+            failed(entry.name, error)
+    return roots
+
+
+def discover_plugins(*, package_root=None, install_root=None, plugin_dirs=None,
+                     verify_resources=True, strict=True, diagnostics=None):
+    diagnostics = diagnostics if diagnostics is not None else []
+    plugins, seen, conflicted = [], set(), set()
+    for root in discover_plugin_roots(package_root=package_root, install_root=install_root,
+                                     plugin_dirs=plugin_dirs, strict=strict, diagnostics=diagnostics):
+        try:
+            plugin = verify_plugin(root, verify_resources=verify_resources)
+            identity = plugin['id']
+            if root.parent.parent.name == '.versions':
+                if root.parent.name != identity or root.name != plugin['digest'].removeprefix('sha256:'):
+                    raise ValueError('plugin revision identity mismatch')
+            if identity in seen:
+                conflicted.add(identity)
+                raise ValueError(f'duplicate plugin id: {identity}')
+            seen.add(identity)
+            plugins.append(plugin)
+        except (OSError, ValueError) as error:
+            if strict:
+                raise
+            diagnostics.append({'id': root.parent.name if root.parent.parent.name == '.versions' else root.name,
+                                'state': 'unavailable', 'error': str(error)})
+    return [plugin for plugin in plugins if plugin['id'] not in conflicted]
+
+
+def discover_plugin_config_sections(*, package_root=None, install_root=None, plugin_dirs=None,
+                                    strict=True, diagnostics=None):
+    """Configuration identity is always (plugin ID, section), never a global name."""
+    return {(plugin['id'], name): spec
+            for plugin in discover_plugins(package_root=package_root, install_root=install_root,
+                                           plugin_dirs=plugin_dirs, strict=strict, diagnostics=diagnostics)
+            for name, spec in plugin['config_sections'].items()}
+
+
+def load_verified_module(path: str | Path, expected_sha256: str, module_name: str):
+    """Execute exactly the verified source bytes; never consult __pycache__ bytecode."""
+    source_path = Path(path)
+    data = source_path.read_bytes()
+    if "sha256:" + hashlib.sha256(data).hexdigest() != expected_sha256:
+        raise ValueError(f"verified module changed since integrity check: {source_path}")
+    module = types.ModuleType(module_name)
+    module.__file__ = str(source_path)
+    sys.modules[module_name] = module
+    exec(compile(data, str(source_path), "exec", dont_inherit=True), module.__dict__)
+    return module
+
+
+def validate_plugin_config_section(
+    section_name: str,
+    value: Any,
+    plugin_id: str | None = None,
+    *,
+    spec: dict[str, Any] | None = None,
+    package_root: str | Path | None = None,
+    install_root: str | Path | None = None,
+    plugin_dirs: Iterable[str | Path] | None = None,
+) -> Any:
+    """Validate a pack-owned configuration section using its declaring Plugin."""
+    if spec is None:
+        spec = discover_plugin_config_sections(
+            package_root=package_root, install_root=install_root, plugin_dirs=plugin_dirs,
+        ).get((plugin_id, section_name))
+    if spec is None:
+        raise ValueError(
+            f"{section_name} configuration requires an installed Plugin declaring config_sections.{section_name}"
+        )
+    source = Path(spec['validator_path']).read_bytes()
+    if 'sha256:' + hashlib.sha256(source).hexdigest() != spec['validator_sha256']:
+        raise ValueError('plugin validator changed since integrity check')
+    runner = """
+import base64, contextlib, io, json, sys, types
+request = json.load(sys.stdin)
+module = types.ModuleType('coragent_plugin_validator')
+module.__file__ = request['filename']
+sys.modules[module.__name__] = module
+with contextlib.redirect_stdout(io.StringIO()):
+    exec(compile(base64.b64decode(request['source']), module.__file__, 'exec'), module.__dict__)
+    result = getattr(module, request['function'])(request['value'])
+print(json.dumps(result))
+"""
+    process = None
+    try:
+        process = subprocess.Popen([sys.executable, '-I', '-B', '-c', runner],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            text=True, start_new_session=True,
+            env={'PATH': os.defpath, 'PYTHONDONTWRITEBYTECODE': '1',
+                 **({'TMPDIR': os.environ['TMPDIR']} if 'TMPDIR' in os.environ else {})})
+        output, _ = process.communicate(json.dumps({'source': base64.b64encode(source).decode(),
+            'filename': str(spec['validator_path']), 'function': spec['validator_function'], 'value': value}), timeout=10)
+        if process.returncode != 0 or len(output) > 1024 * 1024:
+            raise ValueError('plugin configuration validator failed')
+        return json.loads(output)
+    except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError) as error:
+        raise ValueError('plugin configuration validator unavailable') from error
+    finally:
+        if process is not None:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            process.communicate()
+
+
+
+__all__ = [
+    "INSTALL_ROOT_ENV",
+    "PLUGIN_DIRS_ENV",
+    "PLUGIN_ID_PATTERN",
+    "PLUGIN_SCHEMA",
+    "RESOURCES_SCHEMA",
+    "discover_plugin_config_sections",
+    "discover_plugin_roots",
+    "discover_plugins",
+    "load_verified_module",
+    "validate_plugin_config_section",
+    "verify_plugin",
+]

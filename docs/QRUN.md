@@ -150,7 +150,7 @@ reports the selected runtime and memory enforcement mode.
 ## Independent systemd installation (optional)
 
 The wheel includes a `qrun` command. Alternatively copy only
-`backend/src/research_agent/jobs/qrun.py` to the host. It uses only the standard
+`packs/qrun/scripts/qrun.py` to the host. It uses only the standard
 library; no Agent or model configuration is needed. Run on each execution host:
 
 ```sh

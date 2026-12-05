@@ -131,7 +131,7 @@ systemd 方式相同。查看状态使用安装返回的 program 和 `--state-di
 
 ## systemd 独立安装（可选）
 
-wheel 包提供 qrun 命令，也可以只复制 `backend/src/research_agent/jobs/qrun.py`
+wheel 包提供 qrun 命令，也可以只复制 `packs/qrun/scripts/qrun.py`
 到执行主机。该文件只使用标准库，无需完整 Agent 或模型配置。分别在执行主机运行：
 
 ```sh

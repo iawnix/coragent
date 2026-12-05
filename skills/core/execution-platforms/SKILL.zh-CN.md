@@ -35,4 +35,4 @@ Task 尚未绑定不影响普通 bash 或平台诊断。平台配置变化后，
 
 配置平台及继承的软件／存储设置时，阅读[配置说明](references/configuration.zh-CN.md)。
 同一任务分散到多个平台时，先阅读[执行计划](references/plans.zh-CN.md)。
-队列具体行为见 [batch-schedulers](../batch-schedulers/SKILL.zh-CN.md)。安装与服务归属由主安装器和普通运维文档说明。
+队列具体行为见 `batch-schedulers`。安装与服务归属由主安装器和普通运维文档说明。

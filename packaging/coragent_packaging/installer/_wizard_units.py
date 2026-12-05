@@ -9,7 +9,6 @@ import pwd
 from pathlib import Path
 
 from research_agent.bootstrap.layout import paths as app_paths
-from research_agent.integrations.email_config import parse_notification_config
 
 
 def app_server_unit(args: argparse.Namespace) -> str:
@@ -63,7 +62,6 @@ Environment={_systemd_quote('CORAGENT_WORKSPACE_ROOT=' + str(workspace_root))}
 Environment={_systemd_quote('CORAGENT_APP_SERVER_RUNTIME_DIR=' + str(socket_runtime_dir))}
 {f'User={_systemd_value(service_user)}' if args.service_scope == 'system' else ''}
 {f'Group={_systemd_value(args.service_group)}' if getattr(args, 'service_group', None) and args.service_scope == 'system' else ''}
-{_notification_environment_directive(args)}
 {extra_env_block}
 RuntimeDirectory=coragent
 RuntimeDirectoryMode=0700
@@ -141,14 +139,6 @@ ReadWritePaths={_systemd_quote(workspace_root / '.coragent-catalog')}
 WantedBy={wanted_by}
 """
 
-
-def _notification_environment_directive(args: argparse.Namespace) -> str:
-    layout = app_paths(args.install_root)
-    document = layout.configuration.read(required=False)
-    if "notifications" not in document:
-        return ""
-    email = parse_notification_config({"notifications": document["notifications"]}, base_dir=layout.config)
-    return f"PassEnvironment={email['password_env']}" if "password_env" in email else ""
 
 
 def _systemd_quote(value: object) -> str:

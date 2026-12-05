@@ -66,17 +66,17 @@ test("input status is a projection of Pi submission, including durable failure",
 
 test("catalog recovery opens idle sessions without clients, bounds startup, and reports failed sessions", async () => {
   const { recoverSessionCatalog } = await import("../../../apps/agent/runtime/backend.mjs");
-  const sessions = Array.from({ length: 11 }, (_, index) => ({ workspaceId: "workspace-a", sessionId: `session-${index}` }));
+  const sessions = Array.from({ length: 11 }, (_, index) => ({ workspaceId: "workspace-a", id: `session-${index}` }));
   let concurrent = 0, peak = 0;
   const visited = [];
   const result = await recoverSessionCatalog({ sessions, workspaceCatalog: workspaceCatalog("workspace-a"),
     isClosed: () => false, openSession: async summary => {
     concurrent++;
     peak = Math.max(peak, concurrent);
-    visited.push(summary.sessionId);
+    visited.push(summary.id);
     await new Promise(resolve => setImmediate(resolve));
     concurrent--;
-    if (summary.sessionId === "session-2") throw Object.assign(new Error("Fixture session unavailable"), { code: "session_unavailable" });
+    if (summary.id === "session-2") throw Object.assign(new Error("Fixture session unavailable"), { code: "session_unavailable" });
   } });
   assert.equal(peak, 4);
   assert.equal(visited.length, 11);
@@ -87,11 +87,11 @@ test("catalog recovery opens idle sessions without clients, bounds startup, and 
 test("catalog recovery stops opening workers during backend shutdown", async () => {
   const { recoverSessionCatalog } = await import("../../../apps/agent/runtime/backend.mjs");
   let closed = false;
-  const sessions = Array.from({ length: 20 }, (_, index) => ({ workspaceId: "workspace-a", sessionId: `session-${index}` }));
+  const sessions = Array.from({ length: 20 }, (_, index) => ({ workspaceId: "workspace-a", id: `session-${index}` }));
   const opened = [];
   const result = await recoverSessionCatalog({ sessions, workspaceCatalog: workspaceCatalog("workspace-a"),
     isClosed: () => closed, openSession: async summary => {
-    opened.push(summary.sessionId);
+    opened.push(summary.id);
     closed = true;
   } });
   assert.equal(opened.length, 1);
@@ -101,25 +101,25 @@ test("catalog recovery stops opening workers during backend shutdown", async () 
 test("changing the active workspace catalog retains old sessions without reopening their workers", async () => {
   const { recoverSessionCatalog } = await import("../../../apps/agent/runtime/backend.mjs");
   const sessions = Object.freeze([
-    Object.freeze({ workspaceId: "old-research", sessionId: "old-protocol-session" }),
-    Object.freeze({ workspaceId: "recovered-research", sessionId: "current-session" }),
+    Object.freeze({ workspaceId: "old-research", id: "old-protocol-session" }),
+    Object.freeze({ workspaceId: "recovered-research", id: "current-session" }),
   ]);
   const opened = [];
   const result = await recoverSessionCatalog({ sessions, workspaceCatalog: workspaceCatalog("recovered-research"),
     isClosed: () => false, openSession: async summary => {
       if (summary.workspaceId === "old-research") throw new Error("Old session protocol must not be read");
-      opened.push(summary.sessionId);
+      opened.push(summary.id);
     } });
   assert.deepEqual(opened, ["current-session"]);
   assert.deepEqual(result, { state: "ready", recovered: 1, failures: [] });
   assert.equal(sessions.length, 2);
-  assert.equal(sessions[0].sessionId, "old-protocol-session");
+  assert.equal(sessions[0].id, "old-protocol-session");
 });
 
 test("an empty active workspace catalog does not recover archived sessions", async () => {
   const { recoverSessionCatalog } = await import("../../../apps/agent/runtime/backend.mjs");
   const result = await recoverSessionCatalog({
-    sessions: [{ workspaceId: "old-research", sessionId: "old-session" }],
+    sessions: [{ workspaceId: "old-research", id: "old-session" }],
     workspaceCatalog: workspaceCatalog(), isClosed: () => false,
     openSession: async () => assert.fail("No active workspace owns this session"),
   });

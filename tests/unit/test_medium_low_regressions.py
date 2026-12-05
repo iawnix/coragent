@@ -76,7 +76,7 @@ def test_job_probe_with_command_does_not_mutate_workspace(tmp_path: Path, monkey
     job_cfg.write_text(
         '[execution]\nschema_version = 2\ndefault_platform = "local"\n'
         '[execution.platforms.local]\ndefault_scheduler = "main"\n'
-        'schedulers.main.executor = "qrun"\ntransport = "local"\n'
+        'schedulers.main.executor = "qrun"\nschedulers.main.handler = ["qrun", "handler"]\ntransport = "local"\n'
         f'storage.work_root = "{tmp_path / "work"}"\n'
     )
     monkeypatch.setenv("CORAGENT_JOB_CONFIG", str(job_cfg))
@@ -88,7 +88,8 @@ def test_job_probe_with_command_does_not_mutate_workspace(tmp_path: Path, monkey
         def job_probe(self, spec, platform=None):
             return {"platform": platform, "available": True, "cwd_exists": spec.cwd.is_dir()}
 
-    monkeypatch.setattr(execution, "_job_manager", lambda _root: FakeRuntime())
+    from research_agent.jobs.config_contract import load_job_config
+    monkeypatch.setattr(execution, "_load_execution_runtime", lambda: (load_job_config(job_cfg), FakeRuntime()))
     result = execution.dispatch("probe", {
         "root": str(ws),
         "job_id": "job_1",
@@ -114,7 +115,7 @@ def test_type_guards_in_config_contract_and_execution_environment(tmp_path: Path
     settings = {
         "execution": {
             "default_platform": "local",
-            "platforms": {"local": {"default_scheduler": "main", "schedulers": {"main": {"executor": "qrun"}}}},
+            "platforms": {"local": {"default_scheduler": "main", "schedulers": {"main": {'handler': ['qrun', 'handler'], "executor": "qrun"}}}},
         }
     }
     with pytest.raises(ValueError, match="execution_platform_unavailable"):
@@ -307,7 +308,7 @@ def test_xtb_vibrational_spectrum_omits_translational_rotational_zero_modes(tmp_
 
 
 def test_email_rejects_crlf_in_subject_and_attachment_path(tmp_path: Path):
-    sys.path.insert(0, str(ROOT / "skills/core/email/scripts"))
+    sys.path.insert(0, str(ROOT / "packs/email/email/scripts"))
     try:
         from notify_lib.artifacts import workspace_path
         from notify_lib.delivery import _validate_message
@@ -322,7 +323,7 @@ def test_email_rejects_crlf_in_subject_and_attachment_path(tmp_path: Path):
                 "body": "ok",
             })
     finally:
-        sys.path.remove(str(ROOT / "skills/core/email/scripts"))
+        sys.path.remove(str(ROOT / "packs/email/email/scripts"))
 
 
 def test_cf22d_rejects_zero_temperature_and_batch_rejects_zero_timeout():
@@ -330,7 +331,7 @@ def test_cf22d_rejects_zero_temperature_and_batch_rejects_zero_timeout():
     with pytest.raises(ValueError, match="temperature"):
         cf22d_settings.normalize_pyscf_settings({"temperature": "0.0"}, "thermo")
 
-    batch = _load_module("test_batch_timeout", "skills/core/batch-schedulers/scripts/batch.py")
+    batch = _load_module("test_batch_timeout", "packs/batch-schedulers/batch-schedulers/scripts/batch.py")
     base_req = {"request_id": "coragent-" + "a" * 64, "job_id": "job_1", "cwd": "/tmp", "script": "run.sh"}
     with pytest.raises(ValueError, match="positive"):
         batch.submit_arguments("slurm", {**base_req, "timeout_seconds": 0})
@@ -423,7 +424,6 @@ def test_launcher_client_command_passes_log_diagnostic_file(tmp_path: Path, monk
         package_root=pkg_root,
         workspaces_root=ws_root,
         process_cache_root=tmp_path / "cache",
-        notification_config_default=install_root / "notifications.yaml",
         runtime_home=install_root / "runtime",
         runtime_manifest=install_root / "runtime/manifest.json",
         env_root=install_root / "env",
@@ -436,7 +436,7 @@ def test_launcher_client_command_passes_log_diagnostic_file(tmp_path: Path, monk
 
 
 def test_qrun_configure_validation_raises_structured_request_error(tmp_path: Path):
-    from research_agent.jobs import qrun
+    from tests.support.qrun_module import qrun
 
     queue = object.__new__(qrun.Queue)
     queue.root = tmp_path
@@ -597,7 +597,7 @@ def test_coragent_web_http_endpoints_auth_host_and_error_status(tmp_path: Path):
 
 def test_engineering_p0_regressions_contracts_runner_bridge_and_qrun(tmp_path: Path, monkeypatch):
     import importlib
-    from research_agent.jobs import qrun
+    from tests.support.qrun_module import qrun
     from coragent_packaging.build import build_release
 
     # 1. Nullable object in generate_contracts emits "| null" and includes "job" domain

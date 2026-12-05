@@ -63,7 +63,7 @@ def execution_target_fixture(tmp_path, monkeypatch, _execution_target_template):
     }
     (prefix / 'coragent-environment.json').write_text(json.dumps(receipt, indent=2) + '\n')
     config.write_text(
-        '[execution]\nschema_version = 2\ndefault_platform = "local"\n\n[execution.platforms.local]\ndefault_scheduler = "main"\nschedulers.main.executor = "qrun"\ntransport = "local"\nstorage.work_root = "/fixture/qrun/jobs"\nsubmission = {resources = {cpus = 1, memory_mb = 512}}\n\n[execution.platforms.local.bindings.validation]\n[execution.platforms.local.bindings.validation.python]\nmanager = "conda"\nconda_executable = CONDA_PATH\nprefix = PYTHON_PREFIX\nlock_ref = LOCK_PATH\n\n[execution.platforms.local.bindings.structure.python]\nmanager = "conda"\nconda_executable = CONDA_PATH\nprefix = PYTHON_PREFIX\nlock_ref = LOCK_PATH\n\n[execution.platforms.local.bindings.gaussian]\ncommand = "g16"\n\n[execution.platforms.local.bindings.xtb]\ncommand = "xtb"\n\n[execution.platforms.local.bindings.crest]\ncommand = "crest"\n\n[execution.platforms.local.bindings.ase_neb_xtb]\ncommand = "xtb"\n'.replace("CONDA_PATH", json.dumps(str(conda))).replace("PYTHON_PREFIX", json.dumps(str(prefix)))
+        '[execution]\nschema_version = 2\ndefault_platform = "local"\n\n[execution.platforms.local]\ndefault_scheduler = "main"\nschedulers.main.executor = "qrun"\nschedulers.main.handler = ["qrun", "handler"]\ntransport = "local"\nstorage.work_root = "/fixture/qrun/jobs"\nsubmission = {resources = {cpus = 1, memory_mb = 512}}\n\n[execution.platforms.local.bindings.validation]\n[execution.platforms.local.bindings.validation.python]\nmanager = "conda"\nconda_executable = CONDA_PATH\nprefix = PYTHON_PREFIX\nlock_ref = LOCK_PATH\n\n[execution.platforms.local.bindings.structure.python]\nmanager = "conda"\nconda_executable = CONDA_PATH\nprefix = PYTHON_PREFIX\nlock_ref = LOCK_PATH\n\n[execution.platforms.local.bindings.gaussian]\ncommand = "g16"\n\n[execution.platforms.local.bindings.xtb]\ncommand = "xtb"\n\n[execution.platforms.local.bindings.crest]\ncommand = "crest"\n\n[execution.platforms.local.bindings.ase_neb_xtb]\ncommand = "xtb"\n'.replace("CONDA_PATH", json.dumps(str(conda))).replace("PYTHON_PREFIX", json.dumps(str(prefix)))
         .replace("LOCK_PATH", json.dumps(str(lock))),
         encoding="utf-8",
     )
@@ -89,3 +89,8 @@ def mock_environment_probe(monkeypatch):
                 "observation": observation, "sha256": binding_digest(observation)}
     for module in modules:
         monkeypatch.setattr(module, 'probe_binding', probe)
+
+
+@pytest.fixture(autouse=True)
+def optional_source_plugins(monkeypatch):
+    monkeypatch.setenv('CORAGENT_PLUGIN_DIRS', str(Path(__file__).resolve().parents[2] / 'packs'))

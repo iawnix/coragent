@@ -6,6 +6,8 @@ def execution_config(default, adapters):
     platforms = {}
     for name, value in adapters.items():
         adapter = deepcopy(value)
+        if adapter.get('executor') == 'qrun':
+            adapter.setdefault('handler', ['qrun', 'handler'])
         platform = {'default_scheduler': 'main'}
         for field in ('transport', 'ssh_host', 'ssh_config', 'aliases', 'connect_timeout_seconds',
                       'command_timeout_seconds', 'transfer_timeout_seconds', 'bindings', 'python'):

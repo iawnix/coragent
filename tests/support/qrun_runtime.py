@@ -6,7 +6,7 @@ ordinary tests. Real cgroup enforcement is covered by the system-services lane.
 import subprocess
 import sys
 
-from research_agent.jobs import qrun
+from tests.support.qrun_module import qrun
 
 
 class Runtime:

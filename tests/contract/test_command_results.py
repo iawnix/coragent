@@ -18,7 +18,7 @@ def command_workspace(tmp_path, monkeypatch):
     initialize_workspace(root, 'ws_command_results', 'research')
     admit_research_workspace(root)
     config = tmp_path / 'job.toml'
-    config.write_text('[execution]\nschema_version = 2\ndefault_platform = "local"\n[execution.platforms.local]\ndefault_scheduler = "main"\nschedulers.main.executor = "qrun"\ntransport = "local"\nstorage.work_root = "/fixture/qrun/jobs"\nsubmission = {resources = {cpus = 1, memory_mb = 512}}\n')
+    config.write_text('[execution]\nschema_version = 2\ndefault_platform = "local"\n[execution.platforms.local]\ndefault_scheduler = "main"\nschedulers.main.executor = "qrun"\nschedulers.main.handler = ["qrun", "handler"]\ntransport = "local"\nstorage.work_root = "/fixture/qrun/jobs"\nsubmission = {resources = {cpus = 1, memory_mb = 512}}\n')
     monkeypatch.setenv('CORAGENT_JOB_CONFIG', str(config))
     return root
 

@@ -50,8 +50,8 @@ def _execution_resources():
     catalog_paths = [ROOT / declaration for declaration in metadata.get('coragent', {}).get('execution', [])]
     packs_root = ROOT / 'packs'
     if packs_root.is_dir():
-        for pack_dir in sorted(p for p in packs_root.iterdir() if p.is_dir() and (p / 'pack.json').is_file()):
-            pack_manifest = json.loads((pack_dir / 'pack.json').read_text())
+        for pack_dir in sorted(p for p in packs_root.iterdir() if p.is_dir() and (p / 'plugin.json').is_file()):
+            pack_manifest = json.loads((pack_dir / 'plugin.json').read_text())
             catalog_paths.extend(pack_dir / declaration for declaration in pack_manifest.get('execution', []))
     paths = set()
     for catalog_path in catalog_paths:
@@ -80,13 +80,13 @@ def check_ownership() -> list[str]:
     for path in _python_files(backend):
         owner = path.relative_to(backend).parts[0]
         for module, line in _imports(path, backend=backend):
-            if module.split('.')[0] in {"coragent_packaging", "tools", "apps", "scripts", "skills"}:
+            if module.split('.')[0] in {"coragent_packaging", "tools", "apps", "scripts", "skills", "packs"}:
                 errors.append(f"backend imports delivery/development code: {path.relative_to(ROOT)}:{line}")
             if owner in allowed and module.startswith("research_agent.") and module.split('.')[1] not in allowed[owner]:
                 errors.append(f"{owner} imports an upper layer: {path.relative_to(ROOT)}:{line}")
     # Science payloads and scheduler handlers execute without the controller.
     # Control-side skills may compose research and delivery through application.
-    independent = [*_execution_resources(), *_python_files(ROOT / 'skills/core/batch-schedulers/scripts')]
+    independent = [*_execution_resources(), *_python_files(ROOT / 'packs/batch-schedulers/batch-schedulers/scripts')]
     for path in independent:
         for module, line in _imports(path):
             if module.split('.')[0] in {'research_agent', 'coragent_packaging', 'apps', 'tools'}:
@@ -102,18 +102,28 @@ def check_ownership() -> list[str]:
         if re.search(r'from\s+[\'"][^\'\"]*(?:pi-durable|/runtime/|/host/)', path.read_text()):
             errors.append(f"task policy imports session infrastructure: {path.relative_to(ROOT)}")
     # Qrun must remain a standalone stdlib-only executable that can be exported/deployed without CoRAgent.
-    qrun_path = ROOT / "backend/src/research_agent/jobs/qrun.py"
+    qrun_path = ROOT / "packs/qrun/scripts/qrun.py"
     stdlib = sys.stdlib_module_names | {"__future__"}
     for module, line in _imports(qrun_path):
         top = module.split(".")[0]
         if top not in stdlib:
             errors.append(f"standalone qrun imports non-stdlib module {top!r}: {qrun_path.relative_to(ROOT)}:{line}")
-    # Generic compute installer must discover domain config sections from Domain Packs, never hardcode chemical backends.
+    # Generic compute installer must discover domain config sections from Plugins, never hardcode chemical backends.
     job_install_path = ROOT / "packaging/coragent_packaging/installer/_job_install.py"
     job_install_text = job_install_path.read_text(encoding="utf-8")
     for forbidden in ("CORAGENT_NAME_RESOLVER_CONFIG", "cache/name-resolver", ".get('structure')", '.get("structure")'):
         if forbidden in job_install_text:
             errors.append(f"generic compute installer hardcodes domain-specific identifier {forbidden!r}: {job_install_path.relative_to(ROOT)}")
+    for relative in ('backend/src/research_agent/jobs/qrun.py',
+                     'backend/src/research_agent/integrations/email_config.py',
+                     'backend/src/research_agent/bootstrap/name_resolver_config.py',
+                     'skills/core/email', 'skills/core/batch-schedulers'):
+        if (ROOT / relative).exists():
+            errors.append('optional integration leaked into core: ' + relative)
+    scheduler_contract = ROOT / 'backend/src/research_agent/jobs/config_contract.py'
+    for node in ast.walk(ast.parse(scheduler_contract.read_text())):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value in {'qrun', 'tri', 'slurm', 'pbs', 'torque'}:
+            errors.append('core scheduler contract names a concrete adapter: ' + str(node.lineno))
     return errors
 
 

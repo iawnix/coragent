@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from research_agent.jobs import qrun
+from tests.support.qrun_module import qrun
 from coragent_packaging.installer import _qrun_install as installer
 from tests.unit.test_qrun import Runtime, request
 
@@ -19,8 +19,11 @@ def managed(tmp_path, monkeypatch):
     root = tmp_path / 'pool'
     runtime = Runtime(root)
     state = {'active': False, 'enabled': False, 'calls': []}
-    monkeypatch.setattr(qrun, 'Systemd', lambda _root: runtime)
-    monkeypatch.setattr(qrun, 'check_service_manager', lambda _root: None)
+    class FixtureSystemd:
+        def __new__(cls, _root):
+            return runtime
+    monkeypatch.setattr(qrun, 'Systemd', FixtureSystemd)
+    monkeypatch.setattr(qrun, 'check_service_manager', lambda _root, *_args, **_kwargs: None)
 
     def command(_root, *argv):
         state['calls'].append(argv)
@@ -39,7 +42,7 @@ def managed(tmp_path, monkeypatch):
 
     monkeypatch.setattr(qrun, 'service_command', command)
     monkeypatch.setattr(qrun, 'activate', activate)
-    value = {'owner': installer.owner(tmp_path / 'app'), 'operation': 'install', 'start': True,
+    value = {'owner': installer.owner(tmp_path / 'app'), 'operation': 'install', 'start': True, 'runtime': 'systemd',
              'cpus': 2, 'memory_mb': 1024, 'work_roots': [str(tmp_path / 'work')]}
     return root, value, runtime, state
 
@@ -412,7 +415,7 @@ def test_unavailable_manager_does_not_replace_or_stop_old_service(managed, monke
     before = (root / 'installation.json').read_bytes()
     state['calls'].clear()
 
-    def unavailable(_root):
+    def unavailable(_root, *_args, **_kwargs):
         raise RuntimeError('fixture manager unavailable')
 
     monkeypatch.setattr(qrun, 'check_service_manager', unavailable)

@@ -1,7 +1,7 @@
 """Resolve job requirements without importing scientific libraries or scheduling work."""
 import copy
 
-from research_agent.foundation.packs import load_verified_module
+from research_agent.foundation.plugins import load_verified_module
 from research_agent.jobs.config_contract import binding_digest, resolve_binding
 from research_agent.jobs.process_environment import validate_resource_environment
 

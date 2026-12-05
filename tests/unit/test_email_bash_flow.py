@@ -59,7 +59,7 @@ def test_computation_then_report_and_email_through_bash(tmp_path, monkeypatch):
     thread.start()
     try:
         config = tmp_path / "notifications.toml"
-        config.write_text(f'''[notifications.email]
+        config.write_text(f'''
 enabled = true
 provider = "smtp"
 preset = "custom"
@@ -70,10 +70,10 @@ username = "sender@example.test"
 recipient = "reader@example.test"
 password_env = "CORAGENT_FIXTURE_PASSWORD"
 '''); config.chmod(0o600)
-        monkeypatch.setenv("CORAGENT_NOTIFICATION_CONFIG", str(config))
+        monkeypatch.setenv("CORAGENT_PLUGIN_EMAIL_CONFIG", str(config))
         monkeypatch.setenv("SSL_CERT_FILE", str(cert))
         monkeypatch.setenv("CORAGENT_FIXTURE_PASSWORD", "fixture-only")
-        script = Path(__file__).resolve().parents[2] / "packs/chemical/chemical-report/scripts/email_delivery.py"
+        script = Path(__file__).resolve().parents[2] / "packs/email/email/scripts/email_delivery.py"
         calculation = dispatch("start", {"root": str(tmp_path), "request_id": "calculation",
             "command": [sys.executable, "-c", "import json;from pathlib import Path;Path('result.json').write_text(json.dumps({'method':'fixture','validated':True,'steps':[{'task':'sp','energy_hartree':-1}]}))"],
             "outputs": [{"path": "result.json", "required": True}]})

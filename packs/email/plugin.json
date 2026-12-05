@@ -1,0 +1,86 @@
+{
+  "schema_version": "coragent-plugin/1",
+  "id": "email",
+  "name": "CoRAgent email plugin",
+  "version": "0.19.0",
+  "skills": [
+    "email"
+  ],
+  "config_sections": {
+    "smtp": {
+      "validator": "email/scripts/notify_lib/configuration.py",
+      "validator_function": "parse_email_config",
+      "generated_filename": "smtp.toml"
+    }
+  },
+  "tools": [
+    {
+      "name": "check",
+      "description": "Inspect the configured email recipient and transport without sending.",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "effect": "read",
+      "command": [
+        "python3",
+        "{plugin}/email/scripts/tool.py"
+      ],
+      "timeout_seconds": 180,
+      "pass_environment": [
+        "CORAGENT_SMTP_PASSWORD"
+      ]
+    },
+    {
+      "name": "prepare",
+      "description": "Prepare an email delivery from a workspace request file; does not send.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "request_file": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "request_file"
+        ]
+      },
+      "effect": "external_write",
+      "command": [
+        "python3",
+        "{plugin}/email/scripts/tool.py"
+      ],
+      "timeout_seconds": 180,
+      "pass_environment": [
+        "CORAGENT_SMTP_PASSWORD"
+      ]
+    },
+    {
+      "name": "send",
+      "description": "Send an explicitly authorized prepared email and record its durable delivery receipt. Reconcile uncertain outcomes before retrying.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "request_file": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "request_file"
+        ]
+      },
+      "effect": "external_write",
+      "command": [
+        "python3",
+        "{plugin}/email/scripts/tool.py"
+      ],
+      "timeout_seconds": 180,
+      "pass_environment": [
+        "CORAGENT_SMTP_PASSWORD"
+      ]
+    }
+  ]
+}

@@ -30,6 +30,6 @@ Read [Task lifecycle](references/task-lifecycle.md) when waiting for Jobs, facin
 
 ## Assess and deliver
 
-Read [Task acceptance and delivery](references/acceptance.md) before proposing completion. Inspect each current criterion against fixed evidence; full and partial outcomes have different requirements. A report or a failed candidate cannot replace requested work. Use an applicable domain Skill to assemble the requested output. For authorized email delivery, use the [email Skill](../email/SKILL.md) and preserve its receipt.
+Read [Task acceptance and delivery](references/acceptance.md) before proposing completion. Inspect each current criterion against fixed evidence; full and partial outcomes have different requirements. A report or a failed candidate cannot replace requested work. Use an applicable domain Skill to assemble the requested output. For authorized email delivery, use the `email Skill` and preserve its receipt.
 
 Use [Skill resources](references/skills.md) to locate installed capabilities. Parameters and preconditions come from the callable tool schemas.

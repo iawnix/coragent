@@ -66,7 +66,7 @@
 平台的执行文件仍由其 `storage.work_root` 决定，`jobs/` 不会隐式替换该设置。
 
 日常修改 `config.toml` 及相邻的 `credentials.json`。数据根下的
-`generated/job.toml`、`generated/email.toml`、`generated/name-resolver.toml`
+`generated/job.toml`、`generated/plugins/email/smtp.toml`、`generated/plugins/chemical/name-resolver.toml`
 和状态根下的 `pi/agent/models.json` 是生成的组件输入；直接编辑不会更新主配置，重新生成时会被覆盖。
 运行命令通过 `CORAGENT_JOB_CONFIG` 等变量取得解析后的路径。
 显式导入组件设置时先更新主配置与凭据，不建立第二个配置来源。可选邮件和计算配置的错误会记录在

@@ -4,11 +4,11 @@ Open the Skill for the capability you need. Each Skill owns its entrypoints, arg
 
 ## batch-schedulers
 
-[batch-schedulers](../skills/core/batch-schedulers/SKILL.md) · [Operation entrypoints](../skills/core/batch-schedulers/references/commands.md)
+[batch-schedulers](../packs/batch-schedulers/batch-schedulers/SKILL.md) · [Operation entrypoints](../packs/batch-schedulers/batch-schedulers/references/commands.md)
 
 ## email
 
-[email](../skills/core/email/SKILL.md)
+[email](../packs/email/email/SKILL.md)
 
 ## research-memory
 

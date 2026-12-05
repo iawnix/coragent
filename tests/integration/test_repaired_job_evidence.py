@@ -17,7 +17,7 @@ def research_workspace(tmp_path, monkeypatch):
     initialize_workspace(tmp_path, 'repaired_evidence', 'research')
     admit_research_workspace(tmp_path)
     config = tmp_path / 'job.toml'
-    config.write_text('[execution]\nschema_version = 2\ndefault_platform="local"\n[execution.platforms.local]\ndefault_scheduler = "main"\nschedulers.main.executor = "qrun"\ntransport = "local"\nstorage.work_root = "/fixture/qrun/jobs"\nsubmission = {resources = {cpus = 1, memory_mb = 512}}\n')
+    config.write_text('[execution]\nschema_version = 2\ndefault_platform="local"\n[execution.platforms.local]\ndefault_scheduler = "main"\nschedulers.main.executor = "qrun"\nschedulers.main.handler = ["qrun", "handler"]\ntransport = "local"\nstorage.work_root = "/fixture/qrun/jobs"\nsubmission = {resources = {cpus = 1, memory_mb = 512}}\n')
     monkeypatch.setenv('CORAGENT_JOB_CONFIG', str(config))
     return tmp_path
 

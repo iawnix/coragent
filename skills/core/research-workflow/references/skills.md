@@ -10,4 +10,4 @@ Discovery uses the English `SKILL.md`. `SKILL.zh-CN.md` is a translation and doe
 
 For TRI service deployment, node/resource configuration or scheduler diagnosis, read the [TRI deployment guide](../../../../docs/TRI_OPERATIONS.md). Research calculations continue through the selected execution target and the Job workflow.
 
-For TRI, PBS, Torque or Slurm resource selection, target configuration and queue diagnosis, use [batch-schedulers](../../batch-schedulers/SKILL.md).
+For TRI, PBS, Torque or Slurm resource selection, target configuration and queue diagnosis, use `batch-schedulers`.

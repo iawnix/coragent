@@ -1,8 +1,5 @@
-# All addresses are fictional. Save your private copy as email.toml.
-# SMTP authorization codes belong in a separate mode-0600 file, not this file.
-# --import-config explicitly imports these settings into config.toml and the password
-# into credentials.json; generated/email.toml and its secret file are derived outputs.
-[notifications.email]
+# Merge into config.toml after installing the email plugin. Credentials remain private.
+[plugins.email.smtp]
 enabled = true
 provider = "smtp"
 preset = "custom"
@@ -11,7 +8,7 @@ port = 465
 security = "ssl"
 recipient = "recipient@example.invalid"
 username = "sender@example.invalid"
-password_file = "smtp-password" # Relative to this configuration directory.
+password_file = "/absolute/private/smtp-password"
 # For QQ/163, set preset = "qq"/"163" and remove host, port and security
 # to use the provider defaults. Use an SMTP authorization code, not a login password.
-# Alternatively, replace password_file with password_env = "CORAGENT_EMAIL_PASSWORD".
+# Alternatively, replace password_file with password_env = "CORAGENT_SMTP_PASSWORD".

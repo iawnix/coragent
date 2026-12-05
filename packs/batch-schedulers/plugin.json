@@ -1,0 +1,9 @@
+{
+  "schema_version": "coragent-plugin/1",
+  "id": "batch-schedulers",
+  "name": "CoRAgent batch-schedulers plugin",
+  "version": "0.19.0",
+  "skills": [
+    "batch-schedulers"
+  ]
+}

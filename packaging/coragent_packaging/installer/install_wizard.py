@@ -55,17 +55,13 @@ from coragent_packaging.installer.install_from_github import install_uninstaller
 from coragent_packaging.manifests._component_release import validate_install_root
 from coragent_packaging.installer.link_relay_discovery import discover_link_relay
 from coragent_packaging.installer import _job_install
-from coragent_packaging.installer import _packs
+from coragent_packaging.installer import _plugins
 
 
 ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_REPO = "https://github.com/iawnix/coragent.git"
 PROGRESS_PREFIX = "@@coragent-progress@@"
 MINIMUM_NODE_VERSION = (22, 19, 0)
-EMAIL_PROVIDERS = {"smtp"}
-from research_agent.integrations.email_config import (
-    SMTP_PRESETS, parse_email_config, parse_notification_config, validate_email_address, validate_password_file,
-)
 WEB_TOKEN_PATTERN = re.compile(r"^[A-Za-z0-9_-]{8,100}$")
 SERVICE_CONFIG_SCHEMA = "coragent-service/1"
 REMOTE_HOST_CONFIG_SCHEMA = "coragent-remote-host/1"
@@ -251,10 +247,6 @@ def parse_args(argv: list[str] | None = None, *, use_environment: bool = True) -
         "--agent-config-dir",
         help="Directory containing installation-owned Pi models.json and auth.json.",
     )
-    parser.add_argument(
-        "--name-resolver-config",
-        help="Explicitly import name resolver settings into config.toml.",
-    )
     parser.add_argument("--conda-root")
     parser.add_argument('--job-profile', action='append', metavar='PLATFORM/ENTRY:PROFILE', help='Prepare a domain environment (structure, pyscf, render, wrapper, path). Repeat for multiple targets.')
     parser.add_argument('--job-software-root', action='append', metavar='PLATFORM/ENTRY=PATH', help='Dedicated target directory for managed scientific environments.')
@@ -306,31 +298,16 @@ def parse_args(argv: list[str] | None = None, *, use_environment: bool = True) -
     parser.add_argument("--enable-services", action="store_true")
     parser.add_argument("--start-services", action="store_true")
     parser.add_argument(
-        "--pack",
+        "--plugin",
         action="append",
         default=None,
-        help="Optional Domain Pack ID (e.g. chemical), directory, or .tar.gz archive to install; repeatable. Default installs core only.",
+        help="Optional Plugin ID (e.g. chemical), directory, or .tar.gz archive to install; repeatable. Default installs core only.",
     )
     parser.add_argument(
         "--core-only",
         action="store_true",
         help="Install or upgrade CoRAgent Core only, skipping managed Qrun and compute environment provisioning (manage them separately via './install.sh qrun' and './install.sh compute').",
     )
-    email = parser.add_argument_group("email notifications")
-    email.add_argument("--email-binding", choices=sorted(EMAIL_PROVIDERS))
-    email.add_argument("--email-preset", choices=sorted(SMTP_PRESETS))
-    email.add_argument("--email-host", help="SMTP hostname; required with --email-preset custom.")
-    email.add_argument("--email-recipient")
-    email.add_argument(
-        "--email-address",
-        dest="email_username",
-        help="SMTP sender email address.",
-    )
-    email.add_argument("--email-port", type=int)
-    email.add_argument("--email-security", choices=("ssl", "starttls"))
-    password = email.add_mutually_exclusive_group()
-    password.add_argument("--email-password-env")
-    password.add_argument("--email-password-file")
     parser.add_argument("--non-interactive", action="store_true")
     parser.add_argument("--yes", action="store_true")
     parser.add_argument("--json", action="store_true")
@@ -389,10 +366,6 @@ def interactive_options(args: argparse.Namespace) -> argparse.Namespace:
         "Job platform TOML path (blank preserves existing configuration)",
         args.job_config or "",
     ).strip() or None
-    args.name_resolver_config = ask(
-        "Chemical name resolver TOML path (blank preserves an explicit configuration)",
-        args.name_resolver_config or "",
-    ).strip() or None
     section("Phone connection")
     existing_link = _existing_link_configuration(Path(args.install_root))
     if args.phone_access is None:
@@ -418,7 +391,6 @@ def interactive_options(args: argparse.Namespace) -> argparse.Namespace:
     if args.service_scope != "none":
         args.enable_services = True
         args.start_services = True
-    configure_email_interactively(args)
     return args
 
 
@@ -468,7 +440,6 @@ def _load_existing_menu_defaults(args: argparse.Namespace) -> None:
         args.enable_services = True
         args.start_services = True
     _load_existing_remote_host_defaults(args, root)
-    _load_existing_email_defaults(args, root)
 
 
 def _load_existing_remote_host_defaults(args: argparse.Namespace, root: Path) -> None:
@@ -483,34 +454,6 @@ def _load_existing_remote_host_defaults(args: argparse.Namespace, root: Path) ->
         args.ssh_option = list(document.get("ssh_options", []))
 
 
-def _load_existing_email_defaults(args: argparse.Namespace, root: Path) -> None:
-    if args.email_binding is not None or getattr(args, "_clear_email", False):
-        return
-    layout = app_paths(root)
-    document = layout.configuration.read(required=False)
-    if 'notifications' not in document:
-        return
-    try:
-        email = parse_notification_config({'notifications': document['notifications']}, base_dir=layout.config)
-        if not email['enabled']:
-            return
-        email = layout.configuration.resolve_credentials(email)
-    except ValueError:
-        args._email_configuration_error = True
-        note("Email configuration is invalid; reconfigure or disable it in the Email menu.", tone="warning")
-        return
-    args.email_binding = "smtp"
-    args.email_recipient = email.get("recipient")
-    args.email_preset = email.get("preset", "qq")
-    args.email_host = email.get("host")
-    args.email_port = email.get("port", 465)
-    args.email_security = email.get("security", "ssl")
-    args.email_username = email.get("username")
-    args.email_password_env = email.get("password_env")
-    args.email_password_file = email.get("password_file")
-    if 'password' in email:
-        args._email_password = email['password']
-        args.email_password_file = str(layout.generated / 'secrets/smtp-password')
 
 
 def _menu_choice(args: argparse.Namespace) -> str:
@@ -521,23 +464,16 @@ def _menu_choice(args: argparse.Namespace) -> str:
     field("CoRAgent Web", "enabled" if args.with_web else "disabled")
     field("Phone", "Link Relay" if args.phone_access == "link" else "disabled")
     field("Services", args.service_scope or "none")
-    email_state = ("invalid; reconfigure or disable" if getattr(args, '_email_configuration_error', False)
-                   else "disabled" if getattr(args, '_clear_email', False)
-                   else args.email_binding or ("configured" if 'notifications' in app_paths(root).configuration.read(required=False)
-                                               else "not configured"))
-    field("Email", email_state, tone="warning" if getattr(args, '_email_configuration_error', False) else "muted")
     field("Job platform", "configured" if (app_paths(root).job_config).is_file() else "not configured")
-    field("Chemical name resolver", "configured" if (app_paths(root).resolver_config).is_file() else "not configured")
     print()
     print("  1) Installation and workspace")
     print("  2) CoRAgent Web")
     print("  3) Job platforms")
     print("  4) Phone connection")
     print("  5) Runtime and services")
-    print("  6) Email notifications")
-    print("  7) Review and install")
-    print("  8) Quit")
-    return ask("Select a configuration area", "7").strip()
+    print("  6) Review and install")
+    print("  7) Quit")
+    return ask("Select a configuration area", "6").strip()
 
 
 def _configure_menu_web(args: argparse.Namespace) -> None:
@@ -645,9 +581,9 @@ def interactive_menu_options(args: argparse.Namespace) -> argparse.Namespace:
     _initialize_interactive_menu(args)
     while True:
         choice = _menu_choice(args)
-        if choice in {"7", ""}:
+        if choice in {"6", ""}:
             return args
-        if choice == "8":
+        if choice == "7":
             args._installer_cancelled = True
             return args
         if choice == "1":
@@ -658,10 +594,6 @@ def interactive_menu_options(args: argparse.Namespace) -> argparse.Namespace:
             args.job_config = ask(
                 "Job platform TOML path (blank preserves existing configuration)",
                 args.job_config or "",
-            ).strip() or None
-            args.name_resolver_config = ask(
-                "Chemical name resolver TOML path (blank preserves an explicit configuration)",
-                args.name_resolver_config or "",
             ).strip() or None
             args.verify_job_target = [value.strip() for value in ask(
                 'Remote targets to verify through the scheduler, comma separated (blank skips remote verification)',
@@ -676,78 +608,16 @@ def interactive_menu_options(args: argparse.Namespace) -> argparse.Namespace:
             _configure_menu_phone(args)
         elif choice == "5":
             _configure_menu_runtime(args)
-        elif choice == "6":
-            configure_email_interactively(args, force=True)
         else:
             note("Choose a menu number from 1 to 8.", tone="warning")
 
 
-def configure_email_interactively(args: argparse.Namespace, *, force: bool = False) -> None:
-    if args.email_binding is not None and not force:
-        return
-    root = Path(args.install_root)
-    existing = 'notifications' in app_paths(root).configuration.read(required=False)
-    prompt = "Reconfigure email notifications" if existing else "Configure email notifications"
-    if not ask_yes_no(prompt, False):
-        if force and existing and ask_yes_no("Disable email notifications", False):
-            args.email_binding = None
-            _clear_email_options(args)
-            args._clear_email = True
-            args.__dict__.pop("_email_password", None)
-            args.__dict__.pop("_email_configuration_error", None)
-        return
-    args.__dict__.pop("_email_password", None)
-    args.__dict__.pop("_clear_email", None)
-    args.__dict__.pop("_email_configuration_error", None)
-    args.email_binding = "smtp"
-    args.email_recipient = _ask_email_address("Notification recipient", getattr(args, "email_recipient", None) or "")
-    args.email_preset = ask("SMTP mailbox preset (163, qq, or custom)", getattr(args, "email_preset", None) or "qq").lower()
-    if args.email_preset == "custom":
-        args.email_host = ask("SMTP hostname", getattr(args, "email_host", None) or "")
-    elif args.email_preset in SMTP_PRESETS:
-        args.email_host = None
-    args.email_port = _ask_int(
-        "SMTP port",
-        getattr(args, "email_port", None) or 465,
-        minimum=1,
-        maximum=65535,
-    )
-    args.email_security = ask("SMTP security (ssl or starttls)", getattr(args, "email_security", None) or "ssl").lower()
-    args.email_username = _ask_email_address("SMTP sender email address", getattr(args, "email_username", None) or "")
-    if ask_yes_no("Read SMTP authorization code from an environment variable", False):
-        args.email_password_env = ask("Password environment variable", "CORAGENT_EMAIL_PASSWORD")
-        args.email_password_file = None
-        return
-    default_password_file = app_paths(root).generated / 'secrets' / "smtp-password"
-    args.email_password_env = None
-    args.email_password_file = ask("SMTP authorization-code file", getattr(args, "email_password_file", None) or str(default_password_file))
-    password_path = Path(args.email_password_file).expanduser()
-    if not password_path.exists() or ask_yes_no("Replace the SMTP authorization code", False):
-        password = _read_secret("SMTP authorization code (hidden)").strip()
-        if not password:
-            raise ValueError("SMTP authorization code must not be empty")
-        args._email_password = password
 
 
-def _clear_smtp_options(args: argparse.Namespace) -> None:
-    for name in ("email_preset", "email_host", "email_username", "email_port", "email_security", "email_password_env", "email_password_file"):
-        setattr(args, name, None)
 
 
-def _clear_email_options(args: argparse.Namespace) -> None:
-    args.email_recipient = None
-    _clear_smtp_options(args)
 
 
-def _ask_email_address(prompt: str, default: str = "") -> str:
-    while True:
-        value = ask(prompt, default)
-        try:
-            _validate_email_address(value, prompt)
-        except ValueError:
-            note("Please enter a complete email address, for example sender@example.com.", tone="warning")
-            continue
-        return value
 
 
 def show_install_plan(args: argparse.Namespace, installation: dict[str, str | None]) -> None:
@@ -791,35 +661,10 @@ def show_install_plan(args: argparse.Namespace, installation: dict[str, str | No
         field('Qrun: ' + ', '.join(row['targets']),
               f"manage on {host}; runtime={row.get('runtime', 'auto')}; {row['cpus']} CPUs, {row['memory_mb']} MiB; {row['state_dir']}", tone='success')
     field(
-        "Chemical name resolver config",
-        args.name_resolver_config or "preserve existing or leave name lookup unconfigured",
-        tone="muted",
-    )
-    field(
         "App Server service",
         _service_plan(args),
         tone="success" if args.service_scope != "none" else "muted",
     )
-
-    section("Email notifications")
-    if args.email_binding is None:
-        if getattr(args, "_clear_email", False):
-            configuration = "disable existing"
-        elif getattr(args, "_email_configuration_error", False):
-            configuration = "invalid; reconfigure or disable"
-        else:
-            configuration = (
-                "preserve existing"
-                if 'notifications' in app_paths(args.install_root).configuration.read(required=False)
-                else "not configured"
-            )
-        field("Configuration", configuration, tone="muted")
-    else:
-        field("Provider", f"SMTP ({args.email_preset})", tone="success")
-        field("Recipient", args.email_recipient)
-        field("Username", args.email_username)
-        credential = args.email_password_env or args.email_password_file
-        field("Credential", credential)
 
     section("CoRAgent Web")
     field(
@@ -911,15 +756,6 @@ def validate_options(args: argparse.Namespace) -> None:
         execution = layout.configuration.read(required=False).get('execution')
         if execution is not None:
             _validate_job_config({'execution': layout.configuration.resolve_credentials(execution)})
-    if args.name_resolver_config:
-        source = Path(args.name_resolver_config).expanduser()
-        if not source.is_absolute() or source.is_symlink() or not source.is_file():
-            raise ValueError("--name-resolver-config must be an existing absolute regular file")
-        try:
-            parsed_resolver = tomllib.loads(source.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
-            raise ValueError(f"invalid name-resolver TOML configuration: {source}: {error}") from error
-        _validate_name_resolver_config(parsed_resolver)
     if args.workspace_root is None:
         args.workspace_root = str(read_workspace_root(Path(args.install_root)))
     args.workspace_root = str(_validate_workspace_root(args.workspace_root, Path(args.install_root)))
@@ -1012,8 +848,6 @@ def validate_options(args: argparse.Namespace) -> None:
         raise ValueError("Link Relay options require --phone-access link")
     if args.service_scope != "none" and shutil.which("systemctl") is None:
         raise ValueError("the managed App Server Host requires systemctl; install on a systemd host or use an explicit staging scope")
-    validate_email_options(args)
-    validate_configured_services(args)
 
 
 def _validate_workspace_root(value: object, install_root: Path) -> Path:
@@ -1161,77 +995,14 @@ def _validate_link_url(value: object) -> str:
     return value.rstrip("/")
 
 
-def _email_candidate(args):
-    fields = {'preset': 'email_preset', 'host': 'email_host', 'recipient': 'email_recipient',
-              'username': 'email_username', 'port': 'email_port', 'security': 'email_security',
-              'password_env': 'email_password_env', 'password_file': 'email_password_file'}
-    candidate = {'enabled': True, 'provider': args.email_binding}
-    candidate.update({key: getattr(args, option) for key, option in fields.items()
-                      if getattr(args, option) is not None})
-    if hasattr(args, '_email_password'):
-        if args.email_password_env is not None:
-            raise ValueError('an interactive SMTP password must use a password file')
-        candidate.pop('password_file', None)
-        candidate['password'] = args._email_password
-    return parse_email_config(candidate)
 
 
-def validate_configured_services(args):
-    """Validate selected service settings before installation mutates files."""
-    layout = app_paths(args.install_root)
-    document = layout.configuration.read(required=False)
-    if args.email_binding is None and not getattr(args, '_clear_email', False) and 'notifications' in document:
-        from research_agent.integrations.email_config import parse_notification_config
-        email = parse_notification_config({'notifications': document['notifications']}, base_dir=layout.config)
-        if email['enabled']:
-            layout.configuration.resolve_credentials(email)
-    if not getattr(args, 'name_resolver_config', None) and 'name_resolver' in document:
-        _validate_name_resolver_config(document['name_resolver'])
 
 
-def validate_email_options(args: argparse.Namespace) -> None:
-    values = (args.email_preset, args.email_host, args.email_recipient, args.email_username,
-              args.email_port, args.email_security, args.email_password_env, args.email_password_file)
-    if args.email_binding is None:
-        if any(value is not None for value in values):
-            raise ValueError('email options require --email-binding')
-        return
-    candidate = _email_candidate(args)
-    args.email_port, args.email_security = candidate['port'], candidate['security']
-    if 'password_file' in candidate:
-        validate_password_file(candidate['password_file'])
 
 
-def _validate_email_address(value: object, label: str) -> None:
-    validate_email_address(value, label)
 
 
-def configure_notification_config(args: argparse.Namespace) -> dict[str, str]:
-    """Publish the email candidate to the primary config before deriving files."""
-    from coragent_packaging.installer._configuration import commit_sections
-    root = Path(args.install_root).expanduser().resolve()
-    layout = app_paths(root)
-    config_path = layout.email_config
-    if getattr(args, '_clear_email', False):
-        commit_sections(root, notifications={'email': {'enabled': False}}).materialize()
-        return {'status': 'disabled', 'path': str(config_path)}
-    if args.email_binding is None:
-        layout.materialize()
-        return {'status': 'preserved' if 'notifications' in layout.configuration.read() else 'not_configured',
-                'path': str(config_path)}
-    candidate = _email_candidate(args)
-    if 'password_file' in candidate:
-        password_file = validate_password_file(candidate['password_file'])
-        password = password_file.read_text().strip()
-        if not password:
-            raise ValueError('notifications.email.password_file must not be empty')
-        # Explicit imports become credentials, not references to disposable files.
-        candidate.pop('password_file')
-        candidate['password'] = password
-    commit_sections(root, notifications={'email': candidate}).materialize()
-    credential = candidate.get('password_env') or str(layout.generated / 'secrets/smtp-password')
-    return {'status': 'configured', 'binding': 'smtp', 'preset': candidate['preset'],
-            'credential': credential, 'path': str(config_path)}
 
 
 def _ensure_private_directory(path: Path) -> None:
@@ -1245,9 +1016,9 @@ def _ensure_private_directory(path: Path) -> None:
 
 def _write_private_text(path: Path, content: str) -> None:
     if path.is_symlink():
-        raise ValueError(f"notification file cannot be a symbolic link: {path}")
+        raise ValueError(f"configuration file cannot be a symbolic link: {path}")
     _ensure_private_directory(path.parent)
-    descriptor, temporary_name = tempfile.mkstemp(prefix=".notification-", dir=path.parent)
+    descriptor, temporary_name = tempfile.mkstemp(prefix=".configuration-", dir=path.parent)
     temporary = Path(temporary_name)
     try:
         os.fchmod(descriptor, 0o600)
@@ -1292,7 +1063,7 @@ def _validate_job_config(parsed: dict[str, object]) -> dict:
     catalogs = [json.loads((ROOT / path).read_text()) for path in declarations]
     packs_root = ROOT / 'packs'
     if packs_root.is_dir() and not packs_root.is_symlink():
-        for pack_manifest in sorted(packs_root.glob('*/pack.json')):
+        for pack_manifest in sorted(packs_root.glob('*/plugin.json')):
             if pack_manifest.is_symlink() or not pack_manifest.is_file():
                 continue
             pack_meta = json.loads(pack_manifest.read_text(encoding='utf-8'))
@@ -1329,23 +1100,8 @@ def _write_job_readiness(root: Path, result: dict) -> None:
     _write_private_config_bytes((json.dumps(result, indent=2) + "\n").encode(), record)
 
 
-def _validate_name_resolver_config(parsed: object) -> None:
-    """Use the same standalone contract shipped to scientific workers."""
-    from research_agent.bootstrap.name_resolver_config import parse_config
-    parse_config(parsed, package_root=ROOT)
 
 
-def _name_resolver_details(path: Path) -> dict[str, str]:
-    """Return an explicit readiness summary for an installed resolver file."""
-
-    parsed = tomllib.loads(path.read_text(encoding="utf-8"))
-    _validate_name_resolver_config(parsed)
-    backends = parsed.get("backends", {})
-    enabled = sorted(name for name, value in backends.items() if value.get("enabled", True))
-    return {
-        "enabled_backends": ",".join(enabled),
-        "automatic_lookup": "ready" if enabled else "unavailable",
-    }
 
 
 def _write_private_config_bytes(raw: bytes, destination: Path) -> None:
@@ -1375,38 +1131,21 @@ def _job_config_bytes(config: dict) -> bytes:
 
 
 def configure_backend_configs(args: argparse.Namespace) -> dict[str, dict[str, str]]:
-    """Apply explicit imports to the primary configuration, then derive inputs."""
+    """Import explicit execution configuration; plugin settings live in config.toml."""
     from coragent_packaging.installer._configuration import commit_sections
     root = Path(args.install_root).expanduser().resolve()
     layout = app_paths(root)
     document = layout.configuration.read(required=False)
-    updates = {}
     job_input = getattr(args, 'job_config', None)
-    resolver_input = getattr(args, 'name_resolver_config', None)
-    if job_input:
-        updates['execution'] = _read_config_input(job_input, kind='job')['execution']
-    if resolver_input:
-        updates['name_resolver'] = _read_config_input(resolver_input, kind='name-resolver')
+    updates = {'execution': _read_config_input(job_input, kind='job')['execution']} if job_input else {}
     candidate = {**document, **updates}
-    readiness = None
-    if 'execution' in candidate:
-        readiness = _validate_job_config({'execution': candidate['execution']})
-    if 'name_resolver' in candidate:
-        _validate_name_resolver_config(candidate['name_resolver'])
+    readiness = _validate_job_config({'execution': candidate['execution']}) if 'execution' in candidate else None
     commit_sections(root, **updates).materialize()
-    result = {}
-    for name, section, target, imported in (
-            ('job', 'execution', layout.job_config, job_input),
-            ('name_resolver', 'name_resolver', layout.resolver_config, resolver_input)):
-        result[name] = {'status': ('configured' if imported else 'preserved') if section in candidate else 'not_configured',
-                        'path': str(target)}
+    result = {'job': {'status': ('configured' if job_input else 'preserved') if 'execution' in candidate else 'not_configured',
+                      'path': str(layout.job_config)}}
     if readiness is not None:
         result['job'].update(sha256=hashlib.sha256(layout.job_config.read_bytes()).hexdigest(), readiness=readiness)
         _write_job_readiness(root, result['job'])
-    if 'name_resolver' in candidate:
-        result['name_resolver'].update(_name_resolver_details(layout.resolver_config))
-    else:
-        result['name_resolver'].update(enabled_backends='', automatic_lookup='unavailable')
     return result
 
 
@@ -1656,24 +1395,19 @@ def snapshot_install_configuration(root: Path, args: argparse.Namespace) -> dict
     snapshot_paths += [layout.locator, layout.marker, layout.config_file, layout.credentials,
         layout.remote_config, layout.host_state / 'server-id', layout.host_state / 'link.json',
         layout.host_state / 'host.token', layout.generated / 'web/auth.token',
-        layout.pi_config / 'models.json', layout.pi_config / 'auth.json', layout.email_config, layout.generated / 'secrets/service.env',
-        layout.generated / 'secrets/smtp-password', layout.job_config, layout.resolver_config,
+        layout.pi_config / 'models.json', layout.pi_config / 'auth.json', layout.generated / 'secrets/service.env',
+        layout.job_config,
         layout.generated / 'configuration-status.json']
     snapshot_paths += [layout.state / 'installation' / name for name in
         ('source-provenance.json', 'job-environments.json', 'job-readiness.json')]
-    generated_packs_root = layout.generated / 'packs'
+    generated_packs_root = layout.generated / 'plugins'
     if generated_packs_root.is_dir() and not generated_packs_root.is_symlink():
         snapshot_paths += sorted(
             path for path in generated_packs_root.rglob('*')
             if path.is_file() and not path.is_symlink()
         )
+    snapshot_paths += sorted(layout.plugins.glob('*.json'))
     paths = {str(path): _snapshot_file(path) for path in snapshot_paths}
-    external_password = getattr(args, "email_password_file", None)
-    if isinstance(external_password, str):
-        password_path = Path(external_password).expanduser()
-        if password_path.is_absolute() and password_path != app_paths(root).generated / 'secrets/smtp-password':
-            paths[str(password_path)] = _snapshot_file(password_path)
-
     services: dict[str, object] = {}
     instances = []
     if getattr(args, "service_scope", "none") != "none":
@@ -1699,11 +1433,6 @@ def snapshot_install_configuration(root: Path, args: argparse.Namespace) -> dict
         for path in releases_root.iterdir()
         if path.is_dir() and not path.is_symlink()
     ) if releases_root.is_dir() and not releases_root.is_symlink() else []
-    pack_ids = sorted(
-        path.name
-        for path in layout.packs.iterdir()
-        if path.is_dir() and not path.is_symlink()
-    ) if layout.packs.is_dir() and not layout.packs.is_symlink() else []
     package_home = root
     workspace_root = Path(args.workspace_root).expanduser().resolve()
     return {
@@ -1716,7 +1445,6 @@ def snapshot_install_configuration(root: Path, args: argparse.Namespace) -> dict
             "state": _snapshot_file(app_paths(root).install_state),
         },
         "release_ids": release_ids,
-        "pack_ids": pack_ids,
         "workspace_root": {
             "path": str(workspace_root),
             "existed": workspace_root.exists(),
@@ -1805,15 +1533,11 @@ def restore_install_configuration(root: Path, snapshot: dict[str, object], *, ac
             shutil.rmtree(path)
 
     layout = app_paths(root)
-    pack_ids = snapshot.get("pack_ids")
-    if isinstance(pack_ids, list) and layout.packs.is_dir() and not layout.packs.is_symlink():
-        original_packs = {item for item in pack_ids if isinstance(item, str)}
-        for path in layout.packs.iterdir():
-            if path.name in original_packs or path.is_symlink() or not path.is_dir():
-                continue
-            _make_tree_removable(path)
-            shutil.rmtree(path)
-    generated_packs_root = layout.generated / "packs"
+    # Revision bytes remain available to existing sessions; restore only selections.
+    for selector in layout.plugins.glob('*.json'):
+        if str(selector) not in files:
+            selector.unlink()
+    generated_packs_root = layout.generated / "plugins"
     if generated_packs_root.is_dir() and not generated_packs_root.is_symlink():
         recorded_files = set(files.keys()) if isinstance(files, dict) else set()
         for path in sorted(generated_packs_root.rglob("*"), reverse=True):
@@ -2249,7 +1973,6 @@ def _redeem_link_enrollment(relay_url: str, code: str, host_id: str) -> dict[str
 
 
 from coragent_packaging.installer._wizard_units import (
-    _notification_environment_directive,
     _selected_service_names,
     _service_working_directory,
     _systemd_quote,
@@ -2592,12 +2315,7 @@ def build_component_summary(
             "path": str(app_paths(root).job_config),
         },
         "qrun": backend_configs.get("qrun") if backend_configs else None,
-        "name_resolver": backend_configs.get("name_resolver") if backend_configs else {
-            "status": "preserved" if (app_paths(root).resolver_config).is_file() else "not_configured",
-            "path": str(app_paths(root).resolver_config),
-            "enabled_backends": "",
-            "automatic_lookup": "unavailable",
-        },
+
     }
 
 
@@ -2700,25 +2418,6 @@ def show_installed_summary(
                     field(f"{environment}/{backend}", result['status'], tone='success' if result['status'] == 'verified' else 'warning')
         if job_config.get("configuration_changed"):
             note("Job configuration changed from the previous installation; source and previous digests are recorded.", tone="warning")
-    resolver = components.get("name_resolver")
-    if isinstance(resolver, dict):
-        section("Chemical name resolution")
-        field("Config", resolver.get("path", "not configured"))
-        field(
-            "Status",
-            resolver.get("status", "not_configured"),
-            tone="success" if resolver.get("status") in {"configured", "preserved"} else "warning",
-        )
-        field("Enabled backends", resolver.get("enabled_backends") or "none")
-        field(
-            "Automatic lookup",
-            resolver.get("automatic_lookup", "unavailable"),
-            tone="success" if resolver.get("automatic_lookup") == "ready" else "warning",
-        )
-        note(
-            "chemical.name.resolve@1 is registered independently; automatic lookup requires an enabled backend in this file.",
-            tone="muted",
-        )
 
 
 def _show_service(value: object) -> None:
@@ -2791,14 +2490,11 @@ def show_dry_run(args: argparse.Namespace) -> None:
     scientific = _job_install.plan(args)
     if scientific['settings'] is not None:
         _validate_job_config(_job_install.contract().configuration_document(scientific['settings']))
-    validate_email_options(args)
-    validate_configured_services(args)
     plan = {key: getattr(args, key) for key in (
         "install_root", "config", "config_dir", "workspace_root", "source_root", "coragent_repo",
         "coragent_ref", "coragent_commit", "job_config", "agent_config_dir",
         "with_web", "with_link_relay", "service_scope", "phone_access",
     )}
-    plan["email"] = "configured" if args.email_binding else "preserve existing or disabled"
     plan["source"] = 'package' if args.package_manifest else "local" if args.source_root else "github"
     plan['package_manifest'] = args.package_manifest
     plan["with_web"] = True if args.with_web is None else args.with_web
@@ -2807,9 +2503,9 @@ def show_dry_run(args: argparse.Namespace) -> None:
     plan["web_auth_token"] = "[REDACTED]" if args.web_auth_token else None
     plan["link_enrollment_code"] = "[REDACTED]" if args.link_enrollment_code else None
     plan["core_only"] = bool(getattr(args, "core_only", False))
-    plan["packs"] = list(args.pack or [])
+    plan["plugins"] = list(args.plugin or [])
     plan["decoupled_commands"] = {
-        "pack": "./install.sh pack <list|install|remove>",
+        "pack": "./install.sh plugin <list|install|remove>",
         "qrun": "./install.sh qrun <install|status|remove|export>",
         "compute": "./install.sh compute <attach|detach|list|prepare|verify|verify-tri>",
     }
@@ -2879,6 +2575,14 @@ def main(argv: list[str] | None = None) -> int:
             from research_agent.bootstrap.session_guard import guard_installation_upgrade
             writer_guard.enter_context(guard_installation_upgrade(installation_root))
 
+        installed_plugins = []
+        if args.plugin:
+            # Publish verified plugin selections under the same rollback boundary
+            # before acceptance discovers their catalogs and adapters.
+            _begin_cutover()
+            source_root = Path(args.source_root).expanduser().resolve() if args.source_root else ROOT
+            for spec in args.plugin:
+                installed_plugins.append(_plugins.install_plugin(installation_root, spec, source_root=source_root))
         if job_plan.get('qrun'):
             # Fence old clients before stopping/replacing their queue. Acceptance
             # Jobs below may use the new handler while publication is still staged.
@@ -2893,11 +2597,7 @@ def main(argv: list[str] | None = None) -> int:
         backend_configs = _job_install.publish(args._prepared_job_plan)
         from coragent_packaging.installer.install_package import activate_prepared_package
         installed = activate_prepared_package(installation_root, installed, guarded=False)
-        installed_packs = []
-        pack_source_root = Path(args.source_root).expanduser().resolve() if args.source_root else ROOT
-        for pack_spec in list(args.pack or []):
-            installed_packs.append(_packs.install_pack(installation_root, pack_spec, source_root=pack_source_root))
-        installed["packs"] = installed_packs
+        installed["plugins"] = installed_plugins
         if installed.get('provenance_data'):
             _write_private_config_bytes((json.dumps(installed['provenance_data'], indent=2) + '\n').encode(), Path(installed['provenance']))
         install_uninstaller(installation_root, package)
@@ -2926,8 +2626,6 @@ def main(argv: list[str] | None = None) -> int:
                 web_token_path=Path(args.web_auth_token_file).expanduser() if args.web_auth_token_file else None,
                 web_token_value=args.web_auth_token,
             )
-            activity.update("Configuring email notifications")
-            notifications = configure_notification_config(args)
             activity.update("Installing backend configuration")
             activity.update("Verifying declared execution environments")
             verify_job_bindings(args, installed, backend_configs)
@@ -2983,7 +2681,6 @@ def main(argv: list[str] | None = None) -> int:
             "uninstaller": installed.get("uninstaller"),
             "services": services,
             "credentials": credentials,
-            "notifications": notifications,
             "backend_configs": backend_configs,
             "workspace_config": workspace_config,
             "service_config": service_config,
@@ -3006,7 +2703,6 @@ def main(argv: list[str] | None = None) -> int:
             f"with_web={bool(args.with_web)}",
             f"service_scope={args.service_scope}",
             f"job_config={backend_configs.get('job', {}).get('status', 'not_configured')}",
-            f"name_resolver_config={backend_configs.get('name_resolver', {}).get('status', 'not_configured')}",
             f"phone_manifest={phone_connection.get('manifest', '') if isinstance(phone_connection, dict) else ''}",
             f"model_configuration={model_configuration.get('status', 'unknown') if isinstance(model_configuration, dict) else 'unknown'}",
             f"web_token_file={credentials.get('web_http', {}).get('path', '') if isinstance(credentials.get('web_http'), dict) else ''}",

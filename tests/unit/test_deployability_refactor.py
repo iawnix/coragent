@@ -214,7 +214,7 @@ def test_config_plaintext_secret_permission_and_settings_projection(tmp_path: Pa
 def test_lightweight_requirements_python_binding_schema_and_probe():
     custom_py = {"manager": "custom", "executable": str(Path(sys.executable).resolve()), "verification": "requirements"}
     document = {"execution": execution_config("cluster", {
-        "cluster": {
+        "cluster": {'handler': ['qrun', 'handler'],
             "executor": "qrun", "transport": "local", "work_root": "/srv/jobs",
             "bindings": {"custom_sci": {"python": custom_py}},
         }

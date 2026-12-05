@@ -100,7 +100,7 @@ def test_core_package_build_is_deterministic_and_installs_app_server_payload(tmp
     assert not (install_root / ".pi/session-host").exists()
     assert (package_root / "agent/apps/agent/main.mjs").is_file()
     assert not (package_root / "phone").exists()
-    resolver_config = app_paths(install_root).resolver_config
+    resolver_config = (app_paths(install_root).generated / 'plugins/chemical/name-resolver.toml')
     assert not resolver_config.exists()
     assert 'name_resolver' not in app_paths(install_root).configuration.read()
 
@@ -137,19 +137,21 @@ def test_preparing_a_release_does_not_publish_runtime_config_or_current(tmp_path
         built = build_package(output_dir=tmp_path/(marker+'-package'),agent_manifest_path=agent,
                               allow_dirty=True,include_web=False)
         manifests.append(Path(built['manifest']))
-    app_paths(root).configuration.update(name_resolver={
-        'default_resolver': 'opsin', 'backends': {'opsin': {'enabled': False}}})
+    app_paths(root).configuration.update(plugins={'chemical': {'name_resolver': {
+        'default_resolver': 'opsin', 'backends': {'opsin': {'enabled': False}}}}})
     original = install_package(manifests[0], None, root, allow_dirty=True)
+    from coragent_packaging.installer._plugins import install_plugin
+    install_plugin(root, Path(__file__).resolve().parents[2] / 'packs/chemical')
     current = (root/'current').readlink()
     runtime = (app_paths(root).state / 'installation/python/env.json').read_bytes()
-    resolver = (app_paths(root).resolver_config).read_bytes()
+    resolver = (app_paths(root).generated / 'plugins/chemical/name-resolver.toml').read_bytes()
     guard = acquire_directory_guard(root, root)
     try:
         candidate = install_package(manifests[1], None, root, allow_dirty=True, activate=False)
         assert candidate['prepared']
         assert (root/'current').readlink() == current
         assert (app_paths(root).state / 'installation/python/env.json').read_bytes() == runtime
-        assert (app_paths(root).resolver_config).read_bytes() == resolver
+        assert (app_paths(root).generated / 'plugins/chemical/name-resolver.toml').read_bytes() == resolver
     finally:
         os.close(guard)
     monkeypatch.setattr(_bootstrap, 'load_runtime_environment', lambda _:SimpleNamespace(_manifest_matches_spec=lambda *_:True))

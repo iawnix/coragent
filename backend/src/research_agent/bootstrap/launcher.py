@@ -104,7 +104,6 @@ class Installation:
     root: Path
     package_root: Path
     workspaces_root: Path
-    notification_config_default: Path
     runtime_home: Path
     runtime_manifest: Path
     env_root: Path
@@ -350,7 +349,6 @@ def resolve_installation(package_root: str | Path, install_root: str | Path) -> 
         root=root,
         package_root=expected_agent,
         workspaces_root=_configured_workspace_root(root),
-        notification_config_default=app_paths(root).email_config,
         runtime_home=runtime_home,
         runtime_manifest=runtime_home / "env.json",
         env_root=layout.env_root,
@@ -665,41 +663,6 @@ def configure_remote(installation: Installation) -> None:
     os.environ["CORAGENT_REMOTE_DISPLAY_TARGET"] = f"{host} · {scheduler}"
 
 
-def configure_notifications(installation: Installation) -> None:
-    """Bind optional email without inspecting secrets or contacting its provider."""
-    from research_agent.integrations.email_config import parse_notification_config
-
-    configured = os.environ.get("CORAGENT_NOTIFICATION_CONFIG")
-    default = installation.notification_config_default
-    if not configured:
-        status_path = default.parent / "configuration-status.json"
-        if status_path.is_file():
-            status = json.loads(status_path.read_text()).get("email", {})
-            if status.get("state") == "invalid":
-                os.environ["CORAGENT_NOTIFICATION_CONFIG"] = str(default)
-                os.environ["CORAGENT_NOTIFICATION_DISPLAY_TARGET"] = "configuration error"
-                print("CoRAgent: email configuration is invalid; email operations are unavailable.", file=sys.stderr)
-                return
-        if default.is_file():
-            configured = str(default)
-    if not configured:
-        os.environ.pop("CORAGENT_NOTIFICATION_CONFIG", None)
-        os.environ["CORAGENT_NOTIFICATION_DISPLAY_TARGET"] = "not configured"
-        return
-    os.environ["CORAGENT_NOTIFICATION_CONFIG"] = configured
-    try:
-        path = _require_config_file(configured, "CORAGENT_NOTIFICATION_CONFIG")
-        if stat.S_IMODE(path.stat().st_mode) & 0o077:
-            raise ValueError("email configuration must be private")
-        with path.open("rb") as handle:
-            email = parse_notification_config(tomllib.load(handle), base_dir=path.parent)
-    except (OSError, ValueError, CoRAgentHostError) as exc:
-        os.environ["CORAGENT_NOTIFICATION_DISPLAY_TARGET"] = "configuration error"
-        print(f"CoRAgent: email configuration is invalid ({type(exc).__name__}); "
-              "email operations are unavailable.", file=sys.stderr)
-        return
-    os.environ["CORAGENT_NOTIFICATION_CONFIG"] = str(path)
-    os.environ["CORAGENT_NOTIFICATION_DISPLAY_TARGET"] = email["recipient"] if email["enabled"] else "disabled"
 
 
 def _require_config_file(value: str, label: str) -> Path:
@@ -712,6 +675,7 @@ def _require_config_file(value: str, label: str) -> Path:
 def configure_process_environment(installation: Installation, workspace: Path, workspace_name: str) -> None:
     os.environ[PACKAGE_ROOT_OVERRIDE] = str(installation.package_root)
     os.environ["CORAGENT_INSTALL_ROOT"] = str(installation.root)
+    os.environ["CORAGENT_PLUGIN_CONFIG_ROOT"] = str(app_paths(installation.root).generated / "plugins")
     os.environ["CORAGENT_CONFIG"] = str(paths(installation.root).config_file)
     os.environ["CORAGENT_CREDENTIALS_FILE"] = str(paths(installation.root).credentials)
     if installation.job_config_default:
@@ -744,6 +708,7 @@ def configure_host_process_environment(installation: Installation) -> None:
     """Configure the installation-wide environment used by the Host process."""
     os.environ[PACKAGE_ROOT_OVERRIDE] = str(installation.package_root)
     os.environ["CORAGENT_INSTALL_ROOT"] = str(installation.root)
+    os.environ["CORAGENT_PLUGIN_CONFIG_ROOT"] = str(app_paths(installation.root).generated / "plugins")
     os.environ["CORAGENT_CONFIG"] = str(paths(installation.root).config_file)
     os.environ["CORAGENT_CREDENTIALS_FILE"] = str(paths(installation.root).credentials)
     if installation.job_config_default:
@@ -1341,6 +1306,7 @@ def launch(argv: list[str], *, package_root: str | Path, install_root: str | Pat
     if request.remote_host is not None and (request.host or request.gateway):
         raise CoRAgentHostError("SSH terminal options are only valid for the default workspace client", exit_code=2)
     os.environ["CORAGENT_INSTALL_ROOT"] = str(installation.root)
+    os.environ["CORAGENT_PLUGIN_CONFIG_ROOT"] = str(app_paths(installation.root).generated / "plugins")
     os.environ["CORAGENT_CONFIG"] = str(paths(installation.root).config_file)
     os.environ["CORAGENT_CREDENTIALS_FILE"] = str(paths(installation.root).credentials)
     if installation.job_config_default:
@@ -1389,7 +1355,6 @@ def launch(argv: list[str], *, package_root: str | Path, install_root: str | Pat
         except RuntimeEnvironmentError as exc:
             raise CoRAgentHostError(str(exc)) from exc
         configure_remote(installation)
-        configure_notifications(installation)
         if request.remote_host is not None:
             _validate_remote_terminal_request(request)
             workspace = prepare_remote_terminal_cwd(installation, request.workspace_name)
@@ -1413,7 +1378,6 @@ def launch(argv: list[str], *, package_root: str | Path, install_root: str | Pat
         raise CoRAgentHostError(str(exc)) from exc
     configure_remote(installation)
     if request.host:
-        configure_notifications(installation)
         host_workspace, _state_root = _prepare_host_state(installation)
         configure_host_process_environment(installation)
         descriptors: list[int] = []

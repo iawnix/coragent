@@ -189,7 +189,7 @@ legacy selector alias, or second editable target table. The durable Task and dis
 work under the previous version. New-version Jobs preserve original routes; this is not conversion of old receipts.
 
 The [execution-platforms skill](../skills/core/execution-platforms/SKILL.md) owns selection, environments,
-storage and handoff. [batch-schedulers](../skills/core/batch-schedulers/SKILL.md) owns scheduler commands.
+storage and handoff. [batch-schedulers](../packs/batch-schedulers/batch-schedulers/SKILL.md) owns scheduler commands.
 TRI deployment/maintenance lives in [ordinary operations documentation](TRI_OPERATIONS.md).
 On CentOS 7, Qrun portable mode still uses CPU affinity and RSS sampling, not cgroup hard isolation.
 Its lifecycle remains independent of PBS. This source refactor does not register or redeploy production hosts.

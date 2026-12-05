@@ -59,8 +59,8 @@ def generated(root: Path) -> dict[Path, str]:
 
     packs_root = root / "packs"
     if packs_root.is_dir():
-        for pack_dir in sorted(p for p in packs_root.iterdir() if p.is_dir() and (p / "pack.json").is_file()):
-            manifest = json.loads((pack_dir / "pack.json").read_text())
+        for pack_dir in sorted(p for p in packs_root.iterdir() if p.is_dir() and (p / "plugin.json").is_file()):
+            manifest = json.loads((pack_dir / "plugin.json").read_text())
             _update_declarations(
                 pack_dir,
                 manifest.get("environments", []),
