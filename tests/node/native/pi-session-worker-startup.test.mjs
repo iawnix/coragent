@@ -223,7 +223,20 @@ test("real worker terminal isolates monitor refresh, command feedback and task c
       assert.equal(component.editor.getText(),"timer draft");
       submit("/thinking off");await waitFor(()=>text().includes("Thinking level: off"));await back();
       submit("/compact");await waitFor(()=>text().includes("Nothing to compact."));await back();
-      submit("/reload");await waitFor(()=>text().includes("Reloaded model configuration"));await back();
+      // Reload may refresh a large catalog while other test processes are
+      // busy. Inspect the actual frame when the transient success notice is
+      // emitted, rather than racing its three-second expiry with polling.
+      let reloadFrame;
+      const showStatus = component.ui.showStatus;
+      component.ui.showStatus = (message, ...args) => {
+        showStatus(message, ...args);
+        if (message === "Reloaded model configuration and credentials.") reloadFrame = text();
+      };
+      try {
+        submit("/reload");await waitFor(()=>reloadFrame !== undefined,10000);
+        assert.match(reloadFrame,/Reloaded model configuration/);
+      } finally { component.ui.showStatus = showStatus; }
+      await back();
       assert.equal(modelRequests,0);
       const pastedInput="请检查这份本地测试资料。\n"+"中文长消息与约束保持完整。".repeat(300);
       terminal.sendInput("\x05");terminal.sendInput("\x15");
