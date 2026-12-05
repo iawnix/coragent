@@ -27,12 +27,20 @@ from research_agent.jobs.config_contract import (
     configured_targets,
     default_target,
     load_job_config,
+    target_identity,
     validate_job_config,
 )
-from coragent_packaging.installer import _job_acceptance, _job_install, verify_tri_nodes
+from coragent_packaging.installer import _configuration, _job_acceptance, _job_install, verify_tri_nodes
 
 ROOT = Path(__file__).resolve().parents[3]
 _PLUGIN_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+
+
+def _active_package_root(layout) -> Path:
+    installed = layout.current / "agent"
+    if (installed / "package.json").is_file():
+        return installed.resolve()
+    return ROOT
 
 
 def _validate_plugin_name(raw: str) -> str:
@@ -125,7 +133,8 @@ def parse_args(argv: list[str] | None = None) -> tuple[argparse.Namespace, list[
     prep.add_argument("--job-conda", action="append", default=None, metavar="PLATFORM/ENTRY=/abs/conda")
     prep.add_argument("--job-software-root", action="append", default=None, metavar="PLATFORM/ENTRY=/abs/store")
     prep.add_argument("--verify-job-target", action="append", default=None, metavar="PLATFORM/ENTRY")
-    prep.add_argument("--offline-job-cache", help="Offline Conda/pip package cache directory.")
+    prep.add_argument("--job-offline", action="store_true", help="Provision Conda environments strictly offline using local caches.")
+    prep.add_argument("--job-check-timeout", type=int, default=180, help="Acceptance check timeout in seconds.")
     prep.add_argument("--source-root", help="Source checkout root containing packs/ (defaults to current checkout).")
     prep.add_argument("--conda-root", help="Optional local Conda root.")
     prep.add_argument("--dry-run", action="store_true")
@@ -165,8 +174,8 @@ def _attach_compute(args: argparse.Namespace) -> int:
     all_targets = configured_targets(validated)
     attached_targets = sorted(
         target_name
-        for target_name, target in all_targets.items()
-        if target.get("platform") in attached_platforms or target_name.split("/", 1)[0] in attached_platforms
+        for target_name in all_targets
+        if target_identity(target_name)["platform"] in attached_platforms
     )
 
     if args.dry_run:
@@ -183,33 +192,33 @@ def _attach_compute(args: argparse.Namespace) -> int:
         print(json.dumps(payload, indent=2))
         return 0
 
-    layout.initialize()
-    previous_bytes = destination.read_bytes() if destination.is_file() else None
-    layout.execution_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-    os.chmod(layout.execution_dir, 0o700)
     normalized_content = toml_text({"execution": fragment})
     verification_report = None
-    try:
-        atomic_write(destination, normalized_content)
-        layout.materialize(strict=True)
-        if args.verify:
-            with tempfile.TemporaryDirectory(prefix="coragent-compute-attach-verify-") as tmpdir:
-                verification_report = _job_acceptance.accept(
-                    layout.job_config, ROOT, Path(tmpdir) / "jobs", attached_targets, args.timeout,
-                )
-            failed = [
-                name for name, row in verification_report.get("targets", {}).items()
-                if row.get("status") != "execution_verified"
-            ]
-            if failed:
-                raise ValueError(f"compute environment verification failed for targets: {', '.join(failed)}")
-    except Exception:
-        if previous_bytes is not None:
-            atomic_write(destination, previous_bytes.decode("utf-8"))
-        else:
-            destination.unlink(missing_ok=True)
-        layout.materialize(strict=False)
-        raise
+    with _configuration.locked_publication(layout.root) as locked:
+        previous_bytes = destination.read_bytes() if destination.is_file() else None
+        locked.execution_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        os.chmod(locked.execution_dir, 0o700)
+        try:
+            atomic_write(destination, normalized_content)
+            locked.materialize(strict=True)
+            if args.verify:
+                package_root = _active_package_root(locked)
+                with tempfile.TemporaryDirectory(prefix="coragent-compute-attach-verify-") as tmpdir:
+                    verification_report = _job_acceptance.accept(
+                        locked.job_config, package_root, Path(tmpdir) / "jobs", attached_targets, args.timeout,
+                    )
+                failed = [
+                    name for name, row in verification_report.get("targets", {}).items()
+                    if row.get("status") != "execution_verified"
+                ]
+                if failed:
+                    raise ValueError(f"compute environment verification failed for targets: {', '.join(failed)}")
+        except BaseException:
+            if previous_bytes is not None:
+                atomic_write(destination, previous_bytes.decode("utf-8"))
+            else:
+                destination.unlink(missing_ok=True)
+            raise
 
     payload = {
         "ok": True,
@@ -257,14 +266,14 @@ def _detach_compute(args: argparse.Namespace) -> int:
         print(json.dumps(payload, indent=2))
         return 0
 
-    previous_bytes = destination.read_bytes()
-    try:
-        destination.unlink()
-        layout.materialize(strict=True)
-    except Exception:
-        atomic_write(destination, previous_bytes.decode("utf-8"))
-        layout.materialize(strict=False)
-        raise
+    with _configuration.locked_publication(layout.root) as locked:
+        previous_bytes = destination.read_bytes()
+        try:
+            destination.unlink()
+            locked.materialize(strict=True)
+        except BaseException:
+            atomic_write(destination, previous_bytes.decode("utf-8"))
+            raise
 
     payload = {
         "ok": True,
@@ -342,12 +351,7 @@ def main(argv: list[str] | None = None) -> int:
         if "--package-root" not in forwarded and not any(a.startswith("--package-root=") for a in forwarded):
             if "-h" not in forwarded and "--help" not in forwarded:
                 forwarded = ["--package-root", str(ROOT), *forwarded]
-        old_argv = sys.argv
-        try:
-            sys.argv = ["verify_tri_nodes.py", *forwarded]
-            return int(verify_tri_nodes.main())
-        finally:
-            sys.argv = old_argv
+        return int(verify_tri_nodes.main(forwarded))
 
     if args.action == "attach":
         return _attach_compute(args)
@@ -373,11 +377,11 @@ def main(argv: list[str] | None = None) -> int:
                 "scientific_execution": _job_install.preview(plan),
             }, indent=2))
             return 0
-        layout.initialize()
-        prepared = _job_install.prepare(plan, args, package, sys.executable)
-        _job_install.assert_inputs_unchanged(prepared)
-        published = _job_install.publish(prepared)
-        _job_install.verify_publication(prepared, sys.executable, timeout=180)
+        with _configuration.locked_publication(layout.root):
+            prepared = _job_install.prepare(plan, args, package, sys.executable)
+            _job_install.assert_inputs_unchanged(prepared)
+            published = _job_install.publish(prepared)
+            _job_install.verify_publication(prepared, sys.executable, timeout=args.job_check_timeout)
         payload = {
             "ok": True,
             "install_root": str(layout.root),
@@ -399,8 +403,9 @@ def main(argv: list[str] | None = None) -> int:
         targets = list(args.target or sorted(configured_targets(settings)))
         if not targets:
             raise ValueError("no execution targets configured to verify")
+        package_root = _active_package_root(layout)
         with tempfile.TemporaryDirectory(prefix="coragent-compute-verify-") as tmpdir:
-            report = _job_acceptance.accept(config_path, ROOT, Path(tmpdir) / "jobs", targets, args.timeout)
+            report = _job_acceptance.accept(config_path, package_root, Path(tmpdir) / "jobs", targets, args.timeout)
         if args.json:
             print(json.dumps(report, indent=2))
         else:

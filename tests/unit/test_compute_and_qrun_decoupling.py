@@ -241,9 +241,10 @@ def test_pluggable_compute_attach_detach_list_and_zero_restart_hot_reload(tmp_pa
     assert listed_empty["targets"] == []
     assert listed_empty["job_config_active"] is False
 
-    # Plugin 1: concise [platforms.*] syntax.
+    # Plugin 1: concise [platforms.*] syntax (explicit default_platform for multi-platform clarity).
     node_a = tmp_path / "node_a.toml"
     node_a.write_text(
+        'default_platform = "node_a"\n'
         '[platforms.node_a]\n'
         'default_scheduler = "main"\n'
         'transport = "local"\n'
@@ -473,3 +474,168 @@ def test_qrun_install_failure_restores_operator_configuration(tmp_path: Path, mo
     assert calls == ["prepare", "rollback"]
     assert layout.config_file.read_bytes() == before
     assert not layout.job_config.exists()
+
+
+def test_effective_execution_unifies_dropins_for_qrun_verify_tri_and_job_install(tmp_path: Path):
+    from coragent_packaging.installer import verify_tri_nodes
+
+    inst_root = tmp_path / "inst"
+    layout = app_paths(inst_root).initialize()
+
+    # Attach two drop-ins without any default_platform -> must fail cleanly rather than silently guessing.
+    p1 = tmp_path / "p1.toml"
+    p1.write_text(
+        '[platforms.p1]\ndefault_scheduler = "qrun"\ntransport = "local"\n'
+        'storage.work_root = "/fixture/p1"\nschedulers.qrun.executor = "qrun"\n'
+        'submission = {resources = {cpus = 2, memory_mb = 1024}}\n',
+        encoding="utf-8",
+    )
+    p2 = tmp_path / "p2.toml"
+    p2.write_text(
+        '[platforms.p2]\ndefault_scheduler = "tri"\ntransport = "ssh"\nssh_host = "tri.example.test"\n'
+        'storage.work_root = "/fixture/p2"\nschedulers.tri.executor = "tri"\n'
+        'schedulers.tri.handler = ["/usr/bin/python3", "/opt/tri.py"]\n'
+        'submission = {resources = {cpus = 2, memory_mb = 1024}}\n',
+        encoding="utf-8",
+    )
+    assert install_compute.main(["attach", str(p1), "--install-root", str(inst_root), "--json"]) == 0
+    with pytest.raises(ValueError, match="explicit default_platform"):
+        install_compute.main(["attach", str(p2), "--install-root", str(inst_root), "--json"])
+
+    # Setting default_platform explicitly allows attaching p2.
+    p2.write_text('default_platform = "p1"\n' + p2.read_text(encoding="utf-8"), encoding="utf-8")
+    assert install_compute.main(["attach", str(p2), "--install-root", str(inst_root), "--json"]) == 0
+
+    # qrun status sees drop-in Qrun targets.
+    status_run = subprocess.run(
+        [sys.executable, "-B", str(INSTALLER_CLI), "install", "qrun", "status", "--install-root", str(inst_root), "--json"],
+        capture_output=True, text=True, check=True,
+    )
+    assert json.loads(status_run.stdout)["configured_qrun_targets"] == ["p1/qrun"]
+
+    # verify_tri_nodes reads config.toml + execution.d/ cleanly without KeyError.
+    tri_settings = verify_tri_nodes.settings_from_config(layout.config_file)
+    assert "p2/tri" in tri_settings["targets"]
+
+    # _job_install plan -> prepare (core_only) -> publish -> verify_publication succeeds with drop-ins
+    # and never duplicates drop-in platforms into config.toml.
+    args = install_wizard.parse_args(
+        ["--install-root", str(inst_root), "--core-only", "--non-interactive", "--yes"],
+        use_environment=False,
+    )
+    planned = _job_install.plan(args, ROOT)
+    assert planned["dropin_platforms"] == ["p1", "p2"]
+    assert planned["targets"] == []
+    prepared = _job_install.prepare(planned, args, ROOT, sys.executable)
+    assert prepared["readiness"]["status"] == "skipped_core_only"
+    published = _job_install.publish(prepared)
+    assert published["job"]["status"] == "configured"
+    assert "execution" not in layout.configuration.read()
+    _job_install.verify_publication(prepared, sys.executable, timeout=60)
+
+
+def test_core_only_skips_previously_managed_compute_provisioning(tmp_path: Path, monkeypatch):
+    inst_root = tmp_path / "inst"
+    layout = app_paths(inst_root).initialize()
+    store = tmp_path / "store"
+    binding = {
+        "manager": "conda",
+        "conda_executable": "/opt/conda/bin/conda",
+        "prefix": str(store / "wrapper-abc"),
+        "lock_ref": str(store / "locks/abc/wrapper.lock"),
+    }
+    layout.configuration.update(execution={
+        "schema_version": 2,
+        "default_platform": "local",
+        "platforms": {"local": {
+            "transport": "local",
+            "default_scheduler": "main",
+            "storage": {"work_root": str(tmp_path / "work")},
+            "schedulers": {"main": {"executor": "external", "handler": ["/bin/true"]}},
+            "submission": {"resources": {"cpus": 1, "memory_mb": 512}},
+            "bindings": {"xtb": {"command": "/usr/bin/true", "python": binding}},
+        }},
+    })
+    record_path = layout.state / _job_install.RECORD
+    record_path.parent.mkdir(parents=True, exist_ok=True)
+    record_path.write_text(json.dumps({
+        "schema_version": "coragent-job-install/1",
+        "environments": [{
+            "target": "local/main", "kind": "local", "profile": "wrapper",
+            "backends": ["xtb"], "binding": binding, "managed": True, "store": str(store),
+        }],
+    }), encoding="utf-8")
+
+    monkeypatch.setattr(_job_install, "invoke_target", lambda *a, **kw: pytest.fail("--core-only must never provision compute envs"))
+    args = install_wizard.parse_args(
+        ["--install-root", str(inst_root), "--core-only", "--non-interactive", "--yes"],
+        use_environment=False,
+    )
+    planned = _job_install.plan(args, ROOT)
+    assert planned["targets"] == []
+    assert all(not row.get("prepare") for row in planned["environments"])
+    prepared = _job_install.prepare(planned, args, ROOT, sys.executable)
+    assert prepared["readiness"]["status"] == "skipped_core_only"
+
+
+def test_resolve_job_config_path_enforces_single_source_symlinks_and_status(tmp_path: Path, monkeypatch):
+    from research_agent.jobs.config_contract import resolve_job_config_path
+
+    inst_root = tmp_path / "inst"
+    layout = app_paths(inst_root).initialize()
+    layout.generated.mkdir(parents=True, exist_ok=True)
+    layout.job_config.write_text("[execution]\nschema_version = 2\n", encoding="utf-8")
+
+    # CORAGENT_INSTALL_ROOT alone is never guessed as a job.toml path.
+    monkeypatch.delenv("CORAGENT_JOB_CONFIG", raising=False)
+    monkeypatch.delenv("CORAGENT_JOB_CONFIG_DEFAULT", raising=False)
+    monkeypatch.setenv("CORAGENT_INSTALL_ROOT", str(inst_root))
+    with pytest.raises(ValueError, match="job_config_required"):
+        resolve_job_config_path(required=True)
+
+    # CORAGENT_JOB_CONFIG == CORAGENT_JOB_CONFIG_DEFAULT behaves as hot-reloadable default.
+    monkeypatch.setenv("CORAGENT_JOB_CONFIG_DEFAULT", str(layout.job_config))
+    monkeypatch.setenv("CORAGENT_JOB_CONFIG", str(layout.job_config))
+    assert resolve_job_config_path(required=True) == layout.job_config
+
+    # Invalid configuration-status.json surfaces execution_configuration_invalid.
+    (layout.generated / "configuration-status.json").write_text(
+        json.dumps({"execution": {"state": "invalid", "error": "broken"}}), encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="execution_configuration_invalid"):
+        resolve_job_config_path(required=True)
+    (layout.generated / "configuration-status.json").unlink()
+
+    # Removing generated/job.toml cleanly returns job_config_required even when CORAGENT_JOB_CONFIG echoed the default.
+    layout.job_config.unlink()
+    with pytest.raises(ValueError, match="job_config_required"):
+        resolve_job_config_path(required=True)
+
+    # Symlink job.toml is rejected.
+    target = tmp_path / "real.toml"
+    target.write_text("[execution]\n", encoding="utf-8")
+    layout.job_config.symlink_to(target)
+    with pytest.raises(ValueError, match="cannot be a symlink"):
+        resolve_job_config_path(required=True)
+
+
+def test_wizard_rollback_removes_newly_installed_packs_and_generated_pack_configs(tmp_path: Path):
+    inst_root = tmp_path / "inst"
+    layout = app_paths(inst_root).initialize()
+    args = install_wizard.parse_args(
+        ["--install-root", str(inst_root), "--service-scope", "none", "--non-interactive", "--yes"],
+        use_environment=False,
+    )
+    snapshot = install_wizard.snapshot_install_configuration(inst_root, args)
+
+    # Simulate pack installation + generated pack config after snapshot.
+    new_pack = layout.packs / "demo"
+    new_pack.mkdir(parents=True)
+    (new_pack / "pack.json").write_text("{}\n", encoding="utf-8")
+    gen_pack = layout.generated / "packs" / "demo"
+    gen_pack.mkdir(parents=True)
+    (gen_pack / "demo.toml").write_text("secret = 'x'\n", encoding="utf-8")
+
+    install_wizard.restore_install_configuration(inst_root, snapshot, activate_services=False)
+    assert not new_pack.exists()
+    assert not gen_pack.exists()

@@ -18,7 +18,9 @@ from research_agent.foundation.transactions import TransactionCoordinator, works
 _JOB_ID = re.compile(r"^job_[1-9][0-9]*$")
 
 
-_JOB_MANAGERS: dict[tuple[str, str], JobManager] = {}
+_JOB_MANAGERS: dict[str, JobManager] = {}
+_JOB_MANAGERS_MAX = 16
+
 
 def _job_config_path() -> Path:
     from research_agent.jobs.config_contract import resolve_job_config_path
@@ -26,15 +28,24 @@ def _job_config_path() -> Path:
 
 
 def _job_manager(root: Path) -> JobManager:
+    import tomllib
+    from research_agent.jobs.config import platforms_from_settings
+    from research_agent.jobs.config_contract import validate_job_config
+
     config = _job_config_path()
-    key = (str(root), hashlib.sha256(config.read_bytes()).hexdigest())
-    if key not in _JOB_MANAGERS:
+    raw = config.read_bytes()
+    digest = hashlib.sha256(raw).hexdigest()
+    cached = _JOB_MANAGERS.get(digest)
+    if cached is None:
         try:
-            platforms, default = platforms_from_config(config)
+            settings = validate_job_config(tomllib.loads(raw.decode("utf-8")))
+            platforms, default = platforms_from_settings(settings)
         except (OSError, TypeError, ValueError) as exc:
             raise ValueError(f"invalid job runtime configuration: {config}: {exc}") from exc
-        _JOB_MANAGERS[key] = JobManager(platforms, default=default)
-    cached = _JOB_MANAGERS[key]
+        if len(_JOB_MANAGERS) >= _JOB_MANAGERS_MAX:
+            _JOB_MANAGERS.pop(next(iter(_JOB_MANAGERS)))
+        cached = JobManager(platforms, default=default)
+        _JOB_MANAGERS[digest] = cached
     return JobManager(cached.platforms, default=cached.default)
 
 

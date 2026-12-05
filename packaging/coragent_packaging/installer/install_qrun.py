@@ -16,7 +16,7 @@ import os
 import tempfile
 import tomllib
 
-from research_agent.bootstrap.layout import paths as app_paths
+from research_agent.bootstrap.layout import load_execution_dropins, paths as app_paths
 from research_agent.jobs.config_contract import configuration_document, validate_job_config
 from coragent_packaging.installer import _configuration, _qrun_install
 
@@ -172,11 +172,10 @@ def _load_execution_settings(layout, job_config: str | None):
     if job_config:
         raw = Path(job_config).expanduser().read_text(encoding="utf-8")
         return validate_job_config(tomllib.loads(raw))
-    doc = layout.configuration.read(required=False)
-    if "execution" not in doc:
+    effective = layout.effective_execution(resolve_credentials=True)
+    if effective is None:
         return None
-    resolved = layout.configuration.resolve_credentials(doc["execution"])
-    return validate_job_config({"execution": resolved})
+    return validate_job_config({"execution": effective})
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -263,14 +262,33 @@ def main(argv: list[str] | None = None) -> int:
             payload = {"ok": True, "install_root": str(layout.root), "qrun_pools": [], "message": "no managed Qrun pools selected"}
             print(json.dumps(payload, indent=2) if args.json else payload["message"])
             return 0
+        dropin_platforms = {
+            name for _, frag in load_execution_dropins(layout.execution_dir) for name in frag["platforms"]
+        }
+        managed_dropin_targets = [
+            target for pool in pools for target in pool.get("targets", [])
+            if target.split("/", 1)[0] in dropin_platforms
+        ]
+        if managed_dropin_targets:
+            raise ValueError(
+                "cannot rewrite handler paths for platforms owned by execution.d/ drop-ins "
+                f"({', '.join(sorted(managed_dropin_targets))}); deploy them with 'install.sh qrun install --standalone' "
+                "or move their [execution.platforms.*] definition into config.toml"
+            )
         plan_value = {"install_root": str(layout.root), "settings": settings, "qrun": pools}
         with _configuration.locked_publication(layout.root):
             transaction = _qrun_install.prepare(plan_value, args, ROOT)
             try:
                 document = configuration_document(plan_value["settings"])
+                execution_for_config = dict(document["execution"])
+                execution_for_config["platforms"] = {
+                    name: body for name, body in execution_for_config["platforms"].items()
+                    if name not in dropin_platforms
+                }
                 # commit_sections restores credential references and redacts secrets;
                 # materialize projects config.toml plus execution.d into job.toml.
-                _configuration.commit_sections(layout.root, execution=document["execution"])
+                if execution_for_config["platforms"]:
+                    _configuration.commit_sections(layout.root, execution=execution_for_config)
                 layout.materialize(strict=True)
                 _qrun_install.commit(transaction)
             except BaseException:

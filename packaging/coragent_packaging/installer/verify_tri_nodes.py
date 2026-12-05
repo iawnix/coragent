@@ -27,9 +27,11 @@ from research_agent.jobs.config_contract import validate_job_config, configurati
 def settings_from_config(config):
     document = tomllib.loads(config.read_text())
     if 'schema_version' in document:
-        from research_agent.configuration.configuration import Configuration
-        operator = Configuration(config)
-        document = {'execution': operator.resolve_credentials(operator.read()['execution'])}
+        from research_agent.bootstrap.layout import paths as app_paths
+        effective = app_paths(config_file=config).effective_execution(resolve_credentials=True)
+        if effective is None:
+            raise ValueError('execution configuration is not configured in config.toml or execution.d/')
+        document = {'execution': effective}
     return validate_job_config(document)
 
 
@@ -49,7 +51,6 @@ def verify(config, package, directory, target, nodes, timeout, *, workers=4):
     report = {'schema_version': 'coragent-tri-node-readiness/1', 'target': target,
               'configuration_sha256': binding_digest(settings), 'coverage': 'selected_nodes_only',
               'unselected_nodes': 'not_verified', 'nodes': {}}
-    previous = {key: os.environ.get(key) for key in ('CORAGENT_JOB_CONFIG', 'CORAGENT_PACKAGE_ROOT')}
 
     def verify_one(node):
         node_dir = directory / node
@@ -60,35 +61,28 @@ def verify(config, package, directory, target, nodes, timeout, *, workers=4):
         document = configuration_document(candidate_settings)
         candidate = node_dir / 'config.toml'
         write_private(candidate, toml_bytes(document))
-        result = accept(candidate, package, node_dir / 'jobs', [target], timeout, expected_node=node)
+        try:
+            result = accept(candidate, package, node_dir / 'jobs', [target], timeout, expected_node=node)
+        finally:
+            # Never leave resolved TRI credentials on disk in the acceptance directory.
+            candidate.unlink(missing_ok=True)
         row = result['targets'][target]
         row['configuration_sha256'] = result['configuration_sha256']
-        if row['status'] == 'failed':
-            row['retained_config'] = str(candidate)
-        else:
-            candidate.unlink()
         return node, row
 
-    try:
-        max_workers = max(1, min(int(workers), len(nodes)))
-        if max_workers == 1:
-            results = [verify_one(node) for node in nodes]
-        else:
-            with ThreadPoolExecutor(max_workers=max_workers) as pool:
-                results = list(pool.map(verify_one, nodes))
-        for node, row in results:
-            report['nodes'][node] = row
-    finally:
-        for key, value in previous.items():
-            if value is None:
-                os.environ.pop(key, None)
-            else:
-                os.environ[key] = value
+    max_workers = max(1, min(int(workers), len(nodes)))
+    if max_workers == 1:
+        results = [verify_one(node) for node in nodes]
+    else:
+        with ThreadPoolExecutor(max_workers=max_workers) as pool:
+            results = list(pool.map(verify_one, nodes))
+    for node, row in results:
+        report['nodes'][node] = row
     write_private(directory / 'report.json', (json.dumps(report, indent=2) + '\n').encode())
     return report
 
 
-def main():
+def main(argv: list[str] | None = None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config', type=Path, required=True)
     parser.add_argument('--package-root', type=Path, required=True)
@@ -100,7 +94,7 @@ def main():
     parser.add_argument('--workers', type=int, default=4, help='Concurrent node verification workers')
     parser.add_argument('--allow-untested-backends', action='store_true',
                         help='Do not fail when custom backends without built-in profile checks are present')
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     from research_agent.jobs.config_contract import resolve_target
     selected = resolve_target(settings_from_config(args.config), {"platform": args.platform,
         **({"scheduler_entry": args.scheduler_entry} if args.scheduler_entry else {})}, scheduler="tri")

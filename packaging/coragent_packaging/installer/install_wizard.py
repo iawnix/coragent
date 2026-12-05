@@ -1661,6 +1661,12 @@ def snapshot_install_configuration(root: Path, args: argparse.Namespace) -> dict
         layout.generated / 'configuration-status.json']
     snapshot_paths += [layout.state / 'installation' / name for name in
         ('source-provenance.json', 'job-environments.json', 'job-readiness.json')]
+    generated_packs_root = layout.generated / 'packs'
+    if generated_packs_root.is_dir() and not generated_packs_root.is_symlink():
+        snapshot_paths += sorted(
+            path for path in generated_packs_root.rglob('*')
+            if path.is_file() and not path.is_symlink()
+        )
     paths = {str(path): _snapshot_file(path) for path in snapshot_paths}
     external_password = getattr(args, "email_password_file", None)
     if isinstance(external_password, str):
@@ -1693,6 +1699,11 @@ def snapshot_install_configuration(root: Path, args: argparse.Namespace) -> dict
         for path in releases_root.iterdir()
         if path.is_dir() and not path.is_symlink()
     ) if releases_root.is_dir() and not releases_root.is_symlink() else []
+    pack_ids = sorted(
+        path.name
+        for path in layout.packs.iterdir()
+        if path.is_dir() and not path.is_symlink()
+    ) if layout.packs.is_dir() and not layout.packs.is_symlink() else []
     package_home = root
     workspace_root = Path(args.workspace_root).expanduser().resolve()
     return {
@@ -1705,6 +1716,7 @@ def snapshot_install_configuration(root: Path, args: argparse.Namespace) -> dict
             "state": _snapshot_file(app_paths(root).install_state),
         },
         "release_ids": release_ids,
+        "pack_ids": pack_ids,
         "workspace_root": {
             "path": str(workspace_root),
             "existed": workspace_root.exists(),
@@ -1791,6 +1803,26 @@ def restore_install_configuration(root: Path, snapshot: dict[str, object], *, ac
                 continue
             _make_tree_removable(path)
             shutil.rmtree(path)
+
+    layout = app_paths(root)
+    pack_ids = snapshot.get("pack_ids")
+    if isinstance(pack_ids, list) and layout.packs.is_dir() and not layout.packs.is_symlink():
+        original_packs = {item for item in pack_ids if isinstance(item, str)}
+        for path in layout.packs.iterdir():
+            if path.name in original_packs or path.is_symlink() or not path.is_dir():
+                continue
+            _make_tree_removable(path)
+            shutil.rmtree(path)
+    generated_packs_root = layout.generated / "packs"
+    if generated_packs_root.is_dir() and not generated_packs_root.is_symlink():
+        recorded_files = set(files.keys()) if isinstance(files, dict) else set()
+        for path in sorted(generated_packs_root.rglob("*"), reverse=True):
+            if path.is_symlink():
+                path.unlink()
+            elif path.is_file() and str(path) not in recorded_files:
+                path.unlink()
+            elif path.is_dir() and not any(path.iterdir()):
+                path.rmdir()
 
     package_selection = snapshot.get("package_selection")
     if isinstance(package_selection, dict):

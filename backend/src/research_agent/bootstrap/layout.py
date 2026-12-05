@@ -74,18 +74,31 @@ def merge_execution_config(base_execution, dropins):
         merged = {'schema_version': 2, 'platforms': {}}
     merged.setdefault('schema_version', 2)
     platforms = dict(merged.get('platforms') or {})
+    default_platform = merged.get('default_platform')
+    default_source = 'config.toml' if default_platform else None
     for filename, fragment in dropins:
         for name, body in fragment['platforms'].items():
             if name in platforms:
                 raise ValueError(f'duplicate execution platform {name!r} in {filename}')
             platforms[name] = copy.deepcopy(body)
-        if not merged.get('default_platform') and fragment.get('default_platform'):
-            merged['default_platform'] = fragment['default_platform']
+        if fragment.get('default_platform'):
+            candidate_default = fragment['default_platform']
+            if default_platform and default_platform != candidate_default:
+                raise ValueError(
+                    f'conflicting default_platform {candidate_default!r} in {filename} '
+                    f'(already set to {default_platform!r} by {default_source})'
+                )
+            default_platform = candidate_default
+            default_source = filename
     merged['platforms'] = platforms
-    if not merged.get('default_platform') and platforms:
-        merged['default_platform'] = next(
-            (name for name, body in platforms.items() if isinstance(body, dict) and body.get('enabled', True)),
-            next(iter(platforms)),
+    if default_platform:
+        merged['default_platform'] = default_platform
+    elif len(platforms) == 1:
+        merged['default_platform'] = next(iter(platforms))
+    elif len(platforms) > 1:
+        raise ValueError(
+            'execution configuration with multiple platforms requires an explicit default_platform '
+            'in config.toml or an execution.d/*.toml file'
         )
     return merged
 
@@ -212,6 +225,15 @@ class AppLayout:
             except (OSError, ValueError):
                 pass
         return hashlib.sha256(os.fsencode(self.root)).hexdigest()[:16]
+
+    def effective_execution(self, *, resolve_credentials=False):
+        """Return the merged `[execution]` table from config.toml and execution.d/*.toml."""
+        document = self.configuration.read(required=False)
+        dropins = load_execution_dropins(self.execution_dir)
+        merged = merge_execution_config(document.get('execution'), dropins)
+        if merged is None:
+            return None
+        return self.configuration.resolve_credentials(merged) if resolve_credentials else merged
 
     def read_config(self):
         if self.marker.exists():

@@ -437,8 +437,29 @@ def validate_job_config(value):
     return _validate_execution_config(value)
 
 
+def _check_execution_status(candidate: Path) -> None:
+    if candidate.name != "job.toml":
+        return
+    status_path = candidate.parent / "configuration-status.json"
+    if not status_path.is_file() or status_path.is_symlink():
+        return
+    try:
+        execution = json.loads(status_path.read_text(encoding="utf-8")).get("execution")
+    except (OSError, ValueError):
+        return
+    if isinstance(execution, dict) and execution.get("state") == "invalid":
+        raise ValueError("execution_configuration_invalid: check config.toml and generated/configuration-status.json")
+
+
 def resolve_job_config_path(path=None, *, required=True):
-    """Resolve the active execution job.toml, supporting zero-restart drop-in attachment."""
+    """Resolve the active execution job.toml from one canonical source.
+
+    Precedence:
+      1. Explicit caller path, thread-scoped override, or CORAGENT_JOB_CONFIG
+         (when distinct from CORAGENT_JOB_CONFIG_DEFAULT).
+      2. Installation default CORAGENT_JOB_CONFIG_DEFAULT (hot-loaded when materialized).
+    """
+    default_env = (os.environ.get("CORAGENT_JOB_CONFIG_DEFAULT") or "").strip()
     configured = path if (isinstance(path, Path) or (isinstance(path, str) and path.strip())) else None
     if configured is None:
         scoped = getattr(_SCOPED_JOB_CONFIG, "path", None)
@@ -446,24 +467,25 @@ def resolve_job_config_path(path=None, *, required=True):
             configured = scoped
     if configured is None:
         env_configured = (os.environ.get("CORAGENT_JOB_CONFIG") or "").strip()
-        if env_configured:
+        if env_configured and env_configured != default_env:
             configured = env_configured
     if configured is not None:
         candidate = Path(configured).expanduser()
+        if candidate.is_symlink():
+            raise ValueError(f"job configuration cannot be a symlink: {candidate}")
+        _check_execution_status(candidate)
         if not candidate.is_file():
             if required:
                 raise ValueError(f"explicit job configuration is missing: {candidate}")
             return None
         return candidate
-    for fallback in (
-        (os.environ.get("CORAGENT_JOB_CONFIG_DEFAULT") or "").strip(),
-        str(Path(os.environ["CORAGENT_INSTALL_ROOT"]).expanduser() / "generated" / "job.toml")
-        if (os.environ.get("CORAGENT_INSTALL_ROOT") or "").strip() else "",
-    ):
-        if fallback:
-            candidate = Path(fallback).expanduser()
-            if candidate.is_file():
-                return candidate
+    if default_env:
+        candidate = Path(default_env).expanduser()
+        if candidate.is_symlink():
+            raise ValueError(f"job configuration cannot be a symlink: {candidate}")
+        _check_execution_status(candidate)
+        if candidate.is_file():
+            return candidate
     if required:
         raise ValueError("job_config_required: configure the installation job.toml explicitly")
     return None

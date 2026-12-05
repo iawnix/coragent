@@ -11,9 +11,7 @@ from .external import ExternalJobPlatform
 from .platform import ExecutionPlatform
 
 
-def platforms_from_config(path: str | Path | None = None) -> tuple[dict[str, ExecutionPlatform], str]:
-    configured = resolve_job_config_path(path, required=True)
-    settings = load_job_config(configured)
+def platforms_from_settings(settings) -> tuple[dict[str, ExecutionPlatform], str]:
     platforms = {}
     for name, target in configured_targets(settings).items():
         platform = ExternalJobPlatform(target, platform_name=name)
@@ -23,3 +21,8 @@ def platforms_from_config(path: str | Path | None = None) -> tuple[dict[str, Exe
         platform.target_config_digest = binding_digest(target)
         platforms[name] = platform
     return platforms, default_target(settings)
+
+
+def platforms_from_config(path: str | Path | None = None) -> tuple[dict[str, ExecutionPlatform], str]:
+    configured = resolve_job_config_path(path, required=True)
+    return platforms_from_settings(load_job_config(configured))

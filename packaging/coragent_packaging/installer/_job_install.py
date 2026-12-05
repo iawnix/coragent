@@ -153,9 +153,19 @@ def plan(args, package=ROOT):
     source_root = Path(args.source_root).expanduser().resolve() if getattr(args, 'source_root', None) else ROOT
     from coragent_packaging.installer._packs import resolve_preview_pack_dirs
     pack_dirs = resolve_preview_pack_dirs(getattr(args, 'pack', None), install_root=root, source_root=source_root)
-    raw = (read_input(args.job_config, inputs, required=True) if args.job_config else
-           toml_bytes({'execution': layout.configuration.resolve_credentials(document['execution'])})
-           if 'execution' in document else None)
+    from research_agent.bootstrap.layout import load_execution_dropins, merge_execution_config
+    dropins = load_execution_dropins(layout.execution_dir)
+    for filename, _ in dropins:
+        read_input(layout.execution_dir / filename, inputs, required=True)
+    dropin_platforms = sorted({name for _, fragment in dropins for name in fragment['platforms']})
+    if args.job_config:
+        supplied = tomllib.loads(read_input(args.job_config, inputs, required=True).decode())
+        merged = merge_execution_config(supplied.get('execution'), dropins) if dropins else supplied.get('execution')
+        raw = toml_bytes({'execution': merged}) if merged is not None else toml_bytes(supplied)
+    else:
+        effective = layout.effective_execution(resolve_credentials=True)
+        raw = toml_bytes({'execution': effective}) if effective is not None else None
+    previous_effective = layout.effective_execution(resolve_credentials=False)
     resolver = (read_input(args.name_resolver_config, inputs, required=True) if args.name_resolver_config
                 else toml_bytes(document['name_resolver']) if 'name_resolver' in document else None)
     if resolver is not None:
@@ -167,9 +177,11 @@ def plan(args, package=ROOT):
                 'qrun_state_dir', 'qrun_cpus', 'qrun_memory_mb', 'qrun_runtime')):
             raise ValueError('execution configuration required: the requested target is not configured')
         return {'schema_version': 'coragent-job-install/1', 'settings': None, 'qrun': [],
-                'environments': [], 'targets': [], 'inputs': inputs, 'resolver': resolver.decode() if resolver else None,
+                'environments': [], 'targets': [], 'inputs': inputs, 'dropin_platforms': dropin_platforms,
+                'resolver': resolver.decode() if resolver else None,
                 'resolver_bindings': [], 'pack_env_bindings': [], 'remote_resolvers': {}, 'configuration_source': 'not_configured',
-                'profiles': {}, 'install_root': str(root)}
+                'profiles': {}, 'install_root': str(root),
+                'previous_execution_sha256': execution_digest(previous_effective) if previous_effective is not None else None}
     settings = contract().validate_job_config(tomllib.loads(raw.decode()))
     settings = copy.deepcopy(settings)
     previous_raw = read_input(app_paths(root).state / RECORD, inputs)
@@ -182,16 +194,19 @@ def plan(args, package=ROOT):
             raise ValueError('incomplete managed environment record: ' + str(app_paths(root).state / RECORD))
         contract().validate_python(row['binding'])
     available = profiles(package, pack_dirs=pack_dirs, install_root=root)
-    selections = list(getattr(args, 'job_profile', None) or [])
+    core_only = bool(getattr(args, 'core_only', False))
+    selections = [] if core_only else list(getattr(args, 'job_profile', None) or [])
     # Scientific environments are provisioned only by an explicit maintenance request.
     # A managed selection persists across upgrades, provided its bindings have
     # not been edited by the operator since the last publication.
-    for row in previous['environments']:
-        target = settings['targets'].get(row['target'], {})
-        if row.get('managed') and all(target.get('backends', {}).get(backend, {}).get('python') == row['binding']
-                                     for backend in row['backends']):
-            if target.get('kind') == 'local':
-                selections.append(row['target'] + ':' + row['profile'])
+    # --core-only never provisions or verifies compute environments.
+    if not core_only:
+        for row in previous['environments']:
+            target = settings['targets'].get(row['target'], {})
+            if row.get('managed') and all(target.get('backends', {}).get(backend, {}).get('python') == row['binding']
+                                         for backend in row['backends']):
+                if target.get('kind') == 'local':
+                    selections.append(row['target'] + ':' + row['profile'])
     roots = assignments(getattr(args, 'job_software_root', None), '--job-software-root')
     condas = assignments(getattr(args, 'job_conda', None), '--job-conda')
     if (roots.keys() | condas.keys()) - settings['targets'].keys():
@@ -246,26 +261,33 @@ def plan(args, package=ROOT):
     identities = {(row['target'], row['profile']) for row in rows}
     rows.extend({**row, 'prepare': False} for row in previous['environments']
                 if (row['target'], row['profile']) not in identities)
-    selected_targets.update(name for name, target in settings['targets'].items() if target['kind'] == 'local')
+    if not core_only:
+        selected_targets.update(name for name, target in settings['targets'].items() if target['kind'] == 'local')
     if selected_targets - settings['targets'].keys():
         raise ValueError('verification target is not configured')
     resolver_bindings, pack_env_bindings, remote_resolvers = [], [], {}
-    from research_agent.foundation.packs import discover_pack_config_sections
+    from research_agent.foundation.packs import discover_pack_config_sections, validate_pack_config_section
     pack_sections = discover_pack_config_sections(package_root=package, install_root=root, pack_dirs=pack_dirs)
     pack_config_injections = []
-    if resolver is not None and 'name_resolver' in pack_sections:
-        pack_config_injections.append((pack_sections['name_resolver'], resolver, app_paths(root).resolver_config))
+    packs_doc = document.get('packs', {}) if isinstance(document.get('packs'), dict) else {}
     for section_name, section_spec in pack_sections.items():
-        if section_name == 'name_resolver':
+        pack_table = packs_doc.get(section_spec['pack_id'], {})
+        if isinstance(pack_table, dict) and section_name in pack_table:
+            raw_section = pack_table[section_name]
+        elif section_name == 'name_resolver' and resolver is not None:
+            raw_section = tomllib.loads(resolver.decode())
+        elif section_name in document:
+            raw_section = document[section_name]
+        else:
             continue
-        pack_table = document.get('packs', {}).get(section_spec['pack_id'], {})
-        if isinstance(pack_table, dict) and section_name in pack_table and isinstance(pack_table[section_name], dict):
-            filename = section_spec['generated_filename']
-            pack_config_injections.append((
-                section_spec,
-                toml_bytes(pack_table[section_name]),
-                app_paths(root).generated / 'packs' / section_spec['pack_id'] / filename,
-            ))
+        resolved_section = layout.configuration.resolve_credentials(raw_section)
+        validate_pack_config_section(section_name, resolved_section, spec=section_spec)
+        filename = section_spec['generated_filename']
+        pack_config_injections.append((
+            section_spec,
+            toml_bytes(resolved_section),
+            app_paths(root).generated / 'packs' / section_spec['pack_id'] / filename,
+        ))
     for section_spec, raw_bytes, local_path in pack_config_injections:
         env_var = section_spec.get('env_var')
         inject_backends = section_spec.get('inject_backends') or []
@@ -308,11 +330,12 @@ def plan(args, package=ROOT):
     pools = _qrun_install.plan(args, settings)
     return {'schema_version': 'coragent-job-install/1', 'settings': settings, 'qrun': pools,
             'environments': rows, 'targets': sorted(selected_targets), 'inputs': inputs,
+            'dropin_platforms': dropin_platforms, 'core_only': core_only,
             'resolver': resolver.decode() if resolver is not None else None, 'resolver_bindings': resolver_bindings,
             'pack_env_bindings': pack_env_bindings, 'remote_resolvers': remote_resolvers,
             'configuration_source': 'supplied' if args.job_config else 'preserved' if raw else 'generated',
             'profiles': available, 'install_root': str(root),
-            'previous_execution_sha256': execution_digest(document['execution']) if 'execution' in document else None}
+            'previous_execution_sha256': execution_digest(previous_effective) if previous_effective is not None else None}
 
 
 def execution_digest(execution):
@@ -429,6 +452,11 @@ def prepare(value, args, package, python):
             target['backends'][entry['backend']]['environment'][entry['env_var']] = str(staged_cfg)
     config = stage / 'job.toml'
     write_private(config, toml_bytes(contract().configuration_document(candidate)))
+    if value.get('core_only'):
+        value['readiness'] = {'status': 'skipped_core_only', 'targets': {}}
+        value['stage'] = str(stage)
+        value['package_root'] = str(package)
+        return value
     report = stage / 'readiness.json'
     command = [python, '-B', str(package / 'packaging/coragent_packaging/installer/_job_acceptance.py'), '--config', str(config),
                '--package-root', str(package), '--directory', str(stage / 'jobs'), '--report', str(report),
@@ -453,15 +481,27 @@ def publish(value):
     if value['resolver'] is not None:
         sections['name_resolver'] = tomllib.loads(value['resolver'])
     if value['settings'] is not None:
-        sections['execution'] = contract().configuration_document(value['settings'])['execution']
-    commit_sections(root, **sections).materialize()
+        dropin_set = set(value.get('dropin_platforms', []))
+        doc_exec = contract().configuration_document(value['settings'])['execution']
+        config_platforms = {k: v for k, v in doc_exec['platforms'].items() if k not in dropin_set}
+        if config_platforms:
+            exec_for_config = {**doc_exec, 'platforms': config_platforms}
+            if exec_for_config.get('default_platform') not in config_platforms:
+                # Default platform belongs to a drop-in; keep config.toml free of cross-file default conflict.
+                exec_for_config.pop('default_platform', None)
+            sections['execution'] = exec_for_config
+    if sections:
+        commit_sections(root, **sections).materialize()
+    else:
+        layout.materialize()
     if value['settings'] is None:
         return {'job': {'status': 'not_configured', 'path': str(layout.job_config)},
                 'name_resolver': {'status': 'configured' if value['resolver'] else 'not_configured',
                                   'path': str(layout.resolver_config)}}
     record = {key: value[key] for key in ('schema_version', 'environments', 'readiness', 'configuration_source')}
     write_private(layout.state / RECORD, (json.dumps(record, indent=2) + '\n').encode())
-    current_digest = execution_digest(layout.configuration.read()['execution'])
+    effective = layout.effective_execution(resolve_credentials=False)
+    current_digest = execution_digest(effective) if effective is not None else None
     previous_digest = value['previous_execution_sha256']
     return {'job': {'status': 'configured', 'path': str(layout.job_config), 'readiness': value['readiness'],
                     'sha256': current_digest, 'previous_sha256': previous_digest,
@@ -473,12 +513,22 @@ def verify_publication(value, python, *, timeout):
     if value['settings'] is None:
         return
     root = Path(value['install_root'])
-    if tomllib.loads(app_paths(root).job_config.read_text()) != contract().configuration_document(value['settings']):
+    published_doc = contract().configuration_document(
+        contract().validate_job_config(tomllib.loads(app_paths(root).job_config.read_text()))
+    )
+    if published_doc != contract().configuration_document(value['settings']):
         raise RuntimeError('published Job configuration changed')
     if value['resolver'] is not None and tomllib.loads(app_paths(root).resolver_config.read_text()) != tomllib.loads(value['resolver']):
         raise RuntimeError('published resolver configuration changed')
     stage, package = Path(value['stage']), Path(value['package_root'])
     targets = [name for name in value['targets'] if value['settings']['targets'][name]['kind'] == 'local']
+    if not targets:
+        record_path = app_paths(root).state / RECORD
+        if record_path.is_file():
+            record = json.loads(record_path.read_text())
+            record['published_configuration_sha256'] = digest((app_paths(root).job_config).read_bytes())
+            write_private(record_path, (json.dumps(record, indent=2) + '\n').encode())
+        return
     report = stage / 'published-readiness.json'
     command = [python, '-B', str(package / 'packaging/coragent_packaging/installer/_job_acceptance.py'), '--config', str(app_paths(root).job_config),
                '--package-root', str(package), '--directory', str(stage / 'published-jobs'), '--report', str(report),
