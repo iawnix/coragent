@@ -44,6 +44,10 @@ def main():
     subprocess.run([str(python),'-c',code],cwd=external,env=clean,check=True)
     subprocess.run([str(result['launchers']['coragent']),'--version'],cwd=external,env=clean,check=True)
     subprocess.run([str(result['launchers']['coragent']),'--help'],cwd=external,env=clean,check=True)
+    if (package / 'packs').exists(): raise RuntimeError('Core release bundles optional plugins')
+    core_check = ('from research_agent.foundation.plugins import discover_plugins;'
+                  f'assert not discover_plugins(install_root={str(install)!r})')
+    subprocess.run([str(python),'-I','-c',core_check],cwd=external,env=clean,check=True)
     # Seed only the verified third-party cache. The installed preparation and
     # binding code must validate and wire it; source code cannot repair the
     # first-party payload under test.
@@ -57,7 +61,10 @@ def main():
              'from coragent_packaging.installer.install_wizard import bind_pi_runtime_node_modules;'
              f'bind_pi_runtime_node_modules(Path({str(install)!r}),Path({str(pi_root)!r}))')
     subprocess.run([str(python),'-c',binding],cwd=external,env=clean,check=True)
+    fixture_credentials=run/'config/native-credentials.json'
+    write_json(fixture_credentials,{'models':{},'secrets':{}})
     clean.update({'CORAGENT_TEST_INSTALLED_ROOT':str(install),
+                  'CORAGENT_CREDENTIALS_FILE':str(fixture_credentials),
                   'CORAGENT_TEST_PACKAGE_ROOT':str(package),'CORAGENT_PACKAGE_ROOT':str(package),
                   'CORAGENT_TEST_PI_RUNTIME_ROOT':str(pi_root),'CORAGENT_PI_RUNTIME_ROOT':str(pi_root),
                   'CORAGENT_PYTHON':str(python),'CORAGENT_RUNTIME_MANIFEST':str(result['runtime']['manifest_path']),

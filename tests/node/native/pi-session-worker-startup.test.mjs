@@ -107,7 +107,15 @@ test("real worker terminal isolates monitor refresh, command feedback and task c
     const host = await startCoRAgentHost({socketPath:join(socketRoot,"host.sock"),workspaceRoot,stateRoot:join(root,"state"),sessionBackend:backend,monitorPollMs:0});
     const peers = new Set();
     const connect = async () => { const peer=await connectHost({socketPath:host.socketPath}); peers.add(peer); return peer; };
-    const request = async (method,params) => {const peer=await connect();try{return await peer.request(method,params);}finally{peer.close();peers.delete(peer);}};
+    const pendingRequests = new Set();
+    const request = (method,params) => {
+      const pending = (async () => {
+        const peer=await connect();
+        try{return await peer.request(method,params);}finally{peer.close();peers.delete(peer);}
+      })();
+      pendingRequests.add(pending);
+      return pending.finally(() => pendingRequests.delete(pending));
+    };
     const scope = {workspace_id:"startup",session_id:created.session.session_id};
     const query = (query,args) => request("session/query",{...scope,query,...(args===undefined?{}:{args})});
     let component;
@@ -142,10 +150,16 @@ test("real worker terminal isolates monitor refresh, command feedback and task c
       const frame=(width=100,height=24)=>renderLayoutFrame(component.layoutRoot,width,height,()=>{});
       const waitFor=async(predicate,timeout=4000)=>{
         for(let i=0;i<timeout/20;i++){if(await predicate())return;await new Promise(r=>setTimeout(r,20));}
-        assert.fail(text());
+        assert.fail(`modelRequests=${modelRequests}\n${text()}`);
       };
       const submit=value=>{terminal.sendInput("\x05");terminal.sendInput("\x15");terminal.sendInput(value);terminal.sendInput("\r");};
-      const back=async()=>{terminal.sendInput("\x1b");await new Promise(r=>setImmediate(r));};
+      const back=async()=>{
+        terminal.sendInput("\x1b");await new Promise(r=>setImmediate(r));
+        // Escape on a completed status message pauses the session. Let its
+        // acknowledgement arrive before this fixture submits another input.
+        await Promise.all([...pendingRequests]);
+        await new Promise(r=>setImmediate(r));
+      };
       const settle=()=>new Promise(r=>setTimeout(r,50));
       component.start();
       await waitFor(()=>!text().includes("Context: Unknown")&&text().includes("Monitor: Connected"));

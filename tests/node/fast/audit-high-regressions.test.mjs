@@ -374,29 +374,29 @@ test("link transport does not hold the shared relay socket for a single slow loc
   assert.doesNotMatch(writeSection, /holdSocket|releaseSocket/);
 });
 
-test("Domain Pack loader supports core-only mode, external packs, and rejects tampered or duplicate packs", async () => {
+test("Plugin loader supports core-only mode, external packs, and rejects tampered or duplicate packs", async () => {
   const { createHash } = await import("node:crypto");
   const { mkdirSync, writeFileSync } = await import("node:fs");
-  const { loadInstalledPacks, verifyDomainPack } = await import("../../../apps/agent/resources/packs.mjs");
+  const { loadInstalledPlugins, verifyPlugin } = await import("../../../apps/agent/resources/plugins.mjs");
   const dir = mkdtempSync(join(tmpdir(), "coragent-domain-pack-"));
-  const prevPackDirs = process.env.CORAGENT_PACK_DIRS;
+  const prevPackDirs = process.env.CORAGENT_PLUGIN_DIRS;
   try {
-    // 1. Empty CORAGENT_PACK_DIRS means core-only (zero packs)
-    process.env.CORAGENT_PACK_DIRS = "";
-    assert.deepEqual(await loadInstalledPacks({ packageRoot: process.cwd() }), []);
+    // 1. Empty CORAGENT_PLUGIN_DIRS means core-only (zero packs)
+    process.env.CORAGENT_PLUGIN_DIRS = "";
+    assert.deepEqual(await loadInstalledPlugins({ packageRoot: process.cwd() }), []);
 
-    // 2. Verify in-repo chemical Domain Pack
-    const chem = await verifyDomainPack(join(process.cwd(), "packs/chemical"));
+    // 2. Verify in-repo chemical Plugin
+    const chem = await verifyPlugin(join(process.cwd(), "packs/chemical"));
     assert.equal(chem.id, "chemical");
     assert.ok(chem.resourceFiles.length > 0);
 
-    // 3. Build an external synthetic pack and load via CORAGENT_PACK_DIRS
+    // 3. Build an external synthetic pack and load via CORAGENT_PLUGIN_DIRS
     const packDir = join(dir, "ext-pack");
     mkdirSync(join(packDir, "demo-skill"), { recursive: true });
-    const skillText = "---\nname: demo-skill\ndescription: External domain pack test skill.\n---\n# Demo\n";
+    const skillText = "---\nname: demo-skill\ndescription: External plugin test skill.\n---\n# Demo\n";
     writeFileSync(join(packDir, "demo-skill/SKILL.md"), skillText);
     const packJson = JSON.stringify({
-      schema_version: "coragent-domain-pack/1",
+      schema_version: "coragent-plugin/1",
       id: "ext-pack",
       name: "External Pack",
       version: "1.0.0",
@@ -405,27 +405,27 @@ test("Domain Pack loader supports core-only mode, external packs, and rejects ta
       environments: [],
       resources: "resources.json",
     }, null, 2) + "\n";
-    writeFileSync(join(packDir, "pack.json"), packJson);
+    writeFileSync(join(packDir, "plugin.json"), packJson);
     const sha = content => `sha256:${createHash("sha256").update(content).digest("hex")}`;
     writeFileSync(join(packDir, "resources.json"), JSON.stringify({
       schema_version: "coragent-resources/1",
       files: {
         "demo-skill/SKILL.md": sha(skillText),
-        "pack.json": sha(packJson),
+        "plugin.json": sha(packJson),
       },
     }, null, 2) + "\n");
 
-    process.env.CORAGENT_PACK_DIRS = packDir;
-    const loaded = await loadInstalledPacks({ packageRoot: process.cwd() });
+    process.env.CORAGENT_PLUGIN_DIRS = packDir;
+    const loaded = await loadInstalledPlugins({ packageRoot: process.cwd() });
     assert.equal(loaded.length, 1);
     assert.equal(loaded[0].id, "ext-pack");
 
     // 4. Tampered pack is rejected
     writeFileSync(join(packDir, "demo-skill/SKILL.md"), "tampered\n");
-    await assert.rejects(() => verifyDomainPack(packDir), /digest mismatch/);
+    await assert.rejects(() => verifyPlugin(packDir), /digest mismatch/);
   } finally {
-    if (prevPackDirs === undefined) delete process.env.CORAGENT_PACK_DIRS;
-    else process.env.CORAGENT_PACK_DIRS = prevPackDirs;
+    if (prevPackDirs === undefined) delete process.env.CORAGENT_PLUGIN_DIRS;
+    else process.env.CORAGENT_PLUGIN_DIRS = prevPackDirs;
     rmSync(dir, { recursive: true, force: true });
   }
 });

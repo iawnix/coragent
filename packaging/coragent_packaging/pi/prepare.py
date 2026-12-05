@@ -9,6 +9,8 @@ if __name__ == "__main__":
     sys.path[:0] = [str(package_root / "packaging"), str(package_root / "backend/src"), str(package_root)]
 
 import argparse, fcntl, hashlib, json, os, re, shutil, subprocess, sys, tarfile, tempfile
+import urllib.error
+import urllib.request
 from pathlib import Path, PurePosixPath
 ROOT = Path(__file__).resolve().parents[3]
 HERE = Path(__file__).resolve().parent
@@ -142,6 +144,42 @@ def _model_catalog_path():
         return path
     bundled = HERE / "models.all.json"
     return bundled if bundled.is_file() else None
+
+
+def _pinned_model_catalog(source):
+    """Cache the content-addressed catalog selected by the pinned Pi checkout."""
+    try:
+        revision = json.loads((source / "nix/model-catalog.json").read_text())["revision"]
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise PiSourceError("Pi source is missing its model catalog pin") from error
+    if not isinstance(revision, str) or not re.fullmatch(r"sha256-[0-9a-f]{64}", revision):
+        raise PiSourceError("invalid Pi model catalog pin")
+    expected = revision.removeprefix("sha256-")
+    cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "coragent/pi-model-catalog"
+    target = cache / (revision + ".json")
+    if target.is_file() and hashlib.sha256(target.read_bytes()).hexdigest() == expected:
+        return target
+    if _offline_mode():
+        raise PiSourceError("offline mode requires a verified cached Pi model catalog or CORAGENT_PI_MODEL_CATALOG")
+    url = f"https://pi.dev/api/models/revisions/{revision}?types=chat,image,classifier"
+    try:
+        with urllib.request.urlopen(url, timeout=30) as response:
+            content = response.read(16 * 1024 * 1024 + 1)
+    except (OSError, urllib.error.URLError) as error:
+        raise PiSourceError("cannot download pinned Pi model catalog; provide CORAGENT_PI_MODEL_CATALOG for offline preparation") from error
+    if len(content) > 16 * 1024 * 1024 or hashlib.sha256(content).hexdigest() != expected:
+        raise PiSourceError("Pi model catalog digest mismatch")
+    cache.mkdir(parents=True, exist_ok=True)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=cache, delete=False) as stream:
+            temporary = Path(stream.name)
+            stream.write(content)
+        os.replace(temporary, target)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+    return target
 
 
 def is_prebuilt_runtime(source):
@@ -355,28 +393,20 @@ def install_deps(source):
 def hydrate_model_data(source):
     """Generate Pi provider model metadata before the offline build.
 
-    Prefers an offline deterministic catalog (CORAGENT_PI_MODEL_CATALOG or
-    bundled models.all.json) via Pi's hydrate-model-catalog.ts so builds never
-    depend on live third-party model APIs.
+    Use an explicit/bundled catalog or Pi's pinned, checksum-verified snapshot.
+    Preparation never queries live provider APIs to discover model metadata.
     """
     data = source / "packages/ai/src/providers/data"
     if (data / "manifest.json").is_file() and (data / "amazon-bedrock.json").is_file():
         return
-    catalog = _model_catalog_path()
-    if catalog is not None:
-        node = shutil.which("node")
-        if not node:
-            raise PiSourceError("node is required to hydrate offline Pi model catalog")
-        hydrator = source / "packages/ai/scripts/hydrate-model-catalog.ts"
-        if not hydrator.is_file():
-            raise PiSourceError(f"Pi offline catalog hydrator is missing: {hydrator}")
-        subprocess.run([node, str(hydrator), str(catalog)], cwd=source, check=True, stdout=sys.stderr)
-        return
-    if _offline_mode():
-        raise PiSourceError("offline mode requires bundled Pi runtime or CORAGENT_PI_MODEL_CATALOG")
-    npm=shutil.which("npm")
-    if not npm: raise PiSourceError("npm is required")
-    subprocess.run([npm,"run","hydrate:model-data"],cwd=source,check=True,stdout=sys.stderr)
+    catalog = _model_catalog_path() or _pinned_model_catalog(source)
+    node = shutil.which("node")
+    if not node:
+        raise PiSourceError("node is required to hydrate offline Pi model catalog")
+    hydrator = source / "packages/ai/scripts/hydrate-model-catalog.ts"
+    if not hydrator.is_file():
+        raise PiSourceError(f"Pi offline catalog hydrator is missing: {hydrator}")
+    subprocess.run([node, str(hydrator), str(catalog)], cwd=source, check=True, stdout=sys.stderr)
 
 
 def prepare_build(source, *, force=False):

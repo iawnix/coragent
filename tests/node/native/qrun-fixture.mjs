@@ -8,13 +8,14 @@ import { TEST_ROOT, TEST_SOCKET_ROOT, managedPython } from './test-environment.m
 
 // Real Qrun queue and handler; only the systemd runtime is replaced inside the
 // runner's private process namespace. Each caller owns and closes its daemon.
-export async function startQrunFixture(config, workRoot) {
+export async function startQrunFixture(config, workRoot, { qrunScript } = {}) {
   const root = await mkdtemp(join(TEST_ROOT, 'qrun-'));
   const source = fileURLToPath(new URL('../../../', import.meta.url));
+  qrunScript ||= join(source, 'packs/qrun/scripts/qrun.py');
   const python = managedPython();
   const program = `import sys; sys.path.insert(0, ${JSON.stringify(source)}); from pathlib import Path; from tests.support.qrun_runtime import serve; serve(Path(sys.argv[1]), Path(sys.argv[2]))`;
   const child = spawn(python, ['-B', '-c', program, root, workRoot], {
-    env: { ...process.env, XDG_RUNTIME_DIR: TEST_SOCKET_ROOT }, stdio: 'ignore',
+    env: { ...process.env, XDG_RUNTIME_DIR: TEST_SOCKET_ROOT, CORAGENT_TEST_QRUN_SCRIPT: qrunScript }, stdio: 'ignore',
   });
   let spawnError;
   child.on('error', error => { spawnError = error; });
@@ -33,7 +34,7 @@ export async function startQrunFixture(config, workRoot) {
       if (child.exitCode !== null || Date.now() > deadline) throw new Error('Qrun fixture failed to start');
       await new Promise(resolve => setTimeout(resolve, 10));
     }
-    await writeFile(config, `[execution]\nschema_version=2\ndefault_platform="local"\n[execution.platforms.local]\ndefault_scheduler="main"\nschedulers.main.executor="qrun"\ntransport="local"\nstorage.file_mode="shared"\nstorage.work_root=${JSON.stringify(workRoot)}\nschedulers.main.handler=${JSON.stringify([python, '-B', join(source, 'packs/qrun/scripts/qrun.py'), '--state-dir', root, 'handler'])}\nsubmission={resources={cpus=1,memory_mb=512}}\n[execution.platforms.local.schedulers.main.handler_environment]\nXDG_RUNTIME_DIR=${JSON.stringify(TEST_SOCKET_ROOT)}\n`);
+    await writeFile(config, `[execution]\nschema_version=2\ndefault_platform="local"\n[execution.platforms.local]\ndefault_scheduler="main"\nschedulers.main.executor="qrun"\ntransport="local"\nstorage.file_mode="shared"\nstorage.work_root=${JSON.stringify(workRoot)}\nschedulers.main.handler=${JSON.stringify([python, '-B', qrunScript, '--state-dir', root, 'handler'])}\nsubmission={resources={cpus=1,memory_mb=512}}\n[execution.platforms.local.schedulers.main.handler_environment]\nXDG_RUNTIME_DIR=${JSON.stringify(TEST_SOCKET_ROOT)}\n`);
     return close;
   } catch (error) {
     await close();

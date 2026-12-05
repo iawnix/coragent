@@ -14,7 +14,7 @@ const stateRole = text => Object.entries(STATE_ROLES).find(([, states]) => state
 
 /** Highlight source text without changing its content or logical line anchors. */
 export function styleDocument(text, { theme, monochrome, markdown = false }) {
-  const plain = stripVTControlCharacters(String(text ?? ''));
+  const plain = stripVTControlCharacters(String(text ?? '')).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/gu, '');
   const current = typeof theme === 'function' ? theme() : theme;
   if (monochrome || !current) return plain;
   const fg = (role, value) => current.fg(role, value);

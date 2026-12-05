@@ -32,9 +32,15 @@ export async function deliverJobEvent({ workspace, delivery, deliveries = [deliv
     const response = await sendWake({ workspace_id: hostWorkspaceId, session_id: claim.session_id,
       request_id: claim.request_id, client_message_id: claim.request_id, source: "job_manager", mode: "next_run",
       event_ids: claim.batch_event_ids });
+    if (response?.state === "uncertain") throw new Error("Host returned an uncertain monitor wake");
     if (response?.error?.code === "busy" || response?.pending === true) return errors;
     if (response?.accepted !== true) {
       throw new Error(response?.error?.message || "Host rejected monitor wake");
+    }
+    // Admission alone does not prove consumption. An obsolete event can also
+    // be acknowledged when the trusted admission service explicitly skips it.
+    if (response.consumed !== true && response.skipped !== true) {
+      throw new Error("Host returned an uncertain monitor wake");
     }
     result = ["--delivered"];
   } catch (error) {

@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, writeFile, rm, readdir, symlink } from "node:fs/promises";
 import { createServer } from "node:http";
-import { join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { join, resolve, relative } from "node:path";
+import { pathToFileURL, fileURLToPath } from "node:url";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import test from "node:test";
@@ -17,7 +17,7 @@ const packageRoot = resolve(process.env.CORAGENT_TEST_PACKAGE_ROOT || process.cw
 const quote = value => `'${value.replaceAll("'", "'\\''")}'`;
 
 test("Worker reads installed Skills, runs a Job, publishes a Node result after a Monitor next_run and restart", {
-  timeout: 60_000,
+  timeout: 120_000,
 }, async () => {
   await assertInstalledRuntime(packageRoot);
   await mkdir(TEST_ROOT, { recursive: true });
@@ -43,9 +43,32 @@ test("Worker reads installed Skills, runs a Job, publishes a Node result after a
     const config = join(root, "email.toml");
     await writeFile(config, 'enabled=true\nprovider="smtp"\npreset="custom"\nhost="127.0.0.1"\nport=9\nsecurity="ssl"\nusername="sender@example.test"\nrecipient="reader@example.test"\npassword_env="FIXTURE_MAIL_PASSWORD"\n', { mode: 0o600 });
     Object.assign(process.env, { PI_CODING_AGENT_DIR: agentDir, PI_AGENT_DIR: agentDir, CORAGENT_PYTHON: python,
-      PYTHONDONTWRITEBYTECODE: "1", CORAGENT_PLUGIN_DIRS: join(packageRoot, "packs"), CORAGENT_PLUGIN_EMAIL_CONFIG: config });
+      PYTHONDONTWRITEBYTECODE: "1", CORAGENT_PLUGIN_EMAIL_CONFIG: config });
+    delete process.env.CORAGENT_PLUGIN_DIRS;
+    const pluginInstallRoot = process.env.CORAGENT_TEST_INSTALLED_ROOT || join(root, "plugin-host");
+    process.env.CORAGENT_INSTALL_ROOT = pluginInstallRoot;
+    process.env.CORAGENT_CREDENTIALS_FILE = join(root, "credentials.json");
+    await writeFile(process.env.CORAGENT_CREDENTIALS_FILE, '{"models":{},"secrets":{}}\n', { mode: 0o600 });
+    const pluginSource = fileURLToPath(new URL("../../../packs/", import.meta.url));
+    const installer = join(packageRoot, "packaging/coragent_packaging/installer/installer.py");
+    const pluginCommand = async (...args) => JSON.parse((await execute(python,
+      ["-B", installer, "install", "plugin", ...args, "--install-root", pluginInstallRoot, "--json"])).stdout);
+    const installed = {};
+    for (const id of ["chemical", "email", "qrun"]) {
+      const result = await pluginCommand("install", join(pluginSource, id));
+      assert.equal(result.ok, true);
+      assert.ok(!relative(pluginInstallRoot, result.path).startsWith(".."));
+      installed[id] = result.path;
+    }
+    await pluginCommand("disable", "email");
+    assert.equal((await pluginCommand("list")).plugins.find(plugin => plugin.id === "email").state, "disabled");
+    await pluginCommand("enable", "email");
+    const resource = path => {
+      const match = /^packs\/([^/]+)\/(.*)$/.exec(path);
+      return match ? join(installed[match[1]], match[2]) : join(packageRoot, path);
+    };
     const jobConfig = join(root, "job.toml");
-    closeQueue = await startQrunFixture(jobConfig, root);
+    closeQueue = await startQrunFixture(jobConfig, root, { qrunScript: join(installed.qrun, "scripts/qrun.py") });
     process.env.CORAGENT_JOB_CONFIG = jobConfig;
     await execute(python, [join(packageRoot, "apps/cli/workspace_mode.py"), "--root", workspace, "--workspace-id", "flow"]);
     const fixtureJobId = "job_1";
@@ -64,10 +87,10 @@ test("Worker reads installed Skills, runs a Job, publishes a Node result after a
         "packs/chemical/energetics/references/kinetics_execution.md",
         "packs/chemical/gaussian/references/electronic_states.md",
         "packs/chemical/surface-crossing/SKILL.md",
-        "packs/email/email/scripts/email_cli.py"].map(path => call("read", { path: join(packageRoot, path) })),
-      call("read", { path: join(packageRoot, "packs/email/email/SKILL.md") }),
-      call("bash", { command: [python, join(packageRoot, "packs/email/email/scripts/email_cli.py"), "check", "--root", workspace, "--output", join(workspace, "reports/email-check.json")].map(quote).join(" ") }),
-      call("read", { path: join(packageRoot, "packs/chemical/material-preparation/references/reaction_mapping.md") }),
+        "packs/email/email/scripts/email_cli.py"].map(path => call("read", { path: resource(path) })),
+      call("read", { path: resource("packs/email/email/SKILL.md") }),
+      call("bash", { command: [python, resource("packs/email/email/scripts/email_cli.py"), "check", "--root", workspace, "--output", join(workspace, "reports/email-check.json")].map(quote).join(" ") }),
+      call("read", { path: resource("packs/chemical/material-preparation/references/reaction_mapping.md") }),
       call("write", {path: join(workspace, "工具 verification.txt"), content: "initial marker\n"}),
       call("edit", {path: join(workspace, "工具 verification.txt"), edits: [{oldText: "initial marker", newText: "verified native tools"}]}),
       call("grep", {pattern: "verified native tools", path: workspace, literal: true}),

@@ -43,7 +43,13 @@ export function createDocumentView({ title, command, scope = 'Session', body, mo
         : ' Esc Back';
       return [paint(` /${command} · ${title}`, width, false, 'accent'),
         paint(` ── ${scope}${scrollable ? ` · ${offset + 1}–${Math.min(lines.length, offset + pageSize)}/${lines.length}` : ''}`, width, false, 'muted'),
-        ...content.map(line => paint(` ${line}`, width)), paint(hint, width, false, 'muted')];
+        // styleDocument has already sanitized the source and applied theme
+        // colors. The command painter strips ANSI from untrusted labels, so
+        // using it here would erase these deliberately generated styles.
+        ...content.map(line => {
+          const fitted = truncateToWidth(` ${line}`, Math.max(1, width));
+          return fitted + ' '.repeat(Math.max(0, width - visibleWidth(fitted)));
+        }), paint(hint, width, false, 'muted')];
     },
     handleInput(data) {
       if (['\x1b[C', '\x1b[6~', ' '].includes(data) || matchesKey(data, 'right') || matchesKey(data, 'pageDown')) offset += pageSize;

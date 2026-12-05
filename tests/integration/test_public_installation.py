@@ -17,7 +17,7 @@ import pytest
 from coragent_packaging.build.build_package import build_package
 from coragent_packaging.installer import _job_install as jobs
 from research_agent.bootstrap.layout import paths
-from tests.unit.conftest import execution_target_fixture
+from tests.unit.conftest import _execution_target_template, execution_target_fixture
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -62,7 +62,8 @@ def test_public_package_install_preserves_optional_execution(tmp_path, execution
                '--job-offline','--service-scope','none','--without-web',
                '--agent-config-dir',str(agent_config),
                '--phone-access','disabled','--non-interactive','--yes','--allow-dirty','--json']
-    subprocess.run([*command, *(['--job-config',str(config)] if with_execution else [])],env=environment,check=True)
+    subprocess.run([*command, *(['--job-config',str(config), '--plugin', str(ROOT / 'packs/chemical')]
+                              if with_execution else [])],env=environment,check=True)
     if with_execution:
         record = json.loads((paths(root).state/jobs.RECORD).read_text())
         assert record['readiness']['targets']['local/main']['status'] == 'execution_verified'
@@ -72,7 +73,7 @@ def test_public_package_install_preserves_optional_execution(tmp_path, execution
     else:
         assert 'execution' not in paths(root).configuration.read()
         assert 'name_resolver' not in paths(root).configuration.read()
-        assert not paths(root).job_config.exists() and not paths(root).resolver_config.exists()
+        assert not paths(root).job_config.exists() and not (paths(root).generated / 'plugins/chemical/name-resolver.toml').exists()
         assert not (paths(root).state / jobs.RECORD).exists()
         assert not (paths(root).state / 'installation/qrun-pools.json').exists()
     runtime = json.loads((paths(root).runtime_home/'env.json').read_text())
@@ -116,7 +117,7 @@ def test_remote_provisioning_transports_and_executes_real_helper_offline(tmp_pat
     assert conda
     if not os.environ.get('CONDA_PKGS_DIRS'):
         pytest.skip('offline remote provisioning needs an explicit local Conda package cache')
-    profile = jobs.profiles(ROOT)['wrapper']
+    profile = jobs.profiles(ROOT, plugin_dirs=[ROOT / 'packs/chemical'])['chemical.wrapper']
     content = jobs.resource(Path(profile['root']), profile['lock']).read_bytes()
     checksum = jobs.digest(content+b'\0')
     store = tmp_path/'target-store'

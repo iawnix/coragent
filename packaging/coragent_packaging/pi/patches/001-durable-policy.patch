@@ -25,7 +25,7 @@ index b7376a88..044f8973 100644
  };
  
  export type CompactionCheckpoint =
-@@ -140,7 +143,32 @@ export const CompactionTask = defineTask<CompactionInput, CompactionCheckpoint,
+@@ -140,7 +143,33 @@ export const CompactionTask = defineTask<CompactionInput, CompactionCheckpoint,
  			});
  			if (decision !== undefined && "decline" in decision) return complete(runtime, context);
  			if (decision !== undefined) return place(runtime, firstKept, decision.summary, context);
@@ -42,6 +42,7 @@ index b7376a88..044f8973 100644
 +				}
 +			});
 +			if (supplementError !== undefined) {
++				const message = supplementError;
 +				await runtime.commit(async (tx) => {
 +					const live = await tx.doc(LiveDoc, runtime.conversationId);
 +					if (live.compactions !== undefined) {
@@ -49,7 +50,7 @@ index b7376a88..044f8973 100644
 +						if (index >= 0) live.compactions.splice(index, 1);
 +						if (live.compactions.length === 0) delete live.compactions;
 +					}
-+					return { status: "terminal", outcome: { status: "failed", error: { message: supplementError, detail: { reason: "summary_prepare_failed" } } } };
++					return { status: "terminal", outcome: { status: "failed", error: { message, detail: { reason: "summary_prepare_failed" } } } };
 +				}, context);
 +				return;
 +			}
@@ -58,7 +59,7 @@ index b7376a88..044f8973 100644
  				attempt: 1,
  				model: ref,
  				thinkingLevel: agent.thinkingLevel,
-@@ -167,7 +195,7 @@ export const CompactionTask = defineTask<CompactionInput, CompactionCheckpoint,
+@@ -167,7 +196,7 @@ export const CompactionTask = defineTask<CompactionInput, CompactionCheckpoint,
  				{ role: "system", content: SUMMARIZATION_SYSTEM_PROMPT, timestamp: now },
  				{
  					role: "user",
@@ -67,7 +68,7 @@ index b7376a88..044f8973 100644
  					timestamp: now,
  				},
  			];
-@@ -240,8 +268,10 @@ export const CompactionTask = defineTask<CompactionInput, CompactionCheckpoint,
+@@ -240,8 +269,10 @@ export const CompactionTask = defineTask<CompactionInput, CompactionCheckpoint,
  });
  
  /**
@@ -80,7 +81,7 @@ index b7376a88..044f8973 100644
   */
  export async function createCompaction(
  	tx: Tx,
-@@ -249,12 +279,30 @@ export async function createCompaction(
+@@ -249,12 +280,30 @@ export async function createCompaction(
  	input: CompactionInput,
  	owner?: TaskId,
  ): Promise<TaskId<CompactionResult>> {

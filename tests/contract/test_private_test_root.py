@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 class PrivateTestRootTests(unittest.TestCase):
     def setUp(self):
-        base = Path(os.environ.get("CORAGENT_TEST_ENV_ROOT", ROOT / "local_debug")) / "tmp"
+        base = Path(tempfile.gettempdir())
         base.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.temporary = tempfile.TemporaryDirectory(prefix="privacy-", dir=base)
         self.addCleanup(self.temporary.cleanup)
@@ -84,14 +84,24 @@ class PrivateTestRootTests(unittest.TestCase):
     def test_scratch_and_caches_follow_the_selected_private_root(self):
         previous_tempdir = tempfile.tempdir
         self.addCleanup(setattr, tempfile, "tempdir", previous_tempdir)
-        root = self.root / "environment"
-        with patch.dict(os.environ):
+        repository = self.repository()
+        root = repository / "local_debug" / "environment"
+        with patch.dict(os.environ), patch("tools.test.environment.ROOT", repository):
             configure_paths(root)
             with tempfile.TemporaryDirectory() as temporary:
                 self.assertTrue(Path(temporary).is_relative_to(root))
             for key in ("CORAGENT_TEST_ROOT", "TMPDIR", "npm_config_cache", "PIP_CACHE_DIR",
                         "CONDA_PKGS_DIRS", "XDG_CACHE_HOME"):
                 self.assertTrue(Path(os.environ[key]).is_relative_to(root), key)
+
+    def test_selected_root_cannot_escape_repository_private_directory(self):
+        repository = self.repository()
+        outside = self.root / "outside"
+        with patch.dict(os.environ, {"GITHUB_ACTIONS": "false"}), \
+             patch("tools.test.environment.ROOT", repository):
+            with self.assertRaisesRegex(ValueError, "repository local_debug"):
+                configure_paths(outside)
+        self.assertFalse(outside.exists())
 
 
 if __name__ == "__main__":

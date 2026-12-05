@@ -118,7 +118,10 @@ def _dispatch(root, request):
         if not isinstance(offset, int) or offset < 0: raise ValueError("offset must be non-negative")
         if type(limit) is not int or not 1 <= limit <= 1_000_000: raise ValueError("limit must be 1..1000000")
         from research_agent.artifacts.registry import read_manifest
-        manifest = read_manifest(root, artifact_id)
+        try:
+            manifest = read_manifest(root, artifact_id)
+        except FileNotFoundError as error:
+            raise ValueError("artifact_not_found: no registered artifact in this workspace") from error
         payload = store.read_bytes(artifact_id)
         actual_sha = f"sha256:{hashlib.sha256(payload).hexdigest()}"
         if manifest.get("sha256") != actual_sha or manifest.get("size_bytes") != len(payload):

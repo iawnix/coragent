@@ -158,5 +158,6 @@ def test_package_uninstaller_recognizes_installation_owned_relay_unit(tmp_path: 
         encoding="utf-8",
     )
     monkeypatch.setattr(package_uninstaller.Path, "home", classmethod(lambda _cls: home))
+    monkeypatch.setenv('XDG_CONFIG_HOME', str(home / '.config'))
 
     assert package_uninstaller.service_belongs_to_root("coragent-relay.service", root, "user")

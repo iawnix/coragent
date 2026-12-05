@@ -7,9 +7,9 @@ Runner output contains only run IDs, result counts, status and failed test file
 names and valid line numbers matched against the public source inventory. Case names, parameters,
 assertions and detailed failures remain in each run's local report and log files.
 
-`prepare` also caches the public `structure`, `wrapper` and `path` Conda locks for the complete public
+`prepare` also caches the public `chemical.structure`, `chemical.wrapper` and `chemical.path` Conda locks for the complete public
 installer acceptance. `--job-profiles` selects these preparation profiles; it
-defaults to `structure,wrapper,path`. The installation tests use those caches offline and
+defaults to `chemical.structure,chemical.wrapper,chemical.path`. The installation tests use those caches offline and
 cover package activation, ordinary structure Jobs, repeat installation, and purge.
 
 ```bash
@@ -57,6 +57,14 @@ scenarios and explicit external-test authorization are in place.
 Pi pin and patches, per-key preparation locks, and completion receipts. Tests
 never choose an arbitrary Python installation or install missing dependencies.
 A missing or invalid prepared environment blocks the run.
+
+Pi model metadata comes from the content-addressed catalog pinned by its source
+checkout, rather than live provider discovery. Preparation verifies SHA-256 and
+caches the snapshot under `local_debug/cache/xdg/coragent/pi-model-catalog/`;
+subsequent offline preparation reuses the verified snapshot. An explicit
+`CORAGENT_PI_MODEL_CATALOG=/absolute/path/to/models.all.json` can supply a local
+catalog. A missing or corrupt offline cache fails preparation instead of falling
+back to a live model service.
 
 Every run takes its own source snapshot, including uncommitted and untracked
 source changes, and creates an independent Git repository for build tests.

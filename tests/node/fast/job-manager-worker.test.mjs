@@ -45,7 +45,7 @@ test("monitor only wakes the owning session and never sends mail", async (t) => 
   const wakes = [];
   let notifications = 0;
   const dependencies = { ...state,
-    async sendWake(params) { wakes.push(params); return { accepted: true }; },
+    async sendWake(params) { wakes.push(params); return { accepted: true, consumed: true }; },
     async sendNotification() { notifications++; },
   };
   assert.deepEqual(await deliverJobEvent(dependencies), []);
@@ -86,6 +86,19 @@ test("an uncertain Host wake remains retryable", async (t) => {
   });
   assert.deepEqual(errors, ["wake: Host returned an uncertain monitor wake"]);
   assert.deepEqual(state.receipts, [{ channel: "wake", delivered: false }]);
+  assert.deepEqual(await deliverJobEvent({ ...state,
+    sendWake: async () => ({ accepted: true, consumed: true }),
+  }), []);
+  assert.equal(state.completed.has("wake"), true);
+});
+
+test("bare admission is retryable and explicitly obsolete events are acknowledged", async t => {
+  const state = await fixture(t);
+  assert.deepEqual(await deliverJobEvent({ ...state, sendWake: async () => ({ accepted: true }) }),
+    ["wake: Host returned an uncertain monitor wake"]);
+  assert.equal(state.completed.size, 0);
+  assert.deepEqual(await deliverJobEvent({ ...state, sendWake: async () => ({ accepted: true, skipped: true }) }), []);
+  assert.equal(state.completed.has("wake"), true);
 });
 
 test("managed monitor options require a Host endpoint", () => {

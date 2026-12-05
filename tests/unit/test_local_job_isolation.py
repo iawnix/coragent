@@ -9,7 +9,7 @@ import uuid
 
 import pytest
 
-from research_agent.jobs import qrun
+from tests.support.qrun_module import qrun
 
 
 def manager_environment():
@@ -36,8 +36,9 @@ class RegisteredQrunSystemd(qrun.Systemd):
         if argv[0] == 'systemd-run':
             boundary = argv.index('--')
             argv = [*argv[:boundary], '--property=ReadWritePaths=' + str(self.root.parent), *argv[boundary:]]
-            return subprocess.run(argv, env=manager_environment(), capture_output=True, text=True, timeout=15)
-        return super().command(argv)
+        # The runner pins XDG_RUNTIME_DIR to its private socket directory;
+        # both launch and observation must address the real user manager.
+        return subprocess.run(argv, env=manager_environment(), capture_output=True, text=True, timeout=15)
 
 
 def test_qrun_real_systemd_queue_recovers_and_enforces_limits(tmp_path):
@@ -134,7 +135,7 @@ def test_qrun_job_survives_its_controller_unit_and_scrubs_credentials(tmp_path, 
     parent = 'coragent-test-host-' + uuid.uuid4().hex + '.service'
     program = tmp_path / 'controller.py'
     program.write_text('import sys,time\nfrom pathlib import Path\nsys.path[:0]=' + repr(sys.path) + '\n'
-        'from research_agent.jobs import qrun\n'
+        'from tests.support.qrun_module import qrun\n'
         'from tests.unit.test_local_job_isolation import RegisteredQrunSystemd\n'
         'root=Path(' + repr(str(root)) + ')\n'
         'queue=qrun.Queue(root,runtime=RegisteredQrunSystemd(root))\n'

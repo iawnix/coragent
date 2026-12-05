@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -160,6 +161,19 @@ def child_environment(root: Path, run: Path, dependencies: dict[str,Path]) -> di
     # Do not inherit provider credentials, user plugins, Python paths or agents.
     tri_root = run / 'data' / 'tri'
     tri_root.mkdir(parents=True, exist_ok=True)
+    # Installation tests get an isolated copy of the prepared public catalog;
+    # the installer still verifies its pin before using it offline.
+    pin = dependencies['pi'] / 'nix/model-catalog.json'
+    if pin.is_file():
+        revision = json.loads(pin.read_text())['revision']
+        if not isinstance(revision, str) or not re.fullmatch(r'sha256-[0-9a-f]{64}', revision):
+            raise ValueError('invalid prepared Pi model catalog pin')
+        relative = Path('coragent/pi-model-catalog') / (revision + '.json')
+        catalog = root / 'cache/xdg' / relative
+        if catalog.is_file():
+            target = run / 'cache' / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(catalog, target)
     env={name:os.environ[name] for name in ('PATH','LANG','LC_ALL','TERM','CI','GITHUB_ACTIONS','CORAGENT_TEST_CONDA') if name in os.environ}
     env.update({'HOME':str(run/'config/home'),'CORAGENT_HOST_ENV_ROOT':str(run/'install/host-envs'),'PYTHONNOUSERSITE':'1','PYTHONDONTWRITEBYTECODE':'1','PYTHONPATH':str(run/'source/backend/src')+os.pathsep+str(run/'source/packaging')+os.pathsep+str(run/'source'),
         'TMPDIR':str((run/'tmp').resolve()),'XDG_CONFIG_HOME':str(run/'config'),'XDG_CACHE_HOME':str(run/'cache'),
@@ -213,9 +227,13 @@ def inspect_case_results(run: Path, result: dict) -> None:
     paths = {str(Path(path).relative_to(source)): Path(path) for path in suite_paths(result['suite'], source)}
     failed_files = set()
     failure_locations = set()
+    # Public production locations also help diagnose failed boundaries without
+    # exposing private test values, exception messages or log contents.
+    location_paths = {**paths, **{str(relative): source / relative for relative in source_files(source)
+                                 if relative.suffix in {'.py', '.mjs', '.js', '.ts'}}}
     def locate(text):
         import re
-        for relative, absolute in paths.items():
+        for relative, absolute in location_paths.items():
             pattern = r'(?<![\w/.-])(?:file://)?(?:' + re.escape(str(absolute)) + '|' + re.escape(relative) + r'):([1-9]\d*):'
             lines = len(absolute.read_text().splitlines())
             for match in re.finditer(pattern, text):
@@ -223,8 +241,9 @@ def inspect_case_results(run: Path, result: dict) -> None:
                 if line <= lines:
                     failure_locations.add(f'{relative}:{line}')
     path=run/'report'/f'{result["suite"]}.xml'
-    if path.is_file():
-        cases=list(ET.parse(path).iter('testcase'))
+    reports = [path] if path.is_file() else sorted(path.parent.glob(f'{result["suite"]}-*.xml'))
+    if reports:
+        cases=[case for report in reports for case in ET.parse(report).iter('testcase')]
         skipped=sum(case.find('skipped') is not None for case in cases)
         result['cases']=len(cases)
         result['skipped']=skipped

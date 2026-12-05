@@ -541,7 +541,7 @@ def test_reused_control_base_is_repaired_when_its_probe_fails(
         return subprocess.CompletedProcess(command, 0)
 
     monkeypatch.setattr(runtime_install, "_run_base_probe", probe)
-    monkeypatch.setattr(runtime_install.subprocess, "run", run)
+    monkeypatch.setattr(runtime_install, "run_conda_with_pycache_repair", run)
 
     action = runtime_install._prepare_base(
         "/opt/conda/bin/conda",
@@ -564,7 +564,7 @@ def test_control_base_reports_lock_install_failure_before_probing(tmp_path: Path
     def run(command, **_kwargs):
         calls.append(command)
         return subprocess.CompletedProcess(command, 7)
-    monkeypatch.setattr(runtime_install.subprocess, "run", run)
+    monkeypatch.setattr(runtime_install, "run_conda_with_pycache_repair", run)
     monkeypatch.setattr(runtime_install, "_run_base_probe", lambda *_args: pytest.fail("probe ran after failed install"))
     with pytest.raises(runtime_install.RuntimeInstallError, match="Conda create failed with exit code 7"):
         runtime_install._prepare_base("/opt/conda/bin/conda", prefix, prefix / "bin/python", lock, tmp_path, "create")
