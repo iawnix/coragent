@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import tomllib
 import uuid
 from research_agent.configuration.configuration import Configuration, atomic_write, toml_text
@@ -335,20 +336,35 @@ class AppLayout:
                 status[component] = {'state': 'invalid',
                     'error': f'{component} configuration is invalid; check config.toml and its credential references'}
         # Project optional Domain Pack config_sections generically without hardcoding domain schemas in Core.
+        # Only integrity-verified packs installed under this root (or an explicit CORAGENT_PACK_DIRS) count.
         from research_agent.foundation.packs import discover_pack_config_sections, validate_pack_config_section
-        from .env import resolve_package_root
-        package_root = resolve_package_root()
-        bundled_sections = discover_pack_config_sections(package_root=package_root, verify_resources=False)
-        installed_sections = discover_pack_config_sections(
-            package_root=package_root, install_root=self.root, verify_resources=False,
-        )
-        pack_sections = {**bundled_sections, **installed_sections}
-        packs_doc = document.get('packs') if isinstance(document.get('packs'), dict) else {}
+        pack_sections = discover_pack_config_sections(install_root=self.root)
+        installed_pack_ids = {spec['pack_id'] for spec in pack_sections.values()}
+        packs_doc = document.get('packs', {})
+        for pack_id in sorted(set(packs_doc) - installed_pack_ids):
+            status[f'packs.{pack_id}'] = {
+                'state': 'invalid', 'pack_id': pack_id,
+                'error': f'[packs.{pack_id}] is configured but Domain Pack {pack_id!r} is not installed',
+            }
+            if strict:
+                raise ValueError(status[f'packs.{pack_id}']['error'])
+        if 'name_resolver' in document and 'name_resolver' not in pack_sections:
+            status['name_resolver'] = {
+                'state': 'invalid',
+                'error': 'name_resolver is configured but no installed Domain Pack declares it',
+            }
+            if strict:
+                raise ValueError(status['name_resolver']['error'])
+        if 'name_resolver' not in pack_sections:
+            projections[self.resolver_config] = None
+        stale_pack_dirs = []
+        if (self.generated / 'packs').is_dir():
+            stale_pack_dirs = [path for path in (self.generated / 'packs').iterdir() if path.name not in installed_pack_ids]
         for section_name, spec in pack_sections.items():
             pack_id = spec['pack_id']
             pack_target = self.generated / 'packs' / pack_id / spec['generated_filename']
             legacy_target = self.generated / spec['generated_filename']
-            pack_table = packs_doc.get(pack_id) if isinstance(packs_doc.get(pack_id), dict) else {}
+            pack_table = packs_doc.get(pack_id, {})
             has_pack_raw = section_name in pack_table
             has_top_raw = section_name in document
             if not has_pack_raw and not has_top_raw:
@@ -360,13 +376,7 @@ class AppLayout:
             try:
                 raw = pack_table[section_name] if has_pack_raw else document[section_name]
                 resolved = self.configuration.resolve_credentials(raw)
-                validate_pack_config_section(
-                    section_name,
-                    resolved,
-                    package_root=package_root,
-                    install_root=self.root if section_name in installed_sections else None,
-                    verify_resources=False,
-                )
+                validate_pack_config_section(section_name, resolved, spec=spec)
                 rendered = toml_text(resolved)
                 projections[pack_target] = rendered
                 if has_top_raw:
@@ -426,6 +436,12 @@ class AppLayout:
                 target.unlink(missing_ok=True)
             else:
                 atomic_write(target, content)
+        # Generated config of removed Domain Packs may contain resolved secrets.
+        for path in stale_pack_dirs:
+            if path.is_symlink() or not path.is_dir():
+                path.unlink()
+            else:
+                shutil.rmtree(path)
         atomic_write(self.generated / 'configuration-status.json', json.dumps(status, indent=2) + '\n')
         return self
 

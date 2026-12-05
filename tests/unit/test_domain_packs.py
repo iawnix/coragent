@@ -11,6 +11,7 @@ import tarfile
 import pytest
 
 from research_agent.application.execution_catalog import installed_catalogs
+from research_agent.bootstrap.layout import paths as app_paths
 from research_agent.bootstrap.name_resolver_config import parse_config
 from research_agent.foundation.packs import PACK_DIRS_ENV, discover_packs, verify_pack
 from coragent_packaging.installer import _job_install, _packs, install_wizard
@@ -57,9 +58,9 @@ def test_core_runs_cleanly_without_any_domain_packs(monkeypatch, tmp_path: Path)
     assert discover_packs(package_root=ROOT) == []
     assert installed_catalogs(package_root=ROOT) == []
     assert _job_install.profiles(ROOT) == {}
-    assert parse_config({}, package_root=ROOT) == {}
-    with pytest.raises(ValueError, match="Domain Pack"):
-        parse_config({"backends": {"pubchem": {"enabled": True}}}, package_root=ROOT)
+    for value in ({}, {"backends": {"pubchem": {"enabled": True}}}):
+        with pytest.raises(ValueError, match="Domain Pack"):
+            parse_config(value, package_root=ROOT)
 
 
 def test_chemical_pack_is_valid_self_contained_domain_pack():
@@ -67,8 +68,33 @@ def test_chemical_pack_is_valid_self_contained_domain_pack():
     assert pack["id"] == "chemical"
     assert len(pack["execution"]) == 1
     assert len(pack["environments"]) == 1
-    assert pack["name_resolver_config"] is not None
-    assert pack["name_resolver_config"].is_file()
+    section = pack["config_sections"]["name_resolver"]
+    assert section["validator_path"].is_file()
+    assert section["validator_sha256"] == pack["resources"][section["validator"]]
+    assert section["generated_filename"] == "name-resolver.toml"
+
+
+def test_pack_validator_runs_only_verified_bytes_and_rejects_removed_manifest_key(tmp_path: Path):
+    from research_agent.foundation.packs import validate_pack_config_section
+    pack = _make_sample_pack(tmp_path / "src", pack_id="materials", skill_name="materials-guide")
+    manifest = json.loads((pack / "pack.json").read_text())
+    (pack / "cfg.py").write_text("def parse(value):\n    return {'ok': value}\n", encoding="utf-8")
+    manifest["config_sections"] = {"materials_db": {"validator": "cfg.py", "validator_function": "parse"}}
+    (pack / "pack.json").write_text(json.dumps(manifest), encoding="utf-8")
+    files = {p.relative_to(pack).as_posix(): "sha256:" + hashlib.sha256(p.read_bytes()).hexdigest()
+             for p in sorted(pack.rglob("*")) if p.is_file() and p.name != "resources.json"}
+    (pack / "resources.json").write_text(json.dumps({"schema_version": "coragent-resources/1", "files": files}))
+    spec = verify_pack(pack)["config_sections"]["materials_db"]
+    assert spec["generated_filename"] == "materials_db.toml"
+    assert validate_pack_config_section("materials_db", 1, spec=spec) == {"ok": 1}
+    # Swapping the validator after the integrity check must not execute the new bytes.
+    (pack / "cfg.py").write_text("raise SystemExit('pwned')\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="changed since integrity check"):
+        validate_pack_config_section("materials_db", 1, spec=spec)
+    manifest["name_resolver_config"] = "cfg.py"
+    (pack / "pack.json").write_text(json.dumps(manifest), encoding="utf-8")
+    with pytest.raises(ValueError, match="removed name_resolver_config"):
+        verify_pack(pack, verify_resources=False)
 
 
 def test_pack_install_list_remove_from_id_directory_and_archive(tmp_path: Path, monkeypatch):
@@ -109,9 +135,12 @@ def test_pack_install_list_remove_from_id_directory_and_archive(tmp_path: Path, 
     with pytest.raises(ValueError, match="digest mismatch"):
         discover_packs(package_root=ROOT, install_root=install_root)
 
-    # Removal restores clean state
-    removed = _packs.remove_pack(install_root, "bio")
-    assert removed["removed"] is True
+    # Removal restores clean state and drops generated config (may hold resolved secrets)
+    generated = app_paths(install_root).generated / "packs" / "bio"
+    generated.mkdir(parents=True)
+    (generated / "bio.toml").write_text("token = 'resolved-secret'\n", encoding="utf-8")
+    assert _packs.main(["remove", "bio", "--install-root", str(install_root), "--json"]) == 0
+    assert not generated.exists()
     assert [p["id"] for p in _packs.list_packs(install_root)] == ["chemical", "materials"]
 
 

@@ -260,7 +260,7 @@ def plan(args, package=ROOT):
             continue
         pack_table = document.get('packs', {}).get(section_spec['pack_id'], {})
         if isinstance(pack_table, dict) and section_name in pack_table and isinstance(pack_table[section_name], dict):
-            filename = section_spec.get('generated_filename') or f"{section_name}.toml"
+            filename = section_spec['generated_filename']
             pack_config_injections.append((
                 section_spec,
                 toml_bytes(pack_table[section_name]),
@@ -272,7 +272,7 @@ def plan(args, package=ROOT):
         if not env_var or not inject_backends:
             continue
         cache_subdir = section_spec.get('remote_cache_subdir')
-        filename = section_spec.get('generated_filename') or local_path.name
+        filename = section_spec['generated_filename']
         for name, target in settings['targets'].items():
             for backend_name in inject_backends:
                 backend_cfg = target.get('backends', {}).get(backend_name)

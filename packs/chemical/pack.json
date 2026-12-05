@@ -13,7 +13,6 @@
   "environments": [
     "environments/manifest.json"
   ],
-  "name_resolver_config": "material-preparation/scripts/materials/name_resolver_config.py",
   "config_sections": {
     "name_resolver": {
       "validator": "material-preparation/scripts/materials/name_resolver_config.py",

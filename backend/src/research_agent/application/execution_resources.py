@@ -1,7 +1,7 @@
 """Resolve job requirements without importing scientific libraries or scheduling work."""
 import copy
-import importlib.util
 
+from research_agent.foundation.packs import load_verified_module
 from research_agent.jobs.config_contract import binding_digest, resolve_binding
 from research_agent.jobs.process_environment import validate_resource_environment
 
@@ -10,11 +10,8 @@ def contract(base, descriptor):
     path = descriptor.get('resource_contract')
     if path is None:
         return None
-    # registered_entry has already checked ownership, staging and content hashes.
-    spec = importlib.util.spec_from_file_location('coragent_resource_contract', base / path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    # Execute exactly the catalog-pinned bytes (never cached bytecode).
+    return load_verified_module(base / path, descriptor['resources'][path], 'coragent_resource_contract')
 
 
 def resolve(settings, target, backend, runtime, *, submission=None, requirements=None, defaults=None):

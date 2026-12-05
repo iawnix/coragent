@@ -18,7 +18,7 @@ import tomllib
 
 from research_agent.bootstrap.layout import paths as app_paths
 from research_agent.jobs.config_contract import configuration_document, validate_job_config
-from coragent_packaging.installer import _job_install, _qrun_install
+from coragent_packaging.installer import _configuration, _qrun_install
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -264,16 +264,18 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(payload, indent=2) if args.json else payload["message"])
             return 0
         plan_value = {"install_root": str(layout.root), "settings": settings, "qrun": pools}
-        transaction = _qrun_install.prepare(plan_value, args, ROOT)
-        try:
-            layout.initialize()
-            document = configuration_document(plan_value["settings"])
-            layout.configuration.update(execution=document["execution"])
-            _job_install.write_private(layout.job_config, _job_install.toml_bytes(document))
-            _qrun_install.commit(transaction)
-        except BaseException:
-            _qrun_install.rollback(transaction)
-            raise
+        with _configuration.locked_publication(layout.root):
+            transaction = _qrun_install.prepare(plan_value, args, ROOT)
+            try:
+                document = configuration_document(plan_value["settings"])
+                # commit_sections restores credential references and redacts secrets;
+                # materialize projects config.toml plus execution.d into job.toml.
+                _configuration.commit_sections(layout.root, execution=document["execution"])
+                layout.materialize(strict=True)
+                _qrun_install.commit(transaction)
+            except BaseException:
+                _qrun_install.rollback(transaction)
+                raise
         result = {"ok": True, "install_root": str(layout.root), "qrun_pools": pools, "job_config": str(layout.job_config)}
         if args.json:
             print(json.dumps(result, indent=2))

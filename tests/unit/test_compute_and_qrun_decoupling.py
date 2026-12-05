@@ -412,3 +412,64 @@ def test_compute_attach_verify_failure_rolls_back_and_symlinks_rejected(tmp_path
     (layout.execution_dir / "link.toml").symlink_to(plugin)
     with pytest.raises(ValueError, match="must be a regular file"):
         layout.materialize(strict=True)
+
+
+def _qrun_publication_fixture(tmp_path: Path, monkeypatch):
+    from coragent_packaging.installer import _qrun_install
+    from research_agent.bootstrap.layout import paths as app_paths
+
+    root = tmp_path / "install"
+    layout = app_paths(root).initialize()
+    credentials = layout.configuration.credentials()
+    credentials.setdefault("secrets", {})["tri.token"] = "plaintext-tri-token"
+    layout.credentials.write_text(json.dumps(credentials), encoding="utf-8")
+    layout.credentials.chmod(0o600)
+    layout.configuration.update(execution={
+        "schema_version": 2,
+        "default_platform": "local",
+        "platforms": {"local": {
+            "transport": "local", "default_scheduler": "qrun",
+            "storage": {"work_root": str(tmp_path / "work")},
+            "schedulers": {"qrun": {
+                "executor": "qrun",
+                "handler_environment": {"TRI_AUTH_TOKEN": "credential:tri.token"},
+            }},
+        }},
+    })
+    calls = []
+    monkeypatch.setattr(_qrun_install, "plan", lambda args, settings: [{"targets": ["local/qrun"]}])
+    monkeypatch.setattr(_qrun_install, "prepare", lambda value, args, package: calls.append("prepare") or object())
+    monkeypatch.setattr(_qrun_install, "rollback", lambda transaction: calls.append("rollback"))
+    return root, layout, calls
+
+
+def test_qrun_install_keeps_credential_references_and_projects_through_materialize(tmp_path: Path, monkeypatch):
+    from coragent_packaging.installer import _qrun_install, install_qrun
+
+    root, layout, calls = _qrun_publication_fixture(tmp_path, monkeypatch)
+    monkeypatch.setattr(_qrun_install, "commit", lambda transaction: calls.append("commit"))
+    assert install_qrun.main(["install", "--install-root", str(root), "--json"]) == 0
+    assert calls == ["prepare", "commit"]
+    assert "plaintext-tri-token" not in layout.config_file.read_text(encoding="utf-8")
+    saved = layout.configuration.read()["execution"]["platforms"]["local"]["schedulers"]["qrun"]
+    assert saved["handler_environment"]["TRI_AUTH_TOKEN"] == "credential:tri.token"
+    status = json.loads((layout.generated / "configuration-status.json").read_text(encoding="utf-8"))
+    assert status["execution"]["state"] == "configured"
+    assert layout.job_config.is_file()
+
+
+def test_qrun_install_failure_restores_operator_configuration(tmp_path: Path, monkeypatch):
+    from coragent_packaging.installer import _qrun_install, install_qrun
+
+    root, layout, calls = _qrun_publication_fixture(tmp_path, monkeypatch)
+    before = layout.config_file.read_bytes()
+
+    def fail(transaction):
+        raise RuntimeError("fixture commit failure")
+
+    monkeypatch.setattr(_qrun_install, "commit", fail)
+    with pytest.raises(RuntimeError, match="fixture commit failure"):
+        install_qrun.main(["install", "--install-root", str(root)])
+    assert calls == ["prepare", "rollback"]
+    assert layout.config_file.read_bytes() == before
+    assert not layout.job_config.exists()

@@ -109,8 +109,11 @@ def read_prepared_file(root, params=None):
         item = {"source": item} if isinstance(item, str) else copy.deepcopy(item)
         if not isinstance(item, dict) or not isinstance(item.get("source"), str):
             raise ReferenceError("prepared_request_invalid", "each input needs a source path")
-        source = Path(item["source"]).expanduser()
-        source = (source if source.is_absolute() else root / source).resolve()
+        from .execution import resolve_input_source
+        try:
+            source = resolve_input_source(root, item["source"])
+        except ValueError as error:
+            raise ReferenceError("prepared_input_forbidden", str(error)) from error
         if not source.exists():
             raise ReferenceError("prepared_input_missing", str(source))
         digest = content_digest(source)

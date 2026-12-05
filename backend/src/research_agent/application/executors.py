@@ -10,7 +10,6 @@ import argparse
 import contextlib
 import copy
 import hashlib
-import importlib.util
 import io
 import json
 import os
@@ -59,10 +58,9 @@ def list_recipes(*, executor=None, version=None, backend=None, skill=None, detai
 def _load_cli(base, descriptor):
     # Catalog verification pins this standard-library-only contract; never
     # import the scientific entrypoint in the control interpreter.
-    spec = importlib.util.spec_from_file_location("research_agent_executor_cli", base / descriptor['cli'])
-    cli = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(cli)
-    return cli
+    from research_agent.foundation.packs import load_verified_module
+    relative = descriptor['cli']
+    return load_verified_module(base / relative, descriptor['resources'][relative], "research_agent_executor_cli")
 
 
 def print_runner_help(executor, version):

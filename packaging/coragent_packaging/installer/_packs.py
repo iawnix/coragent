@@ -13,6 +13,7 @@ import tempfile
 from research_agent.bootstrap.layout import paths as app_paths
 from research_agent.foundation.packs import PACK_ID_PATTERN, discover_packs, verify_pack
 from research_agent.foundation.path_safety import path_has_symlink
+from coragent_packaging.installer import _configuration
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -248,7 +249,10 @@ def main(argv: list[str] | None = None) -> int:
                     tmp.cleanup()
             print(json.dumps(payload, indent=2))
             return 0
-        installed = install_pack(install_root, args.pack, source_root=source_root)
+        with _configuration.locked_publication(install_root) as locked:
+            installed = install_pack(install_root, args.pack, source_root=source_root)
+            # Project the new pack's config sections (non-strict: an unconfigured section is fine).
+            locked.materialize()
         if args.json:
             print(json.dumps({"ok": True, "installed": installed}, indent=2))
         else:
@@ -265,7 +269,10 @@ def main(argv: list[str] | None = None) -> int:
             }
             print(json.dumps(payload, indent=2))
             return 0
-        removed = remove_pack(install_root, args.pack)
+        with _configuration.locked_publication(install_root) as locked:
+            removed = remove_pack(install_root, args.pack)
+            # Drop generated/packs/<id>, which may hold resolved secrets of the removed pack.
+            locked.materialize()
         if args.json:
             print(json.dumps({"ok": True, **removed}, indent=2))
         else:

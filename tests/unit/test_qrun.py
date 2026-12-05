@@ -858,3 +858,49 @@ def _make_test_handler(queue):
                 answer = {'schema_version': qrun.PROTOCOL, 'error': exc.payload}
             self.wfile.write(json.dumps(answer).encode() + b'\n')
     return Handler
+
+
+def test_qrun_sub_never_reuses_request_id_for_a_different_command(tmp_path, monkeypatch):
+    work = tmp_path / 'work'
+    work.mkdir()
+    submitted = []
+
+    def accepted(root, request):
+        submitted.append(request)
+        return {'scheduler_id': '1'}
+
+    monkeypatch.setattr(qrun, 'query', accepted)
+
+    def run(*command, request_id='same-id'):
+        return qrun.main(['--state-dir', str(tmp_path / 'state'), 'sub', '--cpus', '1', '--memory-mb', '64',
+                          '--chdir', str(work), '--request-id', request_id, '--json', '--', *command])
+
+    assert run('/bin/echo', 'first') == 0
+    script = work / '.qrun-sub-same-id.sh'
+    body = script.read_bytes()
+    # Identical resubmission is idempotent and keeps the original script.
+    assert run('/bin/echo', 'first') == 0
+    assert script.read_bytes() == body
+    # A different command under the same id is refused and the script is untouched.
+    assert run('/bin/echo', 'second') == 1
+    assert script.read_bytes() == body
+    assert len(submitted) == 2
+    # Unsafe ids are rejected locally instead of being silently rewritten.
+    assert run('/bin/true', request_id='a/b') == 1
+
+
+def test_qrun_sub_discards_inline_script_only_when_not_submitted(tmp_path, monkeypatch):
+    work = tmp_path / 'work'
+    work.mkdir()
+
+    def reject(outcome):
+        def query(root, request):
+            raise qrun.QueryError({'code': 'qrun_error', 'message': 'rejected', 'retryable': False,
+                                   'action_outcome': outcome})
+        return query
+
+    for request_id, outcome, kept in (('rejected', 'not_submitted', False), ('lost', 'unknown', True)):
+        monkeypatch.setattr(qrun, 'query', reject(outcome))
+        assert qrun.main(['--state-dir', str(tmp_path / 'state'), 'sub', '--cpus', '1', '--memory-mb', '64',
+                          '--chdir', str(work), '--request-id', request_id, '--json', '--', '/bin/true']) == 1
+        assert (work / f'.qrun-sub-{request_id}.sh').exists() is kept

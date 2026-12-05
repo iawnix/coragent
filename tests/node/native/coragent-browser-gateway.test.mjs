@@ -61,10 +61,15 @@ test('gateway forwards only canonical Monitor methods and requires stable contro
   }
   const query = { method: 'monitor/jobs', params: { user_task_id: 'task-1', limit: 10 } };
   assert.equal((await rpc(query)).status, 200);
+  // A JSON-RPC id on a read is a correlation id only; it must not become request_id.
+  const queryWithId = { id: 'read-1', method: 'monitor/overview' };
+  assert.equal((await rpc(queryWithId)).status, 200);
+  assert.equal((await rpc({ method: 'monitor/overview', params: { request_id: 'x' } })).status, 400);
   const mutation = { id: 'cancel-1', method: 'monitor/task/cancel', params: { user_task_id: 'task-1', expected_revision: 2, jobs: 'keep' } };
   assert.equal((await rpc(mutation)).status, 200);
   assert.deepEqual(calls, [
     [query.method, { ...query.params, ...identity }],
+    [queryWithId.method, { ...identity }],
     [mutation.method, { ...mutation.params, ...identity, request_id: mutation.id }],
   ]);
   assert.equal((await rpc({ ...mutation, params: { ...mutation.params, session_id: 'another' } })).status, 403);

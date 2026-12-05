@@ -66,9 +66,17 @@ export function createBrowserGateway({ peer, identity, authToken, host = "127.0.
       }
       const params = input.params || {};
       if (Object.keys(identity).some(key => params[key] !== undefined && params[key] !== identity[key])) return send(403, { error: "Request belongs to another session" });
-      const requestId = params.request_id ?? input.id;
-      if (MUTATIONS.has(input.method) && (typeof requestId !== "string" || !requestId)) return send(400, { error: "Mutations require a stable request_id or id" });
-      const result = await peer.request(input.method, { ...params, ...identity, ...(requestId === undefined ? {} : { request_id: requestId }) });
+      // JSON-RPC `id` doubles as the idempotency key only for mutations; the Host
+      // rejects request_id on reads, so a read's `id` must not be forwarded.
+      let forwarded = { ...params, ...identity };
+      if (MUTATIONS.has(input.method)) {
+        const requestId = params.request_id ?? input.id;
+        if (typeof requestId !== "string" || !requestId) return send(400, { error: "Mutations require a stable request_id or id" });
+        forwarded = { ...forwarded, request_id: requestId };
+      } else if (params.request_id !== undefined) {
+        return send(400, { error: "request_id is only accepted for mutations" });
+      }
+      const result = await peer.request(input.method, forwarded);
       send(200, { id: input.id ?? null, result });
     } catch (error) { send(400, { error: { code: error.code || "request_failed", message: error.message } }); }
   });

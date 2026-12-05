@@ -2235,6 +2235,9 @@ def submit_command(root, args):
     if bool(args.script) == bool(command):
         raise ValueError('provide either --script PATH or a command after --')
     request_id = args.request_id or ('cli-' + os.urandom(8).hex())
+    if not re.fullmatch(r'[A-Za-z0-9_.-]{1,200}', request_id):
+        raise ValueError('request id must match [A-Za-z0-9_.-]{1,200}')
+    created_script = None
     if args.script:
         script = Path(args.script).expanduser()
         if not script.is_absolute():
@@ -2243,17 +2246,25 @@ def submit_command(root, args):
         if not script.is_file():
             raise ValueError('script does not exist: ' + str(script))
     else:
-        script = cwd / ('.qrun-sub-' + re.sub(r'[^A-Za-z0-9_.-]+', '_', request_id) + '.sh')
-        body = '#!/bin/sh\nset -eu\nexec ' + ' '.join(shlex.quote(arg) for arg in command) + '\n'
+        # The inline script is named by request id and is never overwritten: a
+        # repeated id must carry identical content, otherwise the daemon's
+        # idempotent dedup would silently report another command's job.
+        script = cwd / ('.qrun-sub-' + request_id + '.sh')
+        body = ('#!/bin/sh\nset -eu\nexec ' + ' '.join(shlex.quote(arg) for arg in command) + '\n').encode()
         fd, tmp_name = tempfile.mkstemp(prefix='.qrun-sub-', dir=cwd)
         tmp_path = Path(tmp_name)
         try:
             os.fchmod(fd, 0o700)
-            with os.fdopen(fd, 'w', encoding='utf-8') as stream:
+            with os.fdopen(fd, 'wb') as stream:
                 stream.write(body)
                 stream.flush()
                 os.fsync(stream.fileno())
-            os.replace(tmp_path, script)
+            try:
+                os.link(tmp_path, script)
+                created_script = script
+            except FileExistsError:
+                if script.is_symlink() or script.read_bytes() != body:
+                    raise ValueError('request id ' + request_id + ' was already used for a different command') from None
         finally:
             tmp_path.unlink(missing_ok=True)
     memory_mb = parse_memory_mb(args.mem) if args.mem is not None else args.memory_mb
@@ -2272,7 +2283,14 @@ def submit_command(root, args):
     }
     if args.timeout is not None:
         request['timeout_seconds'] = args.timeout
-    reply = query(root, request)
+    try:
+        reply = query(root, request)
+    except QueryError as error:
+        # Only a proven non-submission may discard the fresh inline script; an
+        # unknown outcome means the daemon may already own it.
+        if created_script is not None and error.error.get('action_outcome') == 'not_submitted':
+            created_script.unlink(missing_ok=True)
+        raise
     job_id = str(reply['scheduler_id'])
     if args.wait:
         waited, timed_out = wait_for_job(root, job_id, timeout=args.wait_timeout, interval=args.interval)

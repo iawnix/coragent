@@ -9,10 +9,11 @@ integrity rules.
 from __future__ import annotations
 
 import hashlib
-import importlib.util
 import json
 import os
 import re
+import sys
+import types
 from pathlib import Path, PurePosixPath
 from typing import Any, Iterable
 
@@ -136,14 +137,10 @@ def verify_pack(pack_root: str | Path, *, verify_resources: bool = True) -> dict
             raise ValueError(f"domain pack {pack_id} environment manifest is missing: {item}")
         environment_paths.append(target)
 
-    name_resolver_rel = manifest.get("name_resolver_config")
-    name_resolver_path: Path | None = None
-    if name_resolver_rel is not None:
-        if not isinstance(name_resolver_rel, str) or not name_resolver_rel:
-            raise ValueError(f"domain pack {pack_id} name_resolver_config must be a relative path string")
-        name_resolver_path = _owned_relative(root, name_resolver_rel)
-        if not name_resolver_path.is_file():
-            raise ValueError(f"domain pack {pack_id} name_resolver_config is missing: {name_resolver_rel}")
+    if "name_resolver_config" in manifest:
+        raise ValueError(
+            f"domain pack {pack_id} uses the removed name_resolver_config key; declare config_sections.name_resolver"
+        )
 
     raw_sections = manifest.get("config_sections", {})
     if not isinstance(raw_sections, dict):
@@ -167,10 +164,9 @@ def verify_pack(pack_root: str | Path, *, verify_resources: bool = True) -> dict
         if env_var is not None and (not isinstance(env_var, str) or not ENV_VAR_PATTERN.fullmatch(env_var)):
             raise ValueError(f"domain pack {pack_id} config_sections.{sec_name}.env_var is invalid: {env_var!r}")
         inject_backends = _string_list(spec, "inject_backends")
-        generated_filename = spec.get("generated_filename")
-        if generated_filename is not None:
-            if not isinstance(generated_filename, str) or "/" in generated_filename or "\\" in generated_filename or generated_filename in {"", ".", ".."}:
-                raise ValueError(f"domain pack {pack_id} config_sections.{sec_name}.generated_filename is invalid")
+        generated_filename = spec.get("generated_filename", f"{sec_name}.toml")
+        if not isinstance(generated_filename, str) or "/" in generated_filename or "\\" in generated_filename or generated_filename in {"", ".", ".."}:
+            raise ValueError(f"domain pack {pack_id} config_sections.{sec_name}.generated_filename is invalid")
         remote_cache_subdir = spec.get("remote_cache_subdir")
         if remote_cache_subdir is not None:
             if not isinstance(remote_cache_subdir, str) or not remote_cache_subdir or "\\" in remote_cache_subdir:
@@ -217,6 +213,8 @@ def verify_pack(pack_root: str | Path, *, verify_resources: bool = True) -> dict
         missing = sorted(set(resources_files) - observed)
         if missing:
             raise ValueError(f"domain pack {pack_id} resource is missing: {missing[0]}")
+        for section in config_sections.values():
+            section["validator_sha256"] = resources_files[section["validator"]]
 
     return {
         "schema_version": PACK_SCHEMA,
@@ -231,7 +229,6 @@ def verify_pack(pack_root: str | Path, *, verify_resources: bool = True) -> dict
         "skills": skill_paths,
         "execution": execution_paths,
         "environments": environment_paths,
-        "name_resolver_config": name_resolver_path,
         "config_sections": config_sections,
     }
 
@@ -323,29 +320,11 @@ def discover_pack_config_sections(
     package_root: str | Path | None = None,
     install_root: str | Path | None = None,
     pack_dirs: Iterable[str | Path] | None = None,
-    verify_resources: bool = True,
 ) -> dict[str, dict[str, Any]]:
-    """Return declarative config section contracts owned by installed Domain Packs."""
+    """Return declarative config section contracts owned by integrity-verified Domain Packs."""
     sections: dict[str, dict[str, Any]] = {}
-    for pack in discover_packs(
-        package_root=package_root,
-        install_root=install_root,
-        pack_dirs=pack_dirs,
-        verify_resources=verify_resources,
-    ):
-        pack_sections = dict(pack.get("config_sections") or {})
-        if "name_resolver" not in pack_sections and pack.get("name_resolver_config") is not None:
-            pack_sections["name_resolver"] = {
-                "pack_id": pack["id"],
-                "section": "name_resolver",
-                "validator_path": pack["name_resolver_config"],
-                "validator_function": "parse_name_resolver_config",
-                "env_var": "CORAGENT_NAME_RESOLVER_CONFIG",
-                "inject_backends": ["structure"],
-                "generated_filename": "name-resolver.toml",
-                "remote_cache_subdir": "cache/name-resolver",
-            }
-        for name, spec in pack_sections.items():
+    for pack in discover_packs(package_root=package_root, install_root=install_root, pack_dirs=pack_dirs):
+        for name, spec in pack["config_sections"].items():
             if name in sections:
                 raise ValueError(
                     f"duplicate domain pack config section {name!r}: {sections[name]['pack_id']} and {pack['id']}"
@@ -354,36 +333,41 @@ def discover_pack_config_sections(
     return sections
 
 
+def load_verified_module(path: str | Path, expected_sha256: str, module_name: str):
+    """Execute exactly the verified source bytes; never consult __pycache__ bytecode."""
+    source_path = Path(path)
+    data = source_path.read_bytes()
+    if "sha256:" + hashlib.sha256(data).hexdigest() != expected_sha256:
+        raise ValueError(f"verified module changed since integrity check: {source_path}")
+    module = types.ModuleType(module_name)
+    module.__file__ = str(source_path)
+    sys.modules[module_name] = module
+    exec(compile(data, str(source_path), "exec", dont_inherit=True), module.__dict__)
+    return module
+
+
 def validate_pack_config_section(
     section_name: str,
     value: Any,
     *,
+    spec: dict[str, Any] | None = None,
     package_root: str | Path | None = None,
     install_root: str | Path | None = None,
     pack_dirs: Iterable[str | Path] | None = None,
-    verify_resources: bool = True,
 ) -> Any:
     """Validate a pack-owned configuration section using its declaring Domain Pack."""
-    sections = discover_pack_config_sections(
-        package_root=package_root,
-        install_root=install_root,
-        pack_dirs=pack_dirs,
-        verify_resources=verify_resources,
-    )
-    spec = sections.get(section_name)
     if spec is None:
-        if not value:
-            return {}
+        spec = discover_pack_config_sections(
+            package_root=package_root, install_root=install_root, pack_dirs=pack_dirs,
+        ).get(section_name)
+    if spec is None:
         raise ValueError(
             f"{section_name} configuration requires an installed Domain Pack declaring config_sections.{section_name}"
         )
-    source = Path(spec["validator_path"])
-    module_name = f"coragent_pack_config_{spec['pack_id']}_{section_name}"
-    mod_spec = importlib.util.spec_from_file_location(module_name, source)
-    module = importlib.util.module_from_spec(mod_spec)
-    mod_spec.loader.exec_module(module)
-    validator = getattr(module, spec["validator_function"])
-    return validator(value)
+    module = load_verified_module(
+        spec["validator_path"], spec["validator_sha256"], f"coragent_pack_config_{spec['pack_id']}_{section_name}",
+    )
+    return getattr(module, spec["validator_function"])(value)
 
 
 __all__ = [
@@ -395,6 +379,7 @@ __all__ = [
     "discover_pack_config_sections",
     "discover_pack_roots",
     "discover_packs",
+    "load_verified_module",
     "validate_pack_config_section",
     "verify_pack",
 ]

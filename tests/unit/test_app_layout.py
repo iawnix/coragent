@@ -347,19 +347,25 @@ def test_invalid_optional_projection_does_not_block_core_or_reuse_old_secret(lay
         layout.materialize(strict=True)
 
 
-def test_resolver_projection_uses_domain_validation_and_recovers_after_repair(layout):
+def test_resolver_projection_uses_domain_validation_and_recovers_after_repair(layout, monkeypatch):
     from research_agent.bootstrap.name_resolver_config import parse_config
+    from research_agent.foundation.packs import PACK_DIRS_ENV
     layout.initialize()
     invalid = {'default_resolver': 'invalid-resolver'}
     layout.configuration.update(name_resolver=invalid)
     layout.resolver_config.write_text('obsolete resolver configuration')
+    # Without an installed pack declaring the section, the config is invalid, not silently ignored.
+    layout.materialize()
+    status_path = layout.generated / 'configuration-status.json'
+    assert not layout.resolver_config.exists()
+    assert 'no installed Domain Pack' in json.loads(status_path.read_text())['name_resolver']['error']
+    monkeypatch.setenv(PACK_DIRS_ENV, str(Path(__file__).resolve().parents[2] / 'packs'))
     with pytest.raises(ValueError) as domain_error:
         parse_config(invalid)
 
     layout.materialize()
 
     assert not layout.resolver_config.exists()
-    status_path = layout.generated / 'configuration-status.json'
     assert json.loads(status_path.read_text())['name_resolver']['state'] == 'invalid'
     with pytest.raises(ValueError, match=str(domain_error.value)):
         layout.materialize(strict=True)

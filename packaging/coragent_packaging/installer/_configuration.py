@@ -1,10 +1,12 @@
 """Bind installer options and runtime projections to the single operator config."""
 from __future__ import annotations
 
+import contextlib
 import copy
 import json
 import os
 from pathlib import Path
+from research_agent.bootstrap.installation_maintenance import InstallationMaintenance
 from research_agent.bootstrap.layout import paths, Configuration, atomic_write
 
 
@@ -50,6 +52,33 @@ def apply(args, *, validate_credentials=True):
 def prepare(args):
     layout = paths(args.install_root).initialize()
     return layout
+
+
+@contextlib.contextmanager
+def locked_publication(root):
+    """Serialize operator-config publication against the installer and restore it on failure.
+
+    Snapshots config.toml, credentials.json and every generated projection; any
+    exception restores them byte-for-byte and re-raises the original error.
+    """
+    layout = paths(root).initialize()
+    maintenance = InstallationMaintenance(layout.root).acquire(defer=True)
+    tracked = [layout.config_file, layout.credentials]
+    if layout.generated.is_dir():
+        tracked.extend(path for path in layout.generated.rglob('*') if path.is_file() and not path.is_symlink())
+    before = {path: path.read_bytes() for path in tracked if path.is_file()}
+    try:
+        yield layout
+    except BaseException:
+        current = {path for path in layout.generated.rglob('*') if path.is_file()} if layout.generated.is_dir() else set()
+        for path in current - before.keys():
+            path.unlink()
+        for path, content in before.items():
+            path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            atomic_write(path, content.decode('utf-8'))
+        raise
+    finally:
+        maintenance.close()
 
 
 def commit_sections(root, **sections):

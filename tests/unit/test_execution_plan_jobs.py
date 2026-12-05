@@ -253,3 +253,34 @@ def test_prepared_repeat_preserves_work_and_bytes_but_gets_an_idempotent_attempt
     intents = [json.loads(p.read_text()) for p in (tmp_path / 'operations/jobs').glob('*.json')]
     assert len(intents) == 2 and {row['work_id'] for row in intents} == {'a'}
     assert path.read_bytes() == original
+
+
+def test_job_input_sources_are_confined_to_workspace_and_installed_catalogs(tmp_path, monkeypatch):
+    from research_agent.application import execution
+    root = tmp_path / 'ws'
+    (root / 'data').mkdir(parents=True)
+    inside = root / 'data' / 'input.xyz'
+    inside.write_text('1\n\nH 0 0 0\n')
+    secret = tmp_path / 'credentials.json'
+    secret.write_text('{"secret": "x"}')
+    catalog = tmp_path / 'catalog'
+    (catalog / 'scripts').mkdir(parents=True)
+    (catalog / 'scripts' / 'run.py').write_text('print(1)\n')
+    monkeypatch.setattr('research_agent.application.execution_catalog.installed_catalogs',
+                        lambda: [{'root': str(catalog)}])
+
+    assert execution.resolve_input_source(root, 'data/input.xyz') == inside.resolve()
+    assert execution.resolve_input_source(root, str(catalog / 'scripts' / 'run.py')) == (catalog / 'scripts' / 'run.py').resolve()
+    for trusted in execution._TRUSTED_RUNTIME_INPUTS.values():
+        assert execution.resolve_input_source(root, str(trusted)) == trusted
+    with pytest.raises(ValueError, match='job_input_source_forbidden'):
+        execution.resolve_input_source(root, str(secret))
+    with pytest.raises(ValueError, match='job_input_source_forbidden'):
+        execution.resolve_input_source(root, '../credentials.json')
+    # A workspace symlink pointing at a host secret resolves outside and is refused.
+    (root / 'data' / 'link.json').symlink_to(secret)
+    with pytest.raises(ValueError, match='job_input_source_forbidden'):
+        execution.resolve_input_source(root, 'data/link.json')
+    # Directory inputs may not smuggle symlinks that copytree would follow.
+    with pytest.raises(ValueError, match='job_input_source_symlink'):
+        execution.resolve_input_source(root, 'data')
