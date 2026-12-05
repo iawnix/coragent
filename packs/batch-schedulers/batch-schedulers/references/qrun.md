@@ -38,10 +38,9 @@ Configure scientific software bindings on the execution host independently.
 
 Use CoRAgent `job_probe` for target reachability and its `queue` overview for pool
 resources; verify software separately with the selected binding's environment check.
-The main installer can provision a local Qrun pool for an explicitly configured
-entry using the default handler. Without execution configuration it creates no
-pool; SSH enrollment is explicit.
-Installation and daemon maintenance are described in [Qrun operations](../../../../docs/QRUN.md).
+Install the separate `qrun` plugin for pool provisioning and daemon maintenance,
+then follow its `qrun` Skill. Configure the handler argv returned by that plugin
+explicitly; installing Core alone does not provision a Qrun pool.
 
 ## Submit, observe and recover
 

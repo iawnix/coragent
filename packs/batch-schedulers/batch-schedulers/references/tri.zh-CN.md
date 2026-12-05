@@ -14,10 +14,10 @@
 
 CoRAgent 与 TRI 位于同一登录节点时，平台使用 `transport="local"`，
 `storage.work_root` 指向与计算节点共享的持久目录。调度入口的 `handler`
-指定提交端 Python 和本脚本的安装绝对路径。完整配置见[目标配置与协议](../../../../docs/EXTERNAL_JOBS.zh-CN.md)。
+指定提交端 Python 和本脚本的安装绝对路径。配置示例见[目标配置](targets.zh-CN.md)。
 研究计算继续通过 `job_start`、`job_status`、`job_reconcile` 和 `job_collect` 管理。
 
-原生任务状态、取消确认和日志检查见[TRI 任务诊断](tri-diagnosis.zh-CN.md)；服务端与节点部署见[TRI 运维](../../../../docs/TRI_OPERATIONS.zh-CN.md)。
+原生任务状态、取消确认和日志检查见[TRI 任务诊断](tri-diagnosis.zh-CN.md)；服务端与节点部署见[TRI 运维](tri-operations.zh-CN.md)。
 
 ## Handler 环境
 
@@ -26,7 +26,7 @@ CoRAgent 与 TRI 位于同一登录节点时，平台使用 `transport="local"`�
 | 变量 | 用途 |
 | --- | --- |
 | `TRI_SOCKET` | 本地 `tri-server` Unix socket（默认依次检查 `$XDG_RUNTIME_DIR/tri/server.sock`、`/run/user/<uid>/tri/server.sock`、`/run/tri/server.sock`；CLI 通过 `SO_PEERCRED` 认证） |
-| `CORAGENT_TRI` | `tri` 不在 PATH 时指定绝对路径（旧版 `CORAGENT_TRI_SUB`/`CORAGENT_TRI_STAT`/`CORAGENT_TRI_DEL` 仅作兼容保留） |
+| `CORAGENT_TRI` | `tri` 不在 PATH 时指定绝对路径 |
 | `CORAGENT_TRI_NODE` | 可选的固定计算节点名，未指定时由 TRI 选择 |
 
 在 TriQueue 协议 v4 中，CLI 命令只通过本地服务端 Unix socket 连接并用 `SO_PEERCRED` 认证，TCP 端口仅用于计算节点 RPC。远程提交时，通过 `transport="ssh"` 在 `tri-server` 主机上运行同一个 handler，并配置该主机上的 socket 和路径；Job 协议及辅助脚本保持一致。
@@ -98,8 +98,10 @@ TRI 成功提交回执必须包含 `driver="external"` 和非空 `scheduler_id`�
 已安装 CoRAgent 运行环境的 Python，`CORAGENT_PACKAGE_ROOT` 设为软件包目录，
 `TRI_ACCEPTANCE_DIR` 选择尚不存在的私有目录（仓库测试必须位于 `local_debug/`）：
 
+将 `SCHEDULER_PLUGIN_ROOT` 设置为 `install.sh plugin list` 返回的已安装插件路径。
+
 ```bash
-"$CORAGENT_PYTHON" "$CORAGENT_PACKAGE_ROOT/packaging/coragent_packaging/installer/verify_tri_nodes.py" \
+"$CORAGENT_PYTHON" "$SCHEDULER_PLUGIN_ROOT/scripts/verify_tri_nodes.py" \
   --config "$HOME/.config/coragent/config.toml" \
   --package-root "$CORAGENT_PACKAGE_ROOT" --directory "$TRI_ACCEPTANCE_DIR" \
   --platform compute --scheduler-entry main --nodes '["fed1","fed2"]' --timeout 180

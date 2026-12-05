@@ -2507,7 +2507,7 @@ def show_dry_run(args: argparse.Namespace) -> None:
     plan["decoupled_commands"] = {
         "pack": "./install.sh plugin <list|install|remove>",
         "qrun": "./install.sh qrun <install|status|remove|export>",
-        "compute": "./install.sh compute <attach|detach|list|prepare|verify|verify-tri>",
+        "compute": "./install.sh compute <attach|detach|list|prepare|verify>",
     }
     plan['scientific_execution'] = _job_install.preview(scientific)
     print(json.dumps({"dry_run": True, "plan": plan}, indent=2, sort_keys=True))

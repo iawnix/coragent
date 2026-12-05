@@ -113,7 +113,8 @@ manage Qrun or compute environments independently:
 ./install.sh compute detach com30 --install-root /absolute/coragent
 ./install.sh compute prepare --install-root /absolute/coragent --plugin chemical --job-profile local/main:chemical.structure
 ./install.sh compute verify --install-root /absolute/coragent
-./install.sh compute verify-tri --config /absolute/path/config.toml --platform cluster --nodes '["node1"]' --directory /absolute/verify-dir
+# SCHEDULER_PLUGIN_ROOT: installed path from ./install.sh plugin list
+"$CORAGENT_PYTHON" "$SCHEDULER_PLUGIN_ROOT/scripts/verify_tri_nodes.py" --package-root "$CORAGENT_PACKAGE_ROOT" --config /absolute/path/config.toml --platform cluster --nodes '["node1"]' --directory /absolute/verify-dir
 ```
 
 Compute environments do **not** have to be configured when CoRAgent Core is

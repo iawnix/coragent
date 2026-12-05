@@ -30,7 +30,7 @@ from research_agent.jobs.config_contract import (
     target_identity,
     validate_job_config,
 )
-from coragent_packaging.installer import _configuration, _job_acceptance, _job_install, verify_tri_nodes
+from coragent_packaging.installer import _configuration, _job_acceptance, _job_install
 
 ROOT = Path(__file__).resolve().parents[3]
 _PLUGIN_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
@@ -147,12 +147,8 @@ def parse_args(argv: list[str] | None = None) -> tuple[argparse.Namespace, list[
     ver.add_argument("--timeout", type=int, default=180)
     ver.add_argument("--json", action="store_true")
 
-    sub.add_parser("verify-tri", help="Run explicit per-node TRI acceptance (forwards to verify_tri_nodes.py).", add_help=False)
-
     if argv is None:
         argv = sys.argv[1:]
-    if argv[:1] == ["verify-tri"]:
-        return argparse.Namespace(action="verify-tri"), argv[1:]
     return parser.parse_args(argv), []
 
 
@@ -345,13 +341,6 @@ def _list_compute(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     args, remainder = parse_args(argv)
-    if args.action == "verify-tri":
-        forwarded = list(remainder)
-        if "--package-root" not in forwarded and not any(a.startswith("--package-root=") for a in forwarded):
-            if "-h" not in forwarded and "--help" not in forwarded:
-                forwarded = ["--package-root", str(ROOT), *forwarded]
-        return int(verify_tri_nodes.main(forwarded))
-
     if args.action == "attach":
         return _attach_compute(args)
 

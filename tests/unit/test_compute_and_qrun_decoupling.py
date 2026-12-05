@@ -479,7 +479,8 @@ def test_qrun_install_failure_restores_operator_configuration(tmp_path: Path, mo
 
 
 def test_effective_execution_unifies_dropins_for_qrun_verify_tri_and_job_install(tmp_path: Path):
-    from coragent_packaging.installer import verify_tri_nodes
+    import runpy
+    verify_tri_nodes = runpy.run_path(str(ROOT / "packs/batch-schedulers/scripts/verify_tri_nodes.py"))
 
     inst_root = tmp_path / "inst"
     layout = app_paths(inst_root).initialize()
@@ -516,7 +517,7 @@ def test_effective_execution_unifies_dropins_for_qrun_verify_tri_and_job_install
     assert json.loads(status_run.stdout)["configured_qrun_targets"] == ["p1/qrun"]
 
     # verify_tri_nodes reads config.toml + execution.d/ cleanly without KeyError.
-    tri_settings = verify_tri_nodes.settings_from_config(layout.config_file)
+    tri_settings = verify_tri_nodes["settings_from_config"](layout.config_file)
     assert "p2/tri" in tri_settings["targets"]
 
     # _job_install plan -> prepare (core_only) -> publish -> verify_publication succeeds with drop-ins

@@ -157,24 +157,19 @@ def test_tri_recovery_pending_remains_unknown_and_unfinished(queue, tmp_path, na
         platform.collect(receipt)
 
 
-def test_tri_legacy_command_env_overrides_remain_supported(tmp_path):
-    state = tmp_path / 'legacy-queue'
-    state.mkdir()
-    executable = state / 'cli'
-    executable.write_text('#!' + sys.executable + '\n' + (Path(__file__).with_name('external_queue_fixture.py')).read_text())
-    executable.chmod(0o700)
-    for name in ('tri_sub', 'tri_stat', 'tri_del'):
-        (state / name).symlink_to(executable)
-    shared = tmp_path / 'shared'
-    shared.mkdir()
-    config = {'executor': 'tri', 'transport': 'local', 'work_root': str(shared), 'cluster_name': 'compute',
-              'handler': [sys.executable, str(HANDLER)],
-              'handler_environment': {'QUEUE_FIXTURE_ROOT': str(state),
-                                      **{'CORAGENT_' + name.upper(): str(state / name) for name in ('tri_sub', 'tri_stat', 'tri_del')}}}
-    platform = ExternalJobPlatform(config)
-    receipt = platform.start(spec(tmp_path, command=('/bin/true',)))
-    assert platform.status(receipt).state == JobState.QUEUED
-    assert platform.cancel(receipt).state == JobState.CANCELLED
+def test_tri_legacy_commands_cannot_supply_a_scheduler(tmp_path):
+    # Even executable legacy overrides cannot satisfy the unified CLI probe.
+    legacy = tmp_path / 'legacy'
+    legacy.write_text('#!/bin/sh\nexit 99\n')
+    legacy.chmod(0o700)
+    env = {**os.environ, 'PATH': str(tmp_path),
+           **{'CORAGENT_TRI_' + name: str(legacy) for name in ('SUB', 'STAT', 'DEL')}}
+    env.pop('CORAGENT_TRI', None)
+    result = subprocess.run([sys.executable, '-I', str(HANDLER)],
+        input=json.dumps({'schema_version': 'coragent-external-job/1', 'action': 'probe'}),
+        text=True, capture_output=True, env=env, check=True)
+    assert json.loads(result.stdout) == {'schema_version': 'coragent-external-job/1',
+                                        'available': False, 'error': 'missing command: tri'}
 
 
 def application_queue(queue, tmp_path, monkeypatch, file_mode='staged'):
@@ -753,7 +748,11 @@ def test_existing_job_monitor_cancel_and_history_do_not_require_current_configur
 @pytest.mark.parametrize('failure', [None, 'wrong_node', 'backend_failure'])
 def test_node_acceptance_checks_each_selected_node_and_keeps_unverified_backends(queue, tmp_path, monkeypatch, failure):
     from coragent_packaging.installer import _job_acceptance as acceptance
-    from coragent_packaging.installer.verify_tri_nodes import verify
+    import runpy
+    from coragent_packaging.installer._plugins import install_plugin
+    installed = install_plugin(tmp_path / 'installation', str(ROOT / 'packs/batch-schedulers'))
+    monkeypatch.delenv('CORAGENT_PLUGIN_DIRS', raising=False)
+    verify = runpy.run_path(str(Path(installed['path']) / 'scripts/verify_tri_nodes.py'))['verify']
     from coragent_packaging.installer._job_install import toml_bytes
     from research_agent.jobs.config_contract import load_job_config, resolve_binding
     config, state = queue

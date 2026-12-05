@@ -17,11 +17,11 @@ For CoRAgent and TRI on the same login node, set the platform's `transport="loca
 and `storage.work_root` to a persistent directory shared with compute nodes.
 Set the scheduler entry's `handler` to the submission host's Python and this
 script's installed absolute path.
-See [target configuration and protocol](../../../../docs/EXTERNAL_JOBS.md) for a full
+See [target configuration](targets.md) for an example
 configuration. Research calculations continue through `job_start`, `job_status`,
 `job_reconcile` and `job_collect`.
 
-For native task states, cancellation confirmation and log inspection, read [TRI task diagnosis](tri-diagnosis.md). For server or node deployment, use [TRI operations](../../../../docs/TRI_OPERATIONS.md).
+For native task states, cancellation confirmation and log inspection, read [TRI task diagnosis](tri-diagnosis.md). For server or node deployment, use [TRI operations](tri-operations.md).
 
 ## Handler environment
 
@@ -30,7 +30,7 @@ Set these in the scheduler entry's `handler_environment` as needed:
 | Variable | Use |
 | --- | --- |
 | `TRI_SOCKET` | Local `tri-server` Unix socket (defaults to `$XDG_RUNTIME_DIR/tri/server.sock`, `/run/user/<uid>/tri/server.sock`, or `/run/tri/server.sock`; CLI authenticates via `SO_PEERCRED`) |
-| `CORAGENT_TRI` | Absolute path to `tri` when it is not on PATH (legacy `CORAGENT_TRI_SUB`/`CORAGENT_TRI_STAT`/`CORAGENT_TRI_DEL` overrides remain supported only for older deployments) |
+| `CORAGENT_TRI` | Absolute path to `tri` when it is not on PATH |
 | `CORAGENT_TRI_NODE` | Optional fixed compute-node name; otherwise TRI selects a node |
 
 In TriQueue protocol v4, CLI commands always connect through the local server
@@ -121,11 +121,12 @@ terminal only with completion evidence and `cancel_confirmed=true`;
 A successful login-host environment probe or one arbitrarily placed Job does not
 verify every compute node. Use the explicit acceptance entrypoint for a target
 configured with this TRI handler. Set `CORAGENT_PYTHON` to the installed CoRAgent
-runtime Python and `CORAGENT_PACKAGE_ROOT` to its package directory; select a fresh
+runtime Python and `CORAGENT_PACKAGE_ROOT` to its package directory; set
+`SCHEDULER_PLUGIN_ROOT` to the installed plugin path returned by `install.sh plugin list`; select a fresh
 private `TRI_ACCEPTANCE_DIR` (repository tests must use `local_debug/`):
 
 ```bash
-"$CORAGENT_PYTHON" "$CORAGENT_PACKAGE_ROOT/packaging/coragent_packaging/installer/verify_tri_nodes.py" \
+"$CORAGENT_PYTHON" "$SCHEDULER_PLUGIN_ROOT/scripts/verify_tri_nodes.py" \
   --config "$HOME/.config/coragent/config.toml" \
   --package-root "$CORAGENT_PACKAGE_ROOT" --directory "$TRI_ACCEPTANCE_DIR" \
   --platform compute --scheduler-entry main --nodes '["fed1","fed2"]' --timeout 180

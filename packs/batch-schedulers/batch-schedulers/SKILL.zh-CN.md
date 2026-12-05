@@ -31,6 +31,6 @@ description: 配置 Qrun、TRI、PBS、Torque 和 Slurm 执行目标，转换资
 
 失败时结合调度记账、`logs/scheduler.stdout`/`logs/scheduler.stderr` 和计算日志。[Qrun 资源与作业诊断](references/qrun.zh-CN.md)、[TRI 诊断](references/tri-diagnosis.zh-CN.md)及 [PBS/Torque/Slurm 命令](references/commands.zh-CN.md)说明原生证据。修改 handler 后，用确定性测试或已授权测试队列验证提交、终态记账、取消及响应丢失恢复。
 
-TRI 服务端安装、客户端注册、容量配置、数据库维护和升级属于基础设施管理，参阅 [TRI 运维](../../../docs/TRI_OPERATIONS.zh-CN.md)。逐节点软件验收见 [TRI 接入](references/tri.zh-CN.md)。
+TRI 服务端安装、客户端注册、容量配置、数据库维护和升级属于基础设施管理，参阅 [TRI 运维](references/tri-operations.zh-CN.md)。逐节点软件验收见 [TRI 接入](references/tri.zh-CN.md)。
 
 平台、连接、环境与存储配置统一见 `execution-platforms`。

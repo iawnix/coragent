@@ -110,7 +110,8 @@ CoRAgent 核心、插件（Plugin）、Qrun 队列与计算节点软件环境彼
 ./install.sh compute detach com30 --install-root /absolute/coragent
 ./install.sh compute prepare --install-root /absolute/coragent --plugin chemical --job-profile local/main:chemical.structure
 ./install.sh compute verify --install-root /absolute/coragent
-./install.sh compute verify-tri --config /absolute/path/config.toml --platform cluster --nodes '["node1"]' --directory /absolute/verify-dir
+# SCHEDULER_PLUGIN_ROOT：./install.sh plugin list 返回的已安装插件路径
+"$CORAGENT_PYTHON" "$SCHEDULER_PLUGIN_ROOT/scripts/verify_tri_nodes.py" --package-root "$CORAGENT_PACKAGE_ROOT" --config /absolute/path/config.toml --platform cluster --nodes '["node1"]' --directory /absolute/verify-dir
 ```
 
 计算环境**无需在安装 CoRAgent 核心时提前配好**。可先使用 `--core-only` 安装并启动核心，

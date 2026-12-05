@@ -205,3 +205,28 @@ def test_arbitrary_scheduler_adapter_needs_an_explicit_command():
     del config['execution']['platforms']['local']['schedulers']['main']['handler']
     with pytest.raises(ValueError, match='handler'):
         validate_job_config(config)
+
+
+def test_scheduler_plugin_is_self_contained_and_core_has_no_tri_cli(tmp_path, install):
+    import re
+    import subprocess
+    import sys
+    from coragent_packaging.installer import install_compute
+
+    with pytest.raises(SystemExit) as rejected:
+        install_compute.parse_args(['verify-tri'])
+    assert rejected.value.code == 2
+    installed = _plugins.install_plugin(install.root, str(ROOT / 'packs/batch-schedulers'))
+    plugin_root = Path(installed['path'])
+    cli = plugin_root / 'scripts/verify_tri_nodes.py'
+    result = subprocess.run([sys.executable, '-I', str(cli), '--help'],
+                            cwd=tmp_path, text=True, capture_output=True, check=True)
+    assert '--nodes' in result.stdout and '--package-root' in result.stdout
+    assert not (ROOT / 'packaging/coragent_packaging/installer/verify_tri_nodes.py').exists()
+    for document in plugin_root.rglob('*.md'):
+        for target in re.findall(r'\]\(([^)]+)\)', document.read_text()):
+            if '://' in target or target.startswith('#'):
+                continue
+            destination = (document.parent / target.split('#', 1)[0]).resolve()
+            assert destination.is_relative_to(plugin_root), (document.name, target)
+            assert destination.exists(), (document.name, target)

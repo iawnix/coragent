@@ -31,6 +31,6 @@ Use the Job receipt's target and `scheduler_id` to identify native evidence. Dis
 
 For failures, combine scheduler accounting and `logs/scheduler.stdout`/`logs/scheduler.stderr` with calculation logs. [Qrun resources and job diagnosis](references/qrun.md), [TRI diagnosis](references/tri-diagnosis.md) and [PBS/Torque/Slurm commands](references/commands.md) describe native evidence. Exercise submission, terminal accounting, cancellation and lost responses against deterministic fixtures or an authorized test queue when changing a handler.
 
-TRI server installation, client registration, capacity configuration, database maintenance and upgrades are infrastructure administration, documented in [TRI operations](../../../docs/TRI_OPERATIONS.md). Per-node software acceptance belongs to the [TRI integration reference](references/tri.md#verify-each-compute-node-and-backend).
+TRI server installation, client registration, capacity configuration, database maintenance and upgrades are infrastructure administration, documented in [TRI operations](references/tri-operations.md). Per-node software acceptance belongs to the [TRI integration reference](references/tri.md#verify-each-compute-node-and-backend).
 
 Platform, connection, environment and storage rules are defined in `execution-platforms`.

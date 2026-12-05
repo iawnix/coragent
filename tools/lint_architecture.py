@@ -115,11 +115,15 @@ def check_ownership() -> list[str]:
         if forbidden in job_install_text:
             errors.append(f"generic compute installer hardcodes domain-specific identifier {forbidden!r}: {job_install_path.relative_to(ROOT)}")
     for relative in ('backend/src/research_agent/jobs/qrun.py',
+                     'packaging/coragent_packaging/installer/verify_tri_nodes.py',
                      'backend/src/research_agent/integrations/email_config.py',
                      'backend/src/research_agent/bootstrap/name_resolver_config.py',
                      'skills/core/email', 'skills/core/batch-schedulers'):
         if (ROOT / relative).exists():
             errors.append('optional integration leaked into core: ' + relative)
+    for path in _python_files(ROOT / 'packaging/coragent_packaging/installer'):
+        if any(marker in path.read_text() for marker in ('verify_tri_nodes', 'verify-tri')):
+            errors.append('core installer owns TRI-specific acceptance: ' + str(path.relative_to(ROOT)))
     scheduler_contract = ROOT / 'backend/src/research_agent/jobs/config_contract.py'
     for node in ast.walk(ast.parse(scheduler_contract.read_text())):
         if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value in {'qrun', 'tri', 'slurm', 'pbs', 'torque'}:

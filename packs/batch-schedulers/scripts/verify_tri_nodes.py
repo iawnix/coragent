@@ -5,26 +5,16 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-if __name__ == "__main__":
-    package_root = Path(__file__).resolve().parents[3]
-    sys.path[:0] = [str(package_root / "packaging"), str(package_root / "backend/src"), str(package_root)]
-
-
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import copy
 import json
-import os
-from pathlib import Path
 import re
 import tomllib
 
-from coragent_packaging.installer._job_acceptance import accept
-from coragent_packaging.installer._job_install import toml_bytes, write_private
-from research_agent.jobs.config_contract import validate_job_config, configuration_document, binding_digest
-
 
 def settings_from_config(config):
+    from research_agent.jobs.config_contract import validate_job_config
     document = tomllib.loads(config.read_text())
     if 'schema_version' in document:
         from research_agent.bootstrap.layout import paths as app_paths
@@ -36,6 +26,10 @@ def settings_from_config(config):
 
 
 def verify(config, package, directory, target, nodes, timeout, *, workers=4):
+    from coragent_packaging.installer._job_acceptance import accept
+    from coragent_packaging.installer._job_install import toml_bytes, write_private
+    from research_agent.jobs.config_contract import configuration_document, binding_digest
+
     settings = settings_from_config(config)
     selected = settings['targets'].get(target)
     if not selected or selected.get('executor') != 'tri':
@@ -95,6 +89,11 @@ def main(argv: list[str] | None = None):
     parser.add_argument('--allow-untested-backends', action='store_true',
                         help='Do not fail when custom backends without built-in profile checks are present')
     args = parser.parse_args(argv)
+    # The plugin is independent of the Core package layout. Import only the
+    # explicitly selected installed packaging helpers; business code comes from
+    # the installed runtime Python, never a guessed checkout backend/src.
+    package = args.package_root.expanduser().resolve(strict=True)
+    sys.path.insert(0, str(package / "packaging"))
     from research_agent.jobs.config_contract import resolve_target
     selected = resolve_target(settings_from_config(args.config), {"platform": args.platform,
         **({"scheduler_entry": args.scheduler_entry} if args.scheduler_entry else {})}, scheduler="tri")
