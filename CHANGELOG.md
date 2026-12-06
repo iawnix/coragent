@@ -5,6 +5,19 @@ This file records user-visible changes. Current architecture is documented in
 
 ## Unreleased
 
+- Add Agent2Agent delegation protocol (`apps/agent/delegation/` and `coragent delegate`),
+  Plugin Core public API (`coragent.core.*`) with hardened nested hooks and reference
+  plugin example, and align cross-layer schemas, transports, plugin manifests, and docs.
+- Modularize four large Core modules into cohesive internal submodules while preserving
+  public/internal entrypoints and rollback/monkeypatch contracts:
+  - `packaging/coragent_packaging/installer/install_wizard.py` → `_wizard_logging`,
+    `_wizard_config`, `_wizard_services`, `_wizard_interactive`
+  - `backend/src/research_agent/bootstrap/launcher.py` → `_launcher_types`,
+    `_launcher_env`, `_launcher_host`
+  - `apps/agent/tasks/controller.mjs` → `controller-store`, `controller-reconcile`,
+    `controller-mutations`
+  - `backend/src/research_agent/application/execution.py` → `execution_staging`,
+    `execution_start`
 - Add reproducible official plugin release archive packaging (`build_plugins.py` and
   `coragent-plugins-manifest.json` in GitHub Releases), verified release download
   support (`--release-url`, `--release-version`, `--expected-sha256`) in
