@@ -78,15 +78,29 @@ jobs:
           test -f "$archive_path"
           test -f "$manifest_path"
 
+          pkg_version="$(python3 -B -c 'import json; print(json.load(open("package.json", encoding="utf-8"))["version"])')"
+          python3 -B packaging/coragent_packaging/build/build_plugins.py \
+            --output-dir "$dist_dir" \
+            --require-version "$pkg_version" \
+            --json > "$RUNNER_TEMP/build-plugins.json"
+          cat "$RUNNER_TEMP/build-plugins.json"
+          test -f "$dist_dir/coragent-plugins-manifest.json"
+
           (
             cd "$dist_dir"
-            sha256sum "$(basename "$archive_path")" "$(basename "$manifest_path")" > SHA256SUMS.txt
+            sha256sum \
+              "$(basename "$archive_path")" \
+              "$(basename "$manifest_path")" \
+              coragent-plugins-manifest.json \
+              coragent-plugin-*.tar.gz > SHA256SUMS.txt
             sha256sum -c SHA256SUMS.txt
           )
 
           {
+            echo "dist_dir=$dist_dir"
             echo "archive=$archive_path"
             echo "manifest=$manifest_path"
+            echo "plugins_manifest=$dist_dir/coragent-plugins-manifest.json"
             echo "checksums=$dist_dir/SHA256SUMS.txt"
           } >> "$GITHUB_OUTPUT"
       - name: Publish GitHub Release
@@ -95,8 +109,10 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
           IS_PRERELEASE: ${{ steps.meta.outputs.prerelease }}
+          DIST_DIR: ${{ steps.build.outputs.dist_dir }}
           ARCHIVE_PATH: ${{ steps.build.outputs.archive }}
           MANIFEST_PATH: ${{ steps.build.outputs.manifest }}
+          PLUGINS_MANIFEST_PATH: ${{ steps.build.outputs.plugins_manifest }}
           CHECKSUMS_PATH: ${{ steps.build.outputs.checksums }}
         run: |
           set -euo pipefail
@@ -104,10 +120,18 @@ jobs:
             echo "GitHub Release '$TAG' already exists; refusing to overwrite an immutable release." >&2
             exit 1
           fi
+          shopt -s nullglob
+          plugin_archives=("$DIST_DIR"/coragent-plugin-*.tar.gz)
+          if [ "${#plugin_archives[@]}" -eq 0 ]; then
+            echo "No official plugin archives were produced." >&2
+            exit 1
+          fi
           args=(
             "$TAG"
             "$ARCHIVE_PATH"
             "$MANIFEST_PATH"
+            "$PLUGINS_MANIFEST_PATH"
+            "${plugin_archives[@]}"
             "$CHECKSUMS_PATH"
             --verify-tag
             --title "CoRAgent $TAG"

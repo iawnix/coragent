@@ -85,7 +85,9 @@ the corresponding details. The sidebar tracks the current research task, linked
 questions, next action and active Jobs; execution status is not a scientific judgment.
 
 `/tasks` shows current execution, sleeping tasks and their next check, queued
-inputs, and recovery guidance. `/retry [task-id]` selects or retries only a Pi
+inputs, and recovery guidance. `/plugins` inspects the plugins pinned to the
+current session, their exposed tools and skills, and any sanitized startup
+diagnostics without calling a model. `/retry [task-id]` selects or retries only a Pi
 task parked at the restart limit. It continues from saved progress, and does
 not rerun completed tools. Use `/compact` to retry a failed compaction, or
 `/monitor task resume <task-id>` for a paused research task. Status refreshes

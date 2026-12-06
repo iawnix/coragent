@@ -85,7 +85,7 @@ def install(argv: list[str]) -> int:
     options, remaining = source_options(argv)
     implementation = module("install_link_relay" if component == "relay" else "install_wizard")
     if "--help" in remaining or "-h" in remaining:
-        print("Usage: install.sh [relay | plugin <list|install|remove|enable|disable> | resource <list|plan|apply|inspect|reconcile|destroy> | compute <attach|detach|list|prepare|verify>] [options]\n"
+        print("Usage: install.sh [relay | plugin <list|install|remove|enable|disable|gc|pack|run> | resource <list|plan|apply|update|inspect|reconcile|destroy> | compute <attach|detach|list|prepare|verify>] [options]\n"
               "Source: --source {local,github,package} (default: github), --source-root PATH,\n"
               "        --coragent-repo URL, --coragent-ref REF\n"
               "Use --dry-run to preview without downloading or installing.\n", flush=True)

@@ -64,7 +64,7 @@ export async function createClientTui({ session, request, connect, sourceRoot, t
         onSelect: value => dismiss(value), onCancel: () => dismiss() }), context);
     },
   };
-  const queries = Object.fromEntries(["telemetry", "research", "systemPrompt", "runtime"].map(query => [query,
+  const queries = Object.fromEntries(["telemetry", "research", "systemPrompt", "runtime", "plugins"].map(query => [query,
     args => request("session/query", { ...scope, query, ...(query === "research" ? { args } : {}) })]));
   const controller = await createCoRAgentNativeClientFacet({ sourceRoot, session });
   const registry = { replace(command) { commands.set(command.name, command); return () => commands.delete(command.name); } };

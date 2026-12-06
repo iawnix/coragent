@@ -5,6 +5,11 @@ This file records user-visible changes. Current architecture is documented in
 
 ## Unreleased
 
+- Add reproducible official plugin release archive packaging (`build_plugins.py` and
+  `coragent-plugins-manifest.json` in GitHub Releases), verified release download
+  support (`--release-url`, `--release-version`, `--expected-sha256`) in
+  `install.sh plugin install`, and the read-only `/plugins` slash command in the
+  terminal TUI.
 - Harden the unified Agent Plugins 1.0 host and installer lifecycle: restrict plugin
   Durable hooks to allowlisted `GenerationTask`/`ToolTask` admission points, enforce
   HTTPS/loopback and symlink/env confinement on MCP and process tools, scrub staged

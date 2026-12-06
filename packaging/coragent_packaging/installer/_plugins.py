@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import gzip
 import hashlib
 import json
 import os
@@ -14,6 +15,8 @@ import tempfile
 import signal
 import subprocess
 import sys
+from urllib.parse import urlparse
+from urllib.request import Request, urlopen
 
 from research_agent.bootstrap.layout import paths as app_paths
 from research_agent.configuration.configuration import atomic_write
@@ -67,19 +70,183 @@ def _wrap_skill(source, destination):
     return destination
 
 
-def resolve_plugin_source(spec, *, source_root=None):
+_RELEASE_MANIFEST_SCHEMA = 'coragent-plugins-release/1'
+_RELEASE_ARCHIVE_NAME_RE = re.compile(r'^[A-Za-z0-9._-]{1,128}\.(tar\.gz|tgz)$')
+_MAX_MANIFEST_BYTES = 1024 * 1024
+_MAX_ARCHIVE_BYTES = 64 * 1024 * 1024
+
+
+def _normalize_sha256(value: str) -> str:
+    raw = str(value).strip().lower()
+    if raw.startswith('sha256:'):
+        raw = raw[7:]
+    if not re.fullmatch(r'[a-f0-9]{64}', raw):
+        raise ValueError('expected SHA-256 must be a 64-character lowercase hex digest')
+    return raw
+
+
+def _validate_release_url(url: str) -> str:
+    parsed = urlparse(url)
+    host = (parsed.hostname or '').strip('[]').lower()
+    loopback = host in {'127.0.0.1', '::1', 'localhost'}
+    if parsed.scheme != 'https' and not (parsed.scheme == 'http' and loopback):
+        raise ValueError('plugin release URL must use HTTPS except on loopback')
+    if parsed.username or parsed.password or parsed.query or parsed.fragment or not host:
+        raise ValueError('plugin release URL must not contain credentials, query, or fragment')
+    return url.rstrip('/')
+
+
+def _default_release_url(release_version: str | None = None) -> str:
+    override = os.environ.get('CORAGENT_PLUGIN_RELEASE_URL', '').strip()
+    if override:
+        return override
+    version = release_version
+    if not version:
+        pkg_json = ROOT / 'package.json'
+        if not pkg_json.is_file():
+            raise ValueError('cannot determine CoRAgent version for plugin release download; specify --release-version or --release-url')
+        version = json.loads(pkg_json.read_text(encoding='utf-8')).get('version')
+    if not isinstance(version, str) or not version or any(ch in version for ch in '/\\ \t\r\n'):
+        raise ValueError('invalid release version for plugin download')
+    tag = version if version.startswith('v') else 'v' + version
+    return f'https://github.com/iawnix/coragent/releases/download/{tag}'
+
+
+def _download_bounded(url: str, *, max_bytes: int, timeout: int = 30) -> bytes:
+    _validate_release_url(url)
+    request = Request(url, headers={'User-Agent': 'coragent-plugin-installer/1'})
+    with urlopen(request, timeout=timeout) as response:
+        _validate_release_url(response.geturl())
+        chunks = []
+        total = 0
+        while True:
+            chunk = response.read(65536)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_bytes:
+                raise ValueError('downloaded plugin artifact exceeds size limit')
+            chunks.append(chunk)
+        return b''.join(chunks)
+
+
+def _fetch_release_plugin(
+    plugin_id: str,
+    *,
+    release_url: str | None = None,
+    release_version: str | None = None,
+    expected_sha256: str | None = None,
+) -> tuple[Path, tempfile.TemporaryDirectory]:
+    if not PLUGIN_ID_PATTERN.fullmatch(plugin_id):
+        raise ValueError('invalid plugin id')
+    base = _validate_release_url(release_url or _default_release_url(release_version))
+    manifest_raw = _download_bounded(base + '/coragent-plugins-manifest.json', max_bytes=_MAX_MANIFEST_BYTES)
+    manifest = json.loads(manifest_raw.decode('utf-8'))
+    if not isinstance(manifest, dict) or manifest.get('schema_version') != _RELEASE_MANIFEST_SCHEMA or not isinstance(manifest.get('plugins'), dict):
+        raise ValueError('invalid official plugins release manifest')
+    entry = manifest['plugins'].get(plugin_id)
+    if not isinstance(entry, dict) or entry.get('id') != plugin_id:
+        raise ValueError(f'official plugin {plugin_id!r} is not listed in release manifest')
+    filename = entry.get('filename')
+    if not isinstance(filename, str) or not _RELEASE_ARCHIVE_NAME_RE.fullmatch(filename) or '..' in filename:
+        raise ValueError('invalid plugin archive filename in release manifest')
+    manifest_sha = _normalize_sha256(entry.get('sha256', ''))
+    manifest_digest = entry.get('digest')
+    if not isinstance(manifest_digest, str) or not re.fullmatch(r'sha256:[a-f0-9]{64}', manifest_digest):
+        raise ValueError('invalid plugin resource digest in release manifest')
+    if expected_sha256 is not None and _normalize_sha256(expected_sha256) != manifest_sha:
+        raise ValueError('release manifest SHA-256 does not match --expected-sha256')
+
+    archive_bytes = _download_bounded(base + '/' + filename, max_bytes=_MAX_ARCHIVE_BYTES)
+    actual_sha = hashlib.sha256(archive_bytes).hexdigest()
+    if actual_sha != manifest_sha:
+        raise ValueError(f'downloaded plugin archive SHA-256 mismatch for {plugin_id}')
+
+    temporary = tempfile.TemporaryDirectory(prefix='coragent-plugin-release-')
+    try:
+        archive_path = Path(temporary.name) / filename
+        archive_path.write_bytes(archive_bytes)
+        extract = Path(temporary.name) / 'extract'
+        extract.mkdir(mode=0o700)
+        source = _safe_extract_archive(archive_path, extract)
+        verified = verify_plugin(source)
+        if verified['id'] != plugin_id or verified['digest'] != manifest_digest:
+            raise ValueError(f'downloaded plugin {plugin_id} content digest mismatch')
+        return source, temporary
+    except BaseException:
+        temporary.cleanup()
+        raise
+
+
+def pack_plugin(source_spec, output_path: Path, *, source_root=None) -> dict[str, str]:
+    """Build a reproducible verified .tar.gz archive for a plugin or standalone Skill."""
+    source, temporary = resolve_plugin_source(source_spec, source_root=source_root)
+    try:
+        plugin = verify_plugin(source)
+        output = Path(output_path).expanduser().absolute()
+        if output.is_relative_to(source) or path_has_symlink(output):
+            raise ValueError('plugin archive must be outside its source and not a symlink')
+        names = sorted([*plugin['resources'], plugin['resources_path'].relative_to(source).as_posix()])
+        if any(set(PurePosixPath(name).parts) & {'local_debug', '.git', 'node_modules', '__pycache__'} for name in names):
+            raise ValueError('plugin archive contains private or development files')
+
+        def _normalize_tarinfo(info: tarfile.TarInfo) -> tarfile.TarInfo:
+            info.uid = 0
+            info.gid = 0
+            info.uname = ''
+            info.gname = ''
+            info.mtime = 0
+            info.mode = 0o755 if (info.mode & 0o111) else 0o644
+            return info
+
+        with output.open('xb') as stream:
+            try:
+                with gzip.GzipFile(filename='', mode='wb', fileobj=stream, mtime=0) as gz:
+                    with tarfile.open(fileobj=gz, mode='w', format=tarfile.PAX_FORMAT) as archive:
+                        for name in names:
+                            archive.add(source / name, arcname=plugin['id'] + '/' + name, recursive=False, filter=_normalize_tarinfo)
+            except BaseException:
+                output.unlink(missing_ok=True)
+                raise
+        return {'id': plugin['id'], 'version': plugin['version'], 'digest': plugin['digest'], 'archive': str(output)}
+    finally:
+        if temporary:
+            temporary.cleanup()
+
+
+def resolve_plugin_source(
+    spec,
+    *,
+    source_root=None,
+    release_url: str | None = None,
+    release_version: str | None = None,
+    expected_sha256: str | None = None,
+):
     value = str(spec).strip()
     if not value:
         raise ValueError('plugin source is required')
     raw = Path(value).expanduser()
     if PLUGIN_ID_PATTERN.fullmatch(value) and not raw.exists():
-        raw = Path(source_root or ROOT) / 'packs' / value
+        explicit_release = bool(release_url or release_version or os.environ.get('CORAGENT_PLUGIN_RELEASE_URL', '').strip())
+        local_pack = Path(source_root or ROOT) / 'packs' / value
+        if explicit_release or (source_root is None and not local_pack.exists() and not (ROOT / 'packs').is_dir()):
+            return _fetch_release_plugin(
+                value,
+                release_url=release_url,
+                release_version=release_version,
+                expected_sha256=expected_sha256,
+            )
+        raw = local_pack
     if path_has_symlink(raw):
         raise ValueError('plugin source cannot contain symlinks')
     source = raw.resolve()
     temporary = None
     try:
         if source.is_file() and source.name.endswith(('.tar', '.tar.gz', '.tgz')):
+            if expected_sha256 is not None:
+                actual_sha = hashlib.sha256(source.read_bytes()).hexdigest()
+                if actual_sha != _normalize_sha256(expected_sha256):
+                    raise ValueError('plugin archive SHA-256 does not match --expected-sha256')
             temporary = tempfile.TemporaryDirectory(prefix='coragent-plugin-')
             extract = Path(temporary.name) / 'extract'
             extract.mkdir()
@@ -185,14 +352,28 @@ def _publish_selection(layout, plugin_id, selection):
         raise
 
 
-def install_plugin(install_root, spec, *, source_root=None):
+def install_plugin(
+    install_root,
+    spec,
+    *,
+    source_root=None,
+    release_url: str | None = None,
+    release_version: str | None = None,
+    expected_sha256: str | None = None,
+):
     """Publish a selection only after verifying a complete immutable revision.
 
     Caller holds the installation publication lock. Old revisions remain so
     existing Workers and submitted Jobs retain their pinned resources.
     """
     layout = app_paths(install_root).initialize()
-    source, temporary = resolve_plugin_source(spec, source_root=source_root)
+    source, temporary = resolve_plugin_source(
+        spec,
+        source_root=source_root,
+        release_url=release_url,
+        release_version=release_version,
+        expected_sha256=expected_sha256,
+    )
     try:
         plugin = verify_plugin(source)
         digest = plugin['digest'].removeprefix('sha256:')
@@ -435,6 +616,9 @@ def parse_args(argv=None):
             cmd.add_argument('--dry-run', action='store_true')
         if action == 'install':
             cmd.add_argument('--source-root')
+            cmd.add_argument('--release-url', help='Base URL serving coragent-plugins-manifest.json and verified archives.')
+            cmd.add_argument('--release-version', help='Official release version tag to fetch from GitHub Releases.')
+            cmd.add_argument('--expected-sha256', help='Expected SHA-256 digest of the plugin archive.')
     return parser.parse_args(argv)
 
 
@@ -487,28 +671,9 @@ def _plugin_run_env(layout, selected, *, package_root: Path, using_managed_pytho
 def main(argv=None):
     args = parse_args(argv)
     if args.action == 'pack':
-        source, temporary = resolve_plugin_source(args.source)
-        try:
-            plugin = verify_plugin(source)
-            output = args.output.expanduser().absolute()
-            if output.is_relative_to(source) or path_has_symlink(output):
-                raise ValueError('plugin archive must be outside its source and not a symlink')
-            names = sorted([*plugin['resources'], plugin['resources_path'].relative_to(source).as_posix()])
-            if any(set(PurePosixPath(name).parts) & {'local_debug', '.git', 'node_modules', '__pycache__'} for name in names):
-                raise ValueError('plugin archive contains private or development files')
-            with output.open('xb') as stream:
-                try:
-                    with tarfile.open(fileobj=stream, mode='w:gz') as archive:
-                        for name in names:
-                            archive.add(source / name, arcname=plugin['id'] + '/' + name, recursive=False)
-                except BaseException:
-                    output.unlink(missing_ok=True)
-                    raise
-            print(json.dumps({'id': plugin['id'], 'digest': plugin['digest'], 'archive': str(output)}))
-            return 0
-        finally:
-            if temporary:
-                temporary.cleanup()
+        packed = pack_plugin(args.source, args.output)
+        print(json.dumps({'id': packed['id'], 'digest': packed['digest'], 'archive': packed['archive']}))
+        return 0
     layout = app_paths(args.install_root, config_file=getattr(args, 'config', None))
     if args.action == 'run':
         selected = next((p for p in discover_plugins(install_root=layout.root, strict=False) if p['id'] == args.plugin), None)
@@ -546,7 +711,13 @@ def main(argv=None):
     if args.dry_run:
         result = {'action': args.action, 'plugin': args.plugin, 'dry_run': True}
         if args.action == 'install':
-            source, temporary = resolve_plugin_source(args.plugin, source_root=args.source_root)
+            source, temporary = resolve_plugin_source(
+                args.plugin,
+                source_root=args.source_root,
+                release_url=args.release_url,
+                release_version=args.release_version,
+                expected_sha256=args.expected_sha256,
+            )
             try:
                 plugin = verify_plugin(source)
                 result.update(id=plugin['id'], version=plugin['version'], digest=plugin['digest'])
@@ -557,7 +728,14 @@ def main(argv=None):
         return 0
     with _configuration.locked_publication(layout.root):
         if args.action == 'install':
-            result = install_plugin(layout.root, args.plugin, source_root=args.source_root)
+            result = install_plugin(
+                layout.root,
+                args.plugin,
+                source_root=args.source_root,
+                release_url=args.release_url,
+                release_version=args.release_version,
+                expected_sha256=args.expected_sha256,
+            )
         elif args.action == 'remove':
             result = remove_plugin(layout.root, args.plugin)
         else:

@@ -2,6 +2,50 @@ import { randomUUID } from "node:crypto";
 import { createDocumentView } from "../renderers/document.mjs";
 import { readWorkspaceImage, createImageView } from "../images.mjs";
 
+export function formatSessionPluginsDocument(response) {
+  const data = response?.result;
+  if (!data || typeof data !== "object") {
+    return "No plugin binding information is available for this session.";
+  }
+  const lines = [];
+  if (typeof data.binding_digest === "string" && data.binding_digest) {
+    lines.push(`Binding digest: ${data.binding_digest}`);
+  }
+  const plugins = Array.isArray(data.plugins) ? data.plugins : [];
+  lines.push("", `Pinned plugins (${plugins.length}):`);
+  if (!plugins.length) {
+    lines.push("  (none — core-only session)");
+  } else {
+    for (const plugin of plugins) {
+      const digest = typeof plugin.digest === "string" ? plugin.digest.slice(0, 19) : "unknown";
+      lines.push(`  - ${plugin.id} (${plugin.version || "unknown"}) · ${digest}…`);
+    }
+  }
+  const tools = Array.isArray(data.tools) ? data.tools : [];
+  if (tools.length) {
+    lines.push("", `Plugin tools (${tools.length}):`);
+    for (const tool of tools) {
+      lines.push(`  - ${tool.name}${tool.effect ? ` [${tool.effect}]` : ""}`);
+    }
+  }
+  const skills = Array.isArray(data.skills) ? data.skills : [];
+  if (skills.length) {
+    lines.push("", `Plugin skills (${skills.length}):`);
+    for (const skill of skills) {
+      lines.push(`  - ${skill.name}${skill.plugin_id ? ` (${skill.plugin_id})` : ""}`);
+    }
+  }
+  const diagnostics = Array.isArray(data.diagnostics) ? data.diagnostics : [];
+  if (diagnostics.length) {
+    lines.push("", `Unavailable plugins (${diagnostics.length}):`);
+    for (const item of diagnostics) {
+      lines.push(`  - ${item.id} [${item.state || "unavailable"}]: ${item.error || "Unavailable"}`);
+    }
+    lines.push("", "Existing sessions keep their initial binding. Fix the plugin and start a new session to pick up changes.");
+  }
+  return lines.join("\n");
+}
+
 export function createSessionToolCommands({ session, request, ui, insights, components, theme, active, setSidebar }) {
   const scope = { workspace_id: session.workspaceId, session_id: session.sessionId };
   const refresh = async () => {
@@ -16,6 +60,12 @@ export function createSessionToolCommands({ session, request, ui, insights, comp
       if (!active(context)) return;
       await ui.showDocument(createDocumentView({ ...components, theme, wrapText: components.wrapTextWithAnsi,
         title: "Execution & recovery", command: "tasks", body: () => insights.details(), mode: "page" }), context);
+    } },
+    { name: "plugins", description: "Inspect pinned session plugins, tools, and diagnostics", async run(_args, context) {
+      const response = await request("session/query", { ...scope, query: "plugins" });
+      if (!active(context)) return;
+      await ui.showDocument(createDocumentView({ ...components, theme, wrapText: components.wrapTextWithAnsi,
+        title: "Session plugins", command: "plugins", body: () => formatSessionPluginsDocument(response), mode: "page" }), context);
     } },
     { name: "retry", description: "Retry a task paused at the restart limit", argumentHint: "[task-id]",
       validate: args => args && !/^[1-9]\d*$/u.test(args.trim()) ? "Use /retry [task-id]." : undefined,

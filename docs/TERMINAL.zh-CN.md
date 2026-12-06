@@ -72,7 +72,8 @@ system service 去掉 `--user`。Host 私有 socket 位于配置的 runtime 目�
 在空间足够时启用。窄终端保留完整对话宽度，通过 `/research`、`/monitor` 查看详情。
 任务和 Job 的执行状态不代表科学结论成立。
 
-`/tasks` 查看运行、等待及下次检查时间、排队输入和恢复提示。`/retry [task-id]` 选择或指定
+`/tasks` 查看运行、等待及下次检查时间、排队输入和恢复提示。`/plugins` 只读查看当前
+会话固定的插件版本、暴露的工具/Skill 以及脱敏启动诊断，不调用模型。`/retry [task-id]` 选择或指定
 因 Pi 重启次数超限而暂停的执行，从已保存进度继续，不重放已完成的工具。
 压缩失败使用 `/compact` 重试；研究任务暂停使用 `/monitor task resume <task-id>`。
 状态自动刷新且不调用模型，查询失败会明确标记不可用。
