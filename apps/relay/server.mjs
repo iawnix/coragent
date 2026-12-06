@@ -17,15 +17,63 @@ import { RelayStore, RelayStoreError } from "./store.mjs";
 
 const MAX_JSON_BYTES = 16 * 1024;
 
-export function createRelayServer({ statePath, listenHost = "127.0.0.1", port = 8788, publicUrl, logger = console }) {
+export function createRelayServer({
+  statePath,
+  listenHost = "127.0.0.1",
+  port = 8788,
+  publicUrl,
+  logger = console,
+  heartbeatMs = 20_000,
+  redeemRateLimit = { maxAttempts: 10, windowMs: 60_000 },
+}) {
   const relayUrl = normalizePublicUrl(publicUrl);
   const store = new RelayStore(statePath);
   const hosts = new Map();
   const devices = new Map();
+  const redeemBuckets = new Map();
+  const maxRedeemAttempts = Math.max(1, Number(redeemRateLimit?.maxAttempts ?? 10));
+  const redeemWindowMs = Math.max(100, Number(redeemRateLimit?.windowMs ?? 60_000));
+
+  function enforceRedeemRateLimit(request) {
+    const key = request.socket?.remoteAddress || "unknown";
+    const now = Date.now();
+    const cutoff = now - redeemWindowMs;
+    if (redeemBuckets.size > 1024) {
+      for (const [bucketKey, timestamps] of redeemBuckets.entries()) {
+        const fresh = timestamps.filter((ts) => ts > cutoff);
+        if (fresh.length === 0) redeemBuckets.delete(bucketKey);
+        else redeemBuckets.set(bucketKey, fresh);
+      }
+    }
+    const existing = (redeemBuckets.get(key) ?? []).filter((ts) => ts > cutoff);
+    if (existing.length >= maxRedeemAttempts) {
+      const retryAfter = Math.max(1, Math.ceil((existing[0] + redeemWindowMs - now) / 1000));
+      const error = new HttpError(429, "rate_limited", "too many redemption attempts; retry later");
+      error.retryAfter = retryAfter;
+      throw error;
+    }
+    existing.push(now);
+    redeemBuckets.set(key, existing);
+  }
+
+  function recheckAuthorizations() {
+    for (const [hostId, active] of hosts.entries()) {
+      if (!store.isHostAuthorized(hostId, active.identity.tokenHash)) {
+        active.socket.close(4003, "host authorization revoked");
+      }
+    }
+    for (const [deviceId, active] of devices.entries()) {
+      if (!store.isDeviceAuthorized(active.identity.hostId, deviceId, active.identity.tokenHash)) {
+        active.socket.close(4003, "device authorization revoked");
+      }
+    }
+  }
+
   const server = createHttpServer((request, response) => {
     void handleHttp(request, response).catch((error) => {
       if (error instanceof HttpError) {
-        sendJson(response, error.status, { error: error.code, message: error.message });
+        const headers = error.retryAfter ? { "retry-after": String(error.retryAfter) } : undefined;
+        sendJson(response, error.status, { error: error.code, message: error.message }, headers);
         return;
       }
       if (error instanceof RelayStoreError) {
@@ -54,6 +102,7 @@ export function createRelayServer({ statePath, listenHost = "127.0.0.1", port = 
   });
 
   const heartbeat = setInterval(() => {
+    recheckAuthorizations();
     for (const socket of webSockets.clients) {
       if (socket.linkAlive === false) {
         socket.terminate();
@@ -62,7 +111,7 @@ export function createRelayServer({ statePath, listenHost = "127.0.0.1", port = 
       socket.linkAlive = false;
       socket.ping();
     }
-  }, 20_000);
+  }, heartbeatMs);
   heartbeat.unref();
 
   async function handleHttp(request, response) {
@@ -72,12 +121,14 @@ export function createRelayServer({ statePath, listenHost = "127.0.0.1", port = 
       return;
     }
     if (request.method === "POST" && url.pathname === "/v1/enrollments/redeem") {
+      enforceRedeemRateLimit(request);
       const body = await readJson(request);
       const result = store.redeemEnrollment({ code: body.code, hostId: body.hostId, name: body.name });
       sendJson(response, 201, { ...result, relayUrl, protocol: LINK_PROTOCOL });
       return;
     }
     if (request.method === "POST" && url.pathname === "/v1/pairings/redeem") {
+      enforceRedeemRateLimit(request);
       const body = await readJson(request);
       const result = store.redeemPairing({ code: body.code, deviceName: body.deviceName });
       sendJson(response, 201, { ...result, relayUrl, protocol: LINK_PROTOCOL });
@@ -230,6 +281,7 @@ export function createRelayServer({ statePath, listenHost = "127.0.0.1", port = 
 
   return {
     store,
+    recheckAuthorizations,
     async start() {
       await new Promise((resolve, reject) => {
         server.once("error", reject);
@@ -288,7 +340,7 @@ async function readJson(request) {
   }
 }
 
-function sendJson(response, status, value) {
+function sendJson(response, status, value, extraHeaders = {}) {
   if (response.headersSent) return;
   const payload = Buffer.from(`${JSON.stringify(value)}\n`, "utf8");
   response.writeHead(status, {
@@ -296,6 +348,7 @@ function sendJson(response, status, value) {
     "content-length": payload.byteLength,
     "cache-control": "no-store",
     "x-content-type-options": "nosniff",
+    ...extraHeaders,
   });
   response.end(payload);
 }

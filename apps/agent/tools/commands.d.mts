@@ -699,7 +699,7 @@ export interface CommandResults {
       "scheduler_entry": string;
     };
     "route_digest": string;
-    "executor": "qrun" | "pbs" | "torque" | "slurm" | "tri" | "external";
+    "executor": string;
     "selection_mode": "explicit" | "default";
   };
   "job_start": {

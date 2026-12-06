@@ -72,6 +72,7 @@ Durable 模块收到插件身份、工作区/配置/数据目录及 `resource(re
 ./install.sh resource plan pool --provider qrun.pool --spec /absolute/pool.json --install-root /absolute/coragent
 ./install.sh resource apply pool --provider qrun.pool --spec /absolute/pool.json --install-root /absolute/coragent
 ./install.sh resource inspect pool --install-root /absolute/coragent
+./install.sh resource update pool --spec pool.json --install-root /absolute/coragent
 ./install.sh resource reconcile pool --install-root /absolute/coragent
 ./install.sh resource destroy pool --install-root /absolute/coragent
 ```
@@ -105,7 +106,12 @@ Python 能力查询都使用原绑定，空插件会话也不会自动获得后�
 明确阻止该会话恢复，其它会话仍可使用。没有旧数据库自动迁移：缺少绑定的旧库
 只能恢复匹配备份或新建会话。首次启动不可用的插件也会固定为不可用，修复后应
 新建会话。开发目录原地修改无法恢复旧代码，持久会话应使用安装后的不可变版本。
-历史版本暂时保留，没有自动版本垃圾回收。
+可使用 `install.sh plugin gc [--dry-run]` 显式回收无引用历史版本：该命令保留所有
+启用/禁用选择器、会话 `extensions.json`、受管资源注册表及工作区作业 `adapter_pin`
+引用的版本，并在任一会话绑定或资源注册表损坏时 fail-closed 拒绝清理。
+`migration.py backup` 会同步备份插件版本库与会话绑定，`migration.py rebind` 支持
+在迁移 `install_root` 时重写会话插件路径与能力摘要；运行中会话可通过 `session/query`
+（`query="plugins"`）只读查询当前会话插件与脱敏诊断信息。
 
 绑定不保存凭据和连接。启动时重新读取私有配置，只要实际注册接口不变即可轮换
 凭据；工具描述和 schema 不应包含秘密。远端 MCP 只能检查暴露的接口，无法校验

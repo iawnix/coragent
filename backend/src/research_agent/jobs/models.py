@@ -23,6 +23,26 @@ class JobState(StrEnum):
     COLLECTED = "collected"
 
 
+TERMINAL_JOB_STATES: frozenset[JobState] = frozenset({
+    JobState.SUCCEEDED,
+    JobState.FAILED,
+    JobState.CANCELLED,
+    JobState.TIMED_OUT,
+})
+COMPLETED_JOB_STATES: frozenset[JobState] = frozenset({
+    *TERMINAL_JOB_STATES,
+    JobState.COLLECTED,
+})
+ACTIVE_JOB_STATES: frozenset[JobState] = frozenset({
+    JobState.CREATED,
+    JobState.SUBMITTED,
+    JobState.QUEUED,
+    JobState.HELD,
+    JobState.RUNNING,
+    JobState.UNKNOWN,
+})
+
+
 @dataclass(frozen=True)
 class JobOutput:
     """An output explicitly requested by the caller."""

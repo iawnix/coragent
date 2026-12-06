@@ -554,10 +554,11 @@ def cleanup_stores(root, workspace, guards):
     rows.extend({**row, 'managed': True} for row in (json.loads(registry.read_text()) if registry.is_file() else []))
     stores = {row['store'] for row in rows if row.get('managed') and row.get('store')}
     active = False
+    from research_agent.jobs.models import COMPLETED_JOB_STATES
     for directory in (workspace, app_paths(root).cache / 'job-install'):
         for path in directory.rglob('operations/executions/*.json') if directory.is_dir() else []:
             try:
-                active |= json.loads(path.read_text()).get('state') not in {'succeeded', 'failed', 'cancelled', 'timed_out', 'collected'}
+                active |= json.loads(path.read_text()).get('state') not in COMPLETED_JOB_STATES
             except (OSError, ValueError):
                 active = True
     removed, retained = [], []

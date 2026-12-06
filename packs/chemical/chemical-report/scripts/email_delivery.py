@@ -11,7 +11,26 @@ from typing import Any
 
 
 def _email_scripts() -> Path:
-    return Path(__file__).resolve().parent
+    override = os.environ.get("CORAGENT_EMAIL_SCRIPTS", "").strip()
+    if override:
+        candidate = Path(override).expanduser().resolve()
+        if (candidate / "notify_lib").is_dir():
+            return candidate
+        raise ValueError(f"CORAGENT_EMAIL_SCRIPTS does not contain notify_lib: {candidate}")
+    try:
+        from research_agent.foundation.plugins import discover_plugins
+        for plugin in discover_plugins(strict=False):
+            if plugin.get("id") == "email":
+                candidate = Path(plugin["root"]) / "email/scripts"
+                if (candidate / "notify_lib").is_dir():
+                    return candidate
+    except (ImportError, OSError, ValueError):
+        pass
+    # Fallback for direct source-checkout invocation before plugin installation.
+    checkout = Path(__file__).resolve().parents[4] / "packs/email/email/scripts"
+    if (checkout / "notify_lib").is_dir():
+        return checkout
+    raise ValueError("email plugin is not installed or enabled; install the email plugin to send report emails")
 
 
 def _notify_lib():

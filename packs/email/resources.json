@@ -6,7 +6,6 @@
     "email/references/email_delivery.md": "sha256:8ab5c7a18d0d0bb4237ca2e84fb01cb2a096b8a97724202e765cd7e5ea9da66d",
     "email/references/email_delivery.zh-CN.md": "sha256:eecf0da926f1b823bfcfaa82f2fbbee4cba0c7a0410c67e539463113477f5527",
     "email/scripts/email_cli.py": "sha256:ff9ed4b352f10f7fa1e0994b005b37eba5d11e031d94391c7097bced34cf5f3c",
-    "email/scripts/email_delivery.py": "sha256:8cd788a2766460ced48ad275163be03becfd8b51806999fe3d3345776548cf8e",
     "email/scripts/notify_lib/__init__.py": "sha256:2c1bb32d89a73fc171c0c282b31b68d4ddf87665fe563cd654969e7a73578bf7",
     "email/scripts/notify_lib/artifacts.py": "sha256:5b2319de3389564c466e6e9b3ff45cf9aa610cbee79edd6a10cff9b35f3674a9",
     "email/scripts/notify_lib/configuration.py": "sha256:c6e0458fb08830dafadcd68e4e90ace7985fcbdbd6f4502fe02d37db02b23098",

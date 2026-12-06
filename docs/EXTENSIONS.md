@@ -150,9 +150,9 @@ Provider stdin uses `coragent-resource-request/1`: action, spec, previous result
 cancel/purge flags and trusted owner/resource/operation/plugin context. The immutable
 `creation_operation_id` survives later reconciliation attempts. stdout uses
 `coragent-resource-response/1` with `ok` and an object `result`. `ready` and `removed`
-report lifecycle outcomes. Plan must be side-effect free. The host records intent
-and plugin digest before apply/reconcile/destroy; lost responses retain `unknown`.
-It never blindly repeats creation or rebinds an existing instance to another spec.
+report lifecycle outcomes. Plan must be side-effect free. The host records intent and plugin digest before apply/update/reconcile/destroy; lost responses retain `unknown`.
+Use `install.sh resource update <id> --spec ...` to validate and apply in-place spec or provider-revision upgrades on a `ready` instance, and `apply` may recreate an instance after clean destruction.
+It never blindly repeats creation or rebinds an existing instance to another provider.
 Recovery and removal use the pinned revision even after plugin removal.
 
 Installing packages never creates pools, environments or remote services.
@@ -183,8 +183,15 @@ remain usable. There is no migration from an old database lacking these records:
 restore a matching backup or start a new session. A failed plugin at first startup
 is recorded as unavailable; changing that selection also requires a new session.
 Development directories modified in place cannot restore the old revision; use
-installed immutable packages for persistent sessions. Revisions are retained;
-no automatic revision garbage collector is implemented.
+installed immutable packages for persistent sessions. Unreferenced revisions
+can be reclaimed explicitly via `install.sh plugin gc [--dry-run]`, which
+retains every revision referenced by active/disabled selectors, session
+`extensions.json` bindings, managed resource pins, and workspace job adapter
+pins (failing closed if any session binding or resource registry is corrupt).
+`migration.py backup` archives plugins and session bindings alongside
+`session.sqlite`, and `migration.py rebind` rewrites moved session plugin roots
+and capability binding digests. Active sessions also expose read-only plugin
+bindings and sanitized diagnostics via `session/query` (`query="plugins"`).
 
 Secrets and live connections are not serialized in the bindings. Private config
 is read anew on startup and credentials can rotate as long as the registered

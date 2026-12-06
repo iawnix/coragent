@@ -11,13 +11,13 @@ import subprocess
 import tempfile
 
 from .config_contract import SITE_SUBMISSION_FIELDS, SUBMISSION_FIELDS, validate_submission
-from .models import JobReceipt, JobState, JobStatus
+from .models import JobReceipt, JobState, JobStatus, TERMINAL_JOB_STATES
 from .process_environment import validate_environment
 from .staged import StagedJobPlatform, _now
 
 
 PROTOCOL = "coragent-external-job/1"
-TERMINAL = {JobState.SUCCEEDED, JobState.FAILED, JobState.CANCELLED, JobState.TIMED_OUT}
+TERMINAL = TERMINAL_JOB_STATES
 
 
 class ExternalHandlerError(RuntimeError):

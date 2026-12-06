@@ -29,10 +29,11 @@ from research_agent.jobs.config_contract import (
     scoped_job_config, target_identity, target_key,
 )
 from research_agent.jobs.staged import staged_directory
+from research_agent.jobs.models import COMPLETED_JOB_STATES
 from research_agent.research.workspace import initialize_workspace, admit_research_workspace
 
 
-TERMINAL = {'succeeded', 'failed', 'cancelled', 'timed_out', 'collected'}
+TERMINAL = COMPLETED_JOB_STATES
 
 
 class AcceptanceJobError(RuntimeError):

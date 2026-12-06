@@ -3,9 +3,10 @@ from pathlib import Path
 from research_agent.foundation.transactions import TransactionCoordinator, read_json, write_json, workspace_transaction
 from research_agent.foundation.path_safety import path_has_symlink
 from datetime import datetime, timezone
+from research_agent.jobs.models import TERMINAL_JOB_STATES
 from research_agent.research.operational_ids import allocate_id
 
-TERMINAL = {'succeeded', 'failed', 'timed_out', 'cancelled'}
+TERMINAL = TERMINAL_JOB_STATES
 
 
 def execution(root, job_id):

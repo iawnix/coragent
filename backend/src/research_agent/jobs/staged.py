@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .models import JobReceipt, JobSpec, JobState, JobStatus
+from .models import ACTIVE_JOB_STATES, JobReceipt, JobSpec, JobState, JobStatus, TERMINAL_JOB_STATES
 from .log_reader import empty_log_chunk, read_log_chunk, remote_script_source
 from .platform import ExecutionPlatform
 from .config_contract import execution_timeout
@@ -199,7 +199,7 @@ class StagedJobPlatform(ExecutionPlatform):
 
     def collect(self, receipt: JobReceipt) -> dict[str, Any]:
         status = self.status(receipt)
-        if status.state in {JobState.RUNNING, JobState.UNKNOWN, JobState.QUEUED, JobState.HELD, JobState.SUBMITTED}:
+        if status.state in ACTIVE_JOB_STATES - {JobState.CREATED}:
             raise RuntimeError(f"job {receipt.job_id} is not complete: {status.state}")
         root = Path(receipt.cwd)
         if self.shared:
@@ -255,7 +255,7 @@ class StagedJobPlatform(ExecutionPlatform):
         "scheduler_stdout": ("logs", "scheduler.stdout"),
         "scheduler_stderr": ("logs", "scheduler.stderr"),
     }
-    _TERMINAL_LOG_STATES = {JobState.SUCCEEDED, JobState.FAILED, JobState.CANCELLED, JobState.TIMED_OUT}
+    _TERMINAL_LOG_STATES = TERMINAL_JOB_STATES
 
     @staticmethod
     def _read_local_log(base_dir: Path, parts: tuple[str, str], *, offset: int | None, limit: int, identity: str | None) -> dict[str, Any]:

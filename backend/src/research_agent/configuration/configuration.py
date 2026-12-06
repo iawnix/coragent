@@ -166,13 +166,30 @@ class Configuration:
         return resolve(copy.deepcopy(value))
 
 
-_SECRET_KEYS = frozenset({'apiKey', 'password', 'TRI_AUTH_TOKEN', 'TRI_NODE_TOKEN'})
+_SECRET_KEY_EXACT = frozenset({
+    'apikey', 'api_key', 'password', 'passwd', 'secret', 'token',
+    'private_key', 'authorization', 'client_secret', 'access_token', 'refresh_token',
+})
+_SECRET_KEY_SUFFIXES = (
+    '_api_key', '_apikey', '_secret', '_token', '_password', '_passwd',
+    '_private_key', '_credential',
+)
+_SAFE_SECRET_REF_SUFFIXES = (
+    '_env', '_file', '_path', '_dir', '_mode', '_header', '_name', 'tokens',
+)
+
+
+def _is_secret_key(key: str) -> bool:
+    lower = key.lower()
+    if lower.endswith(_SAFE_SECRET_REF_SUFFIXES):
+        return False
+    return lower in _SECRET_KEY_EXACT or lower.endswith(_SECRET_KEY_SUFFIXES)
 
 
 def _contains_plaintext_secret(value) -> bool:
     if isinstance(value, dict):
         for key, item in value.items():
-            if key in _SECRET_KEYS and isinstance(item, str) and item.strip() and not item.startswith('credential:'):
+            if isinstance(key, str) and _is_secret_key(key) and isinstance(item, str) and item.strip() and not item.startswith('credential:'):
                 return True
             if _contains_plaintext_secret(item):
                 return True

@@ -62,7 +62,7 @@ async function handle(method, params) {
   }
   if (method === 'close') {
     if (candidate) await worker?.close();
-    else { try { await runtime?.cleanup(context); } finally { await runtime?.harness.close(context); } }
+    else { try { await runtime?.harness.close(context); } finally { await runtime?.cleanup(context); } }
     return true;
   }
   throw new Error('Unknown rehearsal operation');

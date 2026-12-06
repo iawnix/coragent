@@ -93,19 +93,29 @@ export class RelayStore {
     const host = this.database
       .prepare("SELECT host_id, name FROM hosts WHERE token_hash = ?")
       .get(digest);
-    if (host && prefix === HOST_TOKEN_PREFIX) return { role: "host", hostId: String(host.host_id), name: String(host.name) };
+    if (host && prefix === HOST_TOKEN_PREFIX) {
+      return Object.defineProperty(
+        { role: "host", hostId: String(host.host_id), name: String(host.name) },
+        "tokenHash",
+        { value: digest },
+      );
+    }
     const device = this.database
       .prepare("SELECT device_id, host_id, name FROM devices WHERE token_hash = ? AND revoked_at IS NULL")
       .get(digest);
     if (!device || prefix !== DEVICE_TOKEN_PREFIX) return undefined;
     const now = Date.now();
     this.database.prepare("UPDATE devices SET last_seen_at = ? WHERE device_id = ?").run(now, device.device_id);
-    return {
-      role: "device",
-      deviceId: String(device.device_id),
-      hostId: String(device.host_id),
-      name: String(device.name),
-    };
+    return Object.defineProperty(
+      {
+        role: "device",
+        deviceId: String(device.device_id),
+        hostId: String(device.host_id),
+        name: String(device.name),
+      },
+      "tokenHash",
+      { value: digest },
+    );
   }
 
   createPairing(hostId, { ttlSeconds = 300 } = {}) {
@@ -180,6 +190,28 @@ export class RelayStore {
         name: row.name,
         createdAt: Number(row.created_at),
       }));
+  }
+
+  isHostAuthorized(hostId, tokenHash) {
+    if (tokenHash) {
+      return Boolean(this.database.prepare("SELECT 1 FROM hosts WHERE host_id = ? AND token_hash = ?").get(hostId, tokenHash));
+    }
+    return Boolean(this.database.prepare("SELECT 1 FROM hosts WHERE host_id = ?").get(hostId));
+  }
+
+  isDeviceAuthorized(hostId, deviceId, tokenHash) {
+    if (tokenHash) {
+      return Boolean(
+        this.database
+          .prepare("SELECT 1 FROM devices WHERE host_id = ? AND device_id = ? AND token_hash = ? AND revoked_at IS NULL")
+          .get(hostId, deviceId, tokenHash),
+      );
+    }
+    return Boolean(
+      this.database
+        .prepare("SELECT 1 FROM devices WHERE host_id = ? AND device_id = ? AND revoked_at IS NULL")
+        .get(hostId, deviceId),
+    );
   }
 
   revokeHost(hostId) {

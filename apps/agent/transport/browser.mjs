@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { readFileSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { timingSafeEqual } from "node:crypto";
@@ -93,16 +93,27 @@ export function createBrowserGateway({ peer, identity, authToken, host = "127.0.
   return server;
 }
 
+function readPrivateTokenFile(filePath) {
+  const target = resolve(filePath);
+  const info = lstatSync(target);
+  if (info.isSymbolicLink() || !info.isFile() || (info.mode & 0o077) !== 0) {
+    throw new Error("Gateway --auth-token-file must be a private regular file (0400 or 0600) without symlinks");
+  }
+  return readFileSync(target, "utf8").trim();
+}
+
 async function main(args) {
   const options = { host: "127.0.0.1", port: "8767" };
   for (let index = 0; index < args.length; index++) {
     const key = args[index].replace(/^--/u, "");
-    if (!["connect", "workspace", "session-id", "host", "port", "auth-token", "auth-token-file"].includes(key) || !args[index + 1]) throw new Error(`Unknown gateway option: ${args[index]}`);
+    if (!["connect", "workspace", "session-id", "host", "port", "auth-token-file"].includes(key) || !args[index + 1]) {
+      throw new Error(`Unknown gateway option: ${args[index]}`);
+    }
     options[key] = args[++index];
   }
   const authToken = options["auth-token-file"]
-    ? readFileSync(resolve(options["auth-token-file"]), "utf8").trim()
-    : (options["auth-token"] || (process.env.CORAGENT_GATEWAY_AUTH_TOKEN || "").trim());
+    ? readPrivateTokenFile(options["auth-token-file"])
+    : (process.env.CORAGENT_GATEWAY_AUTH_TOKEN || "").trim();
   if (!options.connect?.startsWith("unix://") || !options.workspace || !options["session-id"] || !authToken) {
     throw new Error("Gateway requires --connect unix://SOCKET, --workspace, --session-id and --auth-token-file (or CORAGENT_GATEWAY_AUTH_TOKEN)");
   }

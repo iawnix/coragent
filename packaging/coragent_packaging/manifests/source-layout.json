@@ -70,7 +70,6 @@
     "backend/src/research_agent/application/execution_schema.json",
     "packaging/coragent_packaging/manifests/package_inventory.py",
     "environment.lock.txt",
-    "config/name-resolver.example.toml",
     "apps/cli/_bootstrap.py",
     "packaging/coragent_packaging/installer/_runtime_install.py",
     "packaging/coragent_packaging/manifests/_wheel.py",

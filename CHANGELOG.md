@@ -5,6 +5,21 @@ This file records user-visible changes. Current architecture is documented in
 
 ## Unreleased
 
+- Harden the unified Agent Plugins 1.0 host and installer lifecycle: restrict plugin
+  Durable hooks to allowlisted `GenerationTask`/`ToolTask` admission points, enforce
+  HTTPS/loopback and symlink/env confinement on MCP and process tools, scrub staged
+  plaintext configs during job installation, invalidate execution manager caches on
+  adapter plugin upgrades, add `install.sh plugin gc` and `requires` dependency
+  checks, add `install.sh resource update` and `csh`/`tcsh`-safe Qrun SSH bootstrap,
+  support plugin revision backup/rebind in `migration.py`, expose read-only session
+  plugin diagnostics via `session/query` (`query="plugins"`), and move
+  `chemical.report` email orchestration back to `packs/chemical`.
+- Add Relay live-socket revocation checks (including out-of-band host revocation and
+  token rotation), per-IP rate limiting on enrollment/pairing redemption endpoints,
+  and remove the plaintext `--auth-token` CLI flag from the browser gateway.
+- Unify `JobState` terminal/active state sets in `research_agent.jobs.models` and
+  remove the hardcoded scheduler enum from `contracts/commands/jobs.json`.
+
 - Move independent maintenance tools to `libexec/maintenance/`. Upgrades write the
   complete bundle and uninstall entrypoint before removing `runtimes/maintenance/`.
   Retain entrypoint support for the old location and fix custom installation-root
