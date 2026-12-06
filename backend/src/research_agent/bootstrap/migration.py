@@ -139,10 +139,25 @@ def backup_installation(
 
     record_file(layout.config_file, "config/config.toml")
     record_file(layout.credentials, "config/credentials.json")
+    if layout.execution_dir.is_dir() and not layout.execution_dir.is_symlink():
+        for dropin in sorted(layout.execution_dir.glob("*.toml")):
+            record_file(dropin, f"config/execution.d/{dropin.name}")
     record_file(layout.marker, "state/installation/installation.json")
+    record_file(layout.state / "installation/resources.json", "state/installation/resources.json")
     record_file(layout.pi_config / "settings.json", "state/pi/agent/settings.json")
     for host_name in ("server-id", "link.json", "host.token"):
         record_file(layout.host_state / host_name, f"state/host/{host_name}")
+
+    if layout.plugins.is_dir() and not layout.plugins.is_symlink():
+        for item in sorted(layout.plugins.rglob("*")):
+            if not item.is_file() or item.is_symlink():
+                continue
+            rel_parts = item.relative_to(layout.plugins).parts
+            if any(part == "__pycache__" or part.startswith(".stage-") for part in rel_parts):
+                continue
+            if item.suffix in {".pyc", ".pyo"}:
+                continue
+            record_file(item, "plugins/" + item.relative_to(layout.plugins).as_posix())
 
     if layout.sessions.is_dir():
         for ws_dir in sorted(layout.sessions.iterdir()):
@@ -152,9 +167,10 @@ def backup_installation(
                 if not sess_dir.is_dir() or sess_dir.is_symlink():
                     continue
                 rel_prefix = f"state/pi/sessions/{ws_dir.name}/{sess_dir.name}"
-                meta = sess_dir / "meta.json"
-                if meta.is_file() and not meta.is_symlink():
-                    record_file(meta, f"{rel_prefix}/meta.json")
+                for sidecar in ("meta.json", "extensions.json", "extension-capabilities.json"):
+                    sidecar_path = sess_dir / sidecar
+                    if sidecar_path.is_file() and not sidecar_path.is_symlink():
+                        record_file(sidecar_path, f"{rel_prefix}/{sidecar}")
                 db = sess_dir / "session.sqlite"
                 if db.is_file() and not db.is_symlink():
                     dst_db = destination / f"{rel_prefix}/session.sqlite"
@@ -295,16 +311,88 @@ def _rebind_sqlite_cwd(db_path: Path, old_cwd: str, new_cwd: str, *, dry_run: bo
     return updated_rows
 
 
+def _canonical_json_sha256(value: dict[str, object]) -> str:
+    encoded = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    return "sha256:" + hashlib.sha256(encoded).hexdigest()
+
+
+def _rebind_session_plugins(
+    sess_dir: Path,
+    old_plugins_root: Path,
+    new_plugins_root: Path,
+    *,
+    dry_run: bool,
+) -> list[str]:
+    ext_path = sess_dir / "extensions.json"
+    if not ext_path.is_file() or ext_path.is_symlink() or old_plugins_root == new_plugins_root:
+        return []
+    from research_agent.foundation.plugin_sessions import _digest as binding_digest, read_binding
+    from research_agent.foundation.plugins import verify_plugin
+
+    binding = read_binding(ext_path)
+    old_prefix = str(old_plugins_root).rstrip("/") or "/"
+    new_prefix = str(new_plugins_root).rstrip("/") or "/"
+    updated_plugins: list[dict[str, str]] = []
+    changed = False
+    for row in binding["plugins"]:
+        rewritten_root = _rewrite_path_string(row["root"], old_prefix, new_prefix)
+        if rewritten_root != row["root"]:
+            changed = True
+            verified = verify_plugin(Path(rewritten_root))
+            if verified["id"] != row["id"] or verified["digest"] != row["digest"]:
+                raise ValueError(f"rebound plugin revision mismatch for {row['id']}: {rewritten_root}")
+        updated_plugins.append({**row, "root": rewritten_root})
+    if not changed:
+        return []
+
+    old_ext_digest = binding["digest"]
+    new_body = {k: v for k, v in binding.items() if k != "digest"}
+    new_body["plugins"] = updated_plugins
+    new_ext_digest = binding_digest(new_body)
+    new_binding = {**new_body, "digest": new_ext_digest}
+    notes = [f"{ext_path}: {old_prefix} -> {new_prefix}"]
+
+    cap_path = sess_dir / "extension-capabilities.json"
+    new_cap_record = None
+    if cap_path.is_file() and not cap_path.is_symlink():
+        cap_doc = json.loads(cap_path.read_text(encoding="utf-8"))
+        if not isinstance(cap_doc, dict) or not isinstance(cap_doc.get("digest"), str):
+            raise ValueError(f"invalid session capability binding: {cap_path}")
+        surface = {k: v for k, v in cap_doc.items() if k != "digest"}
+        if _canonical_json_sha256(surface) != cap_doc["digest"]:
+            raise ValueError(f"session capability binding digest mismatch: {cap_path}")
+        if surface.get("binding_digest") == old_ext_digest:
+            surface["binding_digest"] = new_ext_digest
+            new_cap_record = {**surface, "digest": _canonical_json_sha256(surface)}
+            notes.append(f"{cap_path}: binding_digest updated")
+
+    if not dry_run:
+        atomic_write(ext_path, json.dumps(new_binding, sort_keys=True) + "\n")
+        if new_cap_record is not None:
+            atomic_write(
+                cap_path,
+                json.dumps(new_cap_record, sort_keys=True, separators=(",", ":"), ensure_ascii=False) + "\n",
+            )
+    return notes
+
+
 def rebind_installation(
     install_root: str | Path,
     *,
     new_workspace_root: str | Path | None = None,
     old_workspace_root: str | Path | None = None,
+    old_install_root: str | Path | None = None,
     dry_run: bool = False,
 ) -> dict[str, object]:
     """Rebind installation metadata, workspace manifests, catalog, and Pi sessions to new paths."""
-    layout = app_paths(install_root)
-    maintenance = None if dry_run else InstallationMaintenance(layout.root).acquire(defer=True)
+    layout = app_paths(install_root, allow_moved=True)
+    if layout._moved_from is not None:
+        if old_install_root is not None and Path(old_install_root).expanduser().resolve() != layout._moved_from:
+            raise ValueError("installation locator does not match --old-install-root")
+        old_install_root = layout._moved_from
+    maintenance = None if dry_run else InstallationMaintenance(
+        layout.root, state_root=layout.state, prior_root=old_install_root
+    ).acquire(defer=True)
     try:
         if maintenance is not None and maintenance.repairing:
             raise RuntimeError("installation_maintenance_required: finish or repair the installation before rebinding")
@@ -312,6 +400,7 @@ def rebind_installation(
             layout,
             new_workspace_root=new_workspace_root,
             old_workspace_root=old_workspace_root,
+            old_install_root=old_install_root,
             dry_run=dry_run,
         )
     finally:
@@ -324,9 +413,20 @@ def _rebind_installation_unlocked(
     *,
     new_workspace_root: str | Path | None = None,
     old_workspace_root: str | Path | None = None,
+    old_install_root: str | Path | None = None,
     dry_run: bool = False,
 ) -> dict[str, object]:
     doc = layout.configuration.read(required=False)
+    existing_marker_doc = json.loads(layout.marker.read_text(encoding="utf-8")) if layout.marker.is_file() and not layout.marker.is_symlink() else {}
+    prior_install_root = (
+        Path(old_install_root).expanduser().resolve()
+        if old_install_root
+        else Path(
+            doc.get("paths", {}).get("software_root")
+            or existing_marker_doc.get("install_root")
+            or layout.root
+        ).expanduser().resolve()
+    )
     prior_ws_root = (
         Path(old_workspace_root).expanduser().resolve()
         if old_workspace_root
@@ -342,6 +442,7 @@ def _rebind_installation_unlocked(
         "catalog": [],
         "sessions_meta": [],
         "sessions_sqlite": [],
+        "sessions_plugins": [],
         "config": [],
     }
     workspace_map: dict[str, tuple[str, str]] = {}
@@ -401,6 +502,14 @@ def _rebind_installation_unlocked(
             for sess_dir in sorted(ws_dir.iterdir()):
                 if not sess_dir.is_dir() or sess_dir.is_symlink():
                     continue
+                changes["sessions_plugins"].extend(
+                    _rebind_session_plugins(
+                        sess_dir,
+                        (prior_install_root / "plugins").resolve(),
+                        layout.plugins.resolve(),
+                        dry_run=dry_run,
+                    )
+                )
                 meta_path = sess_dir / "meta.json"
                 if not meta_path.is_file() or meta_path.is_symlink():
                     continue
@@ -431,8 +540,12 @@ def _rebind_installation_unlocked(
         "config_file": str(layout.config_file),
         "state_root": str(layout.state),
     }
-    if doc.get("paths", {}).get("workspace_root") != str(target_ws_root) or doc.get("paths", {}).get("software_root") != str(layout.root):
-        changes["config"].append(f"{layout.config_file}: workspace_root -> {target_ws_root}")
+    if (
+        doc.get("paths", {}).get("workspace_root") != str(target_ws_root)
+        or doc.get("paths", {}).get("software_root") != str(layout.root)
+        or doc.get("paths", {}).get("state_root") != str(layout.state)
+    ):
+        changes["config"].append(f"{layout.config_file}: paths -> software={layout.root}, workspace={target_ws_root}")
         if not dry_run:
             doc.setdefault("paths", {})
             doc["paths"]["software_root"] = str(layout.root)
@@ -590,6 +703,7 @@ def main(argv: list[str] | None = None) -> int:
     reb = sub.add_parser("rebind", help="Rebind workspace manifests, catalog, and Pi 1.4 sessions to moved paths.")
     reb.add_argument("--workspace-root", help="New workspace root path.")
     reb.add_argument("--old-workspace-root", help="Previous workspace root path (optional).")
+    reb.add_argument("--old-install-root", help="Previous installation software root path (optional).")
     reb.add_argument("--dry-run", action="store_true")
 
     gc_cmd = sub.add_parser("gc", help="Remove unreferenced old releases, Pi runtimes, and kernel overlays.")
@@ -605,6 +719,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.install_root,
                 new_workspace_root=args.workspace_root,
                 old_workspace_root=args.old_workspace_root,
+                old_install_root=args.old_install_root,
                 dry_run=args.dry_run,
             )
         else:

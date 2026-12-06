@@ -135,6 +135,14 @@ def _publish_selection(layout, plugin_id, selection):
             or not re.fullmatch(r'[a-f0-9]{64}', str(selection.get('digest', '')))):
         raise ValueError('invalid plugin selection')
     previous = selector.read_text() if selector.exists() else None
+    if selection is None or not selection.get('enabled'):
+        active_before = discover_plugins(plugin_dirs=[layout.plugins], strict=False, use_session=False)
+        dependants = sorted(
+            p['id'] for p in active_before
+            if p['id'] != plugin_id and plugin_id in p.get('requires', {})
+        )
+        if dependants:
+            raise ValueError(f"plugin {plugin_id} is required by enabled plugin(s): {', '.join(dependants)}")
     try:
         if selection is None:
             selector.unlink(missing_ok=True)
@@ -148,6 +156,17 @@ def _publish_selection(layout, plugin_id, selection):
             plugin = verify_plugin(revision)
             if plugin['id'] != plugin_id or plugin['digest'] != 'sha256:' + selection['digest']:
                 raise ValueError('plugin revision identity mismatch')
+            if plugin.get('requires'):
+                dep_diagnostics = []
+                active_now = discover_plugins(
+                    plugin_dirs=[layout.plugins], strict=False, diagnostics=dep_diagnostics, use_session=False
+                )
+                if plugin_id not in {p['id'] for p in active_now}:
+                    reason = next(
+                        (d.get('error') for d in dep_diagnostics if d.get('id') == plugin_id),
+                        'missing or incompatible plugin dependency',
+                    )
+                    raise ValueError(f'plugin {plugin_id} dependency check failed: {reason}')
             configured = layout.configuration.read().get('plugins', {}).get(plugin_id, {})
             if set(configured) - plugin['config_sections'].keys():
                 raise ValueError('unknown plugin configuration section')
@@ -155,7 +174,7 @@ def _publish_selection(layout, plugin_id, selection):
                 try:
                     validate_plugin_config_section(name, layout.configuration.resolve_credentials(value),
                                                    spec=plugin['config_sections'][name])
-                except Exception as error:
+                except (OSError, ValueError, TypeError, KeyError) as error:
                     raise ValueError(f'plugin {plugin_id} configuration is invalid: {name}') from error
         layout.materialize()
     except BaseException:
@@ -219,6 +238,163 @@ def set_enabled(install_root, plugin_id, enabled):
     return {'id': plugin_id, 'enabled': enabled}
 
 
+def _collect_adapter_pins(node, versions_root: Path, referenced: set[tuple[str, str]], keep_all_ids: set[str]) -> None:
+    if isinstance(node, dict):
+        pin = node.get('adapter_pin')
+        if isinstance(pin, dict):
+            root_val = pin.get('root')
+            digest_val = pin.get('digest')
+            if isinstance(root_val, str) and root_val:
+                p = Path(root_val)
+                if p.parent.parent == versions_root:
+                    referenced.add((p.parent.name, p.name))
+            if isinstance(digest_val, str) and digest_val.startswith('sha256:') and isinstance(node.get('adapter'), str):
+                referenced.add((node['adapter'].rpartition('.')[0], digest_val[7:]))
+        for val in node.values():
+            _collect_adapter_pins(val, versions_root, referenced, keep_all_ids)
+    elif isinstance(node, list):
+        for item in node:
+            _collect_adapter_pins(item, versions_root, referenced, keep_all_ids)
+
+
+def _dir_size(path: Path) -> int:
+    total = 0
+    for item in path.rglob('*'):
+        try:
+            if not item.is_symlink() and item.is_file():
+                total += item.lstat().st_size
+        except OSError:
+            pass
+    return total
+
+
+def gc_plugins(install_root, *, dry_run: bool = False):
+    """Remove unreferenced immutable plugin revisions under plugins/.versions/.
+
+    Retains every revision referenced by:
+    - active or disabled plugin selectors (plugins/*.json),
+    - persisted session bindings (sessions/*/*/extensions.json),
+    - managed resource pins (state/installation/resources.json),
+    - recorded workspace job adapter_pin entries.
+    """
+    layout = app_paths(install_root)
+    versions_root = layout.plugins / '.versions'
+    if not versions_root.is_dir() or path_has_symlink(versions_root):
+        return {'ok': True, 'dry_run': dry_run, 'install_root': str(layout.root),
+                'kept': [], 'removed': [], 'reclaimed_bytes': 0}
+
+    referenced: set[tuple[str, str]] = set()
+    keep_all_ids: set[str] = set()
+
+    # 1. Plugin selectors (both enabled and disabled).
+    for selector in sorted(layout.plugins.glob('*.json')):
+        if selector.is_symlink():
+            keep_all_ids.add(selector.stem)
+            continue
+        try:
+            doc = json.loads(selector.read_text(encoding='utf-8'))
+            digest = doc.get('digest')
+            if isinstance(digest, str) and re.fullmatch(r'[a-f0-9]{64}', digest):
+                referenced.add((selector.stem, digest))
+            else:
+                keep_all_ids.add(selector.stem)
+        except (OSError, ValueError):
+            keep_all_ids.add(selector.stem)
+
+    # 2. Session plugin bindings. Fail closed if any binding is unreadable so GC
+    #    never destroys revisions needed to recover a damaged session.
+    if layout.sessions.is_dir():
+        for ext_file in sorted(layout.sessions.glob('*/*/extensions.json')):
+            if ext_file.is_symlink() or not ext_file.is_file():
+                raise ValueError(f'cannot gc plugins while session binding is invalid: {ext_file}')
+            try:
+                binding = json.loads(ext_file.read_text(encoding='utf-8'))
+            except (OSError, ValueError) as error:
+                raise ValueError(f'cannot gc plugins while session binding is unreadable: {ext_file}') from error
+            if not isinstance(binding, dict) or not isinstance(binding.get('plugins'), list):
+                raise ValueError(f'cannot gc plugins while session binding is corrupt: {ext_file}')
+            for row in binding['plugins']:
+                if not isinstance(row, dict):
+                    raise ValueError(f'cannot gc plugins while session binding is corrupt: {ext_file}')
+                pid = row.get('id')
+                dig = row.get('digest')
+                if isinstance(pid, str) and isinstance(dig, str) and dig.startswith('sha256:'):
+                    referenced.add((pid, dig[7:]))
+                root_val = row.get('root')
+                if isinstance(root_val, str) and root_val:
+                    p = Path(root_val)
+                    if p.parent.parent == versions_root:
+                        referenced.add((p.parent.name, p.name))
+
+    # 3. Managed resource pins.
+    resources_file = layout.state / 'installation/resources.json'
+    if resources_file.exists() or resources_file.is_symlink():
+        if resources_file.is_symlink() or not resources_file.is_file():
+            raise ValueError(f'cannot gc plugins while resource registry is invalid: {resources_file}')
+        try:
+            res_doc = json.loads(resources_file.read_text(encoding='utf-8'))
+        except (OSError, ValueError) as error:
+            raise ValueError(f'cannot gc plugins while resource registry is unreadable: {resources_file}') from error
+        instances = res_doc.get('instances') if isinstance(res_doc, dict) else None
+        if not isinstance(instances, dict):
+            raise ValueError(f'cannot gc plugins while resource registry is corrupt: {resources_file}')
+        for row in instances.values():
+            if not isinstance(row, dict):
+                continue
+            prov = row.get('provider')
+            if isinstance(prov, str) and '.' in prov:
+                pid = prov.rpartition('.')[0]
+                for field in ('plugin_digest', 'previous_plugin_digest'):
+                    dig = row.get(field)
+                    if isinstance(dig, str) and dig.startswith('sha256:'):
+                        referenced.add((pid, dig[7:]))
+
+    # 4. Recorded job adapter pins across workspaces.
+    if layout.workspace_root.is_dir():
+        for exec_file in sorted(layout.workspace_root.glob('*/operations/executions/*.json')):
+            if exec_file.is_symlink() or not exec_file.is_file():
+                continue
+            try:
+                record = json.loads(exec_file.read_text(encoding='utf-8'))
+            except (OSError, ValueError):
+                continue
+            _collect_adapter_pins(record, versions_root, referenced, keep_all_ids)
+
+    kept: list[str] = []
+    removed: list[str] = []
+    reclaimed_bytes = 0
+    for plugin_dir in sorted(versions_root.iterdir()):
+        if not plugin_dir.is_dir() or plugin_dir.is_symlink() or plugin_dir.name.startswith('.'):
+            continue
+        pid = plugin_dir.name
+        for rev_dir in sorted(plugin_dir.iterdir()):
+            if not rev_dir.is_dir() or rev_dir.is_symlink() or rev_dir.name.startswith('.'):
+                continue
+            rev_id = f'{pid}/{rev_dir.name}'
+            if pid in keep_all_ids or (pid, rev_dir.name) in referenced:
+                kept.append(rev_id)
+                continue
+            reclaimed_bytes += _dir_size(rev_dir)
+            removed.append(rev_id)
+            if not dry_run:
+                shutil.rmtree(rev_dir)
+        if not dry_run:
+            try:
+                if not any(plugin_dir.iterdir()):
+                    plugin_dir.rmdir()
+            except OSError:
+                pass
+
+    return {
+        'ok': True,
+        'dry_run': dry_run,
+        'install_root': str(layout.root),
+        'kept': kept,
+        'removed': removed,
+        'reclaimed_bytes': reclaimed_bytes,
+    }
+
+
 def list_plugins(install_root):
     layout = app_paths(install_root)
     diagnostics = []
@@ -248,13 +424,14 @@ def parse_args(argv=None):
     run.add_argument('plugin')
     run.add_argument('command')
     run.add_argument('arguments', nargs=argparse.REMAINDER)
-    for action in ('list', 'install', 'remove', 'enable', 'disable'):
+    for action in ('list', 'install', 'remove', 'enable', 'disable', 'gc'):
         cmd = sub.add_parser(action)
         cmd.add_argument('--install-root', default=os.environ.get('CORAGENT_INSTALL_ROOT'))
         cmd.add_argument('--config')
         cmd.add_argument('--json', action='store_true')
-        if action != 'list':
+        if action not in ('list', 'gc'):
             cmd.add_argument('plugin')
+        if action != 'list':
             cmd.add_argument('--dry-run', action='store_true')
         if action == 'install':
             cmd.add_argument('--source-root')
@@ -357,6 +534,14 @@ def main(argv=None):
             process.wait()
     if args.action == 'list':
         print(json.dumps({'install_root': str(layout.root), 'plugins': list_plugins(layout.root)}, indent=2))
+        return 0
+    if args.action == 'gc':
+        if args.dry_run:
+            result = gc_plugins(layout.root, dry_run=True)
+        else:
+            with _configuration.locked_publication(layout.root):
+                result = gc_plugins(layout.root, dry_run=False)
+        print(json.dumps(result, indent=2))
         return 0
     if args.dry_run:
         result = {'action': args.action, 'plugin': args.plugin, 'dry_run': True}

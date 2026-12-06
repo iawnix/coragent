@@ -4,7 +4,7 @@ import { projectMonitorTask } from "../../tasks/projection.mjs";
 // Worker-local query service bound to the session identity and kernel bridge.
 export const CLIENT_QUERIES_SERVICE_ID = "coragent.client-queries";
 
-export function createClientQueries({ workspaceId, sessionId, queryBridge, promptManifest, readTelemetry, currentTask }) {
+export function createClientQueries({ workspaceId, sessionId, queryBridge, promptManifest, pluginDiagnostics = null, readTelemetry, currentTask }) {
   const envelope = (result) => ({ workspace_id: workspaceId, session_id: sessionId, result });
   async function readRecord(params, context) {
     let first, offset = 0;
@@ -70,6 +70,10 @@ export function createClientQueries({ workspaceId, sessionId, queryBridge, promp
     async systemPrompt(context) {
       context?.abortSignal?.throwIfAborted();
       return envelope(promptManifest);
+    },
+    async plugins(context) {
+      context?.abortSignal?.throwIfAborted();
+      return envelope(pluginDiagnostics);
     },
   };
 }

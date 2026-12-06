@@ -123,11 +123,12 @@ def profiles(package, *, plugin_dirs=None, install_root=None, strict=False, diag
                             or (check.get('script') and check['script'] not in profile['resources'])):
                         raise ValueError('invalid or unpinned environment acceptance check')
                 pending[identifier] = {**profile, 'root': str(path.parent)}
-        except Exception:
+        except (OSError, ValueError, TypeError, KeyError) as error:
             if strict or plugin_id is None:
                 raise
             if diagnostics is not None:
-                diagnostics.append({'id': plugin_id, 'state': 'unavailable', 'error': 'Invalid environment profile'})
+                reason = ' '.join(str(error).split())[:240] or 'Invalid environment profile'
+                diagnostics.append({'id': plugin_id, 'state': 'unavailable', 'error': reason})
             continue
         result.update(pending)
     return result

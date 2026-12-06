@@ -3,7 +3,7 @@ from __future__ import annotations
 import base64
 import json
 from pathlib import Path
-import shlex
+import re
 import subprocess
 import sys
 
@@ -36,6 +36,8 @@ def validate(spec):
     for field in ('python', 'ssh_config'):
         if field in spec and (not isinstance(spec[field], str) or not spec[field] or any(c in spec[field] for c in '\0\n\r')):
             raise ValueError('invalid queue connection setting')
+    if 'python' in spec and not re.fullmatch(r'[A-Za-z0-9_./+:-]+', spec['python']):
+        raise ValueError('invalid queue python executable path')
     if type(spec.get('start', True)) is not bool:
         raise ValueError('invalid queue start option')
     return spec
@@ -62,7 +64,7 @@ def local(request):
     if action == 'destroy':
         return qrun.maintain(state, {'operation': 'remove', 'owner': owner,
                                    'cancel_jobs': request.get('cancel', False), 'purge': request.get('purge', False)})
-    if action != 'apply':
+    if action not in {'apply', 'update'}:
         raise ValueError('unsupported queue operation')
     result = qrun.maintain(state, {'operation': 'install', 'owner': owner,
         **{key: spec[key] for key in ('cpus', 'memory_mb', 'gpus', 'scheduling_policy', 'runtime', 'work_roots') if key in spec},
@@ -77,27 +79,41 @@ def run(request):
         return local(request)
     # Only this plugin's standalone implementation and explicit resource spec
     # cross SSH. The controller package and configuration are not required there.
-    bootstrap = ("import sys,json,base64,tempfile,pathlib,subprocess; p=json.load(sys.stdin); "
+    # Base64-encode the bootstrap and invoke with shell-neutral quoting so it
+    # runs identically under sh, bash, zsh, csh, and tcsh login shells.
+    bootstrap = (
+        "import os,sys,json,base64,tempfile,pathlib,subprocess; "
+        "os.umask(0o077); p=json.load(sys.stdin); "
         "d=tempfile.TemporaryDirectory(prefix='coragent-provider-'); root=pathlib.Path(d.name); "
         "[(root/n).write_bytes(base64.b64decode(b)) for n,b in p['files'].items()]; "
         "r=subprocess.run([sys.executable,'-B',str(root/'provider.py')],input=json.dumps(p['request']).encode()); "
-        "d.cleanup();sys.exit(r.returncode)")
+        "d.cleanup(); sys.exit(r.returncode)"
+    )
+    encoded_bootstrap = base64.b64encode(bootstrap.encode('ascii')).decode('ascii')
+    python_exec = spec.get('python', 'python3')
+    remote_cmd = f'{python_exec} -B -c "import base64;exec(base64.b64decode(\'{encoded_bootstrap}\'))"'
     command = ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15']
     if spec.get('ssh_config'):
         command += ['-F', spec['ssh_config']]
-    command += [spec['ssh_host'], shlex.quote(spec.get('python', 'python3')) + ' -B -c ' + shlex.quote(bootstrap)]
+    command += [spec['ssh_host'], remote_cmd]
     forwarded = {**request, 'spec': {**spec, 'transport': 'local'}}
     files = {name: base64.b64encode(Path(__file__).with_name(name).read_bytes()).decode() for name in ('qrun.py', 'provider.py')}
     completed = subprocess.run(command, input=json.dumps({'files': files, 'request': forwarded}), text=True, capture_output=True, timeout=150)
-    response = json.loads(completed.stdout)
+    try:
+        response = json.loads(completed.stdout)
+    except ValueError as error:
+        detail = ' '.join((completed.stderr or '').split())[:200]
+        raise RuntimeError('remote queue operation returned invalid response' + (f': {detail}' if detail else '')) from error
     if completed.returncode or not response.get('ok'):
-        raise RuntimeError('remote queue operation failed')
+        detail = response.get('error') if isinstance(response, dict) and isinstance(response.get('error'), str) else ''
+        raise RuntimeError('remote queue operation failed' + (f': {detail}' if detail else ''))
     return response['result']
 
 
 if __name__ == '__main__':
     try:
         print(json.dumps({'schema_version': 'coragent-resource-response/1', 'ok': True, 'result': run(json.load(sys.stdin))}))
-    except Exception:
-        print(json.dumps({'schema_version': 'coragent-resource-response/1', 'ok': False, 'error': 'Queue operation failed; reconcile the owned instance.'}))
+    except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as error:
+        message = ' '.join(str(error).split())[:240] or 'Queue operation failed; reconcile the owned instance.'
+        print(json.dumps({'schema_version': 'coragent-resource-response/1', 'ok': False, 'error': message}))
         raise SystemExit(2)

@@ -267,7 +267,7 @@ export async function createCoRAgentHarnessBackend(options = {}) {
         }
         return serviceCall(binding, CLIENT_QUERIES_SERVICE_ID, "research", params.args ?? "");
       }
-      if (params.query === "telemetry" || params.query === "systemPrompt") {
+      if (params.query === "telemetry" || params.query === "systemPrompt" || params.query === "plugins") {
         if (params.args !== undefined) throw error("invalid_query", `${params.query} query does not accept arguments`);
         return serviceCall(binding, CLIENT_QUERIES_SERVICE_ID, params.query);
       }

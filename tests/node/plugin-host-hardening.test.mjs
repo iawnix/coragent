@@ -10,6 +10,7 @@ import { capabilityName, loadPluginRuntime } from '../../apps/agent/plugins/runt
 import { bindRuntimeSurface } from '../../apps/agent/plugins/session.mjs';
 import { createPluginTools } from '../../apps/agent/plugins/tools.mjs';
 import { verifyPlugin } from '../../apps/agent/resources/plugins.mjs';
+import { createClientQueries } from '../../apps/agent/runtime/services/queries.mjs';
 
 const sha = data => 'sha256:' + createHash('sha256').update(data).digest('hex');
 
@@ -244,4 +245,42 @@ test('bindRuntimeSurface rejects symlinked session directory and records sorted 
     { task: 'pi.generation', events: ['beforeRequest'] },
     { task: 'pi.tool', events: ['afterTool', 'beforeTool'] },
   ]);
+});
+
+test('runtime startup diagnostics sanitize bearer/URL secrets and client queries expose session plugins', async t => {
+  const broken = await makePlugin(t, { durable: ['boom.mjs'] }, {
+    'boom.mjs': `export default () => { throw new Error('connect failed for https://alice:s3cr3t@example.invalid with Bearer tok_secret_123'); };`,
+  }, 'leaky-boom');
+  const runtime = await loadPluginRuntime([broken.plugin], {
+    workspaceRoot: broken.dir,
+    dataRoot: broken.dataRoot,
+  });
+  t.after(() => runtime.cleanup());
+  assert.equal(runtime.diagnostics.length, 1);
+  assert.equal(runtime.diagnostics[0].id, 'leaky-boom');
+  assert.equal(runtime.diagnostics[0].error.includes('s3cr3t'), false);
+  assert.equal(runtime.diagnostics[0].error.includes('tok_secret_123'), false);
+  assert.match(runtime.diagnostics[0].error, /\[redacted\]/);
+
+  const summary = {
+    schema_version: 'coragent-session-plugin-diagnostics/1',
+    binding_digest: 'sha256:abc',
+    plugins: [],
+    tools: [],
+    skills: [],
+    diagnostics: runtime.diagnostics,
+  };
+  const queries = createClientQueries({
+    workspaceId: 'ws-1',
+    sessionId: 'sess-1',
+    queryBridge: null,
+    promptManifest: {},
+    pluginDiagnostics: summary,
+    readTelemetry: async () => ({}),
+    currentTask: async () => null,
+  });
+  const response = await queries.plugins();
+  assert.equal(response.workspace_id, 'ws-1');
+  assert.equal(response.session_id, 'sess-1');
+  assert.deepEqual(response.result, summary);
 });

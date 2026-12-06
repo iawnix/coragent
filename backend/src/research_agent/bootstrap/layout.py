@@ -113,7 +113,7 @@ def _dedicated(value, label):
 
 
 class AppLayout:
-    def __init__(self, root=None, *, config_file=None):
+    def __init__(self, root=None, *, config_file=None, allow_moved: bool = False):
         selected = config_file or os.environ.get('CORAGENT_CONFIG')
         if root is None:
             initial = selected or Path.home() / 'soft/coragent/config/config.toml'
@@ -123,12 +123,23 @@ class AppLayout:
             if (self.root / name).is_symlink():
                 raise ValueError(f'installation directory cannot be a symlink: {self.root / name}')
         self.locator = self.root / 'installation.json'
+        self._moved_from: Path | None = None
         locator = {}
         if self.locator.exists():
             if self.locator.is_symlink(): raise ValueError('installation locator cannot be a symlink')
             locator = json.loads(self.locator.read_text())
-            if locator.get('schema_version') != SCHEMA or locator.get('install_root') != str(self.root):
+            if locator.get('schema_version') != SCHEMA:
                 raise ValueError('unsupported installation layout; a fresh installation is required')
+            if locator.get('install_root') != str(self.root):
+                if not allow_moved or not isinstance(locator.get('install_root'), str) or not locator.get('install_root'):
+                    raise ValueError('unsupported installation layout; a fresh installation is required')
+                old_prefix = locator['install_root'].rstrip('/') or '/'
+                new_prefix = str(self.root).rstrip('/') or '/'
+                self._moved_from = Path(old_prefix)
+                for key in ('config_file', 'state_root'):
+                    val = locator.get(key)
+                    if isinstance(val, str) and (val == old_prefix or val.startswith(old_prefix + '/')):
+                        locator[key] = new_prefix + val[len(old_prefix):]
             if selected and str(Path(selected).expanduser().resolve()) != locator.get('config_file'):
                 raise ValueError('configuration does not match installation ownership record')
             selected = locator['config_file']
@@ -136,7 +147,14 @@ class AppLayout:
         self.config_file = config_path.parent.resolve() / config_path.name
         self.configuration = Configuration(self.config_file)
         document = self.configuration.read(required=bool(locator))
-        configured = document.get('paths', {})
+        configured = dict(document.get('paths', {}))
+        if self._moved_from is not None:
+            old_prefix = str(self._moved_from).rstrip('/') or '/'
+            new_prefix = str(self.root).rstrip('/') or '/'
+            for key in ('software_root', 'state_root'):
+                val = configured.get(key)
+                if isinstance(val, str) and (val == old_prefix or val.startswith(old_prefix + '/')):
+                    configured[key] = new_prefix + val[len(old_prefix):]
         if root is None and configured.get('software_root'):
             self.root = _dedicated(configured['software_root'], 'software root')
             self.locator = self.root / 'installation.json'
@@ -347,7 +365,7 @@ class AppLayout:
                     validate_plugin_config_section(section_name, resolved, spec=spec)
                     projections[target] = toml_text(resolved)
                     status[key] = {'state': 'configured', 'plugin_id': plugin_id}
-                except Exception as error:
+                except (OSError, ValueError, TypeError, KeyError) as error:
                     if strict or plugin_strict:
                         raise ValueError(f'plugin {plugin_id} configuration is invalid: {section_name}') from error
                     status[key] = {'state': 'invalid', 'plugin_id': plugin_id,
@@ -413,7 +431,8 @@ class AppLayout:
         return self
 
 
-def paths(root=None, *, config_file=None): return AppLayout(root, config_file=config_file)
+def paths(root=None, *, config_file=None, allow_moved: bool = False):
+    return AppLayout(root, config_file=config_file, allow_moved=allow_moved)
 
 
 def _detect_network_filesystem(path: Path) -> str | None:

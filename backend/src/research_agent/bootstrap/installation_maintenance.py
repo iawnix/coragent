@@ -22,20 +22,21 @@ _TERMINAL = {"completed", "rolled_back"}
 _STATES = _TERMINAL | {"preparing", "starting", "failed"}
 
 
-def _paths(root):
+def _paths(root, *, state_root=None):
     root = lexical_path(root)
-    directory = app_paths(root).state / 'installation'
+    directory = (Path(state_root) if state_root is not None else app_paths(root).state) / 'installation'
     if path_has_symlink(directory):
         raise ValueError("installation maintenance path cannot contain symbolic links")
     return root, directory / "maintenance.json", directory / "maintenance.lock"
 
 
-def _read(root, path):
+def _read(root, path, *, prior_root=None):
     if not path.exists() and not path.is_symlink():
         return None
     value = read_json(path)
+    allowed_roots = {str(root)} | ({str(lexical_path(prior_root))} if prior_root is not None else set())
     if (not isinstance(value, dict) or value.get("schema_version") != _SCHEMA
-            or value.get("install_root") != str(root) or value.get("state") not in _STATES
+            or value.get("install_root") not in allowed_roots or value.get("state") not in _STATES
             or not isinstance(value.get("activation_started"), bool)):
         raise ValueError("installation maintenance record is invalid")
     return value
@@ -63,8 +64,9 @@ def assert_installation_available(root):
 
 
 class InstallationMaintenance:
-    def __init__(self, root):
-        self.root, self.path, self.lock = _paths(root)
+    def __init__(self, root, *, state_root=None, prior_root=None):
+        self.root, self.path, self.lock = _paths(root, state_root=state_root)
+        self.prior_root = prior_root
         self.descriptor = None
         self.record = None
         self.repairing = False
@@ -91,7 +93,7 @@ class InstallationMaintenance:
                 fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError as error:
                 raise RuntimeError("installation_maintenance_busy: another installer is active") from error
-            previous = _read(self.root, self.path)
+            previous = _read(self.root, self.path, prior_root=self.prior_root)
             self.repairing = previous is not None and previous["state"] not in _TERMINAL
             self.record = {"schema_version": _SCHEMA, "install_root": str(self.root),
                            "attempt_id": str(uuid.uuid4()), "state": "preparing",

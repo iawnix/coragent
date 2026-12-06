@@ -248,7 +248,9 @@ export async function loadPluginRuntime(plugins, options = {}) {
     } catch (error) {
       if (process.env.CORAGENT_DEBUG === '1') console.error(`Plugin ${plugin.id} failed to start:`, error);
       for (const close of owned.reverse()) await Promise.resolve().then(close).catch(() => {});
-      diagnostics.push({ id: plugin.id, state: 'unavailable', error: 'Plugin runtime could not start' });
+      const raw = error instanceof Error ? error.message : '';
+      const firstLine = raw.split(/\r?\n/, 1)[0].replace(/Bearer\s+\S+/gi, 'Bearer [redacted]').replace(/:\/\/[^/@\s]+@/g, '://[redacted]@').trim();
+      diagnostics.push({ id: plugin.id, state: 'unavailable', error: firstLine.slice(0, 200) || 'Plugin runtime could not start' });
     }
   }
   return { tools, extensions, diagnostics, cleanup };

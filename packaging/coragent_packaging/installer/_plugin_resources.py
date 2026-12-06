@@ -89,15 +89,23 @@ def invoke(root, row, action, *, cancel=False, purge=False):
                'context': {'installation_root': str(Path(root).resolve()), 'resource_id': row['id'],
                            'operation_id': row['operation_id'], 'creation_operation_id': row.get('creation_operation_id'), 'owner': row['owner'],
                            'plugin_id': plugin['id'], 'plugin_digest': plugin['digest'], 'resource_root': str(plugin['root'])}}
-    process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+    process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                text=True, start_new_session=True, env=_provider_environment(root, plugin['root']))
     try:
-        stdout, _ = process.communicate(json.dumps(request), timeout=entry.get('timeout_seconds', 180))
-        if process.returncode or len(stdout) > 1024 * 1024:
-            raise RuntimeError('resource provider failed; inspect the owned instance before retrying')
-        response = json.loads(stdout)
-        if response.get('schema_version') != 'coragent-resource-response/1' or response.get('ok') is not True or not isinstance(response.get('result'), dict):
-            raise RuntimeError('invalid or failed resource provider response')
+        stdout, stderr = process.communicate(json.dumps(request), timeout=entry.get('timeout_seconds', 180))
+        if len(stdout) > 1024 * 1024:
+            raise RuntimeError('resource provider output exceeded limit; inspect the owned instance before retrying')
+        response = None
+        if stdout.strip():
+            try:
+                response = json.loads(stdout)
+            except ValueError:
+                response = None
+        if process.returncode or not isinstance(response, dict) or response.get('schema_version') != 'coragent-resource-response/1' or response.get('ok') is not True or not isinstance(response.get('result'), dict):
+            detail = (response.get('error') if isinstance(response, dict) and isinstance(response.get('error'), str) else '') or (stderr or '').strip()
+            detail = ' '.join(detail.split())[:240]
+            suffix = f': {detail}' if detail else '; inspect the owned instance before retrying'
+            raise RuntimeError('resource provider failed' + suffix)
         return response['result']
     finally:
         try:
@@ -108,12 +116,17 @@ def invoke(root, row, action, *, cancel=False, purge=False):
 
 
 def operate(root, action, identity, *, provider_id=None, spec=None, cancel=False, purge=False):
-    if action not in {'plan', 'apply', 'inspect', 'reconcile', 'destroy'}:
+    if action not in {'plan', 'apply', 'update', 'inspect', 'reconcile', 'destroy'}:
         raise ValueError('unsupported managed resource action')
     if not re.fullmatch(r'[a-z][a-z0-9_-]{0,63}', identity):
         raise ValueError('invalid managed resource id')
     state = registry(root)
     row = state['instances'].get(identity)
+    if action in {'plan', 'apply'} and row is not None and row['state'] == 'removed':
+        retained = bool(row.get('result', {}).get('state_retained'))
+        if retained and provider_id is not None and provider_id != row['provider']:
+            raise ValueError('removed resource still has retained state; purge it before changing providers')
+        row = None
     if action in {'plan', 'apply'} and row is None:
         if not isinstance(spec, dict):
             raise ValueError('resource specification must be an object')
@@ -126,6 +139,22 @@ def operate(root, action, identity, *, provider_id=None, spec=None, cancel=False
             return plan
     elif row is None:
         raise ValueError('unknown managed resource')
+    elif action == 'update':
+        if not isinstance(spec, dict):
+            raise ValueError('resource specification must be an object')
+        if provider_id is not None and provider_id != row['provider']:
+            raise ValueError('resource identity belongs to a different provider; destroy and recreate to change providers')
+        if row['state'] != 'ready':
+            raise ValueError('only ready resources can be updated; reconcile or destroy first')
+        plugin, _name = provider(root, row['provider'])
+        if row['spec'] == spec and row['plugin_digest'] == plugin['digest']:
+            return row['result']
+        candidate = {**row, 'spec': spec, 'plugin_digest': plugin['digest'], 'operation_id': uuid.uuid4().hex}
+        invoke(root, candidate, 'plan')
+        row['previous_spec'] = row['spec']
+        row['previous_plugin_digest'] = row['plugin_digest']
+        row['spec'] = spec
+        row['plugin_digest'] = plugin['digest']
     elif action in {'plan', 'apply'}:
         if row['provider'] != provider_id or row['spec'] != spec:
             raise ValueError('resource identity already belongs to a different specification')
@@ -151,6 +180,8 @@ def operate(root, action, identity, *, provider_id=None, spec=None, cancel=False
     row['result'] = result
     row['state'] = 'removed' if result.get('removed') else 'ready' if result.get('ready') else 'unknown'
     row.pop('pending_action', None)
+    row.pop('previous_spec', None)
+    row.pop('previous_plugin_digest', None)
     save(root, state)
     return result
 
@@ -169,7 +200,7 @@ def retire(root, *, cancel=False, purge=False):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog='install.sh resource')
-    parser.add_argument('action', choices=['list', 'plan', 'apply', 'inspect', 'reconcile', 'destroy'])
+    parser.add_argument('action', choices=['list', 'plan', 'apply', 'update', 'inspect', 'reconcile', 'destroy'])
     parser.add_argument('id', nargs='?')
     parser.add_argument('--provider')
     parser.add_argument('--spec', type=Path)

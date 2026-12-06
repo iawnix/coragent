@@ -78,9 +78,24 @@ export async function createCoRAgentHarness(databasePath, options) {
         loadedSkills.resourceFiles = loadedSkills.resourceFiles.filter(file => !unavailableFiles.has(file));
       }
     }
+    const combinedDiagnostics = [...loadedSkills.diagnostics, ...pluginRuntime.diagnostics];
     await bindRuntimeSurface(dirname(databasePath), options.extensions.digest, {
       ...pluginRuntime, skills: loadedSkills.skills.filter(skill => skill.plugin_id),
-      diagnostics: [...loadedSkills.diagnostics, ...pluginRuntime.diagnostics],
+      diagnostics: combinedDiagnostics,
+    });
+    const pluginDiagnostics = Object.freeze({
+      schema_version: "coragent-session-plugin-diagnostics/1",
+      binding_digest: options.extensions.digest,
+      plugins: loadedSkills.plugins
+        .filter(plugin => !unavailablePlugins.has(plugin.id))
+        .map(plugin => ({ id: plugin.id, name: plugin.name, version: plugin.version, digest: plugin.digest })),
+      tools: pluginRuntime.tools.map(tool => ({ name: tool.name, effect: tool.metadata?.effect ?? null })),
+      skills: loadedSkills.skills.filter(skill => skill.plugin_id).map(skill => ({ name: skill.name, plugin_id: skill.plugin_id })),
+      diagnostics: combinedDiagnostics.map(item => ({
+        id: item.id,
+        state: item.state ?? "unavailable",
+        error: typeof item.error === "string" ? item.error : "Unavailable",
+      })),
     });
     commandBridge = create_python_runtime_bridge({ workspace_root: cwd, workspace_id: workspaceId });
     queryBridge = create_query_runtime_bridge({ workspace_root: cwd, workspace_id: workspaceId });
@@ -252,7 +267,7 @@ export async function createCoRAgentHarness(databasePath, options) {
         [INPUT_ADMISSION_SERVICE_ID]: createInputService(inputAdmission),
         [SESSION_ADMISSION_SERVICE_ID]: sessionAdmission,
         [MONITOR_SERVICE_ID]: createMonitorService({ controller: taskController, harness, conversation, queryKernel: queryBridge, workspaceId, sessionId, LiveDoc }),
-        [CLIENT_QUERIES_SERVICE_ID]: createClientQueries({ workspaceId, sessionId, queryBridge, promptManifest,
+        [CLIENT_QUERIES_SERVICE_ID]: createClientQueries({ workspaceId, sessionId, queryBridge, promptManifest, pluginDiagnostics,
           currentTask: context => taskController.current(context),
           readTelemetry: async (context) => {
             const { estimateContext } = await loadPi("compaction", sourceRoot);

@@ -153,7 +153,7 @@ export function createHostSessions({ sessionBackend, workspace, deduplicate, cli
       validateId(params.session_id, "session_id");
       if (method === "session/query") {
         const query = params.query;
-        const noArgsQuery = ["view", "telemetry", "systemPrompt", "runtime"].includes(query);
+        const noArgsQuery = ["view", "telemetry", "systemPrompt", "runtime", "plugins"].includes(query);
         const validResearch = query === "research"
           && (params.args === undefined || (typeof params.args === "string" && params.args.length <= 16_384));
         const validCompaction = query === "compaction"
