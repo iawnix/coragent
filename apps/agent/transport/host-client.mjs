@@ -199,10 +199,22 @@ export async function connectHostSsh({
   child.stderr.on("data", (chunk) => {
     stderrTail = (stderrTail + chunk.toString("utf8")).slice(-4096);
   });
+  const closeChild = () => {
+    child.stdin.destroy();
+    child.stdout.destroy();
+    child.stderr.destroy();
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill("SIGTERM");
+      const killer = setTimeout(() => {
+        if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      }, 1000);
+      killer.unref();
+    }
+  };
   const peerPromise = connectHostStream({
     readable: child.stdout,
     writable: child.stdin,
-    close: () => child.kill(),
+    close: closeChild,
     timeoutMs,
     initialize,
     onRequest,

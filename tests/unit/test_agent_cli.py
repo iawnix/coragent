@@ -1,0 +1,58 @@
+from pathlib import Path
+from types import SimpleNamespace
+
+import json
+import pytest
+
+from research_agent.bootstrap import agent_cli, launcher
+
+
+def test_agent_help_does_not_resolve_an_installation(monkeypatch, capsys):
+    monkeypatch.setattr(launcher, "resolve_installation", lambda *_: pytest.fail("Help must be offline"))
+    with pytest.raises(SystemExit) as result:
+        launcher.main(["agent", "--help"], package_root=Path("/package"), install_root="/installation")
+    assert result.value.code == 0
+    assert "submit" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("args", [
+    ["submit", "--workspace", "work", "--request-id", "key"],
+    ["reply", "--workspace", "work", "--request-id", "key", "--text", "hi"],
+    ["cancel", "--workspace", "work", "--request-id", "key", "--task-id", "task", "--message-id", "cancel", "--expected-revision", "1"],
+    ["status", "--workspace", "work", "--request-id", "key", "--text", "bad"],
+    ["submit", "--workspace", "../escape", "--request-id", "key", "--text", "hi"],
+    ["submit", "--workspace", "work", "--request-id", "key", "--text", "   "],
+    ["status", "--workspace", "work", "--request-id", "key", "--timeout-ms", "0"],
+    ["status", "--workspace", "work", "--request-id", "key", "--limit", "101"],
+    ["status", "--workspace", "work", "--request-id", "key", "--remote-host", "-oProxyCommand=evil", "--remote-host-socket", "/r.sock", "--remote-proxy-path", "/p.mjs"],
+])
+def test_invalid_invocations_emit_json_without_starting_services(args, monkeypatch, capsys):
+    monkeypatch.setattr(launcher, "resolve_installation", lambda *_: pytest.fail("Invalid arguments must be rejected first"))
+    assert agent_cli.main(args, package_root=Path("/package"), install_root="/installation") == 2
+    result = json.loads(capsys.readouterr().out)
+    assert result["schema_version"] == "coragent-delegation/1"
+    assert result["ok"] is False
+    assert result["error"]["code"] == "invalid_request"
+
+
+def test_local_command_preserves_text_and_pins_release(monkeypatch):
+    monkeypatch.setattr(launcher, "_node_binary", lambda: "/node")
+    args = agent_cli.parse_arguments(["submit", "--workspace", "work", "--request-id", "key", "--text", "- hello\n$(literal)"])
+    installation = SimpleNamespace(package_root=Path("/install/releases/release-a/agent"))
+    command = agent_cli.build_agent_command(installation, agent_cli.connection_request(args), args, socket_path=Path("/host.sock"))
+    assert command[command.index("--text") + 1] == "- hello\n$(literal)"
+    assert command[command.index("--expected-release-id") + 1] == "release-a"
+    assert command[command.index("--socket-path") + 1] == "/host.sock"
+    assert "--session-id" not in command
+
+
+def test_remote_command_keeps_direct_ssh_transport(monkeypatch):
+    monkeypatch.setattr(launcher, "_node_binary", lambda: "/node")
+    args = agent_cli.parse_arguments(["status", "--workspace", "work", "--request-id", "key", "--remote-host", "compute",
+                                      "--remote-host-socket", "/remote.sock", "--remote-proxy-path", "/proxy.mjs",
+                                      "--ssh-option", "-i", "--ssh-option", "/path/key"])
+    command = agent_cli.build_agent_command(SimpleNamespace(package_root=Path("/package")), agent_cli.connection_request(args), args)
+    assert "--socket-path" not in command
+    assert command[command.index("--remote-host") + 1] == "compute"
+    ssh_opts = [command[i + 1] for i, tok in enumerate(command) if tok == "--ssh-option"]
+    assert ssh_opts == ["-i", "/path/key"]

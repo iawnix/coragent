@@ -116,6 +116,7 @@ class Installation:
 
 USAGE = """Usage:
   coragent --workspace <name> [--session-id <id> | -c] [Pi arguments...]
+  coragent agent <submit|status|reply|result|cancel> --help
   coragent phone pair
   coragent phone devices
   coragent phone revoke <device-id>
@@ -1416,6 +1417,9 @@ def main(
 ) -> int:
     package = Path(package_root).resolve() if package_root else package_root_from_file(__file__)
     arguments = list(sys.argv[1:] if argv is None else argv)
+    if arguments[:1] == ["agent"]:
+        from .agent_cli import main as agent_main
+        return agent_main(arguments[1:], package_root=package, install_root=install_root)
     try:
         return launch(arguments, package_root=package, install_root=install_root)
     except CoRAgentHostError as exc:
