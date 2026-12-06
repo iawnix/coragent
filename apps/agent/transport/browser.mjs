@@ -80,7 +80,21 @@ export function createBrowserGateway({ peer, identity, authToken, host = "127.0.
       send(200, { id: input.id ?? null, result });
     } catch (error) { send(400, { error: { code: error.code || "request_failed", message: error.message } }); }
   });
+  const matchesSession = event => {
+    if (!object(event) || !object(event.params)) return false;
+    if (event.method === "monitor/event") {
+      return event.params.workspace_id === identity.workspace_id
+        && object(event.params.event)
+        && event.params.event.session_id === identity.session_id;
+    }
+    if (event.method === "session/event" || event.method === "session/view") {
+      return event.params.workspace_id === identity.workspace_id
+        && event.params.session_id === identity.session_id;
+    }
+    return false;
+  };
   const notify = event => {
+    if (!matchesSession(event)) return;
     for (const stream of streams) {
       if (stream.writableLength > 1024 * 1024) { stream.destroy(); continue; }
       stream.write(`data: ${JSON.stringify(event)}\n\n`);

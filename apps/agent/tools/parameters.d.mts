@@ -294,6 +294,7 @@ export interface ToolParameters {
         "resources": {
           "cpus": number;
           "memory_mb": number;
+          "gpus"?: number;
           "walltime"?: string;
         };
         "backend"?: string;

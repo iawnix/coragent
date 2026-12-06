@@ -3,10 +3,12 @@ from pathlib import Path
 from research_agent.foundation.transactions import TransactionCoordinator, read_json, write_json, workspace_transaction
 from research_agent.foundation.path_safety import path_has_symlink
 from datetime import datetime, timezone
-from research_agent.jobs.models import TERMINAL_JOB_STATES
+from research_agent.jobs.models import ACTIVE_JOB_STATES, JobState, TERMINAL_JOB_STATES
 from research_agent.research.operational_ids import allocate_id
 
 TERMINAL = TERMINAL_JOB_STATES
+KNOWN_JOB_STATES = frozenset(JobState) | {'started'}
+PRE_RUNNING_STATES = frozenset({'created', 'started', 'submitted', 'queued', 'held'})
 
 
 def execution(root, job_id):
@@ -58,7 +60,7 @@ def list_executions(root, *, session_id=None, user_task_id=None, limit=50, curso
 
 
 def register_execution(root, spec, platform):
-    value = {'schema_version': 'job-execution/1', 'job_id': spec.job_id, 'state': 'started',
+    value = {'schema_version': 'job-execution/1', 'job_id': spec.job_id, 'state': 'submitted',
              'platform': platform, 'command': list(spec.command), 'metadata': dict(spec.metadata),
              'collection_state': 'not_collected',
              **({'execution_item': spec.metadata['execution_item']} if 'execution_item' in spec.metadata else {}),
@@ -75,8 +77,11 @@ def _observe(root, request):
     old = execution(root, job_id)
     status = value.get('status', value)
     state = status.get('state')
-    if state not in TERMINAL | {'started', 'submitted', 'queued', 'held', 'running', 'unknown'}:
+    if state not in KNOWN_JOB_STATES:
         return None
+    if old['state'] in TERMINAL and state == 'collected':
+        status = {**status, 'state': old['state']}
+        state = old['state']
     if old['state'] in TERMINAL and state != old['state']:
         if state not in TERMINAL | {'unknown'}:
             return None
@@ -88,7 +93,7 @@ def _observe(root, request):
                 persist_event(root, kind='job', title='Calculation status conflict',
                               content=f'Job {job_id} requires reconciliation.', references=[job_id], data={**conflict, 'job_id': job_id}, node_id=old.get('node_id'), node_revision=old.get('node_revision'))
             return conflict
-    if old['state'] == 'running' and state in {'started', 'submitted', 'queued', 'held'}:
+    if old['state'] == 'running' and state in PRE_RUNNING_STATES:
         return None
     updated = {**old, **{k: status.get(k) for k in ('state', 'exit_code', 'started_at', 'finished_at', 'error')}}
     if value.get('_reconciled') and state != 'unknown':

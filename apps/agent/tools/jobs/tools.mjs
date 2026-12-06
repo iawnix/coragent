@@ -26,7 +26,7 @@ export function createJobTools({ commandBridge, getTaskBinding = async () => nul
       } : request);
       const result = await (["job_status", "job_logs", "job_collect", "job_reconcile"].includes(name)
         ? withJobQueryRecovery(root, name, params, invoke) : invoke());
-      if (name === "job_status" && ["running", "queued", "held", "submitted", "created"].includes(result.state)) {
+      if (name === "job_status" && ["running", "queued", "held", "submitted", "started", "created"].includes(result.state)) {
         const key = JSON.stringify([root, toolContext.session_id, result.job_id || params.job_id || params.event_id]);
         const previous = observations.get(key);
         const count = previous?.state === result.state ? previous.count + 1 : 0;

@@ -23,7 +23,6 @@ default_platform = "compute"
 
 [execution.platforms.compute]
 default_scheduler = "main"
-location = "cluster"
 schedulers.main.executor = "tri"
 transport = "local"
 schedulers.main.cluster_name = "compute"
@@ -76,7 +75,6 @@ submission host and compute nodes share the workspace filesystem, configure:
 ```toml
 [execution.platforms.compute]
 default_scheduler = "main"
-location = "cluster"
 schedulers.main.executor = "tri"
 transport = "local"
 storage.file_mode = "shared"

@@ -22,7 +22,6 @@ default_platform = "compute"
 
 [execution.platforms.compute]
 default_scheduler = "main"
-location = "cluster"
 schedulers.main.executor = "tri"
 transport = "local"
 schedulers.main.cluster_name = "compute"
@@ -66,7 +65,6 @@ rsync 暂存和收集文件；本机目标在控制端 Job 目录与 `work_root`
 ```toml
 [execution.platforms.compute]
 default_scheduler = "main"
-location = "cluster"
 schedulers.main.executor = "tri"
 transport = "local"
 storage.file_mode = "shared"

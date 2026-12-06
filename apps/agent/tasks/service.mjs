@@ -57,7 +57,7 @@ export function createMonitorService({ controller, harness, conversation, queryK
       const [task, live] = await Promise.all([controller.current(context), harness.snapshot(LiveDoc, conversation.id, context)]);
       const jobScope = task ? { user_task_id: task.user_task_id } : {};
       const counts = { running: 0, queued: 0, total: 0 };
-      const active = [], queued = new Set(["queued", "held", "submitted", "created"]);
+      const active = [], queued = new Set(["queued", "held", "submitted", "started", "created"]);
       let page = await scopedJobs({ ...jobScope, limit: 100 });
       do {
         for (const job of page.items) {

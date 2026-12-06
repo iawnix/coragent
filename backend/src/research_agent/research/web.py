@@ -149,34 +149,71 @@ def _catalog(catalog) -> dict[str, Any]:
     }
 
 
+def _int_query(query: dict[str, str], key: str, default: int) -> int:
+    raw = query.get(key)
+    if raw is None:
+        return default
+    try:
+        return int(raw)
+    except ValueError as exc:
+        raise ResearchWebError(f"invalid integer query parameter: {key}", retryable=False) from exc
+
+
 def _route(row: dict[str, Any], route: str, query: dict[str, str], *, reader=None) -> Any:
     root = row["source_root"]
     runtime_read = reader or _memory_read
-    if route in {"", "snapshot"}:
-        return {"schema_version": "research-memory-response/1",
-                "workspace": {"workspace_id": row["workspace_id"], "label": row.get("label", row["workspace_id"])},
-                "snapshot": runtime_read(root)}
-    if route == "nodes":
-        return retrieval.search(root, kind="node", query=query.get("query", ""), offset=int(query.get("offset", 0)), limit=int(query.get("limit", 20)))
-    if route == "records":
-        return retrieval.search(root, query=query.get("query", ""), origin=query.get("origin"), node_id=query.get("node_id"), kind=query.get("kind"),
-                               after_sequence=int(query.get("after_sequence", 0)),
-                               offset=int(query.get("offset", 0)), limit=int(query.get("limit", 20)))
-    if route.startswith("record/"):
-        return runtime_read(root, ref=route[7:], offset=int(query.get("offset", 0)), limit=int(query.get("limit", 16000)))
-    if route.startswith("artifact/"):
-        from research_agent.artifacts import PayloadStore
-        from research_agent.artifacts.registry import read_manifest
-        workspace(root)
-        artifact_id = route[9:]
-        manifest = read_manifest(root, artifact_id)
-        data = PayloadStore(Path(root) / "artifacts").read_bytes(artifact_id)
-        offset, limit = int(query.get("offset", 0)), int(query.get("limit", 16000))
-        if offset < 0 or not 1 <= limit <= 64000:
-            raise ResearchWebError("invalid artifact bounds")
-        return {"manifest": manifest, "content": data[offset:offset + limit].decode("utf-8", errors="replace"),
-                "next_offset": offset + limit if offset + limit < len(data) else None}
-    raise ResearchWebError(f"unknown workspace route: {route}")
+    try:
+        if route in {"", "snapshot"}:
+            return {"schema_version": "research-memory-response/1",
+                    "workspace": {"workspace_id": row["workspace_id"], "label": row.get("label", row["workspace_id"])},
+                    "snapshot": runtime_read(root)}
+        if route == "nodes":
+            return retrieval.search(
+                root,
+                kind="node",
+                query=query.get("query", ""),
+                offset=_int_query(query, "offset", 0),
+                limit=_int_query(query, "limit", 20),
+            )
+        if route == "records":
+            return retrieval.search(
+                root,
+                query=query.get("query", ""),
+                origin=query.get("origin"),
+                node_id=query.get("node_id"),
+                kind=query.get("kind"),
+                after_sequence=_int_query(query, "after_sequence", 0),
+                offset=_int_query(query, "offset", 0),
+                limit=_int_query(query, "limit", 20),
+            )
+        if route.startswith("record/"):
+            payload = runtime_read(
+                root,
+                ref=route[7:],
+                offset=_int_query(query, "offset", 0),
+                limit=_int_query(query, "limit", 16000),
+            )
+            if isinstance(payload, dict):
+                return {key: val for key, val in payload.items() if key != "work_dir"}
+            return payload
+        if route.startswith("artifact/"):
+            from research_agent.artifacts import PayloadStore
+            from research_agent.artifacts.registry import read_manifest
+            workspace(root)
+            artifact_id = route[9:]
+            manifest = read_manifest(root, artifact_id)
+            safe_manifest = {key: val for key, val in manifest.items() if key != "location"} if isinstance(manifest, dict) else manifest
+            data = PayloadStore(Path(root) / "artifacts").read_bytes(artifact_id)
+            offset, limit = _int_query(query, "offset", 0), _int_query(query, "limit", 16000)
+            if offset < 0 or not 1 <= limit <= 64000:
+                raise ResearchWebError("invalid artifact bounds")
+            return {"manifest": safe_manifest, "content": data[offset:offset + limit].decode("utf-8", errors="replace"),
+                    "next_offset": offset + limit if offset + limit < len(data) else None}
+        raise ResearchWebError(f"unknown workspace route: {route}")
+    except ResearchWebError:
+        raise
+    except ValueError as exc:
+        raise ResearchWebError(_sanitize(str(exc), root), retryable=False) from exc
 
 
 def _safe_id(value: object, label: str) -> str:

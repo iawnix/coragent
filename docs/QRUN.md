@@ -62,10 +62,11 @@ Set each execution entry's `handler` to the exact argv returned by apply.
 
 The resource record pins provider identity and revision before external effects.
 An interrupted apply stays unknown; use `resource reconcile pool` before deciding
-on further actions. An existing instance cannot be silently rebound to another
-specification. Online capacity changes use `qrun config`; provider upgrades are
-explicit retirement and reprovisioning after drain, using a new resource identity.
-Old instances retain their original provider revision after plugin updates.
+on further actions. An existing instance cannot be silently rebound via `apply`;
+use `install.sh resource update pool --spec /absolute/pool.json` for explicit
+in-place specification/provider updates (validated with `plan` before updating the
+pinned revision), or `qrun config` for online capacity adjustments. Old instances
+retain their original provider revision until explicitly updated or retired.
 
 ```sh
 ./install.sh resource destroy pool --install-root /absolute/coragent

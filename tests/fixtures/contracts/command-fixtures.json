@@ -126,7 +126,9 @@
     },
     {
       "command": "artifact_register",
-      "params": {}
+      "params": {
+        "path": "outputs/result.txt"
+      }
     },
     {
       "command": "artifact_create",

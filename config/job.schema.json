@@ -342,6 +342,12 @@
                                   "select",
                                   "memory_mb"
                                 ]
+                              },
+                              {
+                                "required": [
+                                  "select",
+                                  "gpus"
+                                ]
                               }
                             ]
                           }
@@ -469,6 +475,12 @@
                           "required": [
                             "select",
                             "memory_mb"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "select",
+                            "gpus"
                           ]
                         }
                       ]
@@ -851,6 +863,12 @@
                                         "select",
                                         "memory_mb"
                                       ]
+                                    },
+                                    {
+                                      "required": [
+                                        "select",
+                                        "gpus"
+                                      ]
                                     }
                                   ]
                                 }
@@ -978,6 +996,12 @@
                                 "required": [
                                   "select",
                                   "memory_mb"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "select",
+                                  "gpus"
                                 ]
                               }
                             ]
@@ -1108,7 +1132,16 @@
                 "then": {
                   "required": [
                     "ssh_host"
-                  ]
+                  ],
+                  "properties": {
+                    "schedulers": {
+                      "additionalProperties": {
+                        "required": [
+                          "handler"
+                        ]
+                      }
+                    }
+                  }
                 },
                 "else": {
                   "not": {
@@ -1126,6 +1159,40 @@
                     ]
                   }
                 }
+              },
+              {
+                "anyOf": [
+                  {
+                    "required": [
+                      "storage"
+                    ],
+                    "properties": {
+                      "storage": {
+                        "required": [
+                          "work_root"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "properties": {
+                      "schedulers": {
+                        "additionalProperties": {
+                          "required": [
+                            "storage"
+                          ],
+                          "properties": {
+                            "storage": {
+                              "required": [
+                                "work_root"
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                ]
               },
               {
                 "if": {

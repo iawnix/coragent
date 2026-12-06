@@ -170,6 +170,8 @@ def _validate_effective_target(name, target):
     adapter = target.get('adapter')
     if adapter is not None and (not isinstance(adapter, str) or not re.fullmatch(r'[a-z0-9][a-z0-9.-]*\.[a-z][a-z0-9_]*', adapter)):
         raise ValueError('invalid adapter capability reference')
+    if adapter is not None and transport == 'ssh' and (not target.get('handler') or target.get('handler') == ['plugin-adapter']):
+        raise ValueError('remote adapter needs an explicit handler on the submission host')
     handler = target.get("handler", ['plugin-adapter'] if adapter else None)
     if not isinstance(handler, list) or not handler or any(not isinstance(arg, str) or not arg or "\0" in arg for arg in handler):
         raise ValueError("external target requires a handler argv")
@@ -676,7 +678,7 @@ def job_config_schema():
     python = {'oneOf': [strict_conda_python, requirements_conda_python, custom_python]}
     resources = record({'cpus': integer(), 'memory_mb': integer(), 'gpus': integer(),
                         'walltime': text(r'^(?!0+:00:00$)[0-9]+:[0-5][0-9]:[0-5][0-9]$'), 'select': text(r'^[A-Za-z0-9_=:+.-]+$')})
-    resources['not'] = {'anyOf': [{'required': ['select', name]} for name in ('cpus', 'memory_mb')]}
+    resources['not'] = {'anyOf': [{'required': ['select', name]} for name in ('cpus', 'memory_mb', 'gpus')]}
     submission = record({
         'queue': text('^' + QUEUE_PATTERN + '$'),
         'queue_wait_seconds': integer(),
@@ -713,8 +715,15 @@ def job_config_schema():
         'schedulers': {'type': 'object', 'propertyNames': {'pattern': '^' + NAME_PATTERN + '$'}, 'additionalProperties': entry},
         **{name: integer(limit) for name, limit in TIMEOUT_LIMITS.items()}}, ('transport',))
     platform['allOf'] = [
-        {'if': {'properties': {'transport': {'const': 'ssh'}}}, 'then': {'required': ['ssh_host']},
+        {'if': {'properties': {'transport': {'const': 'ssh'}}},
+         'then': {'required': ['ssh_host'],
+                  'properties': {'schedulers': {'additionalProperties': {'required': ['handler']}}}},
          'else': {'not': {'anyOf': [{'required': [key]} for key in ('ssh_host', 'ssh_config')]}}},
+        {'anyOf': [
+            {'required': ['storage'], 'properties': {'storage': {'required': ['work_root']}}},
+            {'properties': {'schedulers': {'additionalProperties': {
+                'required': ['storage'], 'properties': {'storage': {'required': ['work_root']}}}}}},
+        ]},
         {'if': {'properties': {'enabled': {'const': False}}, 'required': ['enabled']},
          'else': {'required': ['schedulers', 'default_scheduler'],
                   'properties': {'schedulers': {'minProperties': 1}}}}]

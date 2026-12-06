@@ -184,7 +184,7 @@ function parseArguments(arguments_) {
 
 function linkWebSocketUrl(value) {
   const url = new URL(value);
-  const loopback = ["127.0.0.1", "::1", "localhost"].includes(url.hostname);
+  const loopback = ["127.0.0.1", "::1", "[::1]", "localhost"].includes(url.hostname);
   if (url.protocol === "https:") url.protocol = "wss:";
   else if (url.protocol === "http:" && loopback) url.protocol = "ws:";
   else throw new Error("CoRAgent Link Relay URL must use HTTPS except on loopback");

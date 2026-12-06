@@ -35,6 +35,6 @@ results.json declares JSON response DTOs, including read variants and unsuccessf
 | `job_manager_assess` | `event_id`, `session_id` | read |
 | `job_list` |  | read |
 | `job_resources` |  |  |
-| `artifact_register` |  |  |
+| `artifact_register` | `path` |  |
 | `artifact_create` |  |  |
 | `artifact_read` | `artifact_id` |  |

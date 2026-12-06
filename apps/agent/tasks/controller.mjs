@@ -75,7 +75,7 @@ const artifactIdentity = artifact => {
 };
 const jobIdentities = (job, observed) => {
   const status = observed.status || observed, identities = [], ref = job.job_id;
-  if (observed.submitted_at || ["submitted", "queued", "held", "running", "succeeded", "failed", "timed_out", "cancelled"].includes(status.state)) identities.push(`job:${ref}:accepted`);
+  if (observed.submitted_at || ["started", "submitted", "queued", "held", "running", "succeeded", "failed", "timed_out", "cancelled"].includes(status.state)) identities.push(`job:${ref}:accepted`);
   if (!observed.execution_conflict && !job.execution_conflict && ["succeeded", "failed", "timed_out", "cancelled"].includes(status.state)) identities.push(`job:${ref}:terminal`);
   if (!observed.execution_conflict && !job.execution_conflict && (observed.result_receipt?.collection_state === "complete"
     || job.collection_state === "complete" && job.latest_result_receipt_ref)) identities.push(`job:${ref}:collected`);

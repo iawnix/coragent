@@ -22,7 +22,7 @@
     "batch-schedulers/references/tri.md": "sha256:425f2a622914e1d7c4f97d595c56d12f709f37d3c70e6149ebfe8aa89256b8d7",
     "batch-schedulers/references/tri.zh-CN.md": "sha256:3c40eb967639d9891d6392936f7520bff097edc572f7de52d4c62022162a21de",
     "batch-schedulers/scripts/batch.py": "sha256:1b60789e4360822a5f2dc70142c95462d6160b009d239998ee8739053739d624",
-    "batch-schedulers/scripts/tri.py": "sha256:82e00c5c15018c20b73bfbcb182c647d8230593afa29858eff0c76a00d2d3bd5",
+    "batch-schedulers/scripts/tri.py": "sha256:dcc1390c3f27236c26600ce86fb17bcd834a8409ba344dbbb30d19265900b697",
     "plugin.json": "sha256:5dba23d5486714c1c40484a81b7cc434db0bed8292af2cab723a25b2a6bcbf3e",
     "scripts/verify_tri_nodes.py": "sha256:160ca37e0a8b19a464353c23c43a21361aeb3b7343062f9b7bc884d71dd901d1"
   }

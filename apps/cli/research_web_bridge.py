@@ -68,13 +68,24 @@ def _serve_protocol(state_dir: str, workspace_roots: list[str] | None) -> int:
             from research_agent.application.memory_context import read
             payload = handle_request(state_dir, request, workspace_roots=workspace_roots, reader=read)
             response = provider_success_payload(request_id, payload)
-        except (OSError, ValueError, json.JSONDecodeError) as error:
+        except ResearchWebError as error:
             request_id = _request_id(request)
-            if not isinstance(error, ResearchWebError):
-                error = ResearchWebError(_sanitize(str(error), state_dir, workspace_roots), retryable=True)
-            else:
-                error = ResearchWebError(_sanitize(str(error), state_dir, workspace_roots), retryable=error.retryable)
-            response = provider_error_payload(request_id, error)
+            response = provider_error_payload(
+                request_id,
+                ResearchWebError(_sanitize(str(error), state_dir, workspace_roots), retryable=error.retryable),
+            )
+        except (ValueError, json.JSONDecodeError) as error:
+            request_id = _request_id(request)
+            response = provider_error_payload(
+                request_id,
+                ResearchWebError(_sanitize(str(error), state_dir, workspace_roots), retryable=False),
+            )
+        except OSError as error:
+            request_id = _request_id(request)
+            response = provider_error_payload(
+                request_id,
+                ResearchWebError(_sanitize(str(error), state_dir, workspace_roots), retryable=True),
+            )
         except Exception as error:  # noqa: BLE001 - the protocol must return a bounded error record
             response = provider_error_payload(
                 _request_id(locals().get("request")),

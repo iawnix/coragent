@@ -44,7 +44,7 @@ from .session_guard import (
 PACKAGE_NAME = "@iawnix/coragent"
 SUITE_PACKAGE_NAME = "@iawnix/coragent"
 SUITE_SCHEMA_VERSIONS = ("coragent-package-release/4",)
-SESSION_ID = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,158}[A-Za-z0-9])?$")
+SESSION_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$")
 APP_SERVER_ID = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
 )

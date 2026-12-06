@@ -205,11 +205,12 @@ def main(argv=None):
     parser.add_argument('--provider')
     parser.add_argument('--spec', type=Path)
     parser.add_argument('--install-root', default=os.environ.get('CORAGENT_INSTALL_ROOT'))
+    parser.add_argument('--config')
     parser.add_argument('--cancel', action='store_true')
     parser.add_argument('--purge', action='store_true')
     parser.add_argument('--json', action='store_true')
     args = parser.parse_args(argv)
-    root = app_paths(args.install_root).root
+    root = app_paths(args.install_root, config_file=args.config).root
     with _configuration.locked_publication(root):
         result = registry(root) if args.action == 'list' else operate(root, args.action, args.id or '',
             provider_id=args.provider, spec=json.loads(args.spec.read_text()) if args.spec else None,

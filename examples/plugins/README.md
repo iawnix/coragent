@@ -15,7 +15,7 @@ Python 导入，也不包含 Pi 副本。修改文件后运行 `python3 -B tools
 | `guide` | 标准 `SKILL.md`，无需 manifest | 安装后新会话加载 |
 | `tools` | stdin/stdout Tool、Pi Durable 工厂、stdio MCP | 安装后新会话加载；需要 PATH 中有 Node |
 | `adapter` | `coragent-external-job/1` 的调度器适配入口 | 配置 `adapter = "example.adapter.queue"` |
-| `resource` | 有所有权记录的 plan/apply/inspect/reconcile/destroy | 使用下方 resource 命令 |
+| `resource` | 有所有权记录的 plan/apply/update/inspect/reconcile/destroy | 使用下方 resource 命令 |
 | `research-loop` | Core API 研究闭环、真实 Job、数值验收与中断恢复 | 安装后在新研究会话运行；需要本地计算平台 |
 
 [`research-loop`](research-loop/README.md) 用一个低成本中点积分实验串起 Task、Research、Job、Artifact 和完成验收。
@@ -33,6 +33,7 @@ not_submitted，不创建任务。把实际调度器的 probe/submit/status/canc
 ./install.sh plugin install examples/plugins/resource --install-root /absolute/coragent
 ./install.sh resource plan demo --provider example.resource.marker --spec /absolute/spec.json --install-root /absolute/coragent
 ./install.sh resource apply demo --provider example.resource.marker --spec /absolute/spec.json --install-root /absolute/coragent
+./install.sh resource update demo --spec /absolute/spec.json --install-root /absolute/coragent
 ./install.sh resource inspect demo --install-root /absolute/coragent
 ./install.sh resource reconcile demo --install-root /absolute/coragent
 ./install.sh resource destroy demo --install-root /absolute/coragent

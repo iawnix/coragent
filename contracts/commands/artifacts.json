@@ -20,11 +20,15 @@
             "type": "string"
           }
         },
-        "required": [],
+        "required": [
+          "path"
+        ],
         "additionalProperties": false
       },
       "examples": [
-        {}
+        {
+          "path": "outputs/result.txt"
+        }
       ],
       "result": {
         "$ref": "results.json#/commands/artifact_register"

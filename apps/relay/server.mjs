@@ -85,7 +85,12 @@ export function createRelayServer({
       sendJson(response, 500, { error: "internal_error", message: "relay request failed" });
     });
   });
-  const webSockets = new WebSocketServer({ noServer: true, maxPayload: MAX_LINK_FRAME_BYTES, perMessageDeflate: false });
+  const webSockets = new WebSocketServer({
+    noServer: true,
+    maxPayload: MAX_LINK_FRAME_BYTES,
+    perMessageDeflate: false,
+    handleProtocols: (protocols) => (protocols.has(LINK_PROTOCOL) ? LINK_PROTOCOL : false),
+  });
   webSockets.on("error", (error) => {
     logger.warn?.(`CoRAgent Link Relay WebSocket server error: ${safeMessage(error)}`);
   });

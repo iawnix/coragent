@@ -2562,7 +2562,7 @@ def main(argv: list[str] | None = None) -> int:
             # Publish verified plugin selections under the same rollback boundary
             # before acceptance discovers their catalogs and adapters.
             _begin_cutover()
-            source_root = Path(args.source_root).expanduser().resolve() if args.source_root else ROOT
+            source_root = Path(args.source_root).expanduser().resolve() if args.source_root else None
             for spec in args.plugin:
                 installed_plugins.append(_plugins.install_plugin(installation_root, spec, source_root=source_root))
         args._prepared_job_plan = _job_install.prepare(job_plan, args, package,

@@ -574,10 +574,7 @@
             "type": "string"
           },
           "session_id": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string"
           }
         },
         "required": [

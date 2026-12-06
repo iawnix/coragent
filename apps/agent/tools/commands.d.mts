@@ -85,13 +85,13 @@ export interface CommandParameters {
     "check_refs"?: Array<string>;
   };
   "research_source": {
-    "session_id": string | null;
+    "session_id": string;
     "message_id": string;
     "text": string;
   };
   "research_observe": {
     "session_id"?: string | null;
-    "read_basis": string | null;
+    "read_basis": string;
   };
   "research_allocate_task": {
     "session_id": string;
@@ -169,6 +169,7 @@ export interface CommandParameters {
         "resources": {
           "cpus": number;
           "memory_mb": number;
+          "gpus"?: number;
           "walltime"?: string;
         };
         "input_artifact_ids": Array<string>;
@@ -232,7 +233,7 @@ export interface CommandParameters {
   };
   "job_manager_assess": {
     "event_id": string;
-    "session_id": string | null;
+    "session_id": string;
   };
   "job_list": {
     "session_id"?: string;
@@ -247,7 +248,7 @@ export interface CommandParameters {
     };
   };
   "artifact_register": {
-    "path"?: string;
+    "path": string;
     "job_id"?: string;
     "sha256"?: string;
     "media_type"?: string;
@@ -928,6 +929,21 @@ export interface CommandResults {
     "execution_target"?: {
       "platform": string;
       "scheduler_entry"?: string;
+    };
+    "submission"?: {
+      "resources"?: {
+        "cpus"?: number;
+        "memory_mb"?: number;
+        "gpus"?: number;
+        "walltime"?: string;
+        "select"?: string;
+      };
+      "queue"?: string;
+      "queue_wait_seconds"?: number;
+      "account"?: string;
+      "qos"?: string;
+      "constraint"?: string;
+      "gres"?: string;
     };
     "session_id"?: string | null;
     "validator_id"?: string;

@@ -21,20 +21,25 @@ the same Core policy checks. See the [Core services API](PLUGIN_CORE_API.md).
 ./install.sh plugin disable example --install-root /absolute/coragent
 ./install.sh plugin enable example --install-root /absolute/coragent
 ./install.sh plugin remove example --install-root /absolute/coragent
+./install.sh plugin gc --dry-run --install-root /absolute/coragent
 ```
 
 A directory containing only a standard `SKILL.md` and its resources can also be
 installed; the installer creates a manifest in a temporary copy. Official source
-packages live under `packs/`; short names such as `chemical` are conveniences for
-an explicit source checkout. Core distributions contain no official plugins.
-Use independent archives with an installed Core.
+packages live under `packs/`. Core distributions contain no bundled plugins; on an
+installed Core, short names such as `chemical` resolve from official release archives
+via `--release-url`, `--release-version`, `--expected-sha256`, or
+`CORAGENT_PLUGIN_RELEASE_URL` (verified against `coragent-plugins-manifest.json`
+SHA-256 digests), or you can pass an explicit local archive path.
 
 `plugins/<name>.json` selects an immutable `plugins/.versions/<name>/<digest>/`.
 Installing another revision atomically updates this selection. New sessions load
 new selections; running Workers retain their snapshot. Disable/remove stops new
-selection but retains old revisions for recovery. Automatic revision garbage
-collection is deliberately unavailable: old Jobs, resources and sessions may still
-reference them. Do not manually delete `.versions` while those references remain.
+selection but retains old revisions for recovery. Unreferenced revisions can be
+reclaimed explicitly with `install.sh plugin gc [--dry-run]`, which preserves all
+revisions referenced by active/disabled selectors, persisted sessions, managed
+resources, and workspace job adapter pins (failing closed on unreadable bindings).
+Do not manually delete `.versions` while those references remain.
 `CORAGENT_PLUGIN_DIRS` explicitly selects development sources; there is no implicit
 source-tree fallback. Corrupt or unsatisfied optional plugins produce diagnostics.
 
@@ -108,9 +113,9 @@ Plugin code executes as the service user; verification is not an OS sandbox.
 `durable: ["extension.mjs"]` declares an explicitly trusted Pi Durable adapter.
 Its default factory receives immutable plugin identity, workspace/config/data roots
 and `resource(relativePath)`, plus `host.pi` (hook, section and the supported Pi task types). It returns `{tools, hooks, sections, dispose}`. Tools
-must declare their effect and are wrapped by CoRAgent before registration. Hooks
-and sections use Pi Durable's native interfaces; host admission hooks are installed
-last. Pi Coding Agent ExtensionAPI modules are a different API and are not loaded.
+must declare their effect and are wrapped by CoRAgent before registration. Hooks and sections use Pi Durable's native interfaces; Core host admission hooks are
+installed first, before plugin extensions, so plugins cannot preempt Core policy.
+Pi Coding Agent ExtensionAPI modules are a different API and are not loaded.
 Installing a plugin containing executable extensions is the explicit trust action.
 Dispose releases connections and timers on Worker exit or failed registration.
 

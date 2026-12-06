@@ -1521,6 +1521,9 @@
         "execution_target": {
           "$ref": "shared.json#/definitions/execution_target"
         },
+        "submission": {
+          "$ref": "shared.json#/tools/job_start/properties/submission"
+        },
         "session_id": {
           "type": [
             "string",

@@ -986,8 +986,8 @@ class Queue:
         self.update(job, state=state, exit_code=code, error=error, finished_at=now())
 
     def validate_request(self, request):
-        if any(request.get(key) for key in ('queue', 'account', 'qos', 'constraint', 'extra_args')):
-            raise RequestError('Qrun does not support queue, account, qos, constraint or extra_args', outcome='not_submitted')
+        if any(request.get(key) for key in ('queue', 'account', 'qos', 'constraint', 'gres', 'extra_args')):
+            raise RequestError('Qrun does not support queue, account, qos, constraint, gres or extra_args', outcome='not_submitted')
         resources = request.get('resources', {})
         if not isinstance(resources, dict) or set(resources) - {'cpus', 'memory_mb', 'gpus', 'walltime'}:
             raise RequestError('Qrun supports CPU, memory, GPU and walltime only', outcome='not_submitted')
@@ -1014,7 +1014,7 @@ class Queue:
 
     @staticmethod
     def fingerprint(request):
-        fields = {key: request.get(key) for key in ('request_id', 'job_id', 'cwd', 'script', 'resources', 'queue', 'timeout_seconds')}
+        fields = {key: request.get(key) for key in ('request_id', 'job_id', 'cwd', 'script', 'resources', 'queue', 'gres', 'timeout_seconds')}
         return hashlib.sha256(json.dumps(fields, sort_keys=True, allow_nan=False).encode()).hexdigest()
 
     def lookup(self, request):

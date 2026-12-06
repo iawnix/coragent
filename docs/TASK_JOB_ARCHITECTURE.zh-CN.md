@@ -29,6 +29,7 @@ Task 保存 objective、criteria、next_action、execution_plan、进展依据�
 | blocked | 需要输入、资源或其他外部条件 |
 | completing | 已提出有证据的完成条件，等待最终回复成功交付 |
 | completed | 完成条件与最终回复已结算 |
+| partial | 已按明确证据结算部分完成条件，并说明未满足项及原因 |
 | cancelled | 用户取消委托 |
 
 控制器在执行变化和周期核对时检查任务；没有新的 Job 事件也能续接活跃任务。

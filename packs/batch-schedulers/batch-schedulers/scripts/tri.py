@@ -239,8 +239,8 @@ def handle(request):
         }
     if action == "submit":
         resources = request.get("resources", {})
-        if any(request.get(key) for key in ("queue", "account", "qos", "constraint", "extra_args")) or resources.get("select") or resources.get("gres"):
-            raise QueueError("invalid_request", "TRI resources use cpu/mem/gpu; configure the target without queue or PBS select",
+        if any(request.get(key) for key in ("queue", "account", "qos", "constraint", "gres", "extra_args")) or resources.get("select") or resources.get("gres"):
+            raise QueueError("invalid_request", "TRI resources use cpu/mem/gpu; configure the target without queue, gres, or PBS select",
                              action_outcome="not_submitted")
         args = ["--json", "--name", request["job_id"], "--request-id", request["request_id"],
                 "--external-id", request["request_id"], "--chdir", request["cwd"],

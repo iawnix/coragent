@@ -2959,10 +2959,7 @@
         "type": "object",
         "properties": {
           "session_id": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string"
           },
           "message_id": {
             "type": "string"
@@ -3016,10 +3013,7 @@
             ]
           },
           "read_basis": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string"
           }
         },
         "required": [
@@ -3598,6 +3592,10 @@
                         "minimum": 1
                       },
                       "memory_mb": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "gpus": {
                         "type": "integer",
                         "minimum": 1
                       },
@@ -5289,6 +5287,71 @@
             "additionalProperties": false,
             "description": "Named platform and optional scheduler entry. Omitted entry resolves the platform default."
           },
+          "submission": {
+            "type": "object",
+            "properties": {
+              "resources": {
+                "type": "object",
+                "properties": {
+                  "cpus": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "memory_mb": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "gpus": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "walltime": {
+                    "type": "string",
+                    "pattern": "^[0-9]+:[0-5][0-9]:[0-5][0-9]$"
+                  },
+                  "select": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "additionalProperties": false
+              },
+              "queue": {
+                "type": "string",
+                "minLength": 1
+              },
+              "queue_wait_seconds": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "account": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.@:-]{0,127}$"
+              },
+              "qos": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.@:-]{0,127}$"
+              },
+              "constraint": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.&|()\\[\\]:,*=-]{0,255}$"
+              },
+              "gres": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:,/-]{0,127}$"
+              }
+            },
+            "additionalProperties": false,
+            "description": "Direct Job or validator only: per-job resource request. Defaults are not limits. memory_mb is total MiB including program overhead. For prepared requests use preparer --cpus/--job-memory-mb/--walltime and re-prepare; never override a pinned request."
+          },
           "session_id": {
             "type": [
               "string",
@@ -5376,10 +5439,7 @@
             "type": "string"
           },
           "session_id": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string"
           }
         },
         "required": [
@@ -5741,7 +5801,9 @@
         "sha256",
         "media_type"
       ],
-      "required": [],
+      "required": [
+        "path"
+      ],
       "schema": {
         "type": "object",
         "properties": {
@@ -5758,7 +5820,9 @@
             "type": "string"
           }
         },
-        "required": [],
+        "required": [
+          "path"
+        ],
         "additionalProperties": false
       },
       "result": {

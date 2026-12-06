@@ -13,9 +13,20 @@ SMTP_PRESETS = {
     "custom": {"host": None, "port": 465, "security": "ssl"},
 }
 SMTP_SECURITY = frozenset({"ssl", "starttls"})
-_ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
+_FORBIDDEN_ENV_EXACT = frozenset({
+    "PATH", "HOME", "USER", "LOGNAME", "SHELL", "PLUGIN_ROOT", "PLUGIN_DATA",
+    "CORAGENT_CONFIG", "CORAGENT_CREDENTIALS_FILE", "CORAGENT_INSTALL_ROOT",
+    "CORAGENT_PACKAGE_ROOT", "CORAGENT_SESSION_PLUGIN_LOCK",
+})
+_FORBIDDEN_ENV_PREFIXES = ("LD_", "DYLD_", "PYTHON", "NODE_", "PI_", "CORAGENT_PLUGIN_", "CORAGENT_INTERNAL_")
 _FIELDS = {"enabled", "provider", "preset", "host", "port", "security", "recipient",
            "username", "from_address", "password", "password_env", "password_file"}
+
+
+def _is_restricted_env_name(name: str) -> bool:
+    upper = name.upper()
+    return upper in _FORBIDDEN_ENV_EXACT or upper.startswith(_FORBIDDEN_ENV_PREFIXES)
 
 
 def _text(value, label, maximum):
@@ -98,9 +109,11 @@ def parse_email_config(raw: Mapping, *, base_dir: Path | None = None) -> dict:
     if name == "password_file":
         value = str(_password_path(value, base_dir=base_dir))
     elif name == "password_env":
-        value = _text(value, "plugins.email.smtp.password_env", 128)
+        value = _text(value, "plugins.email.smtp.password_env", 64)
         if not _ENV_NAME.fullmatch(value):
             raise ValueError("plugins.email.smtp.password_env must be an environment variable name")
+        if _is_restricted_env_name(value):
+            raise ValueError("plugins.email.smtp.password_env cannot reference a restricted host environment variable")
     elif not isinstance(value, str) or not value or "\x00" in value:
         raise ValueError("plugins.email.smtp.password must be a non-empty credential value or reference")
     result[name] = value

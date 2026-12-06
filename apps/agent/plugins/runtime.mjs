@@ -7,9 +7,9 @@ import { verifyPlugin, pluginMcpConfiguration } from '../resources/plugins.mjs';
 import { capabilityName } from './names.mjs';
 import { CORE_SERVICES_VERSION } from './core-services.mjs';
 import { validateHarnessToolDefinition } from '../tools/contracts.mjs';
-import { createRegistry, defineExtension, hook, section, GenerationTask, CompactionTask, ToolTask } from '@earendil-works/pi-durable';
+import { createRegistry, defineExtension, hook, section, GenerationTask, ToolTask } from '@earendil-works/pi-durable';
 export { capabilityName } from './names.mjs';
-const DURABLE_API = Object.freeze({ hook, section, GenerationTask, CompactionTask, ToolTask });
+const DURABLE_API = Object.freeze({ hook, section, GenerationTask, ToolTask });
 const GENERATION_TASK = hook(GenerationTask, {}).task;
 const TOOL_TASK = hook(ToolTask, {}).task;
 const ALLOWED_PLUGIN_HOOKS = Object.freeze({

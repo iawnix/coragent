@@ -15,13 +15,19 @@ CoRAgent 提供研究 Task、证据、Artifact、Job、调用身份和资源归�
 ./install.sh plugin disable chemical --install-root /absolute/coragent
 ./install.sh plugin enable chemical --install-root /absolute/coragent
 ./install.sh plugin remove chemical --install-root /absolute/coragent
+./install.sh plugin gc --dry-run --install-root /absolute/coragent
 ```
 
-纯 `SKILL.md` 目录也可安装，清单由安装器在临时副本中生成。官方源码位于 `packs/`，
-短名称只方便在源码检出中选包。Core 发行物不包含官方插件，已安装 Core 应使用独立归档。
+纯 `SKILL.md` 目录也可安装，清单由安装器在临时副本中生成。官方源码位于 `packs/`；
+Core 发行物不包含内置插件。在已安装的 Core 上，使用短名称（如 `chemical`）可通过
+`--release-url`、`--release-version`、`--expected-sha256` 或环境变量
+`CORAGENT_PLUGIN_RELEASE_URL` 从官方发布归档下载并按 `coragent-plugins-manifest.json`
+校验 SHA-256，也可直接传入本地独立归档路径。
 选择文件 `plugins/<name>.json` 指向不可变的 `plugins/.versions/<name>/<digest>/`。
 升级影响新会话，已有会话及其重启的 Worker 保留首次绑定。停用或移除保留旧版本，供旧 Job、会话和资源恢复。
-当前没有自动版本垃圾回收；存在历史引用时不可手工删除 `.versions`。
+可通过显式命令 `install.sh plugin gc [--dry-run]` 回收无引用版本：GC 会保留所有被插件选择器、
+持久化会话、托管资源以及工作区 Job `adapter_pin` 引用的版本（遇到损坏绑定时 fail-closed 拒绝删除）；
+存在历史引用时不可手工删除 `.versions`。
 `CORAGENT_PLUGIN_DIRS` 可显式指定开发来源，没有源码目录隐式回退。
 
 ## 统一契约

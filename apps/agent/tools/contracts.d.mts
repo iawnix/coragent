@@ -50,6 +50,8 @@ export interface PublicToolContracts {
   readonly job_cancel: ToolContract<JobCancelToolParams>;
   readonly job_probe: ToolContract<JobProbeToolParams>;
   readonly job_reconcile: ToolContract<JobReconcileToolParams>;
+  readonly job_platforms: ToolContract<JobPlatformsToolParams>;
+  readonly job_resources: ToolContract<JobResourcesToolParams>;
   readonly artifact_register: ToolContract<ArtifactRegisterToolParams>;
   readonly artifact_create: ToolContract<ArtifactCreateToolParams>;
   readonly artifact_read: ToolContract<ArtifactReadToolParams>;
@@ -64,6 +66,8 @@ export type JobCollectToolParams = ToolParameters["job_collect"];
 export type JobCancelToolParams = ToolParameters["job_cancel"];
 export type JobProbeToolParams = ToolParameters["job_probe"];
 export type JobReconcileToolParams = ToolParameters["job_reconcile"];
+export type JobPlatformsToolParams = ToolParameters["job_platforms"];
+export type JobResourcesToolParams = ToolParameters["job_resources"];
 export type ArtifactRegisterToolParams = ToolParameters["artifact_register"];
 export type ArtifactCreateToolParams = ToolParameters["artifact_create"];
 export type ArtifactReadToolParams = ToolParameters["artifact_read"];

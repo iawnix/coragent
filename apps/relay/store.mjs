@@ -292,7 +292,7 @@ function normalizeCode(value) {
 
 function normalizeName(value, fallback) {
   const name = typeof value === "string" && value.trim() ? value.trim() : fallback;
-  if (!DEVICE_NAME.test(name)) throw new RelayStoreError("invalid_name", "name must contain 1 to 80 printable characters");
+  if (!DEVICE_NAME.test(name) || name.length > 80) throw new RelayStoreError("invalid_name", "name must contain 1 to 80 printable characters");
   return name;
 }
 

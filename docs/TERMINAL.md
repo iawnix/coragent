@@ -213,7 +213,6 @@ details and lists:
 | `completed` | Completed |
 | `partial` | Partially completed |
 | `cancelled` | Cancelled |
-| `recovering` | Checking recovery |
 
 A current snapshot with no task displays `Task: None`. Controller query failures,
 disabled automatic continuation, and execution recovery do not replace the task's

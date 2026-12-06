@@ -2,7 +2,7 @@ import { formatFields } from '../renderers/fields.mjs';
 
 const STATES = {
   active: 'Researching', waiting: 'Waiting for compute', paused: 'Paused', blocked: 'Needs attention',
-  completing: 'Preparing delivery', completed: 'Completed', partial: 'Partially completed', cancelled: 'Cancelled', recovering: 'Checking recovery',
+  completing: 'Preparing delivery', completed: 'Completed', partial: 'Partially completed', cancelled: 'Cancelled',
 };
 
 export const taskStateLabel = state => STATES[state] || 'Unknown';
@@ -147,6 +147,8 @@ export function formatMonitor(method, response, params = {}) {
         `Collection: ${text(response.job.collection_state)}`,
         `User task: ${text(response.job.user_task_id)}`, `Platform: ${text(response.job.platform)}`,
         ...(response.job.error ? [`Error: ${text(response.job.error)}`] : []),
+        ...(response.job.latest_result_receipt_ref ? [`Receipt ref: ${text(response.job.latest_result_receipt_ref)}`] : []),
+        ...(response.job.artifact_refs?.length ? [`Artifacts: ${response.job.artifact_refs.join(', ')}`] : []),
         ...(response.job.result_receipt ? ['Receipt:\n' + formatFields(response.job.result_receipt)] : []),
         '', `/monitor job cancel ${response.job.job_id}`].join('\n');
     case 'monitor/runs':

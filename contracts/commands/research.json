@@ -432,10 +432,7 @@
         "type": "object",
         "properties": {
           "session_id": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string"
           },
           "message_id": {
             "type": "string"
@@ -476,10 +473,7 @@
             ]
           },
           "read_basis": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string"
           }
         },
         "required": [

@@ -10,7 +10,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = re.compile(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-rc\.(0|[1-9]\d*))?")
 MANIFESTS = ("package.json", "packages/link/package.json", "apps/relay/package.json",
-             "apps/web/package.json")
+             "apps/web/package.json",
+             "packs/batch-schedulers/plugin.json", "packs/chemical/plugin.json",
+             "packs/email/plugin.json", "packs/qrun/plugin.json",
+             "packs/chemical/execution.json")
 LOCKS = ("package-lock.json", "apps/relay/package-lock.json")
 
 

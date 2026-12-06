@@ -92,7 +92,9 @@ def record_event(root, request):
                           content=request.get('content', ''), references=request.get('references', ()),
                           data=request.get('data'), identity=identity, node_id=request.get('node_id'),
                           node_revision=request.get('node_revision'))
-    if request.get('node_id') and request['kind'] == 'job' and (request.get('data') or {}).get('state') == 'started':
+    if (request.get('node_id') and request['kind'] == 'job'
+            and request.get('title') == 'Calculation submitted'
+            and (request.get('data') or {}).get('state') in {'submitted', 'started'}):
         from .relations import cite
         verified_inputs = (request.get('data') or {}).get('metadata', {}).get('input_evidence_basis', {})
         for artifact_ref in verified_inputs:

@@ -54,9 +54,10 @@ SSH 上传／回收模式需要两端都有 rsync；共享模式沿用现有文�
 systemd 方式事先启用 lingering。执行入口的 handler 设置为 apply 返回的精确 argv。
 
 宿主在外部操作前固定 Provider 身份和摘要。创建失联保留 unknown，先运行
-`resource reconcile pool`，禁止盲目重试或修改已有实例 spec。
-在线调整容量使用 `qrun config`；升级 Provider 时先排空、退役，再使用新资源 ID 创建。
-插件升级不会替换已有实例固定的 Provider 版本。
+`resource reconcile pool`，禁止通过 `apply` 静默改绑已有实例 spec。
+显式变更配置或升级 Provider 可使用 `install.sh resource update pool --spec /absolute/pool.json`
+（会先通过 `plan` 校验再切换固定版本），在线调整容量也可使用 `qrun config`。
+插件升级不会自动替换已有实例固定的 Provider 版本。
 
 ```sh
 ./install.sh resource destroy pool --install-root /absolute/coragent

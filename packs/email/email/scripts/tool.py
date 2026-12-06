@@ -11,7 +11,9 @@ def main():
     request = json.load(sys.stdin)
     context = request['context']
     root = Path(context['workspace_root'])
-    os.environ['CORAGENT_PLUGIN_EMAIL_CONFIG'] = str(Path(context['config_dir']) / 'smtp.toml')
+    config_dir = context.get('config_dir')
+    if isinstance(config_dir, str) and config_dir:
+        os.environ['CORAGENT_PLUGIN_EMAIL_CONFIG'] = str(Path(config_dir) / 'smtp.toml')
     args = request['arguments']
     if request['tool'] == 'check':
         config = delivery.load_notification_config()

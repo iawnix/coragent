@@ -360,13 +360,14 @@ def install_plugin(
     release_url: str | None = None,
     release_version: str | None = None,
     expected_sha256: str | None = None,
+    config_file=None,
 ):
     """Publish a selection only after verifying a complete immutable revision.
 
     Caller holds the installation publication lock. Old revisions remain so
     existing Workers and submitted Jobs retain their pinned resources.
     """
-    layout = app_paths(install_root).initialize()
+    layout = app_paths(install_root, config_file=config_file).initialize()
     source, temporary = resolve_plugin_source(
         spec,
         source_root=source_root,
@@ -402,16 +403,16 @@ def install_plugin(
             temporary.cleanup()
 
 
-def remove_plugin(install_root, plugin_id):
-    layout = app_paths(install_root)
+def remove_plugin(install_root, plugin_id, *, config_file=None):
+    layout = app_paths(install_root, config_file=config_file)
     selector = _selector(layout, plugin_id)
     existed = selector.exists()
     _publish_selection(layout, plugin_id, None)
     return {'id': plugin_id, 'removed': existed, 'retained_revisions': True}
 
 
-def set_enabled(install_root, plugin_id, enabled):
-    layout = app_paths(install_root)
+def set_enabled(install_root, plugin_id, enabled, *, config_file=None):
+    layout = app_paths(install_root, config_file=config_file)
     selector = _selector(layout, plugin_id)
     selection = json.loads(selector.read_text())
     selection['enabled'] = enabled
@@ -449,16 +450,16 @@ def _dir_size(path: Path) -> int:
     return total
 
 
-def gc_plugins(install_root, *, dry_run: bool = False):
+def gc_plugins(install_root, *, dry_run: bool = False, config_file=None):
     """Remove unreferenced immutable plugin revisions under plugins/.versions/.
 
     Retains every revision referenced by:
     - active or disabled plugin selectors (plugins/*.json),
     - persisted session bindings (sessions/*/*/extensions.json),
     - managed resource pins (state/installation/resources.json),
-    - recorded workspace job adapter_pin entries.
+    - recorded workspace job adapter_pin entries (operations/jobs/*.json).
     """
-    layout = app_paths(install_root)
+    layout = app_paths(install_root, config_file=config_file)
     versions_root = layout.plugins / '.versions'
     if not versions_root.is_dir() or path_has_symlink(versions_root):
         return {'ok': True, 'dry_run': dry_run, 'install_root': str(layout.root),
@@ -530,15 +531,19 @@ def gc_plugins(install_root, *, dry_run: bool = False):
                     if isinstance(dig, str) and dig.startswith('sha256:'):
                         referenced.add((pid, dig[7:]))
 
-    # 4. Recorded job adapter pins across workspaces.
+    # 4. Recorded job adapter pins across workspaces (operations/jobs/*.json).
+    #    Fail closed on unreadable/corrupt records so GC never removes pinned
+    #    revisions needed to poll or collect active Jobs.
     if layout.workspace_root.is_dir():
-        for exec_file in sorted(layout.workspace_root.glob('*/operations/executions/*.json')):
-            if exec_file.is_symlink() or not exec_file.is_file():
-                continue
+        for job_file in sorted(layout.workspace_root.glob('*/operations/jobs/*.json')):
+            if job_file.is_symlink() or not job_file.is_file():
+                raise ValueError(f'cannot gc plugins while workspace job record is invalid: {job_file}')
             try:
-                record = json.loads(exec_file.read_text(encoding='utf-8'))
-            except (OSError, ValueError):
-                continue
+                record = json.loads(job_file.read_text(encoding='utf-8'))
+            except (OSError, ValueError) as error:
+                raise ValueError(f'cannot gc plugins while workspace job record is unreadable: {job_file}') from error
+            if not isinstance(record, dict):
+                raise ValueError(f'cannot gc plugins while workspace job record is corrupt: {job_file}')
             _collect_adapter_pins(record, versions_root, referenced, keep_all_ids)
 
     kept: list[str] = []
@@ -576,8 +581,8 @@ def gc_plugins(install_root, *, dry_run: bool = False):
     }
 
 
-def list_plugins(install_root):
-    layout = app_paths(install_root)
+def list_plugins(install_root, *, config_file=None):
+    layout = app_paths(install_root, config_file=config_file)
     diagnostics = []
     plugins = discover_plugins(plugin_dirs=[layout.plugins], strict=False, diagnostics=diagnostics)
     result = [{'id': p['id'], 'name': p['name'], 'version': p['version'], 'digest': p['digest'],
@@ -602,6 +607,7 @@ def parse_args(argv=None):
     pack.add_argument('--output', type=Path, required=True)
     run = sub.add_parser('run', help='Run an explicitly declared plugin command.')
     run.add_argument('--install-root', default=os.environ.get('CORAGENT_INSTALL_ROOT'))
+    run.add_argument('--config')
     run.add_argument('plugin')
     run.add_argument('command')
     run.add_argument('arguments', nargs=argparse.REMAINDER)
@@ -674,7 +680,8 @@ def main(argv=None):
         packed = pack_plugin(args.source, args.output)
         print(json.dumps({'id': packed['id'], 'digest': packed['digest'], 'archive': packed['archive']}))
         return 0
-    layout = app_paths(args.install_root, config_file=getattr(args, 'config', None))
+    config_file = getattr(args, 'config', None)
+    layout = app_paths(args.install_root, config_file=config_file)
     if args.action == 'run':
         selected = next((p for p in discover_plugins(install_root=layout.root, strict=False) if p['id'] == args.plugin), None)
         if selected is None or args.command not in selected['commands']:
@@ -698,14 +705,14 @@ def main(argv=None):
                 pass
             process.wait()
     if args.action == 'list':
-        print(json.dumps({'install_root': str(layout.root), 'plugins': list_plugins(layout.root)}, indent=2))
+        print(json.dumps({'install_root': str(layout.root), 'plugins': list_plugins(layout.root, config_file=config_file)}, indent=2))
         return 0
     if args.action == 'gc':
         if args.dry_run:
-            result = gc_plugins(layout.root, dry_run=True)
+            result = gc_plugins(layout.root, dry_run=True, config_file=config_file)
         else:
             with _configuration.locked_publication(layout.root):
-                result = gc_plugins(layout.root, dry_run=False)
+                result = gc_plugins(layout.root, dry_run=False, config_file=config_file)
         print(json.dumps(result, indent=2))
         return 0
     if args.dry_run:
@@ -735,11 +742,12 @@ def main(argv=None):
                 release_url=args.release_url,
                 release_version=args.release_version,
                 expected_sha256=args.expected_sha256,
+                config_file=config_file,
             )
         elif args.action == 'remove':
-            result = remove_plugin(layout.root, args.plugin)
+            result = remove_plugin(layout.root, args.plugin, config_file=config_file)
         else:
-            result = set_enabled(layout.root, args.plugin, args.action == 'enable')
+            result = set_enabled(layout.root, args.plugin, args.action == 'enable', config_file=config_file)
     print(json.dumps({'ok': True, **result}, indent=2))
     return 0
 

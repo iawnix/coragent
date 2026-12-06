@@ -159,7 +159,8 @@ def read_input(path, inputs, *, required=False):
 def plan(args, package=ROOT):
     from coragent_packaging.installer._plugins import resolve_preview_plugin_dirs
     root = Path(args.install_root).expanduser().resolve()
-    source_root = Path(getattr(args, 'source_root', None) or ROOT).expanduser().resolve()
+    raw_source_root = getattr(args, 'source_root', None)
+    source_root = Path(raw_source_root).expanduser().resolve() if raw_source_root else None
     with resolve_preview_plugin_dirs(getattr(args, 'plugin', None), install_root=root, source_root=source_root) as plugin_dirs:
         result = _plan(args, package, plugin_dirs)
         # Planning may use extracted archives. Carry verified resource bytes so

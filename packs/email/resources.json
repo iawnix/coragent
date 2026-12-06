@@ -8,10 +8,10 @@
     "email/scripts/email_cli.py": "sha256:ff9ed4b352f10f7fa1e0994b005b37eba5d11e031d94391c7097bced34cf5f3c",
     "email/scripts/notify_lib/__init__.py": "sha256:2c1bb32d89a73fc171c0c282b31b68d4ddf87665fe563cd654969e7a73578bf7",
     "email/scripts/notify_lib/artifacts.py": "sha256:5b2319de3389564c466e6e9b3ff45cf9aa610cbee79edd6a10cff9b35f3674a9",
-    "email/scripts/notify_lib/configuration.py": "sha256:c6e0458fb08830dafadcd68e4e90ace7985fcbdbd6f4502fe02d37db02b23098",
+    "email/scripts/notify_lib/configuration.py": "sha256:c767d7804cd47d1d05dccbebc66dc7245c5f28c69387c8af185db819d02fc753",
     "email/scripts/notify_lib/delivery.py": "sha256:5fb144988fdf83b94088f263199abb4eef9cef1909c6265e3e8ae35dc10450e0",
     "email/scripts/notify_lib/errors.py": "sha256:7dc09f5a7ed33bcf17deac92ee1b0a0e4261382e15ab19845b231eb3b8551d12",
-    "email/scripts/tool.py": "sha256:ef8005c4cbdfd466729d091289df15c95464eb27ce0bcb30d9ad5c8e43b2eaf8",
+    "email/scripts/tool.py": "sha256:53d7d155d1c424fcbdd673be92cf7e81d00fe025eefe87ac805635950ba91f87",
     "plugin.json": "sha256:f9fd4eb389669e08ac88be3dac2aeafb52092b743084f3c212f5656a1f0eee61"
   }
 }

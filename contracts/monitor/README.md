@@ -56,7 +56,12 @@ type Page<T> = { items: T[]; next_cursor: string | null };
 type TaskState = "active" | "waiting" | "paused" | "blocked"
   | "completing" | "completed" | "partial" | "cancelled";
 type Criterion = { id: string; description: string };
-type CompletionEvidence = { criterion_id: string; evidence_refs: string[] };
+type CompletionEvidence = {
+  criterion_id: string;
+  status?: "met" | "unmet";
+  evidence_refs: string[];
+  reason?: string;
+};
 type ExecutionTarget = { platform: string; scheduler_entry: string };
 type ExecutionSelection = {
   target: ExecutionTarget;
@@ -78,6 +83,8 @@ type UserTask = {
   next_action?: string; // Current next action, included when populated.
   sources: { submission_id: string; entry_id: unknown; text: string }[];
   criteria: Criterion[];
+  requirements_revision: number;
+  completion_outcome: "completed" | "partial" | null;
   execution_target: ExecutionTarget | null;
   execution_selection: ExecutionSelection | null;
   execution_policy: {
@@ -87,6 +94,11 @@ type UserTask = {
     max_retries_per_work?: number | null; // Extra attempts for a stable work_id.
     automatic_placement: boolean;
   } | null;
+  execution_plan: {
+    revision: number;
+    items: unknown[];
+  } | null;
+  active_execution_item: string | null;
   research: { entry_node_ids: string[]; focus_node_ids: string[] };
   research_context: {
     brief_id: string | null;
@@ -154,6 +166,7 @@ type TaskListItem = {
   revision: number; // Retained for optimistic task controls.
   title: string; // At most 256 serialized UTF-8 bytes.
   state: TaskState;
+  completion_outcome: "completed" | "partial" | null;
   updated_at: string;
   truncated: boolean;
 };
@@ -165,6 +178,12 @@ type TaskSummary = TaskListItem & {
   block_kind: string | null; // Canonical task blocker kind; distinguishes missing user input.
   resume_when: string | null; // 512 bytes.
   wait: { mode: "all" | "any"; job_count: number } | null;
+  execution_plan: {
+    revision: number;
+    item_count: number;
+    completed_count: number;
+    active_item_id: string | null;
+  } | null;
   execution_recovery: {
     state: "retrying" | "running" | "attention_required";
     phase: "research" | "delivery";
@@ -224,14 +243,14 @@ type ControllerHealth = {
   checking: boolean;
   last_checked_at: string | null;
   check_interval_ms: number;
-  recovery_policy: { maxRetries: number; baseDelayMs: number; maxDelayMs: number };
+  recovery_policy: { maxRetries: number | null; baseDelayMs: number; maxDelayMs: number };
 };
 type Health = {
   task_controller: ControllerHealth;
   recovery: {
     state: "recovering" | "ready" | "degraded" | "stopped";
     recovered: number;
-    failures: { workspace_id: string; session_id: string; code: string; message: string }[];
+    failures: { workspace_id: string | null; session_id: string | null; code: string; message: string }[];
   };
   host_worker_health: object | null;
   supervisor_health: object | null;

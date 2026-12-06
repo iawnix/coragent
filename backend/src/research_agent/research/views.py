@@ -96,7 +96,7 @@ def build_snapshot(root, *, max_bytes=16000, session_id=None, entry_node_ids=(),
                      -int(n['status'] == 'open'), -activity.get(n['id'], 0), n['id']))
     execution = []
     for job in jobs:
-        key = 'running_jobs' if job.get('state') in {'started','submitted','queued','held','running','unknown'} else 'uncollected_jobs'
+        key = 'running_jobs' if job.get('state') in {'created','started','submitted','queued','held','running','unknown'} else 'uncollected_jobs'
         if key == 'running_jobs' or job.get('collection_state') != 'complete' or job.get('execution_conflict'):
             execution.append((key, job))
     view = {'schema_version': 'research-snapshot/3', 'workspace_id': read_json(Path(root) / 'workspace_manifest.json')['workspace_id'],

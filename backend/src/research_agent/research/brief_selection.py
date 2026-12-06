@@ -107,7 +107,7 @@ def build(root, *, max_bytes=8000, session_id=None, entry_node_ids=(),
     candidates = {j['job_id']: j for j in jobs if j.get('node_id') in reasons or j['job_id'] in waited | event_jobs.keys()}
     for job_id in waited | event_jobs.keys():
         candidates.setdefault(job_id, {'job_id': job_id, 'state': 'unavailable', 'collection_state': 'unknown'})
-    running = {'started', 'submitted', 'queued', 'held', 'running', 'unknown', 'unavailable'}
+    running = {'created', 'started', 'submitted', 'queued', 'held', 'running', 'unknown', 'unavailable'}
     candidates = [j for j in candidates.values() if j['job_id'] in waited | event_jobs.keys()
                   or j.get('state') in running or j.get('collection_state') != 'complete' or j.get('execution_conflict')]
     candidates.sort(key=lambda j: (j['job_id'] not in event_jobs, j['job_id'] not in waited,

@@ -166,7 +166,6 @@ Slash 补全使用 Pi 1.4 公开的 `Editor`。候选列表显示在输入框旁
 | `completed` | Completed（已完成） |
 | `partial` | Partially completed（部分完成） |
 | `cancelled` | Cancelled（已取消） |
-| `recovering` | Checking recovery（检查恢复） |
 
 有效快照中没有任务时显示 `Task: None`。控制器查询失败、关闭自动推进或执行恢复
 不会将任务状态改显示为另一种活动标签；具体说明保留在 `/monitor`、任务详情、执行记录
