@@ -11,6 +11,7 @@
 | --- | --- |
 | 安装、配置、升级和卸载 | [安装与运维](INSTALLATION.zh-CN.md)、[目录布局](APP_LAYOUT.zh-CN.md) |
 | 终端、会话和 Monitor | [终端](TERMINAL.zh-CN.md) |
+| 被其它 Agent 调用、异步委托与 JSON CLI | [Agent 委托接口](AGENT_DELEGATION.zh-CN.md) |
 | 手机连接及客户端协议 | [CoRAgent Link](CORAGENT_LINK.zh-CN.md)、[Phone 协议](PHONE_PROTOCOL.zh-CN.md) |
 | 模型、凭据和上下文容量 | [模型配置](MODEL_COMPATIBILITY.zh-CN.md) |
 | 科学计算方法和支持范围 | [科学执行与运维](SCIENTIFIC_CAPABILITIES_OPERATIONS.zh-CN.md)、[能力清单](../packs/chemical/method-selection/references/capabilities.zh-CN.md) |

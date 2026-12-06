@@ -8,6 +8,10 @@ Artifacts, Jobs, trusted invocation context and resource ownership. Plugins supp
 optional skills, integrations, scheduler adapters and environment recipes.
 Core starts with no plugins installed.
 
+Durable tools can call research, artifact, Job and Task operations through
+`api.coragent.core` during execution, with the current workspace identity and
+the same Core policy checks. See the [Core services API](PLUGIN_CORE_API.md).
+
 ## Install, distribute and select
 
 ```sh

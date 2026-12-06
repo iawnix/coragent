@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { createPluginTools } from './tools.mjs';
 import { verifyPlugin, pluginMcpConfiguration } from '../resources/plugins.mjs';
 import { capabilityName } from './names.mjs';
+import { CORE_SERVICES_VERSION } from './core-services.mjs';
 import { validateHarnessToolDefinition } from '../tools/contracts.mjs';
 import { createRegistry, defineExtension, hook, section, GenerationTask, CompactionTask, ToolTask } from '@earendil-works/pi-durable';
 export { capabilityName } from './names.mjs';
@@ -89,7 +90,7 @@ export async function loadPluginRuntime(plugins, options = {}) {
       const configDir = options.configRoot && join(options.configRoot, plugin.id);
       pluginTools.push(...createPluginTools([plugin], options));
       const host = Object.freeze({ plugin: Object.freeze({ id: plugin.id, digest: plugin.digest, version: plugin.version }),
-        pi: DURABLE_API,
+        pi: DURABLE_API, coreApiVersion: CORE_SERVICES_VERSION,
         workspaceRoot: options.workspaceRoot, configDir, dataRoot,
         resource(path) {
           if (typeof path !== 'string' || !Object.hasOwn(plugin.resources, path)) throw new Error('Undeclared plugin resource');
@@ -112,13 +113,35 @@ export async function loadPluginRuntime(plugins, options = {}) {
             metadata: { authority: 'external_side_effect', effect, replay: effect === 'read' ? 'safe' : 'never', phase: effect === 'read' ? 'orient' : 'execute' },
             async execute(params, api, context) {
               if ((await verifyPlugin(plugin.root)).digest !== plugin.digest) throw new Error('Plugin revision changed');
-              const bound = { ...api, coragent: Object.freeze({ ...api?.coragent, resource_root: plugin.root, config_dir: configDir,
-                task: await options.getTaskBinding?.(context) ?? null }) };
-              try { return await tool.execute(params, bound, context); }
-              catch (error) {
-                if (effect !== 'read') throw Object.assign(error instanceof Error ? error : new Error(String(error)), { action_outcome: 'unknown', retry_safe: false, failure_class: 'ambiguous' });
-                throw error;
+              const scope = options.createCoreServices?.({ plugin, effect, api, context });
+              try {
+                const bound = { ...api, coragent: Object.freeze({ ...api?.coragent, resource_root: plugin.root, config_dir: configDir,
+                  task: await options.getTaskBinding?.(context) ?? null, ...(scope ? { core: scope.service } : {}) }) };
+                const response = await tool.execute(params, bound, context);
+                await scope?.close();
+                if (!scope || response === null || typeof response !== 'object' || Array.isArray(response)) return response;
+                const baseDetails = response.details && typeof response.details === 'object' && !Array.isArray(response.details) ? response.details : {};
+                return { ...response, details: { ...baseDetails, core_calls: scope.receipts() } };
               }
+              catch (error) {
+                await scope?.close();
+                let failure;
+                if (scope) {
+                  failure = new Error(error instanceof Error ? error.message : String(error), { cause: error });
+                  if (error instanceof Error && error.name && error.name !== 'Error') failure.name = error.name;
+                  if (error && typeof error === 'object') Object.assign(failure, error);
+                  // A child command failure is not the outer plugin result. Keep
+                  // both identities without mutating the cached child error.
+                  delete failure.toolEnvelope;
+                  const errDetails = error?.details && typeof error.details === 'object' && !Array.isArray(error.details) ? error.details : {};
+                  failure.details = { ...errDetails, core_calls: scope.receipts(),
+                    ...(error?.toolEnvelope ? { core_error: error.toolEnvelope } : {}) };
+                } else {
+                  failure = error instanceof Error ? error : new Error(String(error));
+                }
+                if (effect !== 'read') Object.assign(failure, { action_outcome: 'unknown', retry_safe: false, failure_class: 'ambiguous' });
+                throw failure;
+              } finally { await scope?.close(); }
             },
           };
           validateHarnessToolDefinition(adapted);

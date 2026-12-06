@@ -1,7 +1,7 @@
 {
   "schema_version": "coragent-resources/1",
   "files": {
-    "extension.mjs": "sha256:ccb5d49dc6d67b25595bcfb65de14bcbee0ec7976d92e767c087e2f5236a8a99",
+    "extension.mjs": "sha256:5056e5401cb8eb7ce43e60d5f9b4c10142b04aa349ff72b7cde8ccb3d1492c1f",
     "inspect.py": "sha256:237960fda65c8bcec12cec74c583daf61327d93d9b1f16bff0d4d543a09ed975",
     "mcp.json": "sha256:2344830bd24b0861ee6fe63ac1e6f0ff7e945232f89cce678e9530205cac7042",
     "plugin.json": "sha256:001f1af4ea4e8b48e29c3d36ab65bac33a65f564d692b2f5cb4b242c50846b81",

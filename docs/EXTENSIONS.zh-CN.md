@@ -65,6 +65,10 @@ Durable 模块收到插件身份、工作区/配置/数据目录及 `resource(re
 这是显式信任的进程内代码，资源校验不等于系统沙箱；安装含代码的插件即信任该代码。
 支持 Pi Durable 接口，不直接加载 Pi Coding Agent ExtensionAPI，也不支持旧 SSE。
 
+Durable 工具执行期间还可使用 `api.coragent.core` 调用现有研究、材料、Job 和 Task 公共命令，
+并读取宿主绑定的工作区身份。读取工具不能借此写入，任务准入和完成验收保持由 Core 管理。
+调用键、生命周期、错误和示例见 [Core 服务 API](PLUGIN_CORE_API.zh-CN.md)。
+
 ## 调度器与长期资源
 
 ```sh

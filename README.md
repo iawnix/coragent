@@ -63,6 +63,8 @@ terminal. To continue the latest conversation later:
 
 The installer configures the workspace service. See [Terminal](docs/TERMINAL.md)
 for session controls and [CoRAgent Link](docs/CORAGENT_LINK.md) for phone access.
+Other agents can submit work, track progress and retrieve results through
+`coragent agent`; see [Agent delegation](docs/AGENT_DELEGATION.md).
 
 ## Documentation
 

@@ -58,6 +58,7 @@ cd coragent
 
 工作区服务由安装器配置。会话切换与终端操作见[终端文档](docs/TERMINAL.zh-CN.md)，
 手机连接见 [CoRAgent Link](docs/CORAGENT_LINK.zh-CN.md)。
+其它 Agent 可通过 `coragent agent` 提交任务、查询进度与读取结果，见 [Agent 委托接口](docs/AGENT_DELEGATION.zh-CN.md)。
 
 ## 文档
 

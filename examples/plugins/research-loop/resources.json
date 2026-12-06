@@ -1,0 +1,10 @@
+{
+  "schema_version": "coragent-resources/1",
+  "files": {
+    "README.md": "sha256:60f7dbc80530c917be5bc8c7e4eacce50b8b0a309eabc564767328e37de03720",
+    "extension.mjs": "sha256:29a2dcc27ea5f10ce23d3b909805871f21eda096d11900035e4c30a9ca45aeba",
+    "integrate.mjs": "sha256:e047a9357981df47abfe7188d3037632753bde18e0ef78e625a5694c601c3c8b",
+    "plugin.json": "sha256:e4b116b9a9ee89bd2274e7dad17880970c57d93cfeebe2af9eaba2ec9d528580",
+    "verify.mjs": "sha256:88a071ba81052784578399003cc4f615f42d151e26bf3d99729c7a65e4288765"
+  }
+}

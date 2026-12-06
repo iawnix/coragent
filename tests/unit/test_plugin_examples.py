@@ -13,7 +13,7 @@ from research_agent.foundation.plugin_bindings import bind_adapter
 ROOT = Path(__file__).resolve().parents[2]
 
 
-@pytest.mark.parametrize('name', ['guide', 'tools', 'adapter', 'resource'])
+@pytest.mark.parametrize('name', ['guide', 'tools', 'adapter', 'resource', 'research-loop'])
 def test_example_archive_installs_without_source(tmp_path, name, monkeypatch):
     source = tmp_path / 'source'
     shutil.copytree(ROOT / 'examples/plugins' / name, source)
@@ -33,6 +33,10 @@ def test_example_archive_installs_without_source(tmp_path, name, monkeypatch):
         result = subprocess.run([sys.executable, '-I', str(plugin['root'] / 'inspect.py')],
                                 input=json.dumps(request), capture_output=True, text=True, check=True, cwd=tmp_path)
         assert json.loads(result.stdout)['result']['session'] == 'fixture'
+    elif name == 'research-loop':
+        assert plugin['durable'] == ['extension.mjs']
+        assert (plugin['root'] / 'integrate.mjs').is_file()
+        assert (plugin['root'] / 'verify.mjs').is_file()
     elif name == 'adapter':
         adapter = bind_adapter({'adapter': 'example.adapter.queue', 'transport': 'local'})
         for action in ('probe', 'submit'):

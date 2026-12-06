@@ -8,6 +8,8 @@ import { createServer } from 'node:http';
 import { verifyPlugin } from '../../apps/agent/resources/plugins.mjs';
 import { loadPluginRuntime, capabilityName } from '../../apps/agent/plugins/runtime.mjs';
 import { bindRuntimeSurface } from '../../apps/agent/plugins/session.mjs';
+import { attachToolErrorEnvelope, wrapToolForHarness } from '../../apps/agent/tools/envelope.mjs';
+import { createToolExecutionContext } from '../../apps/agent/tools/context.mjs';
 
 async function fixture(t, capabilities, files, name = 'example.extension') {
   const root = await mkdtemp(join(tmpdir(), 'extension-runtime-'));
@@ -214,11 +216,40 @@ test('source-only tools example loads process, Durable and MCP capabilities toge
   const runtime=await loadPluginRuntime([plugin],{workspaceRoot:data,dataRoot:data});
   t.after(()=>runtime.cleanup());
   assert.deepEqual(runtime.diagnostics,[]);
-  assert.equal(runtime.tools.length,3);
+  assert.equal(runtime.tools.length,4);
   const echo=runtime.tools.find(tool=>tool.name===capabilityName(plugin.id,'local','echo'));
   assert.equal((await echo.execute({text:'local fixture'},{},{})).content[0].text,'local fixture');
   const version=runtime.tools.find(tool=>tool.name===capabilityName(plugin.id,'tool','version'));
   assert.equal((await version.execute({})).content[0].text,'1.0.0');
+});
+
+test('a nested Core error retains child evidence and the outer plugin outcome', async t => {
+  const { plugin, data } = await fixture(t, { durable: ['extension.mjs'] }, {
+    'extension.mjs': `export default () => ({tools:[{name:'publish',description:'Publish evidence',
+      parameters:{type:'object',properties:{}},metadata:{effect:'external_write'},
+      execute:async(_params,api)=>api.coragent.core.call('research_result',{}, {key:'result'})}]});`,
+  });
+  const child = attachToolErrorEnvelope(Object.assign(new Error('Stale evidence'), { code: 'research_revision_conflict' }), 'research_result', 'child-call');
+  const receipt = { command: 'research_result', call_id: 'child-call', envelope: child.toolEnvelope };
+  let closed = false;
+  const runtime = await loadPluginRuntime([plugin], { workspaceRoot: data,
+    createCoreServices: () => ({ service: { call: async () => { throw child; } },
+      receipts: () => [receipt], close: async () => { closed = true; } }),
+  });
+  t.after(() => runtime.cleanup());
+  const trusted = createToolExecutionContext({ workspace_root: data, session_id: 'fixture',
+    allowed_authorities: ['external_side_effect'], allowed_effects: ['external_write'] });
+  const tool = wrapToolForHarness(runtime.tools[0], { toolContext: trusted });
+  const response = await tool.execute({}, { taskId: 'parent', callId: 'outer-call' }, {});
+  assert.equal(response.isError, true);
+  assert.equal(closed, true);
+  assert.equal(response.details.envelope.tool, runtime.tools[0].name);
+  assert.equal(response.details.envelope.tool_call_id, 'outer-call');
+  assert.equal(response.details.envelope.error.action_outcome, 'unknown');
+  assert.deepEqual(response.details.envelope.error.details.core_calls, [receipt]);
+  assert.equal(response.details.envelope.error.details.core_error.tool, 'research_result');
+  assert.equal(child.toolEnvelope.tool, 'research_result');
+  assert.equal(child.failure_class, undefined, 'outer classification must not mutate a cached child error');
 });
 
 test('MCP partial startup failure closes earlier clients and discards all plugin contributions', async t => {

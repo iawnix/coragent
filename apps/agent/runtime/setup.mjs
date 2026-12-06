@@ -22,6 +22,7 @@ import { createCodingTools } from "./coding-tools.mjs";
 import { loadProductSkills } from "../resources/skills.mjs";
 import { createCoreTools } from "../tools/registry.mjs";
 import { loadPluginRuntime } from "../plugins/runtime.mjs";
+import { createCoreServices } from "../plugins/core-services.mjs";
 import { bindRuntimeSurface } from '../plugins/session.mjs';
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { TODO_CONTEXT as PI_TODO_CONTEXT } from "@earendil-works/chord/context";
@@ -61,10 +62,27 @@ export async function createCoRAgentHarness(databasePath, options) {
       options.model === undefined ? undefined : { provider: options.provider, model: options.model },
     );
     const loadedSkills = await loadProductSkills({ plugins: options.extensions.plugins });
+    let coreTools;
     pluginRuntime = await loadPluginRuntime(loadedSkills.plugins, {
       workspaceRoot: cwd,
       dataRoot: process.env.CORAGENT_PLUGIN_DATA_ROOT ?? (process.env.CORAGENT_INSTALL_ROOT ? join(process.env.CORAGENT_INSTALL_ROOT, 'state/plugins') : undefined),
       getTaskBinding: context => taskController.binding(context),
+      createCoreServices: invocation => createCoreServices({ ...invocation, tools: coreTools, workspaceId,
+        beforeCall: async (call, api, context) => {
+          const blocked = await beforeTool(call, api, context);
+          if (blocked?.block) throw Object.assign(new Error(blocked.block), { code: 'plugin_core_task_restricted', failure_class: 'authorization' });
+          // Nested service calls also obey installed plugin ToolTask admission hooks.
+          for (const extension of pluginRuntime.extensions) for (const item of extension.hooks ?? []) {
+            if (item.task !== hook(ToolTask, {}).task || !item.handlers.beforeTool) continue;
+            const snapshot = Object.freeze({ name: call.name, arguments: structuredClone(call.arguments) });
+            const decision = await item.handlers.beforeTool(snapshot, api, context);
+            if (decision?.block) throw Object.assign(new Error(decision.block), { code: 'plugin_core_policy_blocked', failure_class: 'authorization' });
+          }
+        },
+        afterCall: (name, response, context) => taskController.observeToolResults([
+          { model: [{ role: 'toolResult', toolName: name, details: response.details }] },
+        ], context),
+      }),
       configRoot: process.env.CORAGENT_PLUGIN_CONFIG_ROOT ?? (process.env.CORAGENT_INSTALL_ROOT
         ? join(process.env.CORAGENT_INSTALL_ROOT, "generated/plugins") : undefined),
     });
@@ -128,16 +146,22 @@ export async function createCoRAgentHarness(databasePath, options) {
       allowed_authorities: ["host_read", "kernel_read", "kernel_write", "runtime_read", "execution_runtime", "research_write", "artifact_runtime", "external_side_effect", "task_control"],
       allowed_effects: ["read", "research_write", "result_collection", "artifact_write", "execution_control", "external_write", "task_write"],
     });
-    const durableTools = [
-      ...businessTools,
-      ...pluginRuntime.tools,
-      ...createTaskTools(() => taskController),
-    ].map((tool) => wrapToolForHarness(tool, {
+    const taskTools = createTaskTools(() => taskController);
+    coreTools = [...businessTools, ...taskTools];
+    const durableTools = [...businessTools, ...pluginRuntime.tools, ...taskTools].map((tool) => wrapToolForHarness(tool, {
       toolContext,
       invocation: api => ({ workspaceRoot: cwd, sessionId,
         operationId: String(api.taskId) }),
     }));
     let jobAdmission, inputAdmission;
+    async function beforeTool(call, api, context) {
+      const restriction = await taskController.toolRestriction(context, call.name);
+      const tool = durableTools.find(tool => tool.name === call.name);
+      if (restriction && !["read", "grep", "find", "ls"].includes(call.name) && tool?.metadata?.effect !== "read") return { block: restriction };
+      const packagePolicy = packageReadGuard({ toolName: call.name, args: call.arguments });
+      if (packagePolicy?.block) return { block: packagePolicy.block.reason || String(packagePolicy.block) };
+      return undefined;
+    }
     const recordedUserSources = new Set();
     async function readControlState(api, context, { includeTask = true } = {}) {
       const live = await api.snapshot(LiveDoc, api.conversationId, context);
@@ -227,16 +251,7 @@ export async function createCoRAgentHarness(databasePath, options) {
         }),
         hook(CompactionTask, { prepareSummary: input => contextManager.prepareSummary(input) }),
         hook(CompactionTask, { prepareSummary: input => contextManager.prepareControlSummary(input) }),
-        hook(ToolTask, {
-          beforeTool: async (call, api, context) => {
-            const restriction = await taskController.toolRestriction(context, call.name);
-            const tool = durableTools.find(tool => tool.name === call.name);
-            if (restriction && !["read", "grep", "find", "ls"].includes(call.name) && tool?.metadata?.effect !== "read") return { block: restriction };
-            const packagePolicy = packageReadGuard({ toolName: call.name, args: call.arguments });
-            if (packagePolicy?.block) return { block: packagePolicy.block.reason || String(packagePolicy.block) };
-            return undefined;
-          },
-        }),
+        hook(ToolTask, { beforeTool }),
       ],
     }));
     // Install plugin extensions after host admission hooks so plugins can never preempt Core policy.
