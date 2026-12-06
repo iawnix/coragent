@@ -28,24 +28,29 @@ async function regularTree(root, path, files) {
 
 /** Integrity belongs to the installation; parsing and prompt syntax belong to Pi. */
 export async function loadProductSkills({ packageRoot = installedRoot, installRoot, pluginDirs, plugins: selectedPlugins } = {}) {
+  packageRoot = resolve(packageRoot);
   const [manifest, inventory, { loadSkills }, packs] = await Promise.all([
     readFile(join(packageRoot, "package.json"), "utf8").then(JSON.parse),
     readFile(join(packageRoot, "packaging/coragent_packaging/manifests/resources.json"), "utf8").then(JSON.parse),
     loadPi("skills"),
-    selectedPlugins ?? loadInstalledPlugins({ packageRoot, installRoot, pluginDirs }),
+    selectedPlugins ?? loadInstalledPlugins({ installRoot, pluginDirs }),
   ]);
   if (inventory.schema_version !== "coragent-resources/1") throw new Error("Invalid resource inventory");
   const skillRoots = manifest.pi.skills.map(value => ownedPath(packageRoot, value));
   const resourceFiles = [];
+  const checkAncestors = async target => {
+    for (let parent = dirname(target); parent !== packageRoot; parent = dirname(parent)) {
+      if ((await lstat(parent)).isSymbolicLink()) throw new Error("Managed resource parent must not be a symlink");
+    }
+  };
   for (const root of skillRoots) {
     // Check ancestors as well as descendants so a replaced grouping directory
     // cannot redirect the selected Skill tree outside the managed package.
-    for (let parent = dirname(root); parent !== packageRoot; parent = dirname(parent)) {
-      if ((await lstat(parent)).isSymbolicLink()) throw new Error("Managed resource parent must not be a symlink");
-    }
+    await checkAncestors(root);
     await regularTree(packageRoot, root, resourceFiles);
   }
   const promptFile = ownedPath(packageRoot, "apps/agent/prompts/coragent.md");
+  await checkAncestors(dirname(promptFile));
   await regularTree(packageRoot, dirname(promptFile), resourceFiles);
   if (!resourceFiles.includes(promptFile)) throw new Error("Managed system prompt is missing");
   for (const file of resourceFiles) {
@@ -77,10 +82,15 @@ export async function loadProductSkills({ packageRoot = installedRoot, installRo
         if (names.has(skill.name)) throw new Error('Duplicate Skill in plugin');
         names.add(skill.name);
       }
-      skills.push(...loaded.skills.map(skill => ({ ...skill, name: `${plugin.id}/${skill.name}`,
-        digest: plugin.resources[relative(plugin.root, skill.filePath).split(sep).join('/')],
-        plugin_id: plugin.id, plugin_digest: plugin.digest, provenance_schema: 'coragent-skill-provenance/1',
-      })));
+      skills.push(...loaded.skills.map(skill => {
+        const key = relative(plugin.root, skill.filePath).split(sep).join('/');
+        const digest = plugin.resources[key];
+        if (!digest) throw new Error(`Plugin skill missing from verified resource manifest: ${key}`);
+        return { ...skill, name: `${plugin.id}/${skill.name}`,
+          digest,
+          plugin_id: plugin.id, plugin_digest: plugin.digest, provenance_schema: 'coragent-skill-provenance/1',
+        };
+      }));
       resourceFiles.push(...plugin.resourceFiles);
       plugins.push(plugin);
     } catch (error) { diagnostics.push({ id: plugin.id, state: 'unavailable', error: error.message }); }

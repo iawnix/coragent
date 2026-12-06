@@ -57,9 +57,9 @@ async function close() {
     await startup?.catch(() => {});
     clearTimeout(viewTimer);
     await watch?.stop();
-    try { await runtime?.cleanup(context); }
+    try { await runtime?.harness.close(context); }
     finally {
-      try { await runtime?.harness.close(context); }
+      try { await runtime?.cleanup(context); }
       finally { await release?.(); }
     }
   })();

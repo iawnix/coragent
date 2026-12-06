@@ -37,7 +37,7 @@ def _safe_extract_archive(archive: Path, destination: Path) -> Path:
             if member.isdir():
                 target.mkdir(parents=True, exist_ok=True)
             elif member.isfile():
-                target.parent.mkdir(parents=True, exist_ok=True)
+                target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
                 with tar.extractfile(member) as source, target.open('wb') as out:
                     shutil.copyfileobj(source, out)
                 target.chmod(0o700 if member.mode & 0o111 else 0o600)
@@ -180,7 +180,9 @@ def install_plugin(install_root, spec, *, source_root=None):
         target = layout.plugins / '.versions' / plugin['id'] / digest
         if path_has_symlink(target):
             raise ValueError('plugin revision cannot contain symlinks')
-        target.parent.mkdir(parents=True, exist_ok=True)
+        target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        os.chmod(target.parent.parent, 0o700)
+        os.chmod(target.parent, 0o700)
         if not target.exists():
             with tempfile.TemporaryDirectory(prefix='.stage-', dir=target.parent) as directory:
                 stage = Path(directory) / 'plugin'
@@ -259,6 +261,52 @@ def parse_args(argv=None):
     return parser.parse_args(argv)
 
 
+def _active_package_root(layout) -> Path:
+    installed = layout.current / 'agent'
+    if (installed / 'package.json').is_file():
+        return installed.resolve()
+    return ROOT
+
+
+def _managed_python(layout) -> tuple[str, bool]:
+    manifest = layout.runtime_home / 'env.json'
+    if manifest.is_file() and not manifest.is_symlink():
+        try:
+            data = json.loads(manifest.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            data = None
+        if isinstance(data, dict):
+            candidate = data.get('python_executable')
+            if isinstance(candidate, str) and candidate and Path(candidate).is_file():
+                return str(Path(candidate)), True
+    return sys.executable, False
+
+
+def _is_scrubbed_run_env(key: str) -> bool:
+    upper = key.upper()
+    if upper in {'NODE_OPTIONS', 'PYTHONSTARTUP', 'PYTHONHOME', 'CORAGENT_SESSION_PLUGIN_LOCK'}:
+        return True
+    if upper.startswith(('LD_', 'DYLD_', 'AWS_', 'OPENAI_', 'ANTHROPIC_', 'GEMINI_', 'GITHUB_TOKEN', 'GH_TOKEN', 'GOOGLE_API_KEY')):
+        return True
+    return upper.endswith(('_SECRET', '_TOKEN', '_PASSWORD', '_API_KEY', '_PRIVATE_KEY', '_CREDENTIAL'))
+
+
+def _plugin_run_env(layout, selected, *, package_root: Path, using_managed_python: bool) -> dict[str, str]:
+    env = {key: value for key, value in os.environ.items() if not _is_scrubbed_run_env(key)}
+    if using_managed_python:
+        env.pop('PYTHONPATH', None)
+    env.update({
+        'CORAGENT_INSTALL_ROOT': str(layout.root),
+        'CORAGENT_PLUGIN_ROOT': str(selected['root']),
+        'CORAGENT_PACKAGE_ROOT': str(package_root),
+        'CORAGENT_PLUGIN_CONFIG_ROOT': str(layout.generated / 'plugins'),
+        'CORAGENT_PLUGIN_DATA_ROOT': str(layout.state / 'plugins'),
+        'PYTHONDONTWRITEBYTECODE': '1',
+        'PYTHONNOUSERSITE': '1',
+    })
+    return env
+
+
 def main(argv=None):
     args = parse_args(argv)
     if args.action == 'pack':
@@ -290,11 +338,15 @@ def main(argv=None):
         if selected is None or args.command not in selected['commands']:
             raise ValueError('plugin command is not enabled')
         declaration = selected['commands'][args.command]
-        command = [sys.executable if arg == '{python}' else str(selected['root'] / arg[9:]) if arg.startswith('{plugin}/') else arg for arg in declaration['command']]
+        python, using_managed = _managed_python(layout)
+        package_root = _active_package_root(layout)
+        command = [python if arg == '{python}' else str(selected['root'] / arg[9:]) if arg.startswith('{plugin}/') else arg for arg in declaration['command']]
         arguments = args.arguments[1:] if args.arguments[:1] == ['--'] else args.arguments
-        process = subprocess.Popen([*command, *arguments], start_new_session=True, env={**os.environ, 'CORAGENT_INSTALL_ROOT': str(layout.root),
-            'CORAGENT_PLUGIN_ROOT': str(selected['root']), 'CORAGENT_PACKAGE_ROOT': str(ROOT),
-            'PYTHONDONTWRITEBYTECODE': '1'})
+        process = subprocess.Popen(
+            [*command, *arguments],
+            start_new_session=True,
+            env=_plugin_run_env(layout, selected, package_root=package_root, using_managed_python=using_managed),
+        )
         try:
             return process.wait(timeout=declaration.get('timeout_seconds', 180))
         finally:

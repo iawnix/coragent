@@ -63,17 +63,25 @@ export async function createCoRAgentHarness(databasePath, options) {
     const loadedSkills = await loadProductSkills({ plugins: options.extensions.plugins });
     pluginRuntime = await loadPluginRuntime(loadedSkills.plugins, {
       workspaceRoot: cwd,
-      dataRoot: process.env.CORAGENT_INSTALL_ROOT ? join(process.env.CORAGENT_INSTALL_ROOT, 'state/plugins') : undefined,
+      dataRoot: process.env.CORAGENT_PLUGIN_DATA_ROOT ?? (process.env.CORAGENT_INSTALL_ROOT ? join(process.env.CORAGENT_INSTALL_ROOT, 'state/plugins') : undefined),
       getTaskBinding: context => taskController.binding(context),
       configRoot: process.env.CORAGENT_PLUGIN_CONFIG_ROOT ?? (process.env.CORAGENT_INSTALL_ROOT
         ? join(process.env.CORAGENT_INSTALL_ROOT, "generated/plugins") : undefined),
     });
+    const unavailablePlugins = new Set(pluginRuntime.diagnostics.map(item => item.id));
+    if (unavailablePlugins.size) {
+      loadedSkills.skills = loadedSkills.skills.filter(skill => !skill.plugin_id || !unavailablePlugins.has(skill.plugin_id));
+      const unavailableFiles = new Set(
+        loadedSkills.plugins.filter(plugin => unavailablePlugins.has(plugin.id)).flatMap(plugin => plugin.resourceFiles ?? []),
+      );
+      if (unavailableFiles.size) {
+        loadedSkills.resourceFiles = loadedSkills.resourceFiles.filter(file => !unavailableFiles.has(file));
+      }
+    }
     await bindRuntimeSurface(dirname(databasePath), options.extensions.digest, {
       ...pluginRuntime, skills: loadedSkills.skills.filter(skill => skill.plugin_id),
       diagnostics: [...loadedSkills.diagnostics, ...pluginRuntime.diagnostics],
     });
-    const unavailablePlugins = new Set(pluginRuntime.diagnostics.map(item => item.id));
-    loadedSkills.skills = loadedSkills.skills.filter(skill => !unavailablePlugins.has(skill.name.split('/')[0]));
     commandBridge = create_python_runtime_bridge({ workspace_root: cwd, workspace_id: workspaceId });
     queryBridge = create_query_runtime_bridge({ workspace_root: cwd, workspace_id: workspaceId });
     const transactionCoordinator = createTransactionCoordinator({ bridge: commandBridge, workspaceRoot: cwd });
@@ -135,7 +143,6 @@ export async function createCoRAgentHarness(databasePath, options) {
       } };
     }
     const registry = createRegistry();
-    for (const extension of pluginRuntime.extensions) registry.install(defineExtension(extension));
     loadedSkills.diagnostics.push(...pluginRuntime.diagnostics);
     registry.install(defineExtension({ name: "coding-tools", tools:
       await createCodingTools(cwd, async context => {
@@ -217,6 +224,8 @@ export async function createCoRAgentHarness(databasePath, options) {
         }),
       ],
     }));
+    // Install plugin extensions after host admission hooks so plugins can never preempt Core policy.
+    for (const extension of pluginRuntime.extensions) registry.install(defineExtension(extension));
     harness = await Harness.open(await openNodeSqliteStorage(databasePath), {
       models: cacheDiagnostics ? cacheDiagnostics.wrap(modelRuntime) : modelRuntime,
       registry,
@@ -261,7 +270,18 @@ export async function createCoRAgentHarness(databasePath, options) {
           },
         }),
       },
-      cleanup: async (context) => { try { await taskController.close(); } finally { try { await executionEnvs.cleanup(context); } finally { await Promise.all([commandBridge.close(), queryBridge.close(), cacheLog?.flush(), pluginRuntime.cleanup()]); } } },
+      cleanup: async (context) => {
+        try { await taskController.close(); }
+        finally {
+          try { await executionEnvs.cleanup(context); }
+          finally {
+            const results = await Promise.allSettled([commandBridge.close(), queryBridge.close(), cacheLog?.flush(), pluginRuntime.cleanup()]);
+            const errors = results.filter(r => r.status === "rejected").map(r => r.reason);
+            if (errors.length === 1) throw errors[0];
+            if (errors.length > 1) throw new AggregateError(errors, "Runtime cleanup failed");
+          }
+        }
+      },
     };
   } catch (error) {
     await taskController?.close().catch(() => {});
@@ -270,7 +290,7 @@ export async function createCoRAgentHarness(databasePath, options) {
     await harness?.close(PI_TODO_CONTEXT).catch(() => {});
     await pluginRuntime?.cleanup().catch(() => {});
     await executionEnvs.cleanup(PI_TODO_CONTEXT).catch(() => {});
-    await cacheLog?.flush();
+    await cacheLog?.flush().catch(() => {});
     throw error;
   }
 }

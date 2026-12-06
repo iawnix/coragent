@@ -61,6 +61,24 @@ def pinned(root, row):
     return plugin, name
 
 
+_PROVIDER_ENV_KEYS = (
+    'PATH', 'HOME', 'USER', 'LOGNAME', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TMPDIR',
+    'TERM', 'NO_COLOR', 'SSH_AUTH_SOCK', 'XDG_RUNTIME_DIR', 'XDG_CONFIG_HOME',
+    'DBUS_SESSION_BUS_ADDRESS',
+)
+
+
+def _provider_environment(root, plugin_root) -> dict[str, str]:
+    env = {key: os.environ[key] for key in _PROVIDER_ENV_KEYS if key in os.environ}
+    env.update({
+        'CORAGENT_INSTALL_ROOT': str(Path(root).resolve()),
+        'CORAGENT_PLUGIN_ROOT': str(plugin_root),
+        'PYTHONDONTWRITEBYTECODE': '1',
+        'PYTHONNOUSERSITE': '1',
+    })
+    return env
+
+
 def invoke(root, row, action, *, cancel=False, purge=False):
     plugin, name = pinned(root, row)
     entry = plugin['providers'][name]
@@ -72,7 +90,7 @@ def invoke(root, row, action, *, cancel=False, purge=False):
                            'operation_id': row['operation_id'], 'creation_operation_id': row.get('creation_operation_id'), 'owner': row['owner'],
                            'plugin_id': plugin['id'], 'plugin_digest': plugin['digest'], 'resource_root': str(plugin['root'])}}
     process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                               text=True, start_new_session=True, env={**os.environ, 'PYTHONDONTWRITEBYTECODE': '1'})
+                               text=True, start_new_session=True, env=_provider_environment(root, plugin['root']))
     try:
         stdout, _ = process.communicate(json.dumps(request), timeout=entry.get('timeout_seconds', 180))
         if process.returncode or len(stdout) > 1024 * 1024:

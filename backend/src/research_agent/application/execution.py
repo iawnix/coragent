@@ -28,6 +28,20 @@ def _job_config_path() -> Path:
     return resolve_job_config_path(required=True)
 
 
+def _adapter_fingerprint(raw: bytes) -> str:
+    if b"adapter" not in raw:
+        return ""
+    from research_agent.foundation.plugins import discover_plugins
+    plugins = discover_plugins(strict=False)
+    payload = [
+        os.environ.get("CORAGENT_SESSION_PLUGIN_LOCK", ""),
+        os.environ.get("CORAGENT_INSTALL_ROOT", ""),
+        os.environ.get("CORAGENT_PLUGIN_DIRS", ""),
+        [[p["id"], p["digest"], str(p["root"])] for p in plugins],
+    ]
+    return hashlib.sha256(json.dumps(payload, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
 def _load_execution_runtime() -> tuple[dict[str, Any], JobManager]:
     import tomllib
     from research_agent.jobs.config import platforms_from_settings
@@ -35,7 +49,7 @@ def _load_execution_runtime() -> tuple[dict[str, Any], JobManager]:
 
     config = _job_config_path()
     raw = config.read_bytes()
-    digest = hashlib.sha256(raw).hexdigest()
+    digest = hashlib.sha256(raw).hexdigest() + ":" + _adapter_fingerprint(raw)
     cached = _JOB_MANAGERS.get(digest)
     if cached is None:
         try:

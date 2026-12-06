@@ -96,10 +96,25 @@ def run_job(root, request, timeout):
             platform.run_command('rm -rf -- ' + shlex.quote(remote))
 
 
-def accept(config, package, directory, targets, timeout, *, bindings_only=False, expected_node=None, profile_data=None):
+def accept(config, package, directory, targets, timeout, *, bindings_only=False, expected_node=None, profile_data=None, install_root=None):
+    previous_pkg = os.environ.get('CORAGENT_PACKAGE_ROOT')
+    previous_root = os.environ.get('CORAGENT_INSTALL_ROOT')
     os.environ['CORAGENT_PACKAGE_ROOT'] = str(package)
-    with scoped_job_config(config):
-        return _accept_scoped(config, package, directory, targets, timeout, bindings_only=bindings_only, expected_node=expected_node, profile_data=profile_data)
+    if install_root is not None:
+        os.environ['CORAGENT_INSTALL_ROOT'] = str(install_root)
+    try:
+        with scoped_job_config(config):
+            return _accept_scoped(config, package, directory, targets, timeout, bindings_only=bindings_only, expected_node=expected_node, profile_data=profile_data)
+    finally:
+        if previous_pkg is None:
+            os.environ.pop('CORAGENT_PACKAGE_ROOT', None)
+        else:
+            os.environ['CORAGENT_PACKAGE_ROOT'] = previous_pkg
+        if install_root is not None:
+            if previous_root is None:
+                os.environ.pop('CORAGENT_INSTALL_ROOT', None)
+            else:
+                os.environ['CORAGENT_INSTALL_ROOT'] = previous_root
 
 
 def _accept_scoped(config, package, directory, targets, timeout, *, bindings_only=False, expected_node=None, profile_data=None):

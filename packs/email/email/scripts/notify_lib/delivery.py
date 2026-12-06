@@ -279,8 +279,12 @@ def load_notification_config(path: str | Path | None = None) -> EmailConfig:
 
 def _configured_path(path: str | Path | None) -> Path:
     raw = str(path) if path is not None else os.environ.get(CONFIG_ENV, "").strip()
-    if not raw and os.environ.get("CORAGENT_INSTALL_ROOT"):
-        raw = str(Path(os.environ["CORAGENT_INSTALL_ROOT"]) / "generated/plugins/email/smtp.toml")
+    if not raw:
+        plugin_config_root = os.environ.get("CORAGENT_PLUGIN_CONFIG_ROOT", "").strip()
+        if plugin_config_root:
+            raw = str(Path(plugin_config_root) / "email/smtp.toml")
+        elif os.environ.get("CORAGENT_INSTALL_ROOT", "").strip():
+            raw = str(Path(os.environ["CORAGENT_INSTALL_ROOT"].strip()) / "generated/plugins/email/smtp.toml")
     if not raw:
         raise ValueError(f"{CONFIG_ENV} is not configured")
     source = Path(raw).expanduser()

@@ -676,6 +676,7 @@ def configure_process_environment(installation: Installation, workspace: Path, w
     os.environ[PACKAGE_ROOT_OVERRIDE] = str(installation.package_root)
     os.environ["CORAGENT_INSTALL_ROOT"] = str(installation.root)
     os.environ["CORAGENT_PLUGIN_CONFIG_ROOT"] = str(app_paths(installation.root).generated / "plugins")
+    os.environ["CORAGENT_PLUGIN_DATA_ROOT"] = str(app_paths(installation.root).state / "plugins")
     os.environ["CORAGENT_CONFIG"] = str(paths(installation.root).config_file)
     os.environ["CORAGENT_CREDENTIALS_FILE"] = str(paths(installation.root).credentials)
     if installation.job_config_default:
@@ -709,6 +710,7 @@ def configure_host_process_environment(installation: Installation) -> None:
     os.environ[PACKAGE_ROOT_OVERRIDE] = str(installation.package_root)
     os.environ["CORAGENT_INSTALL_ROOT"] = str(installation.root)
     os.environ["CORAGENT_PLUGIN_CONFIG_ROOT"] = str(app_paths(installation.root).generated / "plugins")
+    os.environ["CORAGENT_PLUGIN_DATA_ROOT"] = str(app_paths(installation.root).state / "plugins")
     os.environ["CORAGENT_CONFIG"] = str(paths(installation.root).config_file)
     os.environ["CORAGENT_CREDENTIALS_FILE"] = str(paths(installation.root).credentials)
     if installation.job_config_default:
@@ -1307,6 +1309,7 @@ def launch(argv: list[str], *, package_root: str | Path, install_root: str | Pat
         raise CoRAgentHostError("SSH terminal options are only valid for the default workspace client", exit_code=2)
     os.environ["CORAGENT_INSTALL_ROOT"] = str(installation.root)
     os.environ["CORAGENT_PLUGIN_CONFIG_ROOT"] = str(app_paths(installation.root).generated / "plugins")
+    os.environ["CORAGENT_PLUGIN_DATA_ROOT"] = str(app_paths(installation.root).state / "plugins")
     os.environ["CORAGENT_CONFIG"] = str(paths(installation.root).config_file)
     os.environ["CORAGENT_CREDENTIALS_FILE"] = str(paths(installation.root).credentials)
     if installation.job_config_default:

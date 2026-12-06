@@ -270,7 +270,7 @@ class AppLayout:
         shared_parents = {Path('/'), Path.home().resolve(), Path('/tmp').resolve(), Path('/etc').resolve(), (Path.home() / '.config').resolve()}
         for directory in (self.root, self.config, self.state, self.state/'installation', self.runtime_home,
                           self.host_state, self.sessions, self.log, self.cache, self.pi_runtime, self.pi_config,
-                          self.generated/'secrets', self.jobs, self.backups):
+                          self.generated/'secrets', self.jobs, self.backups, self.plugins):
             anchor = next(base for base in (self.root, self.config, self.state) if directory.is_relative_to(base))
             current = anchor
             for part in ('', *directory.relative_to(anchor).parts):

@@ -43,6 +43,20 @@ def _active_package_root(layout) -> Path:
     return ROOT
 
 
+def _managed_python(layout) -> str:
+    manifest = layout.runtime_home / "env.json"
+    if manifest.is_file() and not manifest.is_symlink():
+        try:
+            data = json.loads(manifest.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            data = None
+        if isinstance(data, dict):
+            candidate = data.get("python_executable")
+            if isinstance(candidate, str) and candidate and Path(candidate).is_file():
+                return str(Path(candidate))
+    return sys.executable
+
+
 def _validate_plugin_name(raw: str) -> str:
     name = raw[:-5] if raw.endswith(".toml") else raw
     if not _PLUGIN_NAME_RE.fullmatch(name) or ".." in name:
@@ -201,6 +215,7 @@ def _attach_compute(args: argparse.Namespace) -> int:
                 with tempfile.TemporaryDirectory(prefix="coragent-compute-attach-verify-") as tmpdir:
                     verification_report = _job_acceptance.accept(
                         locked.job_config, package_root, Path(tmpdir) / "jobs", attached_targets, args.timeout,
+                        install_root=locked.root,
                     )
                 failed = [
                     name for name, row in verification_report.get("targets", {}).items()
@@ -353,7 +368,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.action == "prepare":
         layout = app_paths(args.install_root, config_file=args.config)
         args.install_root = str(layout.root)
-        package = Path(args.source_root).expanduser().resolve() if args.source_root else ROOT
+        package = Path(args.source_root).expanduser().resolve() if args.source_root else _active_package_root(layout)
+        python = _managed_python(layout)
         plan = _job_install.plan(args, package)
         if args.dry_run:
             print(json.dumps({
@@ -364,10 +380,10 @@ def main(argv: list[str] | None = None) -> int:
             }, indent=2))
             return 0
         with _configuration.locked_publication(layout.root):
-            prepared = _job_install.prepare(plan, args, package, sys.executable)
+            prepared = _job_install.prepare(plan, args, package, python)
             _job_install.assert_inputs_unchanged(prepared)
             published = _job_install.publish(prepared)
-            _job_install.verify_publication(prepared, sys.executable, timeout=args.job_check_timeout)
+            _job_install.verify_publication(prepared, python, timeout=args.job_check_timeout)
         payload = {
             "ok": True,
             "install_root": str(layout.root),
@@ -391,7 +407,10 @@ def main(argv: list[str] | None = None) -> int:
             raise ValueError("no execution targets configured to verify")
         package_root = _active_package_root(layout)
         with tempfile.TemporaryDirectory(prefix="coragent-compute-verify-") as tmpdir:
-            report = _job_acceptance.accept(config_path, package_root, Path(tmpdir) / "jobs", targets, args.timeout)
+            report = _job_acceptance.accept(
+                config_path, package_root, Path(tmpdir) / "jobs", targets, args.timeout,
+                install_root=layout.root,
+            )
         if args.json:
             print(json.dumps(report, indent=2))
         else:

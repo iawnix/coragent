@@ -30,9 +30,25 @@ PLUGIN_ID_PATTERN = re.compile(r"^(?!.*(?:--|\.\.))[a-z0-9](?:[a-z0-9.-]{0,62}[a
 SECTION_NAME_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 ENV_VAR_PATTERN = re.compile(r"^[A-Z][A-Z0-9_]{0,127}$")
 IDENTIFIER_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_TOOL_NAME_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,23}$")
+_FORBIDDEN_PASS_ENV = frozenset({
+    "PATH", "HOME", "USER", "LOGNAME", "SHELL", "SSH_AUTH_SOCK", "SSH_AGENT_PID",
+    "PLUGIN_ROOT", "PLUGIN_DATA", "OPENAI_API_KEY", "ANTHROPIC_API_KEY",
+    "GEMINI_API_KEY", "GOOGLE_API_KEY", "AZURE_OPENAI_API_KEY",
+    "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "GH_TOKEN", "GITHUB_TOKEN",
+    "TRI_AUTH_TOKEN", "TRI_NODE_TOKEN",
+})
 
 
-def validate_plugin_tools(value, root):
+def _is_restricted_pass_env(name: str) -> bool:
+    return (
+        name in _FORBIDDEN_PASS_ENV
+        or name.startswith(("CORAGENT_", "PI_", "LD_", "DYLD_", "PYTHON", "NODE_"))
+        or name.endswith(("_SECRET", "_TOKEN", "_PASSWORD", "_API_KEY", "_PRIVATE_KEY", "_CREDENTIAL"))
+    )
+
+
+def validate_plugin_tools(value, root, *, name_pattern=_TOOL_NAME_PATTERN):
     """Small process-tool ABI shared with the Node loader; no executable imports."""
     if not isinstance(value, list):
         raise ValueError("plugin tools must be an array")
@@ -43,7 +59,7 @@ def validate_plugin_tools(value, root):
         }:
             raise ValueError("invalid plugin tool declaration")
         name = tool.get('name')
-        if not isinstance(name, str) or not re.fullmatch(r'[a-z][a-z0-9_]{0,23}', name) or name in seen:
+        if not isinstance(name, str) or not name_pattern.fullmatch(name) or name in seen:
             raise ValueError("invalid or duplicate plugin tool name")
         seen.add(name)
         if not isinstance(tool.get('description'), str) or not tool['description'].strip():
@@ -56,7 +72,7 @@ def validate_plugin_tools(value, root):
         if type(timeout) is not int or not 1 <= timeout <= 600:
             raise ValueError("plugin tool timeout must be between 1 and 600 seconds")
         names = _string_list(tool, 'pass_environment')
-        if any(not ENV_VAR_PATTERN.fullmatch(name) for name in names):
+        if any(not ENV_VAR_PATTERN.fullmatch(name) or _is_restricted_pass_env(name) for name in names):
             raise ValueError('invalid plugin tool environment variable')
         bindings = _string_list(tool, 'config_environment')
         if any(not re.fullmatch(r'[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*', v) for v in bindings):
@@ -264,7 +280,7 @@ def verify_plugin(pack_root: str | Path, *, verify_resources: bool = True) -> di
             if not SECTION_NAME_PATTERN.fullmatch(identifier) or not isinstance(entry, dict) or set(entry) - {'command', 'timeout_seconds', 'description'}:
                 raise ValueError('invalid plugin ' + kind + ' entry')
             validate_plugin_tools([{'name': identifier, 'description': entry.get('description', identifier),
-                'parameters': {'type': 'object'}, 'effect': 'external_write', **entry}], root)
+                'parameters': {'type': 'object'}, 'effect': 'external_write', **entry}], root, name_pattern=SECTION_NAME_PATTERN)
         declarations[kind] = entries
     durable = _string_list(manifest, 'durable')
     for entry in durable:
@@ -274,9 +290,12 @@ def verify_plugin(pack_root: str | Path, *, verify_resources: bool = True) -> di
     if not isinstance(requires, dict) or any(not PLUGIN_ID_PATTERN.fullmatch(k) or not isinstance(v, str) or not v for k, v in requires.items()):
         raise ValueError('invalid plugin dependencies')
     mcp = {}
-    if (root / 'mcp.json').is_file():
+    mcp_path = root / 'mcp.json'
+    if mcp_path.is_symlink():
+        raise ValueError('plugin mcp.json cannot be a symlink')
+    if mcp_path.is_file():
         from research_agent.foundation.plugin_mcp import validate_mcp
-        mcp = validate_mcp(json.loads((root / 'mcp.json').read_text()))
+        mcp = validate_mcp(json.loads(mcp_path.read_text()))
 
     policy = manifest.get('mcp_policy', {})
     if not isinstance(policy, dict) or any(server not in mcp or not isinstance(rules, dict) or any(not name or effect not in ('read', 'external_write') for name, effect in rules.items()) for server, rules in policy.items()):
@@ -366,7 +385,7 @@ def discover_plugin_roots(*, package_root=None, install_root=None, plugin_dirs=N
                 except (OSError, ValueError) as error:
                     failed(child.stem, error)
         except (OSError, ValueError) as error:
-            failed(entry.name, error)
+            failed(entry.name or str(entry), error)
     return roots
 
 
@@ -386,7 +405,7 @@ def discover_plugins(*, package_root=None, install_root=None, plugin_dirs=None,
             plugin = verify_plugin(root, verify_resources=verify_resources)
             identity = plugin['id']
             if root.parent.parent.name == '.versions':
-                if root.parent.name != identity or root.name != plugin['digest'].removeprefix('sha256:'):
+                if root.parent.name != identity or (plugin['digest'] is not None and root.name != plugin['digest'].removeprefix('sha256:')):
                     raise ValueError('plugin revision identity mismatch')
             if identity in seen:
                 conflicted.add(identity)

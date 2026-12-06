@@ -62,8 +62,9 @@ def bind_session(directory, session_id, workspace_id, **options):
     guard = directory / '.extensions.lock'
     if guard.is_symlink():
         raise ValueError('session plugin lock cannot be a symlink')
-    with guard.open('a') as handle:
-        os.chmod(guard, 0o600)
+    guard_fd = os.open(guard, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    os.fchmod(guard_fd, 0o600)
+    with os.fdopen(guard_fd, 'a+') as handle:
         fcntl.flock(handle, fcntl.LOCK_EX)
         if not path.exists() and not path.is_symlink():
             if os.path.lexists(directory / 'session.sqlite'):
@@ -72,7 +73,11 @@ def bind_session(directory, session_id, workspace_id, **options):
             plugins = discover_plugins(**options, strict=False, diagnostics=diagnostics, use_session=False)
             value = {'schema_version': SCHEMA, 'session_id': session_id, 'workspace_id': workspace_id,
                      'plugins': [{k: str(p[k]) for k in ('id', 'version', 'digest', 'root')} for p in plugins],
-                     'diagnostics': [{'id': row['id'], 'state': 'unavailable', 'error': 'Unavailable at session creation'} for row in diagnostics]}
+                     'diagnostics': [{
+                         'id': str(row.get('id') or 'unknown'),
+                         'state': 'unavailable',
+                         'error': str(row.get('error') or 'Unavailable at session creation')[:240],
+                     } for row in diagnostics]}
             value['digest'] = _digest(value)
             descriptor, name = tempfile.mkstemp(prefix='.extensions-', dir=directory)
             try:

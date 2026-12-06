@@ -281,7 +281,7 @@ def _plan(args, package, plugin_dirs):
         raise ValueError('verification target is not configured')
     plugin_env_bindings, remote_plugin_configs = [], {}
     from research_agent.foundation.plugins import discover_plugin_config_sections, validate_plugin_config_section
-    sections = discover_plugin_config_sections(package_root=package, install_root=root, plugin_dirs=plugin_dirs)
+    sections = discover_plugin_config_sections(package_root=package, install_root=root, plugin_dirs=plugin_dirs, strict=False)
     plugins_doc = document.get('plugins', {})
     for (plugin_id, section_name), spec in sections.items():
         configured = plugins_doc.get(plugin_id, {})
@@ -425,34 +425,40 @@ def prepare(value, args, package, python):
             row['receipt'] = invoke_target(target, request, package, log_path=log_path)
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
             raise RuntimeError(str(error) + '; target preparation log: ' + str(log_path)) from error
-    candidate = copy.deepcopy(value['settings'])
-    # Candidate Jobs read staged Plugin configs; publication uses the final
-    # installation path and is checked again before any service activation.
-    for entry in value.get('plugin_env_bindings', []):
-        target = candidate['targets'].get(entry['target'])
-        if target and target['kind'] == 'local':
-            staged_cfg = stage / 'plugins' / entry['plugin_id'] / entry['section'] / entry['filename']
-            write_private(staged_cfg, entry['content'].encode())
-            target['backends'][entry['backend']]['environment'][entry['env_var']] = str(staged_cfg)
-    config = stage / 'job.toml'
-    write_private(config, toml_bytes(contract().configuration_document(candidate)))
     if value.get('core_only'):
         value['readiness'] = {'status': 'skipped_core_only', 'targets': {}}
         value['stage'] = str(stage)
         value['package_root'] = str(package)
         return value
-    profile_file = stage / 'profiles.json'
-    write_private(profile_file, (json.dumps(value['profiles']) + '\n').encode())
-    report = stage / 'readiness.json'
-    command = [python, '-B', str(package / 'packaging/coragent_packaging/installer/_job_acceptance.py'), '--config', str(config),
-               '--package-root', str(package), '--directory', str(stage / 'jobs'), '--report', str(report),
-               '--targets', json.dumps(value['targets']), '--profiles-file', str(profile_file), '--timeout', str(getattr(args, 'job_check_timeout', 180))]
-    completed = subprocess.run(command, text=True, capture_output=True, env=acceptance_environment(package, python, install_root=root))
-    write_private(stage / 'acceptance.log', (completed.stdout + '\n' + completed.stderr).encode())
-    if report.is_file():
-        value['readiness'] = json.loads(report.read_text())
-    if completed.returncode:
-        raise RuntimeError('Job acceptance failed; report/log directory: ' + str(stage))
+    candidate = copy.deepcopy(value['settings'])
+    # Candidate Jobs read staged Plugin configs; publication uses the final
+    # installation path and is checked again before any service activation.
+    config = stage / 'job.toml'
+    staged_plugins_dir = stage / 'plugins'
+    try:
+        for entry in value.get('plugin_env_bindings', []):
+            target = candidate['targets'].get(entry['target'])
+            if target and target['kind'] == 'local':
+                staged_cfg = staged_plugins_dir / entry['plugin_id'] / entry['section'] / entry['filename']
+                write_private(staged_cfg, entry['content'].encode())
+                target['backends'][entry['backend']]['environment'][entry['env_var']] = str(staged_cfg)
+        write_private(config, toml_bytes(contract().configuration_document(candidate)))
+        profile_file = stage / 'profiles.json'
+        write_private(profile_file, (json.dumps(value['profiles']) + '\n').encode())
+        report = stage / 'readiness.json'
+        command = [python, '-B', str(package / 'packaging/coragent_packaging/installer/_job_acceptance.py'), '--config', str(config),
+                   '--package-root', str(package), '--directory', str(stage / 'jobs'), '--report', str(report),
+                   '--targets', json.dumps(value['targets']), '--profiles-file', str(profile_file), '--timeout', str(getattr(args, 'job_check_timeout', 180))]
+        completed = subprocess.run(command, text=True, capture_output=True, env=acceptance_environment(package, python, install_root=root))
+        write_private(stage / 'acceptance.log', (completed.stdout + '\n' + completed.stderr).encode())
+        if report.is_file():
+            value['readiness'] = json.loads(report.read_text())
+        if completed.returncode:
+            raise RuntimeError('Job acceptance failed; report/log directory: ' + str(stage))
+    finally:
+        # Never leave resolved plaintext credentials on disk in cache/job-install.
+        config.unlink(missing_ok=True)
+        shutil.rmtree(staged_plugins_dir, ignore_errors=True)
     value['stage'] = str(stage)
     value['package_root'] = str(package)
     return value

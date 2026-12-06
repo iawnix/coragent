@@ -1055,7 +1055,7 @@ def _validate_job_config(parsed: dict[str, object], args) -> dict:
     from research_agent.foundation.plugins import discover_plugins
     with _plugins.resolve_preview_plugin_dirs(getattr(args, 'plugin', None),
             install_root=args.install_root, source_root=getattr(args, 'source_root', None)) as directories:
-        catalogs = [json.loads(path.read_text()) for plugin in discover_plugins(plugin_dirs=directories)
+        catalogs = [json.loads(path.read_text()) for plugin in discover_plugins(plugin_dirs=directories, strict=False)
                     for path in plugin['execution']]
         return contract.validate_catalog_bindings(parsed, catalogs)
 
@@ -1072,7 +1072,11 @@ def verify_job_bindings(args, installed, backend_configs):
     python = installed.get("runtime", {}).get("python_executable")
     if not python:
         raise RuntimeError("environment verification requires the installed Python runtime")
-    environment = {**os.environ, "CORAGENT_PACKAGE_ROOT": str(Path(installed["package_root"]) / "agent")}
+    environment = {
+        **os.environ,
+        "CORAGENT_INSTALL_ROOT": str(Path(args.install_root).expanduser().resolve()),
+        "CORAGENT_PACKAGE_ROOT": str(Path(installed["package_root"]) / "agent"),
+    }
     completed = subprocess.run([python, "-m", "research_agent.application.environment_check", "--config", job["path"]],
                                env=environment, text=True, capture_output=True, check=False)
     if completed.returncode:
