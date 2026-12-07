@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -115,6 +116,11 @@ def _prepare_start(root, runtime, params, preparation=None, prepared_params=None
     return result
 
 
+def _job_intent_sort_key(path: Path) -> tuple[int, str]:
+    match = re.fullmatch(r"job_(\d+)", path.stem)
+    return (int(match.group(1)), path.name) if match else (10**18, path.name)
+
+
 def _check_admission_limits(
     root: Path,
     params: dict[str, Any],
@@ -125,7 +131,10 @@ def _check_admission_limits(
     staging_root: Path,
     context: dict[str, Any] | None,
 ) -> dict[str, Any] | None:
-    prior_intents = [json.loads(path.read_text()) for path in (root / "operations/jobs").glob("*.json")]
+    prior_intents = [
+        json.loads(path.read_text())
+        for path in sorted((root / "operations/jobs").glob("*.json"), key=_job_intent_sort_key)
+    ]
     from .job_state import TERMINAL, execution as read_execution
 
     observations = {row["job_id"]: read_execution(root, row["job_id"]) for row in prior_intents}

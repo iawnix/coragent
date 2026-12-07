@@ -95,6 +95,7 @@ export function requestResolver(request) {
 export async function closePluginResolver() {
   const current = service;
   if (!current) return;
+  reference(current.child, true);
   terminate(current, new Error('Plugin resolver stopped'));
   await current.ended;
 }
