@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { test } from "node:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import {
   deliverJobEvent,
   parseJobWorkerArguments,
@@ -350,4 +353,25 @@ test("once delivers events created after its first pending scan", async t => {
   assert.equal(observed, true);
   assert.equal(delivered, true);
   assert.equal(wakes.length, 1);
+});
+
+test("standalone CLI entrypoint runs --once without ReferenceError and writes health snapshot", async t => {
+  const temporaryRoot = await mkdtemp(join(tmpdir(), "job-worker-cli-"));
+  t.after(() => rm(temporaryRoot, { recursive: true, force: true }));
+  const workspaceRoot = join(temporaryRoot, "workspaces");
+  const stateRoot = join(temporaryRoot, "state");
+  await mkdir(workspaceRoot, { recursive: true });
+  const workerPath = fileURLToPath(new URL("../../../apps/agent/host/jobs/worker.mjs", import.meta.url));
+  const execFileAsync = promisify(execFile);
+  await execFileAsync(process.execPath, [
+    workerPath,
+    "--workspace-root", workspaceRoot,
+    "--host-socket", join(stateRoot, "host.sock"),
+    "--state-root", stateRoot,
+    "--once",
+  ], { env: { ...process.env, CORAGENT_INTERNAL_JOB_TOKEN: "test-token" }, timeout: 15_000 });
+  const health = JSON.parse(await readFile(join(stateRoot, "job-manager-health.json"), "utf8"));
+  assert.equal(typeof health.pid, "number");
+  assert.equal(health.last_error, null);
+  assert.ok(health.policy && typeof health.policy.concurrency === "number");
 });

@@ -325,7 +325,6 @@ function monitorCommandError(error) {
 }
 function errorMessage(error) { return error instanceof Error ? error.message : String(error); }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const policy = options.policy ?? jobPolicy();
   const controller = new AbortController();
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.once(signal, () => controller.abort());
   try { await runJobWorker(parseJobWorkerArguments(process.argv.slice(2)), controller.signal); }
