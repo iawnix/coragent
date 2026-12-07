@@ -143,3 +143,148 @@ def test_bridge_worker_executes_concurrent_requests_in_parallel() -> None:
     assert set(by_id) == {"r1", "r2"}
     assert by_id["r1"]["ok"] is True and by_id["r1"]["result"] == {"echo": 1}
     assert by_id["r2"]["ok"] is True and by_id["r2"]["result"] == {"echo": 2}
+
+
+def test_prepare_script_allows_hybrid_binding_and_exposes_backend_command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mock_environment_probe) -> None:
+    script = tmp_path / "custom_ts.py"
+    script.write_text("import os\nprint(os.environ['CORAGENT_BACKEND_COMMAND'])\n", encoding="utf-8")
+    cfg = tmp_path / "job.toml"
+    cfg.write_text(
+        "[execution]\nschema_version = 2\ndefault_platform = 'local'\n"
+        "[execution.platforms.local]\ndefault_scheduler = 'main'\ntransport = 'local'\n"
+        f"storage.work_root = {json.dumps(str(tmp_path))}\n"
+        "schedulers.main.executor = 'qrun'\nschedulers.main.handler = ['qrun', 'handler']\n"
+        "submission = {resources = {cpus = 1, memory_mb = 512}}\n"
+        "[execution.platforms.local.bindings.path_xtb]\ncommand = ['/opt/xtb/bin/xtb']\n"
+        "[execution.platforms.local.bindings.path_xtb.python]\n"
+        "manager = 'conda'\nconda_executable = '/opt/conda/bin/conda'\nprefix = '/opt/path'\nlock_ref = '/opt/locks/path.lock'\n",
+        encoding="utf-8",
+    )
+    monkeypatch.delenv("CORAGENT_TASK_EXECUTION", raising=False)
+    prepared = executors.prepare_script(cfg, {"platform": "local", "scheduler_entry": "main"}, "path_xtb", script)
+    assert prepared["environment"]["CORAGENT_BACKEND_COMMAND"] == "/opt/xtb/bin/xtb"
+    assert json.loads(prepared["environment"]["CORAGENT_BACKEND_COMMAND_ARGV"]) == ["/opt/xtb/bin/xtb"]
+
+
+def test_collect_outputs_auto_expands_declared_directory_without_recursive_flag(tmp_path: Path) -> None:
+    from research_agent.jobs.outputs import collect_outputs
+
+    res_dir = tmp_path / "results"
+    (res_dir / "nested").mkdir(parents=True)
+    (res_dir / "summary.json").write_text('{"ok": true}\n', encoding="utf-8")
+    (res_dir / "nested" / "data.txt").write_text("hello\n", encoding="utf-8")
+
+    rows, validation = collect_outputs(tmp_path, [{"path": "results", "required": True}])
+    assert validation["complete"] is True
+    paths = sorted(r["path"] for r in rows)
+    assert paths == ["results/nested/data.txt", "results/summary.json"]
+    assert all(r["exists"] is True for r in rows)
+
+
+def test_xtb_ohess_refine_and_ts_verify_workflows(tmp_path: Path) -> None:
+    import importlib.util
+
+    xtb_dir = Path(__file__).resolve().parents[2] / "packs/chemical/xtb/scripts"
+    sys.path.insert(0, str(xtb_dir))
+    spec = importlib.util.spec_from_file_location("xtb_run_mod", xtb_dir / "run.py")
+    xtb_run = importlib.util.module_from_spec(spec)
+    assert spec and spec.loader
+    spec.loader.exec_module(xtb_run)
+
+    # Create a deterministic fake xtb binary simulating:
+    # - ohess-refine: pass 0 returns 1 imaginary mode (-120.0 cm-1) + g98.out; pass 1 (after displacement) returns 0 imaginary modes!
+    # - ts-verify: --hess returns 1 imaginary mode (-450.0 cm-1) + g98.out; +disp and -disp --ohess relax to two distinct 0-imag minima!
+    fake_xtb = tmp_path / "fake_xtb.py"
+    fake_xtb.write_text(
+        """#!/usr/bin/env python3
+import pathlib, sys
+
+args = sys.argv[1:]
+xyz = pathlib.Path(args[0]).read_text().splitlines()
+comment = xyz[1] if len(xyz) > 1 else ""
+coords = [line.split() for line in xyz[2:4]]
+x0 = float(coords[0][1])
+is_hess_only = "--hess" in args
+is_ohess = "--ohess" in args
+
+if is_hess_only:
+    # TS candidate at x0 ~ 0.0 -> 1 imaginary mode
+    energy, free_e, freq = -10.000000, -9.980000, -450.00
+    vib = "$vibrational spectrum\\n 1 a -450.00 10.0\\n 2 a 820.00 5.0\\n$end\\n"
+elif "TS +disp" in comment or x0 > 0.05:
+    energy, free_e, freq = -10.020000, -10.000000, 310.00
+    pathlib.Path("xtbopt.xyz").write_text("2\\nenergy: -10.020000\\nH 0.500000 0.000000 0.000000\\nH -0.500000 0.000000 0.000000\\n")
+    vib = "$vibrational spectrum\\n 1 a 310.00 5.0\\n 2 a 900.00 5.0\\n$end\\n"
+elif "TS -disp" in comment or x0 < -0.05:
+    energy, free_e, freq = -10.035000, -10.015000, 350.00
+    pathlib.Path("xtbopt.xyz").write_text("2\\nenergy: -10.035000\\nH -0.800000 0.000000 0.000000\\nH 0.800000 0.000000 0.000000\\n")
+    vib = "$vibrational spectrum\\n 1 a 350.00 5.0\\n 2 a 950.00 5.0\\n$end\\n"
+else:
+    # Initial unrefined seed -> 1 imaginary mode
+    energy, free_e, freq = -10.005000, -9.985000, -120.00
+    pathlib.Path("xtbopt.xyz").write_text("2\\nenergy: -10.005000\\nH 0.000000 0.000000 0.000000\\nH 1.000000 0.000000 0.000000\\n")
+    vib = "$vibrational spectrum\\n 1 a -120.00 5.0\\n 2 a 800.00 5.0\\n$end\\n"
+
+pathlib.Path("vibspectrum").write_text(vib)
+pathlib.Path("g98.out").write_text(f''' Harmonic frequencies:
+                      1                      2
+                        a                      a
+ Frequencies --   {freq:8.2f}               850.00
+ Atom AN      X      Y      Z        X      Y      Z
+   1   1     1.00   0.00   0.00     0.00   1.00   0.00
+   2   1    -1.00   0.00   0.00     0.00  -1.00   0.00
+''')
+conv = "GEOMETRY OPTIMIZATION CONVERGED AFTER 3 ITERATIONS\\n" if is_ohess else ""
+pathlib.Path("xtb.out").write_text(f''' * xtb version 6.7.1
+   program call : xtb {" ".join(args)}
+   Hamiltonian GFN2-xTB
+   net charge 0
+   unpaired electrons 0
+   convergence criteria satisfied after 5 iterations
+{conv}   | TOTAL ENERGY {energy:.6f} Eh |
+   | GRADIENT NORM 0.000010 Eh/a0 |
+   | TOTAL ENTHALPY {energy + 0.01:.6f} Eh |
+   | TOTAL FREE ENERGY {free_e:.6f} Eh |
+   zero point energy 0.010000 Eh
+ * finished run on 2026
+''')
+""",
+        encoding="utf-8",
+    )
+    fake_xtb.chmod(0o755)
+    seed_xyz = tmp_path / "seed.xyz"
+    seed_xyz.write_text("2\nseed\nH 0.000000 0.000000 0.000000\nH 1.000000 0.000000 0.000000\n", encoding="utf-8")
+
+    # 1. Test ohess-refine closed-loop imaginary-mode elimination
+    out_ref = tmp_path / "out_refine"
+    r1 = subprocess.run(
+        [sys.executable, str(xtb_dir / "run.py"), "--xyz", str(seed_xyz), "--task", "ohess-refine",
+         "--executable", str(fake_xtb), "--output-dir", str(out_ref)],
+        capture_output=True, text=True, check=False,
+    )
+    assert r1.returncode == 0, r1.stderr
+    res_ref = json.loads((out_ref / "result.json").read_text())
+    assert res_ref["refinement"]["attempts"] == 1
+    assert res_ref["refinement"]["eliminated"] is True
+    assert res_ref["refinement"]["initial_imaginary_cm-1"] == [-120.0]
+    assert res_ref["refinement"]["final_imaginary_cm-1"] == []
+
+    # 2. Test ts-verify closed-loop ±mode endpoint relaxation and barrier calculation
+    out_ts = tmp_path / "out_ts"
+    r2 = subprocess.run(
+        [sys.executable, str(xtb_dir / "run.py"), "--xyz", str(seed_xyz), "--task", "ts-verify",
+         "--executable", str(fake_xtb), "--output-dir", str(out_ts)],
+        env={**os.environ, "CORAGENT_JOB_CPUS": "2"},
+        capture_output=True, text=True, check=False,
+    )
+    assert r2.returncode == 0, r2.stderr
+    res_ts = json.loads((out_ts / "result.json").read_text())
+    ver = res_ts["ts_verification"]
+    assert ver["is_first_order_saddle"] is True
+    assert ver["imaginary_frequencies_cm-1"] == [-450.0]
+    assert ver["endpoint_plus"]["imaginary_frequency_count"] == 0
+    assert ver["endpoint_minus"]["imaginary_frequency_count"] == 0
+    assert ver["distinct_endpoints"] is True
+    assert abs(ver["endpoint_plus"]["delta_e_barrier_kcal"] - 0.02 * 627.5094740631) < 1e-4
+    assert abs(ver["endpoint_minus"]["delta_e_barrier_kcal"] - 0.035 * 627.5094740631) < 1e-4
+

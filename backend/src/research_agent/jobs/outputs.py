@@ -35,7 +35,7 @@ def collect_outputs(root, declarations):
             st = candidate.lstat()
         except FileNotFoundError:
             st = None
-        if item.get('recursive'):
+        if item.get('recursive') or (st is not None and stat.S_ISDIR(st.st_mode)):
             files = []
             if st is not None and stat.S_ISDIR(st.st_mode):
                 for current, dirs, filenames in os.walk(candidate, followlinks=False):

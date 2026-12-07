@@ -126,7 +126,7 @@
     "environments/structure.requirements.txt": "sha256:1c310758c4ee6eab5e8a7971a2b6de85fbaaa90a2fd389710bf35548fea6a556",
     "environments/wrapper.lock": "sha256:9f74148e2c7834987a83ec8c911b88458bc7800296f87ce2d22768ca25f78a4b",
     "environments/wrapper.requirements.txt": "sha256:e7105dfe2343ef6be207fea74fe04e5dbf3c32cd80501bf5f19fa614d30faf1a",
-    "execution.json": "sha256:255e58ed1381898d957ff8a65e26f3a658247d936a63727684702a92925e565b",
+    "execution.json": "sha256:420103d64bddb56964c79ead9408e61db9ce225e23777cf0e8890eda0eef39d3",
     "gaussian/SKILL.md": "sha256:0bcb65b11be75275804e0a24b9b437c2453495069061c288151aa7d185e9be7b",
     "gaussian/SKILL.zh-CN.md": "sha256:491afa01829a4858ad4bceab0874c3084d0fdd90c5e5721d275d6962b19d6e6e",
     "gaussian/references/commands.md": "sha256:65ddcea4f50146df7b0e06543c876270baa31fb561b2479347c10c239f166efb",
@@ -308,16 +308,16 @@
     "validation/scripts/irc_preparation.py": "sha256:8668deb48912541377d1ea9691f61c28c994ead8769b4a1c87990c0bf4cd395e",
     "validation/scripts/irc_preparation_cli.py": "sha256:055658adfec52a6f8b132bff119878aa14762682cdc34d8ce645267603dfe448",
     "validation/scripts/mode_check.py": "sha256:6cf321a29e995651a28ad5c5fdc3acac7f10d995d9a4faf236abf751390eddaf",
-    "xtb/SKILL.md": "sha256:d62ede50f8cb79e0ec6fb5f2c786bb85bc430ca5e4be306d8a975e06396c5821",
-    "xtb/SKILL.zh-CN.md": "sha256:2958259d514292e28c02fae0c7609913e64d6652d9ea72dcea17667a0114206b",
+    "xtb/SKILL.md": "sha256:ff2d5e612b5408ce4ab8ed5b36ea8b47675771575e3ca672ae8c7ac20890e5c1",
+    "xtb/SKILL.zh-CN.md": "sha256:5cb25a75f3059b529f89c74c3e2f8e5c61092e6a7f5d71a9fc6005ff44768c45",
     "xtb/references/commands.md": "sha256:7bdf965722bbc6e3a021827fd894302ef793ae3999a07ab0e40271d13d399f84",
     "xtb/references/commands.zh-CN.md": "sha256:532b3358de177ebd831c6bbb5e3c3c0965509283c5d1824750d1681660a76ee1",
     "xtb/references/xtb_backend_contract.md": "sha256:b28483d35c8695d03fd97d5cc19dc963f1e229b60c326b0000c652862bd5213c",
     "xtb/references/xtb_backend_contract.zh-CN.md": "sha256:04c65f0a43041599a6a8f4c4ab1426912b1cf1dfd0419aebad4c2a7d30519995",
     "xtb/references/xtb_executor.md": "sha256:8516d5db5d24d49a540d22fd3ac9cad31bc34dc44f470164dbd5ea52e2339677",
     "xtb/references/xtb_executor.zh-CN.md": "sha256:b9a560c36ed5cec3d756f6625757acbf9e44d10fb928a46708b249b329a8b51b",
-    "xtb/scripts/cli.py": "sha256:c1dec3cb29f2e30a5bcc66180efc793e9f3dd30fa542bc215fd7ef850decc016",
+    "xtb/scripts/cli.py": "sha256:7b22e9a6de60c17f4dee080d57eb34373cd2757fb85149270b715a0a6460ede8",
     "xtb/scripts/parser.py": "sha256:ea76d9e7e07fbd01663437069d6bb086f354f9e383108c90ae64c5737af3beef",
-    "xtb/scripts/run.py": "sha256:271e48da30a057f66024c6f6a86bc4eb180a15ca336133436fbf7bc3086adf0c"
+    "xtb/scripts/run.py": "sha256:6f2706913c9f98ca287c7ca17ef639a62b6625ce545daddb272968eed17dc24d"
   }
 }

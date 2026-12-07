@@ -127,9 +127,9 @@
         "_shared/reaction_checks.py": "sha256:a8d4b1bd463521213d092a74222c9ff7c2f5802a3dc4d84fb7e14bf770a56191",
         "_shared/science.py": "sha256:6cbee46b539cbfa05e48e657c64bf596a80a86b92fcece59d6fe5cab668bf2a8",
         "_shared/xyz.py": "sha256:40144fd8c30dac3b650a89064b49821f22a90e06f2063e5e27f1a49e3df7b1a9",
-        "xtb/scripts/cli.py": "sha256:c1dec3cb29f2e30a5bcc66180efc793e9f3dd30fa542bc215fd7ef850decc016",
+        "xtb/scripts/cli.py": "sha256:7b22e9a6de60c17f4dee080d57eb34373cd2757fb85149270b715a0a6460ede8",
         "xtb/scripts/parser.py": "sha256:ea76d9e7e07fbd01663437069d6bb086f354f9e383108c90ae64c5737af3beef",
-        "xtb/scripts/run.py": "sha256:271e48da30a057f66024c6f6a86bc4eb180a15ca336133436fbf7bc3086adf0c"
+        "xtb/scripts/run.py": "sha256:6f2706913c9f98ca287c7ca17ef639a62b6625ce545daddb272968eed17dc24d"
       },
       "module_paths": [
         "_shared"

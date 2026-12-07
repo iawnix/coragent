@@ -1,6 +1,6 @@
 ---
 name: xtb
-description: Run GFN2-xTB single points and optimizations, and provide xTB calculators for scans, gradients, and path searches.
+description: Run GFN2-xTB SP, optimization, Hessian, imaginary-mode refinement, and TS ±mode endpoint verification, plus xTB calculators for scans, gradients, and path searches.
 ---
 
 # xTB backend
@@ -11,20 +11,26 @@ description: Run GFN2-xTB single points and optimizations, and provide xTB calcu
 
 Select the executor in [Operation entrypoints](references/commands.md), then read the matching input and validation contract in this Skill. Ordinary invocation does not require source inspection; unlisted files under `scripts/` are internal helpers.
 
-Use xTB for fast conformer refinement, fixed-geometry energy screening, constrained scans, gradient evaluation, and early reaction-path exploration. Keep charge, multiplicity, solvent, and optimization level explicit so results from different stages remain comparable.
+Use xTB for fast conformer refinement, fixed-geometry energy screening, Hessian/thermochemistry, imaginary-mode cleanup, TS endpoint verification, constrained scans, gradient evaluation, and early reaction-path exploration. Keep charge, multiplicity, solvent, and optimization level explicit so results from different stages remain comparable.
 
 ## Registered wrapper
 
-`chemical.xtb@1` runs GFN2-xTB `sp`, `opt`, or `opt-sp` from XYZ input. The main options are `--charge`, `--multiplicity`, `--opt-level normal|tight|verytight`, `--executable`, and `--output-dir`.
+`chemical.xtb@1` runs GFN2-xTB from XYZ (or `art_<N>` artifact ID) input with `--task`:
+- `sp` / `opt` / `opt-sp`: single point or optimization;
+- `hess` / `ohess`: Hessian frequencies + 298.15 K thermochemistry (ZPE, H, G, imaginary-mode count), with optional optimization;
+- `ohess-refine`: closed-loop minimum refinement that automatically displaces along the lowest imaginary mode (`--disp-step`, default `0.15` Å) and re-runs `--ohess` up to `--max-refine` cycles (default `2`) in one Job;
+- `ts-verify`: single-Job TS verification that runs `--hess`, checks for exactly 1 imaginary mode, displaces `±disp-step` along that eigenvector, runs `--ohess` on both endpoints in parallel, and reports barriers (`ΔE‡`, `ΔG‡`) and endpoint distinctness.
+
+Main options: `--charge`, `--multiplicity`, `--opt-level normal|tight|verytight`, `--solvent <alpb_name>`, `--max-refine`, `--disp-step`.
 
 ```bash
-"$CORAGENT_PYTHON" -m research_agent.application.executors --config "$CORAGENT_JOB_CONFIG" --executor chemical.xtb --version 1 --input geometry=input.xyz --output prepared/xtb.json -- --task opt-sp --charge 0 --multiplicity 1 --opt-level tight
+"$CORAGENT_PYTHON" -m research_agent.application.executors --config "$CORAGENT_JOB_CONFIG" --executor chemical.xtb --version 1 --input geometry=art_1 --output prepared/xtb.json -- --task ohess-refine --charge 0 --multiplicity 1 --opt-level tight
 ```
 
-The result contains the optimized geometry when requested, energy and convergence summary, native output, state/solvent fields, and source digests. Prepare and start the request with the standard `job_start` lifecycle, then inspect the parser summary before handing a geometry onward.
+The result contains the optimized geometry when requested, energy/thermochemistry/frequency summary, refinement or TS-verification report, native output, state/solvent fields, and source digests. Prepare and start the request with the standard `job_start` lifecycle, then inspect the parser summary before handing a geometry onward.
 
 ## Reaction-path operations
 
-`chemical.scan-xtb@1` is the constrained scan/preoptimization calculator used by `candidate-generation` and `reactive-geometry`; `chemical.gradient-xtb@1` supplies gradients; `chemical.neb-xtb@2` runs the optional path_xTB calculator through ASE NEB v2. These operations accept their own path specifications and preserve restraint, frame, and endpoint metadata. Use them for broad searches, then refine promising frames with CF22D or Gaussian when the study requires higher-level evidence.
+`chemical.scan-xtb@1` is the constrained scan/preoptimization calculator used by `candidate-generation` and `reactive-geometry`; `chemical.gradient-xtb@1` supplies gradients; `chemical.neb-xtb@2` runs the optional path_xTB calculator through ASE NEB v2. Custom Python scripts using `xtb` can also be prepared directly with `executors --script my_script.py --backend path_xtb` (the activated native binary path is exposed via `CORAGENT_BACKEND_COMMAND`). Use xTB for broad searches, then refine promising frames with CF22D or Gaussian when the study requires higher-level evidence.
 
 Read [xTB executor](references/xtb_executor.md) and [backend contract](references/xtb_backend_contract.md) for fields and native output parsing. Other native xTB features can run in a generic Job with explicit control files and collected outputs.

@@ -221,7 +221,8 @@ def _prepare(config, target, base, descriptor, resources, inputs, arguments, *, 
         raise ValueError("executor_command_missing")
     if "{executable}" in template and len(command) != 1:
         raise ValueError("executor_command_invalid: this wrapper requires one executable")
-    if not uses_command and command:
+    is_custom_script = not descriptor.get("id")
+    if not uses_command and command and not is_custom_script:
         raise ValueError("executor_binding_unused_command: the selected Python binding is the sole interpreter")
     staged = []
     destinations = set()
@@ -298,9 +299,13 @@ def _prepare(config, target, base, descriptor, resources, inputs, arguments, *, 
     work_id = work_id or "work_" + identity[:48]
     if not isinstance(work_id, str) or not work_id:
         raise ValueError("work_id_invalid")
+    environment = dict(binding.get("environment", {}))
+    if is_custom_script and command:
+        environment.setdefault("CORAGENT_BACKEND_COMMAND", command[0])
+        environment.setdefault("CORAGENT_BACKEND_COMMAND_ARGV", json.dumps(command))
     return {"request_id": "executor_" + hashlib.sha256(work_id.encode()).hexdigest()[:48],
             "work_id": work_id, "command": argv, "execution_target": target_identity(target),
-            "inputs": staged, "outputs": outputs, "environment": binding.get("environment", {}),
+            "inputs": staged, "outputs": outputs, "environment": environment,
             **({"input_artifact_ids": list(input_artifact_ids)} if input_artifact_ids else {}),
             "metadata": {**submission,
                          **({"executor": {"id": descriptor["id"], "version": descriptor["version"]}, **({"skill": descriptor["skill"]} if "skill" in descriptor else {})}
