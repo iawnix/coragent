@@ -1,3 +1,4 @@
+import { integerPolicy } from "../platform/runtime-policy.mjs";
 import { fork } from "node:child_process";
 import { appendFileSync, lstatSync, renameSync } from "node:fs";
 import { join } from "node:path";
@@ -26,6 +27,8 @@ export function appendWorkerDiagnostic(diagnosticFile, chunk) {
 
 /** One supervised process and one in-flight startup per durable session. */
 export function startSessionWorker({ sourceRoot, packageRoot, metadata, producerToken, model, onView, onExit }) {
+  const requestTimeout = integerPolicy(process.env, "CORAGENT_WORKER_REQUEST_TIMEOUT_MS", 60_000);
+  const startupTimeout = integerPolicy(process.env, "CORAGENT_WORKER_STARTUP_TIMEOUT_MS", 60_000);
   const pending = new Map();
   const viewReplica = createViewReplica();
   let nextId = 0, ready = false, stopped = false, exited = false, closePromise;
@@ -49,13 +52,13 @@ export function startSessionWorker({ sourceRoot, packageRoot, metadata, producer
     for (const request of pending.values()) { clearTimeout(request.timer); request.reject(cause); }
     pending.clear();
   }
-  function request(method, params, timeoutMs = 60_000) {
+  function request(method, params, timeoutMs = requestTimeout) {
     if (exited || !child.connected) return Promise.reject(Object.assign(new Error("Session worker is unavailable"), { code: "worker_unavailable" }));
     return new Promise((resolve, reject) => {
       const id = ++nextId;
       const timer = setTimeout(() => {
         pending.delete(id);
-        reject(Object.assign(new Error(`Worker request timed out: ${method}`), { code: "request_timeout" }));
+        reject(Object.assign(new Error(`Stopped waiting for worker request: ${method}; execution may continue`), { code: "request_timeout", action_outcome: "unknown", retry_safe: false }));
       }, timeoutMs);
       timer.unref();
       pending.set(id, { resolve, reject, timer });
@@ -94,6 +97,6 @@ export function startSessionWorker({ sourceRoot, packageRoot, metadata, producer
     })();
     return closePromise;
   }
-  const startup = request("open", { metadata, model }, 60_000).then(value => { ready = true; return value; });
+  const startup = request("open", { metadata, model }, startupTimeout).then(value => { ready = true; return value; });
   return { pid: child.pid, request, close, startup, isClosed: () => exited || stopped };
 }

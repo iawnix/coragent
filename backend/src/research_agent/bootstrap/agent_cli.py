@@ -27,7 +27,7 @@ _OPERATION_VALUE_FLAGS = {
     "submit": {"--text": "text"},
     "reply": {"--text": "text", "--message-id": "message_id"},
     "status": {"--message-id": "message_id", "--limit": "limit", "--cursor": "cursor"},
-    "result": {"--message-id": "message_id", "--task-id": "task_id", "--limit": "limit", "--after-entry": "after_entry"},
+    "result": {"--message-id": "message_id", "--task-id": "task_id", "--limit": "limit", "--after-entry": "after_entry", "--cursor": "cursor"},
     "cancel": {"--message-id": "message_id", "--task-id": "task_id", "--expected-revision": "expected_revision", "--jobs": "jobs"},
 }
 _INT_FIELDS = {"timeout_ms", "limit", "after_entry", "expected_revision"}
@@ -63,7 +63,7 @@ def _help_parser() -> Parser:
             command.add_argument("--task-id", required=operation == "cancel")
         if operation in {"status", "result"}:
             command.add_argument("--limit", type=int)
-        if operation == "status":
+        if operation in {"status", "result"}:
             command.add_argument("--cursor")
         if operation == "result":
             command.add_argument("--after-entry", type=int)
@@ -82,8 +82,8 @@ def _validate_arguments(args: argparse.Namespace) -> None:
         raise _invalid("workspace must be 1–80 ASCII letters, digits, dots, underscores or hyphens, starting with a letter or digit")
     if not isinstance(args.request_id, str) or not _ID_RE.fullmatch(args.request_id):
         raise _invalid("request_id must be 1–128 ASCII letters, digits, dots, underscores or hyphens, starting with a letter or digit")
-    if not (1 <= args.timeout_ms <= 300_000):
-        raise _invalid("--timeout-ms must be 1–300000")
+    if not (1 <= args.timeout_ms <= 2_147_483_647):
+        raise _invalid("--timeout-ms must be 1–2147483647")
     if args.operation in {"submit", "reply"}:
         if args.stdin and args.text is not None:
             raise _invalid("--stdin cannot be combined with --text")

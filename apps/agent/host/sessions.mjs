@@ -1,3 +1,4 @@
+import { validateMessagePage } from "../runtime/message-page.mjs";
 import { timingSafeEqual } from "node:crypto";
 import { protocolError, MAX_FRAME_BYTES } from "../transport/host-client.mjs";
 import { validateId, cleanRequest } from "./validation.mjs";
@@ -153,6 +154,7 @@ export function createHostSessions({ sessionBackend, workspace, deduplicate, cli
       validateId(params.session_id, "session_id");
       if (method === "session/query") {
         const query = params.query;
+        if (query === "messages") { validateMessagePage(params.args); return sessionBackend.query(params); }
         const noArgsQuery = ["view", "telemetry", "systemPrompt", "runtime", "plugins"].includes(query);
         const validResearch = query === "research"
           && (params.args === undefined || (typeof params.args === "string" && params.args.length <= 16_384));

@@ -906,3 +906,26 @@ def test_qrun_sub_discards_inline_script_only_when_not_submitted(tmp_path, monke
         assert qrun.main(['--state-dir', str(tmp_path / 'state'), 'sub', '--cpus', '1', '--memory-mb', '64',
                           '--chdir', str(work), '--request-id', request_id, '--json', '--', '/bin/true']) == 1
         assert (work / f'.qrun-sub-{request_id}.sh').exists() is kept
+
+
+def test_status_many_preserves_identity_checks_and_uses_one_view(pool, monkeypatch):
+    queue, runtime, work = pool
+    requests = [request(work, f'batch-{index}') for index in range(3)]
+    for req in requests:
+        queue.handle(req)
+    assert 'status_many' in queue.handle({'schema_version': qrun.PROTOCOL, 'action': 'probe'})['capabilities']
+    queries = [{**req, 'action': 'status'} for req in requests]
+    queries[1]['scheduler_id'] = 'wrong'
+    original, calls = queue.view, []
+    def view():
+        calls.append(True)
+        return original()
+    monkeypatch.setattr(queue, 'view', view)
+    result = queue.handle({'schema_version': qrun.PROTOCOL, 'action': 'status_many', 'requests': queries})
+    assert len(calls) == 1
+    assert result['results'][0]['state'] == 'queued'
+    assert result['results'][1]['error']['message'] == 'execution identity mismatch'
+    assert result['results'][2]['state'] == 'queued'
+    assert not runtime.starts
+    with pytest.raises(qrun.RequestError):
+        queue.handle({'schema_version': qrun.PROTOCOL, 'action': 'status_many', 'requests': [requests[0]]})

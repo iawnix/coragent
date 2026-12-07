@@ -88,7 +88,8 @@ def _command(root,base,action,args):
                 intent = read(root / 'operations/jobs' / (binding['job_id'] + '.json'))
                 if intent['schema_version'] != 'job_intent/4' or intent['job_id'] != binding['job_id']:
                     raise ValueError('monitor_job_intent_mismatch')
-                observations.append({'monitor_id': binding['monitor_id'], 'platform': intent['platform']})
+                observations.append({'monitor_id': binding['monitor_id'], 'platform': intent['platform'],
+                                     'endpoint': digest([intent['platform'], intent.get('route'), intent.get('target_config_digest')])})
             except Exception as error:
                 errors.append(f'{path.parent.name}: {error}')
         return {'observations': observations, 'registration_errors': errors}
@@ -110,26 +111,63 @@ def _command(root,base,action,args):
 
 def _tick(root, base, args):
     from research_agent.jobs.command_scope import observation_deadline
-    bindings=sorted(base.glob('*/binding.json'))
-    if args.get('monitor_id'):bindings=[p for p in bindings if p.parent.name==args['monitor_id']]
-    errors=[];observed=[]
+    selected = args.get('monitor_ids')
+    if selected is None and args.get('monitor_id'):
+        selected = [args['monitor_id']]
+    if selected is not None:
+        if (not isinstance(selected, list) or not selected or len(selected) > 256
+                or any(not isinstance(value, str) or not value or value in {'.', '..'}
+                       or '/' in value or '\\' in value or '\0' in value for value in selected)):
+            raise ValueError('monitor_ids must contain 1–256 monitor identities')
+        # Selected batches must not rescan the entire monitor directory.
+        bindings = [base / value / 'binding.json' for value in dict.fromkeys(selected)]
+        bindings = [path for path in bindings if path.is_file()]
+    else:
+        bindings = sorted(base.glob('*/binding.json'))
+    errors, observed, groups = [], [], {}
+    def commit(row, receipt, status):
+        status_value = {key: getattr(status, key, None) for key in ('exit_code', 'started_at', 'finished_at', 'error', 'diagnostics')}
+        status_value['state'] = status.state.value
+        result = _commit_observation(root, {'monitor_id': row['monitor_id'],
+            'status': status_value, 'receipt': receipt.__dict__ if receipt else None})
+        if status_value['state'] == JobState.UNKNOWN.value and status_value['error']:
+            result['error'] = status_value['error']
+        observed.append(result)
     for p in bindings:
         try:
-            row=read_binding(p)
-            receipt = None
-            with observation_deadline(args.get('timeout_seconds', 30)):
+            row = read_binding(p)
+            runtime = _recorded_job_manager(root, row['job_id'])
+            try:
+                receipt = _receipt(root, {'job_id': row['job_id']}, runtime=runtime)
+            except FileNotFoundError:
+                commit(row, None, SimpleNamespace(state=JobState.UNKNOWN, exit_code=None,
+                    error='dispatch intent has no receipt; reconcile required'))
+                continue
+            intent = read(root / 'operations/jobs' / (row['job_id'] + '.json'))
+            route = digest([intent['platform'], intent.get('route'), intent.get('target_config_digest')])
+            groups.setdefault(route, []).append((row, receipt, runtime))
+        except Exception as exc:
+            errors.append(str(exc))
+    for group in groups.values():
+        with observation_deadline(args.get('timeout_seconds', 0)):
+            # The durable route (including pinned adapter/config) must match.
+            platform = group[0][2]._platform(group[0][1].platform)
+            for offset in range(0, len(group), 256):
+                batch = group[offset:offset + 256]
                 try:
-                    runtime = _recorded_job_manager(root, row['job_id'])
-                    receipt=_receipt(root,{'job_id':row['job_id']}, runtime=runtime)
-                    status=runtime.job_status(receipt)
-                except FileNotFoundError:
-                    status=SimpleNamespace(state=JobState.UNKNOWN,exit_code=None,error='dispatch intent has no receipt; reconcile required')
-            status_value={key:getattr(status,key,None) for key in ('exit_code','started_at','finished_at','error','diagnostics')}
-            status_value['state']=status.state.value
-            observed.append(_commit_observation(root, {'monitor_id':row['monitor_id'],
-                'status':status_value,'receipt':receipt.__dict__ if receipt else None}))
-        except Exception as exc:errors.append(str(exc))
-    return {'monitors':observed,'registration_errors':errors}
+                    receipts = [entry[1] for entry in batch]
+                    statuses = (platform.statuses(receipts) if len(receipts) > 1 and hasattr(platform, 'statuses')
+                                else [platform.status(r) for r in receipts])
+                    if len(statuses) != len(batch):
+                        raise ValueError('incomplete batch status response')
+                    for (row, receipt, _), status in zip(batch, statuses):
+                        try:
+                            commit(row, receipt, status)
+                        except Exception as exc:
+                            errors.append(f"{row['monitor_id']}: {exc}")
+                except Exception as exc:
+                    errors.append(str(exc))
+    return {'monitors': observed, 'registration_errors': errors}
 
 
 

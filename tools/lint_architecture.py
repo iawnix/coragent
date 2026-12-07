@@ -76,6 +76,7 @@ def check_ownership() -> list[str]:
         "jobs": {"jobs", "foundation"},
         "integrations": {"integrations", "configuration", "foundation"},
         "application": {"application", "foundation", "configuration", "artifacts", "jobs", "research", "integrations"},
+        "public": {"public", "application", "foundation", "configuration", "artifacts", "jobs", "research", "integrations", "bootstrap"},
     }
     for path in _python_files(backend):
         owner = path.relative_to(backend).parts[0]
@@ -87,10 +88,27 @@ def check_ownership() -> list[str]:
     # Science payloads and scheduler handlers execute without the controller.
     # Control-side skills may compose research and delivery through application.
     independent = [*_execution_resources(), *_python_files(ROOT / 'packs/batch-schedulers/batch-schedulers/scripts')]
+    independent_set = {p.resolve() for p in independent}
     for path in independent:
         for module, line in _imports(path):
             if module.split('.')[0] in {'research_agent', 'coragent_packaging', 'apps', 'tools'}:
                 errors.append(f"execution payload imports the controller: {path.relative_to(ROOT)}:{line}")
+    # Controller-side plugin scripts may only use research_agent.public, never Core
+    # internals, packaging internals, or another plugin's private libraries.
+    packs_root = ROOT / "packs"
+    if packs_root.is_dir():
+        for path in _python_files(packs_root):
+            if path.resolve() in independent_set or path == ROOT / "packs/qrun/scripts/qrun.py":
+                continue
+            owner_pack = path.relative_to(packs_root).parts[0]
+            for module, line in _imports(path):
+                parts = module.split('.')
+                if parts[0] in {'coragent_packaging', 'apps', 'tools'}:
+                    errors.append(f"plugin script imports internal package {module!r}: {path.relative_to(ROOT)}:{line}")
+                elif parts[0] == 'research_agent' and (len(parts) < 2 or parts[1] != 'public'):
+                    errors.append(f"plugin script imports Core internal {module!r} instead of research_agent.public: {path.relative_to(ROOT)}:{line}")
+                elif parts[0] == 'notify_lib' and owner_pack != 'email':
+                    errors.append(f"plugin script imports private email library {module!r}: {path.relative_to(ROOT)}:{line}")
     for path in (ROOT / "apps").rglob("*.py"):
         if re.search(r"(?:from|import)\s+(?:coragent_packaging|tools|scripts)\b", path.read_text()):
             errors.append(f"application imports packaging/development code: {path.relative_to(ROOT)}")

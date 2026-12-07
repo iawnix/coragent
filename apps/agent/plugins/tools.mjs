@@ -2,8 +2,9 @@ import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { verifyPlugin, pluginEnvironment } from '../resources/plugins.mjs';
 import { capabilityName } from './names.mjs';
+import { TRANSPORT_PAYLOAD_BYTES } from './results.mjs';
 
-const LIMIT = 1024 * 1024;
+import { integerPolicy } from '../platform/runtime-policy.mjs';
 const FORBIDDEN_PASS_ENV = new Set([
   'PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'SSH_AUTH_SOCK', 'SSH_AGENT_PID',
   'PLUGIN_ROOT', 'PLUGIN_DATA', 'OPENAI_API_KEY', 'ANTHROPIC_API_KEY',
@@ -18,6 +19,7 @@ function isRestrictedPassEnv(name) {
 }
 
 function processRequest(command, request, { cwd, signal, timeout, effect, passEnvironment = [], environment = {} }) {
+  const limit = integerPolicy(process.env, 'CORAGENT_PLUGIN_TRANSPORT_MAX_BYTES', 64 * 1024 * 1024);
   return new Promise((resolve, reject) => {
     signal?.throwIfAborted();
     for (const name of passEnvironment) {
@@ -43,7 +45,7 @@ function processRequest(command, request, { cwd, signal, timeout, effect, passEn
     child.stdin.on('error', error => { if (error.code !== 'EPIPE') failure ??= error; });
     child.stdout.on('data', data => {
       size += data.length;
-      if (size > LIMIT) fail('Plugin tool response exceeds the output limit');
+      if (size > limit) fail('Plugin tool response exceeds the output limit');
       else chunks.push(data);
     });
     // stderr is drained, not copied into model context or unbounded logs.
@@ -119,9 +121,13 @@ export function createPluginTools(plugins, { getTaskBinding = async () => null, 
       if (response?.schema_version !== 'coragent-plugin-tool-response/1' || typeof response.ok !== 'boolean') {
         throw Object.assign(new Error('Invalid plugin tool response contract'), failureMeta);
       }
-      if (!response.ok) throw Object.assign(new Error(typeof response.error === 'string' ? response.error : 'Plugin tool failed'), failureMeta);
-      return { content: [{ type: 'text', text: JSON.stringify(response.result ?? null) }],
-        details: { result: response.result, plugin: { id: plugin.id, version: plugin.version, digest: plugin.digest } } };
+      if (!response.ok) throw Object.assign(new Error(typeof response.error === 'string' ? response.error : 'Plugin tool failed'),
+        { ...failureMeta, details: { response } });
+      return {
+        [TRANSPORT_PAYLOAD_BYTES]: Buffer.byteLength(raw),
+        content: [{ type: 'text', text: JSON.stringify(response.result ?? null) }],
+        details: { result: response.result, plugin: { id: plugin.id, version: plugin.version, digest: plugin.digest } },
+      };
     },
     };
   }));

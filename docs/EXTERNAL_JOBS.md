@@ -234,3 +234,20 @@ Their recovery and collection use local failure evidence without contacting the
 unavailable queue or storage. Once submission has been invoked, transport errors
 remain ambiguous. Existing execution evidence is never classified as a fresh
 preparation failure.
+
+
+### Optional batch observation
+
+A `probe` response may advertise `"capabilities": ["status_many"]`. The controller
+then sends `{"schema_version":"coragent-external-job/1","action":"status_many",
+"requests":[...original status requests...]}`. Return `results` in the same order,
+with one normal status object or structured error per request. Each entry retains
+scheduler identity, request fingerprint, terminal evidence, and shared-storage
+validation. Qrun supports 1–256 requests and reuses one queue view.
+
+Without the capability, the controller uses individual status calls. A failed
+batch is not blindly retried as individual requests. Oversized request batches
+are split before transport; an explicit `response_too_large` read error also
+splits the batch. The Host defaults to 64 Jobs per batch, grouped by workspace
+and durable execution route. This bounds each request, not the number of Jobs.
+See [runtime policies](RUNTIME_POLICIES.md).

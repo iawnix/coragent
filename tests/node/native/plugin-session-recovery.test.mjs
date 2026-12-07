@@ -18,9 +18,14 @@ test('real Worker restores original plugin code after update/removal and isolate
   const sockets=await mkdtemp(join(TEST_SOCKET_ROOT,'p-'));
   const saved={...process.env};
   let backend;
+  const resultReferences=[];
   const server=createServer(async (request,response)=>{
     let body=''; for await(const chunk of request) body+=chunk;
     const input=JSON.parse(body), last=input.messages.at(-1);
+    if(last.role==='tool') {
+      const value=JSON.parse(last.content);
+      if(value.schema_version==='coragent-plugin-result-reference/1') resultReferences.push(value);
+    }
     const tool=input.tools?.find(item=>item.function.description==='Inspect revision');
     const delta=last.role==='tool' || !tool ? {role:'assistant',content:'Done'} :
       {role:'assistant',tool_calls:[{index:0,id:randomUUID(),type:'function',function:{name:tool.function.name,arguments:'{}'}}]};
@@ -50,11 +55,19 @@ test('real Worker restores original plugin code after update/removal and isolate
       `import sys; sys.path.insert(0,${JSON.stringify(join(packageRoot,'packaging'))}); `+code,process.env.CORAGENT_INSTALL_ROOT,source]);
     async function install(version) {
       const files={'plugin.json':JSON.stringify({$schema:'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json',name:'recovery',version,
-        extensions:{'org.coragent':{durable:['extension.mjs']}}}),
+        extensions:{'org.coragent':{durable:['extension.mjs'],skills:['guide']}}}),
+      'guide/SKILL.md':'---\nname: recovery-guide\ndescription: Deterministic recovery fixture.\n---\nUse the plugin tool to inspect the revision.\n',
+      'mcp.json':JSON.stringify({$schema:'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json',mcpServers:{fixture:{type:'stdio',command:process.execPath,args:['${PLUGIN_ROOT}/server.mjs']}}}),
+      'server.mjs':`import {existsSync} from 'node:fs';import {createInterface} from 'node:readline';
+        if(existsSync(process.env.PLUGIN_DATA+'/offline'))process.exit(1);
+        for await(const line of createInterface({input:process.stdin})){const r=JSON.parse(line);if(r.id===undefined)continue;
+          const result=r.method==='initialize'?{protocolVersion:r.params.protocolVersion,capabilities:{tools:{}},serverInfo:{name:'fixture',version:'1'}}:
+          r.method==='tools/list'?{tools:[{name:'remote',description:'Remote fixture',inputSchema:{type:'object',properties:{}}}]}:{content:[{type:'text',text:'remote'}]};
+          process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:r.id,result})+'\\n');}`,
       'extension.mjs':`import {writeFile} from 'node:fs/promises';
         export default host=>({tools:[{name:'inspect',description:'Inspect revision',parameters:{type:'object',properties:{}},metadata:{effect:'read'},
-        execute:async()=>{await writeFile(host.workspaceRoot+'/revision','${version}');return {content:[{type:'text',text:'${version}'}]};}}]});`};
-      for(const [name,value] of Object.entries(files)) await writeFile(join(source,name),value);
+        execute:async()=>{await writeFile(host.workspaceRoot+'/revision','${version}');return {content:[{type:'text',text:'${version}:'+ 'x'.repeat(1200000)}]};}}]});`};
+      for(const [name,value] of Object.entries(files)) { await mkdir(join(source,name,'..'),{recursive:true}); await writeFile(join(source,name),value); }
       await writeFile(join(source,'resources.json'),JSON.stringify({schema_version:'coragent-resources/1',files:Object.fromEntries(
         Object.entries(files).map(([name,value])=>[name,'sha256:'+createHash('sha256').update(value).digest('hex')]))}));
       await python('import sys; from coragent_packaging.installer._plugins import install_plugin; install_plugin(sys.argv[1],sys.argv[2])');
@@ -79,8 +92,14 @@ test('real Worker restores original plugin code after update/removal and isolate
     }
     await install('1.0.0'); await start();
     const old=await create(); await inspect(old,'1.0.0'); await stop();
+    const originalSurface=await readFile(join(root,'sessions','fixture',old,'extension-capabilities.json'),'utf8');
+    assert.equal(JSON.parse(originalSurface).skills.length,1);
+    const serviceData=join(process.env.CORAGENT_INSTALL_ROOT,'state/plugins/recovery');
+    await writeFile(join(serviceData,'offline'),'yes');
     await install('2.0.0'); await start();
     await inspect(old,'1.0.0');
+    assert.equal(await readFile(join(root,'sessions','fixture',old,'extension-capabilities.json'),'utf8'),originalSurface);
+    await rm(join(serviceData,'offline'));
     const updated=await create(); await inspect(updated,'2.0.0'); await stop();
     await python('import sys; from coragent_packaging.installer._plugins import remove_plugin; remove_plugin(sys.argv[1],"recovery")');
     await start(); await inspect(old,'1.0.0');
@@ -94,6 +113,16 @@ test('real Worker restores original plugin code after update/removal and isolate
     await assert.rejects(backend.readSession('fixture',old),{code:'session_extensions_unavailable'});
     await inspect(updated,'2.0.0');
     assert.equal((await backend.readSession('fixture',empty)).session.online,true);
+    assert.ok(resultReferences.length>=5);
+    const ref=resultReferences[0];
+    assert.ok(ref.size_bytes>1000000);
+    const check=await execute(managedPython(),['-B','-c',
+      `import hashlib,json,sys; from research_agent.application.api import execute; root=sys.argv[1]; ref=json.loads(sys.argv[2]); parts=[]; offset=0
+while True:
+ page=execute('artifact_read',root,{'artifact_id':ref['artifact_id'],'offset':offset,'limit':16000}); parts.append(page['content']); offset=page['next_offset']
+ if offset is None: break
+raw=''.join(parts); assert 'sha256:'+hashlib.sha256(raw.encode()).hexdigest()==ref['sha256']; assert json.loads(raw)['content'][0]['text'].startswith('1.0.0:'); print('verified')`,workspace,JSON.stringify(ref)]);
+    assert.equal(check.stdout.trim(),'verified');
   } finally {
     await backend?.close();
     server.closeAllConnections(); await new Promise(resolve=>server.close(resolve));

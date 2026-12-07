@@ -7,10 +7,13 @@ import sys
 import os
 import tomllib
 
-from research_agent.foundation.path_safety import path_has_symlink
+from research_agent.foundation.path_safety import lexical_path, path_has_symlink
 from research_agent.foundation.plugin_mcp import HEADER_KEY_PATTERN
-from research_agent.foundation.plugins import discover_plugins, verify_plugin
+from research_agent.foundation.plugins import discover_plugins, verify_plugin as _verify_plugin
 import re
+import copy
+import time
+import stat
 
 _CONFIG_ENV_VAR_PATTERN = re.compile(r'^[A-Za-z_][A-Za-z0-9_]{0,63}$')
 _FORBIDDEN_CONFIG_ENV_EXACT = frozenset({
@@ -24,6 +27,88 @@ _FORBIDDEN_CONFIG_ENV_PREFIXES = ('LD_', 'DYLD_', 'PYTHON', 'NODE_', 'PI_', 'COR
 def _is_restricted_config_env(name: str) -> bool:
     upper = name.upper()
     return upper in _FORBIDDEN_CONFIG_ENV_EXACT or upper.startswith(_FORBIDDEN_CONFIG_ENV_PREFIXES)
+
+
+# Cache only selected immutable installation revisions, never development trees.
+_VERIFIED = {}
+_MAX_VERIFIED_ENTRIES = 128
+_MAX_SERVE_LINE_BYTES = 16 * 1024 * 1024
+
+
+def _raise_walk_error(error):
+    raise error
+
+
+def _tree_fingerprint(root):
+    if path_has_symlink(root):
+        raise ValueError('plugin root contains a symlink')
+    root_info = root.lstat()
+    if stat.S_ISLNK(root_info.st_mode) or not stat.S_ISDIR(root_info.st_mode):
+        raise ValueError('plugin root must be a physical directory')
+    rows = [(str(root), root_info.st_dev, root_info.st_ino, root_info.st_mode, root_info.st_size,
+             root_info.st_mtime_ns, root_info.st_ctime_ns)]
+    max_stat_ns = max(root_info.st_mtime_ns, root_info.st_ctime_ns)
+    for directory, dirs, names in os.walk(root, followlinks=False, onerror=_raise_walk_error):
+        current = Path(directory)
+        kept_dirs = []
+        for name in sorted(dirs):
+            child = current / name
+            info = child.lstat()
+            if stat.S_ISLNK(info.st_mode):
+                raise ValueError('plugin resource cannot be a symlink')
+            if name == '__pycache__':
+                continue
+            kept_dirs.append(name)
+            rows.append((str(child), info.st_dev, info.st_ino, info.st_mode, info.st_size,
+                         info.st_mtime_ns, info.st_ctime_ns))
+            max_stat_ns = max(max_stat_ns, info.st_mtime_ns, info.st_ctime_ns)
+        dirs[:] = kept_dirs
+        for name in sorted(names):
+            child = current / name
+            info = child.lstat()
+            if stat.S_ISLNK(info.st_mode):
+                raise ValueError('plugin resource cannot be a symlink')
+            if name.endswith(('.pyc', '.pyo')):
+                continue
+            rows.append((str(child), info.st_dev, info.st_ino, info.st_mode, info.st_size,
+                         info.st_mtime_ns, info.st_ctime_ns))
+            max_stat_ns = max(max_stat_ns, info.st_mtime_ns, info.st_ctime_ns)
+    return tuple(rows), max_stat_ns
+
+
+def _verify_ttl_seconds():
+    raw = os.environ.get('CORAGENT_PLUGIN_VERIFY_TTL_MS', '60000')
+    if not re.fullmatch(r'(?:0|[1-9]\d*)', raw):
+        raise ValueError('invalid CORAGENT_PLUGIN_VERIFY_TTL_MS')
+    ttl_ms = int(raw)
+    if not 0 <= ttl_ms <= 2_147_483_647:
+        raise ValueError('invalid CORAGENT_PLUGIN_VERIFY_TTL_MS')
+    return ttl_ms / 1000.0
+
+
+def verify_plugin(root):
+    root = lexical_path(root)
+    immutable = root.parent.parent.name == '.versions' and re.fullmatch(r'[a-f0-9]{64}', root.name)
+    if not immutable:
+        return _verify_plugin(root)
+    fingerprint, max_stat_ns = _tree_fingerprint(root)
+    ttl = _verify_ttl_seconds()
+    key = str(root)
+    previous = _VERIFIED.get(key)
+    if (previous and previous[0] == fingerprint
+            and time.monotonic() - previous[1] < ttl
+            and max_stat_ns <= previous[2]):
+        return copy.deepcopy(previous[3])
+    _VERIFIED.pop(key, None)
+    verified = _verify_plugin(root)
+    post_fingerprint, post_max_stat_ns = _tree_fingerprint(root)
+    if (verified['id'] != root.parent.name or verified['digest'] != 'sha256:' + root.name
+            or post_fingerprint != fingerprint):
+        raise ValueError('immutable plugin revision changed during verification')
+    if len(_VERIFIED) >= _MAX_VERIFIED_ENTRIES:
+        _VERIFIED.pop(next(iter(_VERIFIED)))
+    _VERIFIED[key] = (fingerprint, time.monotonic(), time.time_ns(), copy.deepcopy(verified))
+    return verified
 
 
 def describe(plugin):
@@ -40,8 +125,7 @@ def resolve_snapshot(**options):
     return json.loads(encoded) | {'digest': 'sha256:' + hashlib.sha256(encoded.encode()).hexdigest()}
 
 
-def main():
-    request = json.load(sys.stdin)
+def resolve_request(request):
     if request.get('action') == 'verify':
         result = describe(verify_plugin(request['root']))
     elif request.get('action') == 'bind_session':
@@ -91,7 +175,51 @@ def main():
         result = resolve_snapshot(**request.get('options', {}))
     else:
         raise ValueError('unsupported plugin resolver action')
-    print(json.dumps(result, default=str))
+    return result
+
+
+def main():
+    if '--serve' not in sys.argv:
+        print(json.dumps(resolve_request(json.load(sys.stdin)), default=str))
+        return
+    protocol_out = sys.stdout
+    sys.stdout = sys.stderr
+    base_env = dict(os.environ)
+    base_env['PYTHONNOUSERSITE'] = '1'
+    while True:
+        line = sys.stdin.readline(_MAX_SERVE_LINE_BYTES + 1)
+        if not line:
+            break
+        if len(line.encode('utf-8')) > _MAX_SERVE_LINE_BYTES:
+            protocol_out.write(json.dumps({'id': None, 'error': 'plugin resolver request exceeds transport limit'}) + '\n')
+            protocol_out.flush()
+            break
+        if not line.strip():
+            continue
+        identifier = None
+        try:
+            request = json.loads(line)
+            if not isinstance(request, dict) or '_id' not in request:
+                raise ValueError('invalid plugin resolver request')
+            identifier = request.pop('_id')
+            environment = request.pop('_environment', None)
+            if environment is not None:
+                if not isinstance(environment, dict) or any(
+                    not isinstance(k, str) or not isinstance(v, str) for k, v in environment.items()
+                ):
+                    raise ValueError('invalid plugin resolver environment')
+                merged = dict(environment)
+                merged['PYTHONNOUSERSITE'] = '1'
+                os.environ.clear()
+                os.environ.update(merged)
+            result = {'id': identifier, 'result': resolve_request(request)}
+        except Exception as error:
+            result = {'id': identifier, 'error': str(error) or error.__class__.__name__}
+        finally:
+            os.environ.clear()
+            os.environ.update(base_env)
+        protocol_out.write(json.dumps(result, default=str) + '\n')
+        protocol_out.flush()
 
 
 if __name__ == '__main__':

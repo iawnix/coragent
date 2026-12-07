@@ -17,6 +17,9 @@ class ObservationTimeout(Exception):
 
 @contextmanager
 def observation_deadline(seconds):
+    if seconds is None or seconds == 0:
+        yield
+        return
     seconds = float(seconds)
     if not math.isfinite(seconds) or seconds <= 0:
         raise ValueError("observation timeout must be positive and finite")

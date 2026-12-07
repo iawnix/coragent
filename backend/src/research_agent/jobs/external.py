@@ -225,7 +225,7 @@ class ExternalJobPlatform(StagedJobPlatform):
         return {**receipt.metadata["external_request"], "action": action,
                 "scheduler_id": receipt.metadata["scheduler_id"]}
 
-    def status(self, receipt):
+    def _cached_status(self, receipt):
         try:
             self._check_target(receipt.metadata)
         except ValueError as exc:
@@ -247,9 +247,58 @@ class ExternalJobPlatform(StagedJobPlatform):
                     return JobStatus(**{**saved, "state": saved_state})
             except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
                 return JobStatus(receipt.job_id, JobState.UNKNOWN, self.name, error=str(exc))
-        request = self._request(receipt, "status")
+        return None
+
+    def status(self, receipt):
+        cached = self._cached_status(receipt)
+        if cached is not None:
+            return cached
+        return self._status_response(receipt, lambda: self._invoke(self._request(receipt, "status")))
+
+    def statuses(self, receipts):
+        """Optional batch capability; never retry a failed batch as individual queries."""
+        results = [self._cached_status(receipt) for receipt in receipts]
+        pending = [(index, receipt) for index, receipt in enumerate(receipts) if results[index] is None]
+        if not pending:
+            return results
         try:
-            value = self._invoke(request)
+            requests = [self._request(receipt, "status") for _, receipt in pending]
+            # Keep the JSON shell argument below Linux's per-argument bound.
+            # Split read-only batches without imposing a Job count quota.
+            if len(pending) > 1 and (len(pending) > 256 or len(json.dumps(requests).encode()) > 64 * 1024):
+                middle = len(receipts) // 2
+                return self.statuses(receipts[:middle]) + self.statuses(receipts[middle:])
+            if len(pending) > 1 and not hasattr(self, "_status_many_supported"):
+                probe = self._invoke({"schema_version": PROTOCOL, "action": "probe"})
+                self._status_many_supported = "status_many" in probe.get("capabilities", [])
+            if len(pending) == 1 or not self._status_many_supported:
+                for index, receipt in pending:
+                    results[index] = self.status(receipt)
+                return results
+            # Full requests preserve each Job's identity/fingerprint checks.
+            value = self._invoke({"schema_version": PROTOCOL, "action": "status_many",
+                                  "requests": requests})
+            values = value.get("results")
+            if not isinstance(values, list) or len(values) != len(pending):
+                raise ValueError("incomplete external batch status response")
+            for (index, receipt), item in zip(pending, values):
+                results[index] = self._status_response(receipt, lambda item=item: item)
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+            if (isinstance(exc, ExternalHandlerError) and exc.details.get("code") == "response_too_large"
+                    and len(receipts) > 1):
+                middle = len(receipts) // 2
+                return self.statuses(receipts[:middle]) + self.statuses(receipts[middle:])
+            for index, receipt in pending:
+                results[index] = JobStatus(receipt.job_id, JobState.UNKNOWN, self.name, error=str(exc))
+        return results
+
+    def _status_response(self, receipt, fetch):
+        try:
+            value = fetch()
+            if not isinstance(value, dict):
+                raise ValueError("invalid external status response")
+            if isinstance(value.get("error"), dict):
+                raise ExternalHandlerError(value["error"])
             if self._identity(value) != receipt.metadata["scheduler_id"]:
                 raise ValueError("external status identity mismatch")
             raw_state = value.get("state")

@@ -1,3 +1,4 @@
+import { closePluginResolver } from '../resources/plugins.mjs';
 import { codingExecutionContext } from "../tasks/execution-plan.mjs";
 import { loadPi } from "./source.mjs";
 import { createContextManager, contextPolicy, contextInputBudget } from "../context/manager.mjs";
@@ -23,7 +24,7 @@ import { loadProductSkills } from "../resources/skills.mjs";
 import { createCoreTools } from "../tools/registry.mjs";
 import { loadPluginRuntime } from "../plugins/runtime.mjs";
 import { createCoreServices } from "../plugins/core-services.mjs";
-import { bindRuntimeSurface } from '../plugins/session.mjs';
+import { bindRuntimeSurface, readRuntimeSurface } from '../plugins/session.mjs';
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { TODO_CONTEXT as PI_TODO_CONTEXT } from "@earendil-works/chord/context";
 import { createSystemPromptManifest } from "./prompt.mjs";
@@ -65,6 +66,8 @@ export async function createCoRAgentHarness(databasePath, options) {
     let coreTools;
     pluginRuntime = await loadPluginRuntime(loadedSkills.plugins, {
       workspaceRoot: cwd,
+      storeResult: request => commandBridge.execute_command("artifact_register", request),
+      recordedSurface: await readRuntimeSurface(dirname(databasePath), options.extensions.digest),
       dataRoot: process.env.CORAGENT_PLUGIN_DATA_ROOT ?? (process.env.CORAGENT_INSTALL_ROOT ? join(process.env.CORAGENT_INSTALL_ROOT, 'state/plugins') : undefined),
       getTaskBinding: context => taskController.binding(context),
       createCoreServices: invocation => createCoreServices({ ...invocation, tools: coreTools, workspaceId,
@@ -86,7 +89,7 @@ export async function createCoRAgentHarness(databasePath, options) {
       configRoot: process.env.CORAGENT_PLUGIN_CONFIG_ROOT ?? (process.env.CORAGENT_INSTALL_ROOT
         ? join(process.env.CORAGENT_INSTALL_ROOT, "generated/plugins") : undefined),
     });
-    const unavailablePlugins = new Set(pluginRuntime.diagnostics.map(item => item.id));
+    const unavailablePlugins = new Set(pluginRuntime.diagnostics.filter(item => item.state === "unavailable" && !item.server).map(item => item.id));
     if (unavailablePlugins.size) {
       loadedSkills.skills = loadedSkills.skills.filter(skill => !skill.plugin_id || !unavailablePlugins.has(skill.plugin_id));
       const unavailableFiles = new Set(
@@ -109,11 +112,12 @@ export async function createCoRAgentHarness(databasePath, options) {
         .map(plugin => ({ id: plugin.id, name: plugin.name, version: plugin.version, digest: plugin.digest })),
       tools: pluginRuntime.tools.map(tool => ({ name: tool.name, effect: tool.metadata?.effect ?? null })),
       skills: loadedSkills.skills.filter(skill => skill.plugin_id).map(skill => ({ name: skill.name, plugin_id: skill.plugin_id })),
-      diagnostics: combinedDiagnostics.map(item => ({
+      get diagnostics() { return [...loadedSkills.diagnostics, ...pluginRuntime.diagnostics].map(item => ({
+        ...(item.server ? { server: item.server } : {}),
         id: item.id,
         state: item.state ?? "unavailable",
         error: typeof item.error === "string" ? item.error : "Unavailable",
-      })),
+      })); },
     });
     commandBridge = create_python_runtime_bridge({ workspace_root: cwd, workspace_id: workspaceId });
     queryBridge = create_query_runtime_bridge({ workspace_root: cwd, workspace_id: workspaceId });
@@ -182,7 +186,6 @@ export async function createCoRAgentHarness(databasePath, options) {
       } };
     }
     const registry = createRegistry();
-    loadedSkills.diagnostics.push(...pluginRuntime.diagnostics);
     registry.install(defineExtension({ name: "coding-tools", tools:
       await createCodingTools(cwd, async context => {
         const task = await taskController.current(context, { includeExecution: false });
@@ -190,11 +193,13 @@ export async function createCoRAgentHarness(databasePath, options) {
       }),
     }));
     registry.install(defineExtension({ name: "coragent-tools", tools: durableTools }));
-    if (loadedSkills.diagnostics.length) {
-      registry.install(defineExtension({ name: "plugin-diagnostics", sections: [section("unavailable_plugins",
-        () => `Unavailable plugins: ${loadedSkills.diagnostics.map(item => item.id).join(", ")}. Their capabilities are unavailable; use plugin list for diagnostics.`,
-        { tag: false })] }));
-    }
+    registry.install(defineExtension({ name: "plugin-diagnostics", sections: [section("plugin_availability",
+      () => {
+        const degraded = pluginDiagnostics.diagnostics.filter(item => item.state !== "not_connected");
+        if (!degraded.length) return "";
+        return `Plugin availability: ${degraded.map(item => `${item.id}${item.server ? "/" + item.server : ""}: ${item.state}`).join(", ")}. `
+          + "A service being offline does not disable other capabilities in its plugin. Use session plugin diagnostics for current status.";
+      }, { tag: false })] }));
     registry.install(defineExtension({
       name: "coragent-prompt",
       sections: [section("research_agent_system_prompt", () => promptManifest.effective, { tag: false })],
@@ -306,6 +311,7 @@ export async function createCoRAgentHarness(databasePath, options) {
           try { await executionEnvs.cleanup(context); }
           finally {
             const results = await Promise.allSettled([commandBridge.close(), queryBridge.close(), cacheLog?.flush(), pluginRuntime.cleanup()]);
+            await closePluginResolver();
             const errors = results.filter(r => r.status === "rejected").map(r => r.reason);
             if (errors.length === 1) throw errors[0];
             if (errors.length > 1) throw new AggregateError(errors, "Runtime cleanup failed");
@@ -319,6 +325,7 @@ export async function createCoRAgentHarness(databasePath, options) {
     await queryBridge?.close().catch(() => {});
     await harness?.close(PI_TODO_CONTEXT).catch(() => {});
     await pluginRuntime?.cleanup().catch(() => {});
+    await closePluginResolver().catch(() => {});
     await executionEnvs.cleanup(PI_TODO_CONTEXT).catch(() => {});
     await cacheLog?.flush().catch(() => {});
     throw error;

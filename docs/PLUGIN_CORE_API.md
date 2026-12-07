@@ -72,3 +72,29 @@ business receipts; this does not promise exactly-once external effects. The API
 is a contract for trusted in-process plugins, not an OS sandbox. Business event
 subscriptions, arbitrary Brief modification and a new validator-registration
 protocol are outside this version.
+
+
+## Public Python adapters (version 1)
+
+Controller-side plugin scripts can import `research_agent.public` (`API_VERSION = 1`).
+They must not import another plugin's private libraries or Core implementation modules.
+
+- `public.plugins.invoke_plugin_command(plugin_id, command, request, workspace=Path(...))`
+  resolves only declared commands from the session-pinned selection, or current enabled
+  selection outside a session. JSON commands consume stdin and emit stdout; a versioned
+  name is the contract identifier. Failures preserve structured payloads in
+  `PluginCommandError.payload`; interruption/invalid output requires reconciliation.
+- Email declares `email_v1`, accepting `{action, root, ...}`: `check`, `prepare` with
+  a generic `message`, `send` with `request_file`, and `status` with `receipt_ref`.
+  Chemical owns report manifest/event validation; email owns message validation,
+  SMTP and delivery receipts. No implicit source checkout fallback is used.
+- `public.record_delivery_evidence(root, receipt, title=..., receipt_ref=..., identity=...)`
+  journals a fact idempotently and returns any pending projection error. It never sends.
+- `public.execution.settings_from_config`, `resolve_target`, `accept`, and
+  `verify(config, package, directory, target, nodes, timeout, workers=4)` expose
+  effective execution configuration and explicit per-node acceptance. Acceptance
+  uses the package-owned public JSON adapter, separate private candidate configs and
+  ordinary Jobs; it removes candidate credentials and leaves the active config intact.
+
+These controller-side APIs use the caller's OS authority; they do not impersonate
+an invocation-scoped `api.coragent.core` or grant bypasses to Task admission.

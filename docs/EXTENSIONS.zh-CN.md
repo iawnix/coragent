@@ -131,3 +131,21 @@ Python 能力查询都使用原绑定，空插件会话也不会自动获得后�
 源码仓库中的 [`examples/plugins`](../examples/plugins/README.md) 提供可独立打包的
 Skill、进程 Tool/MCP 与 Durable 工厂、调度器适配入口、资源 Provider 最小示例。
 调度器示例未连接真实调度器，会明确拒绝提交，不伪造可用状态。
+
+
+### MCP 可用性与大结果
+
+能力绑定文件 v2 将 MCP 工具契约与实时连接状态分开保存。单个 MCP 服务离线不再
+撤掉同包 Process/Durable 工具、hooks、sections 或 Skill，也不会因此级联禁用依赖插件。
+恢复时按已记录 schema 注册工具；调用时才连接并核对完整接口。接口变化返回
+`plugin_mcp_contract_changed`，不执行调用；离线返回 `service_unavailable`，明确标记
+transient / not_executed。后续调用可重连，已发出的写调用不自动重放，诊断随连接更新。
+首次绑定时没有发现工具的服务，需要新会话才能增加工具。
+
+旧 v1 文件保持原样可读：保留记录的 MCP 工具描述，重连后必须匹配才能执行。
+代码损坏、丢失或本地接口变化仍阻止恢复。凭据在连接时读取，不进入接口契约。
+`optional_requires` 声明操作级可选依赖，不禁用整个插件；chemical 通过 email 声明的
+`email_v1` 公共命令调用邮件服务。
+
+三类插件工具和大型错误统一外溢至受管 Artifact。内联阈值、传输上限、分页与不可变
+版本的校验复用策略见[运行时策略](RUNTIME_POLICIES.zh-CN.md)。

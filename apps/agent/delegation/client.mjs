@@ -24,7 +24,7 @@ export function validateDelegationRequest(operation, params) {
   const extra = {
     submit: ["text"], reply: ["text", "message_id"],
     status: ["message_id", "limit", "cursor"],
-    result: ["message_id", "task_id", "limit", "after_entry"],
+    result: ["message_id", "task_id", "limit", "after_entry", "cursor"],
     cancel: ["message_id", "task_id", "expected_revision", "jobs"],
   };
   for (const key of extra[operation]) allowed.add(key);
@@ -71,7 +71,7 @@ export function createDelegationClient(request) {
             if (!currentWorkspaces.workspaces.some(ws => ws.workspace_id === handle.workspace_id)) throw error;
           }
         }
-        // A deterministic session survives pruned Host request receipts. Read
+        // A deterministic session also reconciles uncertain create outcomes. Read
         // the catalog first; never create a replacement session on retry.
         const { sessions } = await request("session/list", { workspace_id: handle.workspace_id });
         if (!sessions.some(session => session.session_id === handle.session_id)) {
@@ -102,22 +102,12 @@ export function createDelegationClient(request) {
       } else if (operation === "result") {
         const input = await inputStatus(inputId);
         const detail = params.task_id ? await request("monitor/task/read", { ...scope, user_task_id: params.task_id }) : null;
-        const view = await request("session/query", { ...scope, query: "view" });
-        // Return published assistant text only, never reasoning/tool payloads.
-        // These are session messages, not an assertion of task completion.
-        const messages = view.entries.filter(entry => entry.id > (params.after_entry ?? 0)).flatMap(entry => {
-          const text = (entry.model || []).filter(message => message.role === "assistant").map(message => {
-            if (typeof message.content === "string") return message.content;
-            return (message.content || []).filter(block => block.type === "text" && typeof block.text === "string").map(block => block.text).join("\n");
-          }).filter(Boolean).join("\n");
-          return text ? [{ entry_id: entry.id, text }] : [];
-        });
-        const limit = params.limit ?? 50;
-        const page = messages.slice(0, limit);
+        const page = await request("session/query", { ...scope, query: "messages",
+          args: { after_entry: params.after_entry ?? 0, limit: params.limit ?? 50,
+            ...(params.cursor ? { cursor: params.cursor } : {}) } });
         result = { input, task: detail?.task ?? null, research: detail?.research ?? null,
           session_job_ids: detail?.session_job_ids ?? [],
-          messages: page, next_after_entry: messages.length > limit ? page.at(-1).entry_id : null,
-          last_entry: page.at(-1)?.entry_id ?? params.after_entry ?? 0,
+          ...page,
           task_finished: detail ? ["completed", "partial", "cancelled"].includes(detail.task.state) : null,
           task_succeeded: detail ? detail.task.state === "completed" : null };
       } else {

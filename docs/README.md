@@ -13,6 +13,7 @@ reports are retained in Git history rather than used as operating instructions.
 | Install, configure, upgrade and uninstall | [Installation](INSTALLATION.md), [Directory layout](APP_LAYOUT.md) |
 | Terminal, sessions and Monitor | [Terminal](TERMINAL.md) |
 | Calls from other agents, asynchronous delegation and JSON CLI | [Agent delegation](AGENT_DELEGATION.md) |
+| Observation capacity, timeout semantics and recovery | [Runtime policies](RUNTIME_POLICIES.md) |
 | Phone connection and client contract | [CoRAgent Link](CORAGENT_LINK.md), [Phone protocol (Chinese)](PHONE_PROTOCOL.zh-CN.md) |
 | Models, credentials and context capacity | [Model configuration](MODEL_COMPATIBILITY.md) |
 | Scientific methods and supported scope | [Scientific operations](SCIENTIFIC_CAPABILITIES_OPERATIONS.md), [Capability inventory](../packs/chemical/method-selection/references/capabilities.md) |

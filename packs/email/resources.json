@@ -11,7 +11,8 @@
     "email/scripts/notify_lib/configuration.py": "sha256:c767d7804cd47d1d05dccbebc66dc7245c5f28c69387c8af185db819d02fc753",
     "email/scripts/notify_lib/delivery.py": "sha256:5fb144988fdf83b94088f263199abb4eef9cef1909c6265e3e8ae35dc10450e0",
     "email/scripts/notify_lib/errors.py": "sha256:7dc09f5a7ed33bcf17deac92ee1b0a0e4261382e15ab19845b231eb3b8551d12",
+    "email/scripts/public_command.py": "sha256:f9c449df25e2ce3dfeccd8a12e4797ec1ba56f69a93e5d9bc053b610eea0a9e7",
     "email/scripts/tool.py": "sha256:53d7d155d1c424fcbdd673be92cf7e81d00fe025eefe87ac805635950ba91f87",
-    "plugin.json": "sha256:f9fd4eb389669e08ac88be3dac2aeafb52092b743084f3c212f5656a1f0eee61"
+    "plugin.json": "sha256:d7c189feac38fac680fe1f64043055f93c899b45ec659744cbff1bc016cf5a48"
   }
 }

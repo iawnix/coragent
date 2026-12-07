@@ -32,7 +32,7 @@ Research Memory 仍然共享。需要文件隔离时使用不同工作区。不�
 
 同一个委托重复 `submit` 会使用同一个会话和同一份 Pi 输入回执；同键但不同文本会被拒绝。
 网络断线或响应丢失后，用原参数重试，或先调用 `status`。不要自动换新键。
-`--timeout-ms` 默认 30000，范围 1–300000，是每次 Host RPC 超时，不是研究任务期限；
+`--timeout-ms` 默认 30000，范围 1–2147483647，是每次 Host RPC 超时，不是研究任务期限；
 客户端退出或超时不会取消后台任务。Host 返回 `request_uncertain` 时应查询状态并排查启动问题，
 不要无条件循环重试。CLI 不自动重试任何写操作。
 
@@ -64,10 +64,16 @@ coragent agent result --workspace reaction-a --request-id study-001 --task-id TA
 `task_succeeded` 仅对 `completed` 为 true；未指定任务时两个字段都为 null。
 任务缺失、查询失败会报错，不降级成“已完成”。状态和记录是依次读取的观察值，不是原子快照。
 
-消息默认每页最多 50 个条目，可用 `--limit`（1–100）调整；`next_after_entry` 非 null 时作为
-下一页的 `--after-entry`。追踪后续新消息可保存 `last_entry`。任务列表和消息分页使用不同游标。
-当前实现从 Host 获取会话 view 再筛选文字，仍受 Host 单帧 16 MiB 上限约束；极大历史需要
-先在会话中压缩，或直接通过研究记录和 Files API 获取交付物。
+消息在 Worker 内、IPC 传输前分页，每页不超过 512 KiB，默认最多 50 个片段，
+可用 `--limit`（1–100）调整。将 `next_cursor` 作为下一页的 `--cursor`，直到返回 null。
+超长消息会跨页；相同 `entry_id` 的片段按 `offset`（UTF-16 单元）顺序拼接，
+`complete` 表示消息是否完整。保存 `last_entry`，用 `--after-entry` 追踪后续新消息。
+`next_after_entry` 只记录已经完整返回的条目，消息尚未读完时不能代替游标。
+任务列表和消息使用不同游标。消息被修改或压缩会返回 `message_page_changed`，
+应从最后完整拼接的条目重新读取。仅返回助手公开文字。指定任务及研究记录属于另外的查询，
+仍遵循原有传输大小限制。
+
+回执保留、监控容量、恢复及等待超时与执行取消的区别，见[运行时策略](RUNTIME_POLICIES.zh-CN.md)。
 
 ## 补充与取消
 

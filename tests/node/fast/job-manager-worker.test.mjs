@@ -127,7 +127,7 @@ test("observation limits are global and per platform, with interleaved workspace
   const controller = new AbortController();
   const started = [];
   const pending = new Map();
-  const scheduler = createObservationScheduler({ signal: controller.signal, intervalMs: Infinity, concurrency: 2,
+  const scheduler = createObservationScheduler({ signal: controller.signal, intervalMs: Infinity, concurrency: 2, endpointConcurrency: 1,
     observe(item) {
       started.push(item.monitor_id);
       const operation = deferred();
@@ -138,7 +138,7 @@ test("observation limits are global and per platform, with interleaved workspace
   });
   scheduler.update([
     { workspace: "/a", monitor_id: "a1", platform: "Com30/qrun" },
-    { workspace: "/a", monitor_id: "a2", platform: "Com30/slurm" },
+    { workspace: "/a", monitor_id: "a2", platform: "Com30/qrun" },
     { workspace: "/b", monitor_id: "b1", platform: "FEDCluster/tri" },
     { workspace: "/b", monitor_id: "b2", platform: "Other/qrun" },
   ]);
@@ -146,7 +146,7 @@ test("observation limits are global and per platform, with interleaved workspace
   assert.deepEqual(started, ["a1", "b1"]);
   pending.get("b1").resolve({});
   await settled();
-  // a2 shares the still occupied Com30 slot despite its different scheduler.
+  // a2 shares the same endpoint and waits for its configured single slot.
   assert.deepEqual(started, ["a1", "b1", "b2"]);
   pending.get("a1").resolve({});
   await settled();
@@ -191,7 +191,7 @@ test("a newly discovered workspace joins an existing platform backlog without re
   const existing = Array.from({ length: 4 }, (_, index) => ({
     workspace: "/existing", monitor_id: `a${index + 1}`, platform: "Com30/qrun",
   }));
-  const scheduler = createObservationScheduler({ signal: controller.signal, intervalMs: Infinity,
+  const scheduler = createObservationScheduler({ signal: controller.signal, intervalMs: Infinity, concurrency: 1,
     observe(item) {
       started.push(item.monitor_id);
       const operation = deferred();
@@ -208,7 +208,7 @@ test("a newly discovered workspace joins an existing platform backlog without re
     await settled();
     assert.deepEqual(started, ["a1", "a2"]);
 
-    const updated = [...existing, { workspace: "/new", monitor_id: "b1", platform: "Com30/slurm" }];
+    const updated = [...existing, { workspace: "/new", monitor_id: "b1", platform: "Com30/qrun" }];
     scheduler.update(updated);
     pending.get("a2").resolve({});
     await settled();
@@ -262,8 +262,8 @@ test("slow observations and a pending session do not block another session's del
         { monitor_id: "fast", platform: "FEDCluster/tri" },
       ] };
       if (command === "tick") {
-        assert.deepEqual(args.slice(2), ["--timeout-seconds", "30"]);
-        return args[1] === "slow" ? slow.promise : { monitors: [{ monitor_id: "fast" }] };
+        assert.deepEqual(args.slice(2), ["--timeout-seconds", "0"]);
+        return JSON.parse(args[1])[0] === "slow" ? slow.promise : { monitors: [{ monitor_id: "fast" }] };
       }
       if (command === "pending") return { deliveries };
       if (command === "health") return {};

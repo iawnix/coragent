@@ -5,6 +5,21 @@ This file records user-visible changes. Current architecture is documented in
 
 ## Unreleased
 
+- Harden cross-layer plugin boundaries, fault isolation, and scale policies:
+  - Isolate per-MCP-server startup/call failures from sibling capabilities and decouple
+    immutable session interface contracts (`coragent-session-capabilities/2`) from
+    transient service availability so offline MCP servers never block old session recovery.
+  - Introduce the versioned controller-side Python adapter surface (`research_agent.public`)
+    and declared plugin JSON commands (`email_v1`), removing all cross-plugin private
+    imports (`notify_lib`) and Core/installer internal imports from `packs/` (enforced
+    by `tools/lint_architecture.py`).
+  - Add a persistent Python plugin resolver (`plugin-resolver.mjs` / `plugin_snapshot.py --serve`)
+    with immutable-revision stat-fingerprint caching and configurable runtime policies
+    (`docs/RUNTIME_POLICIES.md`), plus worker message pagination (`message-page.mjs`),
+    durable request receipts, and adaptive worker/job observation recovery.
+  - Unify large plugin result handling (`results.mjs` + `envelope.mjs`) across Process,
+    Durable, and MCP tools via bounded artifact references (`coragent-plugin-result-reference/1`)
+    while preserving trusted error envelopes and uncertain-write semantics.
 - Add Agent2Agent delegation protocol (`apps/agent/delegation/` and `coragent delegate`),
   Plugin Core public API (`coragent.core.*`) with hardened nested hooks and reference
   plugin example, and align cross-layer schemas, transports, plugin manifests, and docs.

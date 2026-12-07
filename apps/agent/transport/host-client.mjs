@@ -148,7 +148,7 @@ export function createRpcPeer(socket, { requestTimeoutMs = 45_000, onRequest } =
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         pending.delete(id);
-        reject(protocolError("request_timeout", `Host request timed out: ${method}`, true));
+        reject(Object.assign(protocolError("request_timeout", `Stopped waiting for Host request: ${method}; execution may continue; inspect its receipt before retrying`, true), { action_outcome: "unknown", retry_safe: false }));
       }, timeoutMs);
       timer.unref?.();
       pending.set(id, { resolve, reject, timer });

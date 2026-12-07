@@ -38,7 +38,7 @@ CoRAgent 使用唯一的 Pi Harness。目录按运行职责与发行阶段划分
 
 ## Python 内部
 
-`application/` 分派命令并协调研究记录、作业和文件证据。`research/` 保存研究对象和查询视图，不能依赖执行或应用协调层。`jobs/` 管理通用计算执行，科学方法与解析器归各自 Skill。`artifacts/` 保存固定文件及来源。
+`application/` 分派命令并协调研究记录、作业和文件证据。`research/` 保存研究对象和查询视图，不能依赖执行或应用协调层。`jobs/` 管理通用计算执行，科学方法与解析器归各自 Skill。`artifacts/` 保存固定文件及来源。`public/` 暴露版本化的控制端插件适配接口（`research_agent.public`），避免插件脚本直接导入 Core 内部模块或安装器代码。
 
 `configuration/` 解析和校验配置、解析凭据引用。`bootstrap/` 处理安装布局、运行环境与启动。`foundation/` 只保存文件 IO、事务、协议标识及路径安全。基础模块不依赖上层业务；后端不导入应用入口、安装器、构建器或开发工具。
 

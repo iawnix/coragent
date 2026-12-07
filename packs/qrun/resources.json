@@ -5,6 +5,6 @@
     "qrun/SKILL.md": "sha256:38b69c9427e7ffdd4d9d4f2785161bbb0a7f39d58a6615d8bf25e64d8d2f81bf",
     "qrun/SKILL.zh-CN.md": "sha256:e9c952a5c3248534f3e8a7d9330be373d97ce4bf99781ea4214117296c40a570",
     "scripts/provider.py": "sha256:751e1f9c8c6b9b9040a1abc682bb6748e5aafd1f9eb0af767928932912b3d498",
-    "scripts/qrun.py": "sha256:dc950a086d660fccf431b33fdbd999f489c7ceb1b1dad928e762f7872374369f"
+    "scripts/qrun.py": "sha256:2867061ba0d29ebdea0d6d44a3e69780b9919973fb67b20d634bbc7d71621b23"
   }
 }

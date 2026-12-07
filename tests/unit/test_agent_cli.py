@@ -56,3 +56,13 @@ def test_remote_command_keeps_direct_ssh_transport(monkeypatch):
     assert command[command.index("--remote-host") + 1] == "compute"
     ssh_opts = [command[i + 1] for i, tok in enumerate(command) if tok == "--ssh-option"]
     assert ssh_opts == ["-i", "/path/key"]
+
+
+def test_result_cursor_and_long_rpc_wait_are_forwarded(monkeypatch):
+    monkeypatch.setattr(launcher, "_node_binary", lambda: "/node")
+    args = agent_cli.parse_arguments(["result", "--workspace", "work", "--request-id", "key",
+                                      "--cursor", "opaque-page", "--timeout-ms", "900000"])
+    command = agent_cli.build_agent_command(SimpleNamespace(package_root=Path("/package")),
+        agent_cli.connection_request(args), args, socket_path=Path("/host.sock"))
+    assert command[command.index("--cursor") + 1] == "opaque-page"
+    assert command[command.index("--timeout-ms") + 1] == "900000"

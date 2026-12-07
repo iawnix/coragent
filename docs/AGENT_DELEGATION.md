@@ -39,7 +39,7 @@ workspace and session while recovery is needed.
 Repeating submit reuses the same session and Pi input receipt. Reusing a key with
 different text fails. After disconnection or a lost response, repeat the original
 parameters or query status; do not automatically choose a new key.
-`--timeout-ms` defaults to 30000 (range 1–300000) and applies to each Host RPC,
+`--timeout-ms` defaults to 30000 (range 1–2147483647) and applies to each Host RPC,
 not to the research lifetime. Client exit/timeouts do not cancel background work.
 On `request_uncertain`, inspect status and startup health instead of retrying
 blindly. The CLI never automatically retries writes.
@@ -74,12 +74,19 @@ tasks; `task_succeeded` is true only for completed tasks. Both are null without 
 task selection. Missing tasks/query failures are errors, never successful
 completion. The sequential observations are not an atomic snapshot.
 
-Messages default to 50 entries per page (`--limit` 1–100 overrides). Pass a non-null
-`next_after_entry` as `--after-entry` for another page; save `last_entry` when
-polling for new messages. Task and message cursors are different. The adapter
-currently reads the Host view before filtering text, so the Host's 16 MiB frame
-limit still applies. Very large histories require session compaction or direct
-research/Files queries to obtain deliverables.
+Messages default to 50 chunks per page (`--limit` 1–100 overrides). Paging runs
+inside the Worker before IPC; each message page is bounded to 512 KiB. Pass
+`next_cursor` as `--cursor` until it is null. A message can span pages: concatenate
+chunks with the same `entry_id` in `offset` order (UTF-16 code units); `complete`
+marks its final chunk. Save `last_entry` to poll for subsequent messages using
+`--after-entry`. `next_after_entry` tracks fully emitted entries only; it cannot
+replace the cursor while a message is incomplete. Task and message cursors differ.
+A changed/compacted message returns `message_page_changed`; restart from your last
+fully assembled entry. Only published assistant text is returned. Selected task
+and research records are separate queries and retain their existing transport limits.
+
+See [runtime policies](RUNTIME_POLICIES.md) for retention, observation capacity,
+recovery, and the distinction between wait timeout and execution cancellation.
 
 ## Reply and cancel
 

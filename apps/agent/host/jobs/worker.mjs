@@ -1,3 +1,4 @@
+import { jobPolicy } from "../../platform/runtime-policy.mjs";
 import { execFile } from "node:child_process";
 import { createWorkspaceCatalog } from "../workspaces.mjs";
 import { lstat, mkdir, readFile, realpath, rename, writeFile } from "node:fs/promises";
@@ -11,8 +12,7 @@ import { createObservationScheduler, firstSessionBatches, interleaveWorkspaces, 
 const executeFile = promisify(execFile);
 import { packageRoot } from "../../platform/resources.mjs";
 const python = process.env.CORAGENT_PYTHON || "python3";
-const OBSERVATION_TIMEOUT_SECONDS = 30;
-const WORKER_CONCURRENCY = 4;
+
 
 // Job Manager only wakes the owning Agent; notification decisions belong to email Skill.
 export async function deliverJobEvent({ workspace, delivery, deliveries = [delivery], runJson, sendWake, onDelivered }) {
@@ -111,6 +111,7 @@ export async function runJobWorker(options, signal) {
 
 /** Observation and delivery share durable records, but never await each other's work. */
 export async function runJobWorkerLoops(options, signal, { listWorkspaces, runJson, sendWake, publishHealth }) {
+  const policy = options.policy ?? jobPolicy();
   const controller = new AbortController();
   signal = AbortSignal.any([signal, controller.signal]);
   const executeJson = runJson;
@@ -133,19 +134,21 @@ export async function runJobWorkerLoops(options, signal, { listWorkspaces, runJs
     health.last_observation_error = messages(observationErrors).join("; ") || null;
     health.last_delivery_error = messages(deliveryErrors).join("; ") || null;
     health.last_error = [health.last_observation_error, health.last_delivery_error].filter(Boolean).join("; ") || null;
-    const snapshot = { ...health, updated_at: new Date().toISOString() };
+    const snapshot = { ...health, policy, scheduling: scheduler.metrics(), updated_at: new Date().toISOString() };
     // Both loops publish to one file; serialize its atomic rename.
     healthWrite = healthWrite.catch(() => {}).then(() => publishHealth(snapshot));
     return healthWrite;
   };
   const scheduler = createObservationScheduler({ signal, intervalMs: options.once ? Infinity : options.intervalMs,
-    concurrency: WORKER_CONCURRENCY,
-    observe: item => runJson("tick", item.workspace,
-      ["--monitor-id", item.monitor_id, "--timeout-seconds", String(OBSERVATION_TIMEOUT_SECONDS)]),
+    concurrency: policy.concurrency, endpointConcurrency: policy.endpointConcurrency,
+    batchSize: policy.batchSize, backoffMaxMs: policy.backoffMaxMs,
+    observeBatch: items => runJson("tick", items[0].workspace,
+      ["--monitor-ids", JSON.stringify(items.map(item => item.monitor_id)),
+        "--timeout-seconds", String(policy.observationTimeoutSeconds)]),
     onResult(item, result, error) {
       if (signal.aborted) return;
       const errors = error ? [monitorCommandError(error)] : [
-        ...(result.registration_errors || []), ...(result.monitors || []).map(row => row.error).filter(Boolean)];
+        ...(result.registration_errors || []), ...(result.monitors || []).filter(row => row.monitor_id === item.monitor_id).map(row => row.error).filter(Boolean)];
       const key = JSON.stringify([item.workspace, item.monitor_id]);
       if (!observationKeys.has(key)) return;
       recordErrors(observationErrors, item.workspace, `monitor:${item.monitor_id}`, errors);
@@ -157,6 +160,7 @@ export async function runJobWorkerLoops(options, signal, { listWorkspaces, runJs
         health.last_successful_poll = health.last_successful_observation;
         observedSincePoll.clear();
       }
+      return !errors.length;
     },
   });
   const observeLoop = async () => {
@@ -168,7 +172,7 @@ export async function runJobWorkerLoops(options, signal, { listWorkspaces, runJs
         for (const root of inventory.keys()) if (!roots.has(root)) inventory.delete(root);
         for (const [key, row] of observationErrors) if (row.workspace && !roots.has(row.workspace)) observationErrors.delete(key);
         recordErrors(observationErrors, null, "catalog", []);
-        await mapConcurrent(workspaces, WORKER_CONCURRENCY, async ({ source_root: workspace }) => {
+        await mapConcurrent(workspaces, policy.inventoryConcurrency, async ({ source_root: workspace }) => {
           if (signal.aborted) return;
           try {
             const result = await runJson("observations", workspace);
@@ -198,7 +202,7 @@ export async function runJobWorkerLoops(options, signal, { listWorkspaces, runJs
         const roots = new Set(workspaces.map(row => row.source_root));
         for (const [key, row] of deliveryErrors) if (row.workspace && !roots.has(row.workspace)) deliveryErrors.delete(key);
         recordErrors(deliveryErrors, null, "catalog", []);
-        const batches = (await mapConcurrent(workspaces, WORKER_CONCURRENCY, async ({ source_root: workspace }) => {
+        const batches = (await mapConcurrent(workspaces, policy.inventoryConcurrency, async ({ source_root: workspace }) => {
           if (signal.aborted) return [];
           try {
             const pending = await runJson("pending", workspace);
@@ -214,7 +218,7 @@ export async function runJobWorkerLoops(options, signal, { listWorkspaces, runJs
             return [];
           }
         })).flat();
-        await mapConcurrent(interleaveWorkspaces(batches), WORKER_CONCURRENCY, async ({ workspace, deliveries }) => {
+        await mapConcurrent(interleaveWorkspaces(batches), policy.deliveryConcurrency, async ({ workspace, deliveries }) => {
           if (signal.aborted) return;
           let errors;
           try {
@@ -224,7 +228,7 @@ export async function runJobWorkerLoops(options, signal, { listWorkspaces, runJs
           catch (error) { errors = [monitorCommandError(error)]; }
           recordErrors(deliveryErrors, workspace, `session:${deliveries[0].session_id}`, errors);
         });
-        await mapConcurrent(workspaces, WORKER_CONCURRENCY, async ({ source_root: workspace }) => {
+        await mapConcurrent(workspaces, policy.inventoryConcurrency, async ({ source_root: workspace }) => {
           if (signal.aborted) return;
           const errors = [...observationErrors.values(), ...deliveryErrors.values()]
             .filter(row => row.workspace === workspace).map(row => row.message);
@@ -264,9 +268,10 @@ async function writeHealth(stateRoot, value) {
 
 async function runJobManagerJson(command, workspace, extra = [], signal) {
   if (signal?.aborted) throw signal.reason ?? new Error("aborted");
+  const seconds = Number(extra[extra.indexOf("--timeout-seconds") + 1]) || 0;
   const operation = executeFile(python, [join(packageRoot, "apps/cli/job_manager.py"), command, "--root", workspace, ...extra], {
     cwd: workspace, env: { ...process.env, PYTHONNOUSERSITE: "1" }, maxBuffer: 8 * 1024 * 1024,
-    timeout: command === "tick" ? (OBSERVATION_TIMEOUT_SECONDS + 5) * 1000 : 10_000, killSignal: "SIGTERM", signal });
+    timeout: command === "tick" ? (seconds ? (seconds + 5) * 1000 : 0) : 10_000, killSignal: "SIGTERM", signal });
   // AbortSignal rejects execFile before Python's SIGTERM cleanup has completed.
   const closed = new Promise(resolvePromise => {
     if (operation.child.exitCode !== null || operation.child.signalCode !== null) resolvePromise();
@@ -320,6 +325,7 @@ function monitorCommandError(error) {
 }
 function errorMessage(error) { return error instanceof Error ? error.message : String(error); }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const policy = options.policy ?? jobPolicy();
   const controller = new AbortController();
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.once(signal, () => controller.abort());
   try { await runJobWorker(parseJobWorkerArguments(process.argv.slice(2)), controller.signal); }

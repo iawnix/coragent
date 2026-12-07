@@ -1,3 +1,4 @@
+import { jobPolicy } from "../../platform/runtime-policy.mjs";
 /** Interleave workspaces before applying the shared observation limits. */
 export function interleaveWorkspaces(items) {
   const groups = new Map();
@@ -15,39 +16,80 @@ export function interleaveWorkspaces(items) {
   return result;
 }
 
-/** A slow target occupies its own slot, without holding up another poll cycle. */
-export function createObservationScheduler({ observe, onResult, signal, intervalMs, concurrency = 4, now = Date.now }) {
-  const entries = new Map();
-  const running = new Map();
-  const platforms = new Set();
-  let queue = [];
-  let stopped = false;
-  const keyOf = (item) => JSON.stringify([item.workspace, item.monitor_id]);
-  const platformOf = (item) => item.platform.split("/")[0];
-  const pump = () => {
-    while (!stopped && !signal.aborted && running.size < concurrency) {
-      const index = queue.findIndex(key => {
-        const entry = entries.get(key);
-        return entry.due <= now() && !running.has(key) && !platforms.has(platformOf(entry.item));
-      });
-      if (index === -1) break;
-      const [key] = queue.splice(index, 1);
-      queue.push(key);
-      const entry = entries.get(key);
-      const platform = platformOf(entry.item);
-      platforms.add(platform);
-      const operation = Promise.resolve().then(() => observe(entry.item)).then(
-        result => onResult(entry.item, result, null),
-        error => onResult(entry.item, null, error),
-      ).finally(() => {
-        entry.due = now() + intervalMs;
-        running.delete(key);
-        platforms.delete(platform);
-        pump();
-      });
-      running.set(key, operation);
+/** Capacity counts observation requests; each request may carry several Jobs. */
+export function createObservationScheduler({ observe, observeBatch, onResult, signal, intervalMs,
+  concurrency = jobPolicy().concurrency, endpointConcurrency = concurrency, batchSize = 1, backoffMaxMs = 300_000, now = Date.now }) {
+  const entries = new Map(), running = new Map(), endpoints = new Map();
+  const operations = new Set();
+  let queue = [], stopped = false, timer;
+  const totals = { completed: 0, errors: 0, last_latency_ms: null, max_wait_ms: 0 };
+  const keyOf = item => JSON.stringify([item.workspace, item.monitor_id]);
+  const endpointOf = item => item.endpoint ?? item.platform;
+  const finish = (entry, result, error) => {
+    let healthy = false;
+    try { healthy = onResult(entry.item, result, error) !== false && !error; }
+    finally {
+      // Even a failing result consumer must release capacity and back off.
+      entry.failures = healthy ? 0 : entry.failures + 1;
+      if (!healthy) totals.errors++;
+      totals.completed++;
+      if (healthy) entry.lastObserved = now();
+      entry.due = now() + (healthy ? intervalMs : Math.max(intervalMs,
+        Math.min(backoffMaxMs, intervalMs * 2 ** Math.min(entry.failures, 20))));
     }
   };
+  const pump = () => {
+    clearTimeout(timer);
+    while (!stopped && !signal.aborted && operations.size < concurrency) {
+      const index = queue.findIndex(key => {
+        const entry = entries.get(key);
+        return entry.due <= now() && !running.has(key)
+          && (endpoints.get(endpointOf(entry.item)) || 0) < endpointConcurrency;
+      });
+      if (index === -1) break;
+      const first = entries.get(queue[index]), endpoint = endpointOf(first.item);
+      const keys = queue.filter(key => {
+        const entry = entries.get(key);
+        return !running.has(key) && entry.due <= now() && endpointOf(entry.item) === endpoint
+          && entry.item.workspace === first.item.workspace;
+      }).slice(0, observeBatch ? batchSize : 1);
+      const selected = new Set(keys);
+      queue = [...queue.filter(key => !selected.has(key)), ...keys];
+      const batch = keys.map(key => entries.get(key));
+      const started = now();
+      for (const [i, entry] of batch.entries()) {
+        totals.max_wait_ms = Math.max(totals.max_wait_ms, started - entry.due);
+        running.set(keys[i], entry);
+      }
+      endpoints.set(endpoint, (endpoints.get(endpoint) || 0) + 1);
+      const operation = Promise.resolve().then(() => observeBatch
+        ? observeBatch(batch.map(entry => entry.item)) : observe(first.item)).then(
+        result => { for (const entry of batch) { try { finish(entry, result, null); } catch { /* Failed consumer is backed off. */ } } },
+        error => { for (const entry of batch) { try { finish(entry, null, error); } catch { /* Failed consumer is backed off. */ } } },
+      ).finally(() => {
+        totals.last_latency_ms = now() - started;
+        for (const key of keys) running.delete(key);
+        if (endpoints.get(endpoint) === 1) endpoints.delete(endpoint);
+        else endpoints.set(endpoint, endpoints.get(endpoint) - 1);
+        operations.delete(operation);
+        pump();
+      });
+      // Callback failure must not cause an unhandled rejection.
+      operation.catch(() => {});
+      operations.add(operation);
+    }
+    if (!stopped && !signal.aborted && operations.size < concurrency) {
+      const next = queue.map(key => entries.get(key)).filter(entry => !running.has(keyOf(entry.item))
+        && (endpoints.get(endpointOf(entry.item)) || 0) < endpointConcurrency)
+        .reduce((due, entry) => Math.min(due, entry.due), Infinity);
+      if (Number.isFinite(next)) {
+        timer = setTimeout(pump, Math.max(1, Math.min(2_147_483_647, next - now())));
+        timer.unref?.();
+      }
+    }
+  };
+  const stop = () => { stopped = true; clearTimeout(timer); };
+  signal.addEventListener("abort", stop, { once: true });
   return {
     update(items) {
       const ordered = interleaveWorkspaces(items);
@@ -57,15 +99,22 @@ export function createObservationScheduler({ observe, onResult, signal, interval
       for (const item of ordered) {
         const key = keyOf(item);
         if (entries.has(key)) entries.get(key).item = item;
-        else { entries.set(key, { item, due: 0 }); queue.push(key); }
+        else { entries.set(key, { item, due: now(), failures: 0, lastObserved: now() }); queue.push(key); }
       }
-      // Admit new workspaces into the current rotation while preserving each
-      // workspace's remaining order, including Jobs already moved to its tail.
       queue = interleaveWorkspaces(queue.map(key => entries.get(key).item)).map(keyOf);
       pump();
     },
-    async drain() { while (running.size) await Promise.allSettled([...running.values()]); },
-    stop() { stopped = true; },
+    metrics() {
+      const waiting = [...entries].filter(([key]) => !running.has(key)).map(([, entry]) => entry);
+      return { ...totals, concurrency, endpoint_concurrency: endpointConcurrency, batch_size: batchSize,
+        running_requests: operations.size, running_jobs: running.size, total_jobs: entries.size,
+        queued_jobs: waiting.filter(entry => entry.due <= now()).length,
+        backoff_jobs: waiting.filter(entry => entry.failures && entry.due > now()).length,
+        oldest_wait_ms: waiting.reduce((age, entry) => Math.max(age, now() - entry.due), 0),
+        oldest_observation_age_ms: [...entries.values()].reduce((age, entry) => Math.max(age, now() - entry.lastObserved), 0) };
+    },
+    async drain() { while (operations.size) await Promise.allSettled([...operations]); },
+    stop() { stop(); signal.removeEventListener("abort", stop); },
   };
 }
 

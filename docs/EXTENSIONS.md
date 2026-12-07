@@ -78,6 +78,9 @@ and identity hash, remain within 64 characters, and distinguish punctuation.
 Execution catalog IDs begin with `<plugin>.`; environment bindings use
 `PLATFORM/ENTRY:<plugin>.<recipe>`. `requires` maps dependency names to exact versions
 or `*`; missing versions and cycles make dependent plugins unavailable.
+`optional_requires` documents operation-specific dependencies without disabling the
+whole plugin. The consumer resolves a versioned public command at invocation time;
+chemical declares email as optional and requires the `email_v1` command for delivery.
 
 `resources.json` uses `coragent-resources/1`; `files` contains SHA-256 hashes of every
 file except the inventory itself, including `plugin.json` and `mcp.json`. Symlinks,
@@ -190,7 +193,7 @@ Missing/corrupt records, changed code, missing revisions, and runtime tool or
 section interface drift fail recovery of that session explicitly. Other sessions
 remain usable. There is no migration from an old database lacking these records:
 restore a matching backup or start a new session. A failed plugin at first startup
-is recorded as unavailable; changing that selection also requires a new session.
+has no bound tools; adding those capabilities requires a new session.
 Development directories modified in place cannot restore the old revision; use
 installed immutable packages for persistent sessions. Unreferenced revisions
 can be reclaimed explicitly via `install.sh plugin gc [--dry-run]`, which
@@ -213,3 +216,25 @@ retry. Reconcile with the service before explicitly retrying.
 Source-only, independently packaged starters are in
 [`examples/plugins`](../examples/plugins/README.md): Skill, process Tool/MCP and
 Durable factory, scheduler adapter, and owned resource Provider.
+
+
+### MCP availability and large results
+
+Capability sidecar version 2 records MCP tool contracts separately from live health.
+A service connection failure does not remove the same plugin's process/Durable tools,
+hooks, sections or Skills, and does not make its dependants unavailable. Recovery
+registers the recorded MCP tools without requiring a live connection. The first call
+connects and checks the complete interface; a changed interface returns
+`plugin_mcp_contract_changed` before dispatch. Offline calls return
+`service_unavailable` with transient, not-executed status. Subsequent invocations may
+reconnect; dispatched writes are never automatically replayed. Diagnostics are live.
+A service that supplied no tools at first binding needs a new session to expose tools.
+
+Version 1 sidecars remain readable without rewriting their contract: missing MCP
+tools retain their descriptors, and reconnect must match those descriptors before
+execution. Missing or corrupt code and local interface changes still fail recovery.
+Credentials are read on reconnect and never persisted in the interface contract.
+
+All plugin tool kinds share managed Artifact overflow, including errors. See
+[runtime policies](RUNTIME_POLICIES.md) for inline versus transport limits, paging
+and immutable-revision validation reuse.

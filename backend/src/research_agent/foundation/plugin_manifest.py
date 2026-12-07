@@ -32,7 +32,7 @@ def normalize_manifest(value):
         raise ValueError('invalid plugin extensions')
     host = extensions.get(NAMESPACE, {})
     if set(host) - {'api', 'display_name', 'skills', 'execution', 'environments', 'config_sections',
-                    'tools', 'commands', 'providers', 'adapters', 'durable', 'requires', 'resources', 'mcp_policy', 'mcp_config'}:
+                    'tools', 'commands', 'providers', 'adapters', 'durable', 'requires', 'optional_requires', 'resources', 'mcp_policy', 'mcp_config'}:
         raise ValueError('unsupported CoRAgent capability declaration')
     if type(host.get('api', 1)) is not int or host.get('api', 1) != 1:
         raise ValueError('plugin requires an unsupported core API')

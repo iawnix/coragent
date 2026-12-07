@@ -72,3 +72,26 @@ export default host => ({
 
 本 API 规范受信插件的访问方式，不把进程内 JavaScript 变成系统沙箱。
 插件事件订阅、任意 Brief 修改以及新的验收器注册协议不属于本版本。
+
+
+## 公共 Python 适配接口（v1）
+
+控制端插件脚本可使用 `research_agent.public`，`API_VERSION = 1`：
+
+- `public.plugins.invoke_plugin_command(plugin_id, command, request, workspace=Path(...))`
+  只解析会话固定版本的已声明命令；会话外使用当前启用版本。命令名携带协议版本，
+  stdin/stdout 传输 JSON。`PluginCommandError.payload` 保留结构化失败信息；中断或
+  无效响应要求核对状态，不自动重试。
+- email 声明 `email_v1`，接受 `{action, root, ...}`：`check`、带 `message` 的
+  `prepare`、带 `request_file` 的 `send`、带 `receipt_ref` 的 `status`。
+  chemical 保留报告清单与事件校验；email 负责通用邮件校验、SMTP 和交付回执。
+  不再猜测源码目录或导入对方私有库。
+- `public.record_delivery_evidence(root, receipt, title=..., receipt_ref=..., identity=...)`
+  幂等记录交付事实，返回待修复的投影错误；不会发送邮件。
+- `public.execution.settings_from_config`、`resolve_target`、`accept` 与
+  `verify(config, package, directory, target, nodes, timeout, workers=4)` 提供有效配置和
+  节点验收。通过安装包拥有的公共 JSON 适配入口使用普通 Job，独立候选配置验证后
+  删除凭据文件，不修改活动配置。
+
+这些控制端接口使用调用进程的操作系统权限，不替代调用期的 `api.coragent.core`
+权限与 Task 准入检查。插件不应导入 Core 实现模块、安装器私有模块或其他插件私有库。

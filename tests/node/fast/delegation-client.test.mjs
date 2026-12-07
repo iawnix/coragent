@@ -1,3 +1,4 @@
+import { messagePage } from "../../../apps/agent/runtime/message-page.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -38,12 +39,15 @@ function fixture() {
     if (method === "monitor/overview") return { task: { state: "waiting" }, execution: { state: "idle" } };
     if (method === "monitor/tasks") return { items: [{ user_task_id: "task-1", state: "waiting", revision: 4 }], next_cursor: "page-two" };
     if (method === "monitor/task/read") return { task: { user_task_id: "task-1", state: "waiting", revision: 4, progress: { summary: "Awaiting calculation", evidence_refs: ["reports/result.md"] } }, research: {}, session_job_ids: ["job-1"] };
-    if (method === "session/query") return { entries: [
+    if (method === "session/query") {
+      assert.equal(params.query, "messages");
+      return messagePage([
       { id: 1, model: [{ role: "user", content: "private prompt" }] },
-      { id: 2, model: [{ role: "assistant", content: [{ type: "thinking", thinking: "hidden" }, { type: "text", text: "First answer" }, { type: "toolCall", name: "bash" }] }] },
+      { id: 2, model: [{ role: "assistant", content: [{ type: "thinking", thinking: "hidden" }, { type: "text", text: "First answer", offset: 0, complete: true }, { type: "toolCall", name: "bash" }] }] },
       { id: 3, model: [{ role: "toolResult", content: [{ type: "text", text: "tool output" }] }] },
       { id: 4, model: [{ role: "assistant", content: "Second answer" }] },
-    ] };
+    ], params.args, params.session_id);
+    }
     if (method === "monitor/task/cancel") throw failure("revision_conflict");
     throw new Error(`Unexpected method ${method}`);
   };
@@ -108,13 +112,13 @@ test("status preserves research waiting state after the input completes, with pa
 test("result pages assistant text and exposes task evidence without claiming completion", async () => {
   const f = fixture();
   const page = await f.client.execute("result", { ...identity, limit: 1, task_id: "task-1" });
-  assert.deepEqual(page.messages, [{ entry_id: 2, text: "First answer" }]);
+  assert.deepEqual(page.messages, [{ entry_id: 2, text: "First answer", offset: 0, complete: true }]);
   assert.equal(page.next_after_entry, 2);
   assert.equal(page.task_finished, false);
   assert.equal(page.task_succeeded, false);
   assert.deepEqual(page.task.progress.evidence_refs, ["reports/result.md"]);
   const rest = await f.client.execute("result", { ...identity, after_entry: page.next_after_entry });
-  assert.deepEqual(rest.messages, [{ entry_id: 4, text: "Second answer" }]);
+  assert.deepEqual(rest.messages, [{ entry_id: 4, text: "Second answer", offset: 0, complete: true }]);
   assert.equal(rest.next_after_entry, null);
   assert.equal(rest.task_finished, null);
   assert.equal(rest.last_entry, 4);

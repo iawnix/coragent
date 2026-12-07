@@ -191,3 +191,16 @@ Handler 操作任务前必须同时核对工作流身份和调度器 ID；队列
 并标记 `submission_error.phase: "preparation"`。恢复与收集使用本地失败证据，
 不再访问不可用的队列或存储。已经调用提交接口后的连接异常仍保持不确定；
 发现已有执行记录时，不会将其误判成一次新提交的准备失败。
+
+
+### 可选批量观测
+
+`probe` 返回值可声明 `"capabilities": ["status_many"]`。控制器随后发送
+`{"schema_version":"coragent-external-job/1","action":"status_many","requests":[...原始 status 请求...]}`。
+返回 `results` 数组，顺序与请求一致，每项为正常状态或结构化错误；每项仍校验调度器身份、
+请求指纹、终态证据及共享存储。Qrun 支持每批 1–256 项，并复用一次队列视图。
+
+未声明能力的旧适配器继续逐条查询。批量失败不会盲目退回逐条重试；请求过大时在发送前拆批，
+明确的只读 `response_too_large` 错误也会触发拆批。Host 默认每批 64 个 Job，
+按工作区和持久化执行路由分组；这是单次请求的边界，不是 Job 总量上限。
+配置见[运行时策略](RUNTIME_POLICIES.zh-CN.md)。

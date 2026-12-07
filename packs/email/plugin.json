@@ -86,7 +86,20 @@
             "smtp.password_env"
           ]
         }
-      ]
+      ],
+      "commands": {
+        "email_v1": {
+          "command": [
+            "{python}",
+            "{plugin}/email/scripts/public_command.py"
+          ],
+          "timeout_seconds": 180,
+          "config_environment": [
+            "smtp.password_env"
+          ],
+          "description": "JSON email v1: check, prepare, send, status; no automatic retries"
+        }
+      }
     }
   }
 }

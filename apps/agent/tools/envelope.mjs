@@ -4,6 +4,7 @@ import { validateToolArguments } from "@earendil-works/pi-ai";
 
 const RESULT_SCHEMA = "coragent-tool-result/1";
 const ERROR_SCHEMA = "coragent-tool-error/1";
+const TRUSTED_ERROR_ENVELOPES = new WeakSet();
 const FAILURE_CLASSES = Object.freeze([
   "validation", "authorization", "workspace", "conflict", "ambiguous", "transient", "execution", "contract",
 ]);
@@ -29,7 +30,7 @@ function retryableToolFailure(error, failureClass) {
   if (["ambiguous", "contract", "authorization", "validation", "workspace", "conflict"].includes(failureClass)) {
     return false;
   }
-  if (error && typeof error === "object" && error.retry_safe === true) return true;
+  if (error && typeof error === "object" && typeof error.retry_safe === "boolean") return error.retry_safe;
   return failureClass === "transient";
 }
 
@@ -60,12 +61,22 @@ function assertToolResult(response, toolName) {
   return response;
 }
 
+export function markTrustedErrorEnvelope(envelope) {
+  if (envelope && typeof envelope === "object" && envelope.schema_version === ERROR_SCHEMA && envelope.ok === false) {
+    TRUSTED_ERROR_ENVELOPES.add(envelope);
+  }
+  return envelope;
+}
+
 export function withToolResultEnvelope(response, toolName, toolCallId) {
   assertToolResult(response, toolName);
   const details = response.details && typeof response.details === "object" && !Array.isArray(response.details)
     ? response.details
     : {};
   if (details.envelope?.schema_version === RESULT_SCHEMA) return response;
+  if (details.envelope?.schema_version === ERROR_SCHEMA && details.envelope?.ok === false && TRUSTED_ERROR_ENVELOPES.has(details.envelope)) {
+    return response;
+  }
   const result = details.result;
   return {
     ...response,
@@ -112,6 +123,7 @@ export function attachToolErrorEnvelope(error, toolName, toolCallId) {
  */
 export function toolErrorResult(error, toolName, toolCallId) {
   const source = attachToolErrorEnvelope(error, toolName, toolCallId);
+  markTrustedErrorEnvelope(source.toolEnvelope);
   return {
     content: [{ type: "text", text: source.details && Object.keys(source.details).length
       ? JSON.stringify(source.toolEnvelope) : source.message }],

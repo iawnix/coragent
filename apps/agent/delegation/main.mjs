@@ -37,7 +37,7 @@ export function parseDelegationArguments(argv) {
     } else target[key] = value;
   }
   if (stdin && (params.text !== undefined || !["submit", "reply"].includes(operation))) throw invalid("--stdin is only valid for submit/reply and cannot be combined with --text");
-  if (connection.timeout_ms < 1 || connection.timeout_ms > 300_000) throw invalid("--timeout-ms must be 1–300000");
+  if (connection.timeout_ms < 1 || connection.timeout_ms > 2_147_483_647) throw invalid("--timeout-ms must be 1–2147483647");
   const checkAbsPath = (value, flag) => {
     if (value !== undefined && (typeof value !== "string" || !value.startsWith("/") || /[\0\r\n]/u.test(value))) {
       throw invalid(`${flag} must be an absolute path without control characters`);
@@ -90,7 +90,8 @@ export async function runDelegationCli(argv, { stdin = process.stdin, stdout = p
     try { if (parsed) handle = delegationHandle(parsed.params.workspace_id, parsed.params.request_id); } catch { /* Invalid identity has no handle. */ }
     stdout.write(`${JSON.stringify({ schema_version: DELEGATION_SCHEMA, ok: false, operation: parsed?.operation ?? argv[0] ?? null,
       ...(handle ? { handle } : {}), error: { code: error.code || "request_failed", message: error.message,
-        retryable: error.retryable === true } })}\n`);
+        retryable: error.retryable === true,
+        ...(error.action_outcome ? { action_outcome: error.action_outcome, retry_safe: error.retry_safe === true } : {}) } })}\n`);
     return error.code === "invalid_request" ? 2 : 1;
   } finally { peer?.close(); }
 }

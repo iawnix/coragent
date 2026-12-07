@@ -1,3 +1,5 @@
+import { integerPolicy } from "../platform/runtime-policy.mjs";
+import { createWorkerRecovery } from "./recovery.mjs";
 import { MONITOR_SERVICE_ID } from "../contracts/monitor.mjs";
 import { JOB_ADMISSION_SERVICE_ID } from "./admission/jobs.mjs";
 import { SESSION_ADMISSION_SERVICE_ID } from "./admission/session.mjs";
@@ -25,7 +27,7 @@ export async function createCoRAgentHarnessBackend(options = {}) {
   const workspaceCatalog = options.workspaceCatalog || createWorkspaceCatalog(workspaceRoot);
   const catalog = createSessionCatalog(sessionDir);
   const summaries = new Map((await catalog.list()).map(item => [`${item.workspaceId}/${item.id}`, item]));
-  const bindings = new Map(), pending = new Map(), restarts = new Map(), removals = new Map();
+  const bindings = new Map(), pending = new Map(), removals = new Map();
   const timers = new Set();
   const serverId = options.serverId || "local";
   let socketPath = options.socketPath || join(serverDirectory, `${serverId}.sock`);
@@ -70,27 +72,27 @@ export async function createCoRAgentHarnessBackend(options = {}) {
     binding.snapshot = { ...binding.snapshot, lastResult: nextResult, faulted: nextFaulted };
     return true;
   }
+  const workerRecovery = createWorkerRecovery({
+    allowed: summary => !closed && !removals.has(`${summary.workspaceId}/${summary.id}`)
+      && summaries.has(`${summary.workspaceId}/${summary.id}`),
+    open: summary => openBinding(summary.workspaceId, summary.id),
+    onFailure(summary, cause) {
+      recoveryHealth.state = "degraded";
+      recoveryHealth.failures = recoveryHealth.failures.filter(item =>
+        item.workspace_id !== summary.workspaceId || item.session_id !== summary.id);
+      recoveryHealth.failures.push({ workspace_id: summary.workspaceId, session_id: summary.id,
+        code: cause.code || "worker_restart_failed", message: cause.message });
+    },
+    onSuccess(summary) {
+      recoveryHealth.failures = recoveryHealth.failures.filter(item =>
+        item.workspace_id !== summary.workspaceId || item.session_id !== summary.id);
+      if (!recoveryHealth.failures.length) recoveryHealth.state = "ready";
+    },
+  });
   function restart(binding) {
     if (closed || binding.closed) return;
     binding.closed = true; bindings.delete(binding.key);
-    const attempt = (restarts.get(binding.key) || 0) + 1;
-    restarts.set(binding.key, attempt);
-    if (attempt > 5) {
-      recoveryHealth.state = "degraded";
-      recoveryHealth.failures.push({ workspace_id: binding.summary.workspaceId, session_id: binding.summary.id,
-        code: "worker_restart_limit", message: "Session worker failed repeatedly; reopen the session to retry" });
-      return;
-    }
-    const timer = setTimeout(() => {
-      timers.delete(timer);
-      if (closed || removals.has(binding.key) || !summaries.has(binding.key)) return;
-      void openBinding(binding.summary.workspaceId, binding.summary.id).catch(cause => {
-        recoveryHealth.state = "degraded";
-        recoveryHealth.failures.push({ workspace_id: binding.summary.workspaceId, session_id: binding.summary.id,
-          code: cause.code || "worker_restart_failed", message: cause.message });
-      });
-    }, Math.min(5000, 250 * 2 ** (attempt - 1)));
-    timers.add(timer);
+    workerRecovery.schedule(binding.summary);
   }
   async function openBinding(workspaceId, sessionId, model) {
     const key = `${workspaceId}/${sessionId}`;
@@ -127,7 +129,7 @@ export async function createCoRAgentHarnessBackend(options = {}) {
         if (closed) throw error("backend_closed", "Harness backend is closed");
         if (binding.worker.isClosed()) throw error("worker_unavailable", "Session worker exited during startup");
         bindings.set(key, binding); update(view);
-        const stable = setTimeout(() => { timers.delete(stable); if (!binding.closed) restarts.delete(key); }, 60_000);
+        const stable = setTimeout(() => { timers.delete(stable); if (!binding.closed) workerRecovery.reset(key); }, 60_000);
         stable.unref(); timers.add(stable);
         return binding;
       } catch (cause) { binding.closed = true; await binding.worker.close(); throw cause; }
@@ -151,11 +153,16 @@ export async function createCoRAgentHarnessBackend(options = {}) {
       client: clientDescriptor(binding.summary.id) };
   }
   const recovery = recoverSessionCatalog({ sessions: [...summaries.values()], workspaceCatalog,
-    openSession: summary => openBinding(summary.workspaceId, summary.id), isClosed: () => closed,
+    openSession: async summary => {
+      try { return await openBinding(summary.workspaceId, summary.id); }
+      catch (cause) { workerRecovery.schedule(summary); throw cause; }
+    }, isClosed: () => closed,
   }).then(result => {
     recoveryHealth.recovered = result.recovered;
-    recoveryHealth.failures = [...result.failures, ...recoveryHealth.failures];
-    recoveryHealth.state = closed ? "stopped" : (recoveryHealth.failures.length ? "degraded" : result.state);
+    recoveryHealth.failures = [...new Map([...result.failures, ...recoveryHealth.failures]
+      .filter(item => !bindings.has(`${item.workspace_id}/${item.session_id}`))
+      .map(item => [JSON.stringify([item.workspace_id, item.session_id]), item])).values()];
+    recoveryHealth.state = closed ? "stopped" : (recoveryHealth.failures.length ? "degraded" : "ready");
   }, cause => {
     recoveryHealth.state = closed ? "stopped" : "degraded";
     recoveryHealth.failures = [...recoveryHealth.failures, { workspace_id: null, session_id: null,
@@ -194,19 +201,20 @@ export async function createCoRAgentHarnessBackend(options = {}) {
       }
     },
     async resumeSession({ workspace_id: workspaceId, session_id: sessionId, model }) {
-      restarts.delete(`${workspaceId}/${sessionId}`);
+      workerRecovery.forget(`${workspaceId}/${sessionId}`);
       const binding = await openBinding(workspaceId, sessionId);
       await applyModel(binding, model); return resultFor(binding);
     },
     async removeSession(workspaceId, sessionId) {
       const key = `${workspaceId}/${sessionId}`;
       if (removals.has(key)) return removals.get(key);
+      workerRecovery.forget(key);
       const removing = (async () => {
         await workspace(workspaceId, { attach: true }); findSummary(workspaceId, sessionId);
         await pending.get(key)?.catch(() => {});
         const binding = bindings.get(key);
         if (binding) { binding.closed = true; await binding.worker.close(); bindings.delete(key); }
-        await catalog.remove(workspaceId, sessionId); summaries.delete(key); restarts.delete(key);
+        await catalog.remove(workspaceId, sessionId); summaries.delete(key); workerRecovery.reset(key);
         return { accepted: true, recoverable: false };
       })();
       removals.set(key, removing);
@@ -232,7 +240,7 @@ export async function createCoRAgentHarnessBackend(options = {}) {
     async monitor(method, params) {
       const response = await serviceCall(await openBinding(params.workspace_id, params.session_id), MONITOR_SERVICE_ID, "handle", { method, params });
       if (response.error) throw error(response.error.code, response.error.message);
-      return method === "monitor/health" ? { ...response.result, recovery: structuredClone(recoveryHealth) } : response.result;
+      return method === "monitor/health" ? { ...response.result, recovery: { ...structuredClone(recoveryHealth), scheduling: workerRecovery.metrics() } } : response.result;
     },
     async interrupt(params) { return serviceCall(await openBinding(params.workspace_id, params.session_id),
       SESSION_ADMISSION_SERVICE_ID, "interrupt", { turnId: params.turn_id }); },
@@ -246,6 +254,7 @@ export async function createCoRAgentHarnessBackend(options = {}) {
     },
     async query(params) {
       const binding = await openBinding(params.workspace_id, params.session_id);
+      if (params.query === "messages") return binding.worker.request("messages", params.args);
       if (params.query === "view") {
         if (params.args !== undefined) throw error("invalid_query", "View query does not accept arguments");
         const result = await resultFor(binding);
@@ -281,6 +290,7 @@ export async function createCoRAgentHarnessBackend(options = {}) {
     async close() {
       if (closePromise) return closePromise;
       closed = true;
+      workerRecovery.stop();
       closePromise = (async () => {
         for (const timer of timers) clearTimeout(timer);
         timers.clear();
@@ -309,7 +319,7 @@ export async function recoverSessionCatalog({ sessions, workspaceCatalog, openSe
   }
   const selected = sessions.filter(summary => workspaces.has(summary.workspaceId));
   let next = 0;
-  await Promise.all(Array.from({ length: Math.min(4, selected.length) }, async () => {
+  await Promise.all(Array.from({ length: Math.min(integerPolicy(process.env, "CORAGENT_WORKER_RECOVERY_CONCURRENCY", 4), selected.length) }, async () => {
     while (!isClosed() && next < selected.length) {
       const summary = selected[next++];
       try {

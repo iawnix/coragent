@@ -18,6 +18,7 @@ from research_agent.application.evidence import dispatch as artifact
 def test_computation_then_report_and_email_through_bash(tmp_path, monkeypatch):
     source = Path(__file__).resolve().parents[2] / 'backend/src'
     monkeypatch.setenv('PYTHONPATH', str(source))
+    monkeypatch.setenv("CORAGENT_PLUGIN_DIRS", str(Path(__file__).resolve().parents[2] / "packs/email"))
     workspace(tmp_path)
     delivery_node = create(tmp_path, {"goal": "Deliver the authorized progress report"})["node"]["id"]
     cert = tmp_path / "cert.pem"; key = tmp_path / "key.pem"

@@ -4,43 +4,51 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
-import sys
 from pathlib import Path
 from typing import Any
 
 
-def _email_scripts() -> Path:
-    override = os.environ.get("CORAGENT_EMAIL_SCRIPTS", "").strip()
-    if override:
-        candidate = Path(override).expanduser().resolve()
-        if (candidate / "notify_lib").is_dir():
-            return candidate
-        raise ValueError(f"CORAGENT_EMAIL_SCRIPTS does not contain notify_lib: {candidate}")
-    try:
-        from research_agent.foundation.plugins import discover_plugins
-        for plugin in discover_plugins(strict=False):
-            if plugin.get("id") == "email":
-                candidate = Path(plugin["root"]) / "email/scripts"
-                if (candidate / "notify_lib").is_dir():
-                    return candidate
-    except (ImportError, OSError, ValueError):
-        pass
-    # Fallback for direct source-checkout invocation before plugin installation.
-    checkout = Path(__file__).resolve().parents[4] / "packs/email/email/scripts"
-    if (checkout / "notify_lib").is_dir():
-        return checkout
-    raise ValueError("email plugin is not installed or enabled; install the email plugin to send report emails")
+def _email(action, root, **params):
+    from research_agent.public.plugins import invoke_plugin_command
+    return invoke_plugin_command('email', 'email_v1', {'action': action, 'root': str(root), **params}, workspace=root)
 
 
-def _notify_lib():
-    scripts_dir = _email_scripts()
-    if str(scripts_dir) not in sys.path:
-        sys.path.insert(0, str(scripts_dir))
-    from notify_lib import delivery
-    from notify_lib.artifacts import sha256_path, workspace_path
-    from notify_lib.errors import notification_error_payload
-    return delivery, notification_error_payload, workspace_path, sha256_path
+def bounded_text(value, label, maximum):
+    if not isinstance(value, str) or not value.strip() or len(value.strip()) > maximum or "\x00" in value:
+        raise ValueError(f"{label} must be nonempty text within {maximum} characters")
+    return value.strip()
+
+
+def workspace_path(workspace, value, *, must_exist, allow_existing=False):
+    ref = bounded_text(value, 'report ref', 4096).replace('\\', '/')
+    parts = ref.split('/')
+    if not ref.startswith(('reports/', 'artifacts/')) or any(x in {'', '.', '..'} for x in parts) or '\r' in ref or '\n' in ref:
+        raise ValueError('report ref must be a safe workspace-relative reports/ or artifacts/ path')
+    path = workspace
+    for part in parts:
+        path = path / part
+        if path.is_symlink():
+            raise ValueError('report ref contains a symbolic link')
+    if must_exist and not path.is_file():
+        raise ValueError('report file is missing: ' + ref)
+    if not must_exist and path.exists() and not allow_existing:
+        raise ValueError('report file already exists: ' + ref)
+    return ref, path
+
+
+def sha256_path(path):
+    import hashlib
+    with path.open('rb') as stream:
+        return 'sha256:' + hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def notification_error_payload(exc):
+    from research_agent.public.plugins import PluginCommandError
+    if isinstance(exc, PluginCommandError):
+        return exc.payload
+    return {'schema_version': 'ts-email-error/1', 'ok': False, 'state': 'rejected',
+            'retry_disposition': 'fix_request', 'receipt_ref': None,
+            'error': {'code': 'NOTIFICATION_REQUEST_REJECTED', 'class': type(exc).__name__, 'message': str(exc)[:2000]}}
 
 
 REPORT_EVENTS = frozenset({
@@ -53,7 +61,6 @@ REPORT_EVENTS = frozenset({
 
 
 def _report_request(path: Path, workspace: Path) -> dict[str, Any]:
-    delivery, _, _, _ = _notify_lib()
     value = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(value, dict):
         raise ValueError("report email request must be an object")
@@ -61,12 +68,12 @@ def _report_request(path: Path, workspace: Path) -> dict[str, Any]:
     unknown = sorted(set(value) - allowed)
     if unknown:
         raise ValueError("report email request contains unknown fields: " + ", ".join(unknown))
-    notification_id = delivery.bounded_text(value.get("notification_id"), "notification_id", 256)
-    event = delivery.bounded_text(value.get("event"), "report email event", 64)
+    notification_id = bounded_text(value.get("notification_id"), "notification_id", 256)
+    event = bounded_text(value.get("event"), "report email event", 64)
     if event not in REPORT_EVENTS:
         raise ValueError("unsupported report email event: " + event)
-    subject = delivery.bounded_text(value.get("subject"), "report email subject", 300)
-    summary = delivery.bounded_content(value.get("summary"), "report email summary", 20_000)
+    subject = bounded_text(value.get("subject"), "report email subject", 300)
+    summary = bounded_text(value.get("summary"), "report email summary", 20_000) + "\n"
     refs = value.get("report_refs", [])
     attachments, manifests = _validated_report_refs(workspace, refs)
     return {
@@ -83,7 +90,6 @@ def _validated_report_refs(
     workspace: Path,
     refs: Any,
 ) -> tuple[list[str], list[dict[str, str]]]:
-    _, _, workspace_path, sha256_path = _notify_lib()
     if not isinstance(refs, list) or len(refs) > 8:
         raise ValueError("report_refs must be an array with at most 8 entries")
     attachments: list[str] = []
@@ -99,7 +105,6 @@ def _validated_report_refs(
 
 
 def _validate_report_manifest(workspace: Path, ref: str, path: Path) -> None:
-    _, _, workspace_path, sha256_path = _notify_lib()
     parts = ref.split("/")
     if len(parts) < 3:
         raise ValueError("report email attachments must belong to a report package")
@@ -127,7 +132,6 @@ def _validate_report_manifest(workspace: Path, ref: str, path: Path) -> None:
 
 
 def prepare_report_email(root: Path, request_file: Path) -> dict[str, Any]:
-    delivery, _, _, _ = _notify_lib()
     workspace = root.resolve(strict=True)
     request = _report_request(request_file, workspace)
     generic = {
@@ -142,20 +146,18 @@ def prepare_report_email(root: Path, request_file: Path) -> dict[str, Any]:
             "manifest_digests": request["manifest_digests"],
         },
     }
-    return delivery.prepare_email(root, generic)
+    return _email('prepare', root, message=generic)
 
 
 def _validate_prepared_report_email(root: Path, request_file: Path) -> dict[str, Any]:
     """Validate the domain contract carried by a prepared generic message."""
-    delivery, _, _, _ = _notify_lib()
     value = json.loads(request_file.read_text(encoding="utf-8"))
     if not isinstance(value, dict):
         raise ValueError("prepared report email must be an object")
-    delivery.validate_email_message(value)
     metadata = value.get("metadata")
     if not isinstance(metadata, dict) or metadata.get("domain") != "chemical.report":
         raise ValueError("prepared email is missing chemical.report metadata")
-    event = delivery.bounded_text(metadata.get("event"), "report email event", 64)
+    event = bounded_text(metadata.get("event"), "report email event", 64)
     if event not in REPORT_EVENTS:
         raise ValueError("unsupported report email event: " + event)
     refs = metadata.get("report_refs")
@@ -177,15 +179,13 @@ def _validate_prepared_report_email(root: Path, request_file: Path) -> dict[str,
 
 def send_report_email(root: Path, request_file: Path) -> dict[str, Any]:
     """Revalidate report policy, then delegate delivery to generic SMTP."""
-    delivery, _, _, _ = _notify_lib()
     _validate_prepared_report_email(root, request_file)
-    return delivery.send_email(root, request_file)
+    return _email('send', root, request_file=str(request_file.resolve()))
 
 
 def _journal(root: Path, command: str, result: dict[str, Any], request_file: Path | None) -> dict[str, Any]:
-    _, _, workspace_path, _ = _notify_lib()
     try:
-        from research_agent.application.delivery_evidence import record_delivery_evidence
+        from research_agent.public import record_delivery_evidence
 
         fact = result
         receipt_ref = result.get("receipt_ref")
@@ -217,18 +217,15 @@ def main() -> int:
     parser.add_argument("--output", required=True)
     parser.add_argument("--receipt-ref")
     args = parser.parse_args()
-    delivery, notification_error_payload, workspace_path, _ = _notify_lib()
     root = Path(args.root).resolve()
     request_file = Path(args.request_file) if args.request_file else None
     try:
         if args.command == "check":
-            config = delivery.load_notification_config()
-            result = {"enabled": config.enabled, "recipient": config.recipient, "transport": config.provider}
+            result = _email('check', root)
         elif args.command == "status":
             if not args.receipt_ref:
                 raise ValueError("--receipt-ref is required for status")
-            _, receipt = workspace_path(root, args.receipt_ref, must_exist=True)
-            result = json.loads(receipt.read_text(encoding="utf-8"))
+            result = _email('status', root, receipt_ref=args.receipt_ref)
         elif args.command == "prepare":
             if request_file is None:
                 raise ValueError("--request-file is required for prepare")

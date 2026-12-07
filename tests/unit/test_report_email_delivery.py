@@ -27,15 +27,11 @@ def test_report_adapter_owns_event_and_manifest_policy(tmp_path, monkeypatch):
         "schema_version": "ts-report-package/5",
         "files": [{"ref": "report.md", "sha256": delivery.sha256_path(report), "size_bytes": report.stat().st_size}],
     }), encoding="utf-8")
-    cfg = delivery.EmailConfig(
-        source=tmp_path / "notifications.toml",
-        enabled=True,
-        recipient="reader@example.test",
-        digest="config1",
-        provider="smtp",
-        from_address="sender@example.test",
-    )
-    monkeypatch.setattr(delivery, "load_notification_config", lambda *args: cfg)
+    config = tmp_path / 'smtp.toml'
+    config.write_text('enabled = true\nprovider = "smtp"\npreset = "custom"\nhost = "localhost"\nport = 465\nsecurity = "ssl"\nusername = "sender@example.test"\nrecipient = "reader@example.test"\npassword_env = "FIXTURE_SMTP_PASSWORD"\n')
+    config.chmod(0o600)
+    monkeypatch.setenv('CORAGENT_PLUGIN_EMAIL_CONFIG', str(config))
+    monkeypatch.setenv('CORAGENT_PLUGIN_DIRS', str(Path(__file__).resolve().parents[2] / 'packs/email'))
     request = tmp_path / "report-email.json"
     request.write_text(json.dumps({
         "notification_id": "report-ready-v1",

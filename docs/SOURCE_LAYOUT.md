@@ -34,7 +34,7 @@ CoRAgent uses one Pi Harness. This layout separates runtime ownership from insta
 
 `tasks/` owns research-task policy. Its controller uses Pi durable documents directly; assessment, recovery, execution selection/planning and projection remain independent of session infrastructure. Pi owns the model/tool loop, submissions and session recovery. `context/`, `tools/`, `bridge/`, `terminal/`, `transport/` and `prompts/` own their respective integration surfaces.
 
-The Python `application/` layer dispatches commands and coordinates `research/`, `jobs/` and `artifacts/`. Research records do not depend on execution or application policy. Configuration parsing belongs to `configuration/`; installation layout and runtime startup belong to `bootstrap/`. `foundation/` contains file IO, transactions, protocol identity and path safety. The backend never imports CLI, installation, build or development tools.
+The Python `application/` layer dispatches commands and coordinates `research/`, `jobs/` and `artifacts/`. Research records do not depend on execution or application policy. `public/` exposes the versioned controller-side plugin adapter API (`research_agent.public`) so plugin scripts never import Core internals or packaging modules directly. Configuration parsing belongs to `configuration/`; installation layout and runtime startup belong to `bootstrap/`. `foundation/` contains file IO, transactions, protocol identity and path safety. The backend never imports CLI, installation, build or development tools.
 
 ## Delivery and generated files
 

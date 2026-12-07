@@ -1,36 +1,14 @@
 import { createHash, randomUUID } from "node:crypto";
-import { readFile, readdir, stat, unlink, writeFile, rename, mkdir, lstat, chmod } from "node:fs/promises";
+import { readFile, unlink, open, rename, mkdir, lstat, chmod } from "node:fs/promises";
 import { join, dirname } from "node:path";
 import { protocolError } from "../transport/host-client.mjs";
 import { validateId } from "./validation.mjs";
 
-const MAX_RETAINED_REQUESTS = 256;
-const REQUEST_TTL_MS = 24 * 60 * 60 * 1000;
-
 export function createRequestStore(stateRoot) {
   const inFlight = new Map();
-  let writeCount = 0;
-  async function pruneOldReceipts() {
-    const dir = join(stateRoot, "requests");
-    let entries;
-    try { entries = await readdir(dir); } catch { return; }
-    const jsonFiles = entries.filter((name) => name.endsWith(".json"));
-    if (jsonFiles.length <= MAX_RETAINED_REQUESTS) return;
-    const now = Date.now();
-    const dated = [];
-    for (const name of jsonFiles) {
-      const full = join(dir, name);
-      try {
-        const info = await stat(full);
-        dated.push({ full, mtimeMs: info.mtimeMs });
-      } catch { /* ignore concurrent unlink */ }
-    }
-    dated.sort((a, b) => b.mtimeMs - a.mtimeMs);
-    for (let index = 0; index < dated.length; index++) {
-      if (index < MAX_RETAINED_REQUESTS && now - dated[index].mtimeMs < REQUEST_TTL_MS) continue;
-      await unlink(dated[index].full).catch(() => {});
-    }
-  }
+  // These records are execution identities, not a response cache. Deleting
+  // even completed records makes an old retry look like a new mutation.
+  // Retain them for the installation lifetime, including uncertain requests.
   async function deduplicate(scope, id, payload, perform) {
     validateId(id, "request_id");
     const digest = hash(stableJson(payload));
@@ -48,19 +26,21 @@ export function createRequestStore(stateRoot) {
       if (previous?.state === "completed") return { ...previous.result, duplicate: true };
       // Input never enters this store. Other Host mutations retain uncertainty
       // after a crash instead of silently repeating a side effect.
-      if (previous?.state === "pending") throw protocolError("request_uncertain", "Host stopped while applying this request; inspect current state before retrying");
+      if (previous?.state === "pending") throw protocolError("request_uncertain", "The outcome of this request is uncertain; inspect current state before retrying");
       await writeAtomic(path, { digest, state: "pending", created_at: previous?.created_at || new Date().toISOString() });
+      let result;
       try {
-        const result = await perform();
-        const state = result?.retryable === true ? "retryable" : "completed";
-        await writeAtomic(path, { digest, state, result });
-        if (++writeCount % 32 === 0) void pruneOldReceipts().catch(() => {});
-        return result;
+        result = await perform();
       } catch (error) {
         // Preserve unknown transport outcomes for explicit reconciliation.
-        if (!["connection_closed", "request_timeout", "session_start_timeout"].includes(error.code)) await unlink(path).catch(() => {});
+        if (error.action_outcome === "not_executed" || error.action_outcome === "not_submitted") await unlink(path).catch(() => {});
         throw error;
       }
+      const state = result?.retryable === true ? "retryable" : "completed";
+      // If receipt persistence fails after the side effect, leave pending on
+      // disk. A filesystem error must never erase the execution identity.
+      await writeAtomic(path, { digest, state, result });
+      return result;
     })();
     inFlight.set(recordKey, { digest, promise });
     try { return await promise; } finally { inFlight.delete(recordKey); }
@@ -82,7 +62,11 @@ async function writeAtomic(path, value) {
   await chmod(dirname(path), 0o700);
   const temporary = `${path}.${randomUUID()}.tmp`;
   try {
-    await writeFile(temporary, `${JSON.stringify(value)}\n`, { flag: "wx", mode: 0o600 });
+    const file = await open(temporary, "wx", 0o600);
+    try { await file.writeFile(`${JSON.stringify(value)}\n`); await file.sync(); }
+    finally { await file.close(); }
     await rename(temporary, path);
+    const directory = await open(dirname(path), "r");
+    try { await directory.sync(); } finally { await directory.close(); }
   } finally { await unlink(temporary).catch(() => {}); }
 }

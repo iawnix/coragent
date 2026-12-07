@@ -15,12 +15,13 @@ test("delegation survives Host/Worker restart and deduplicates real Pi inputs", 
   const socketRoot = await mkdtemp(join(TEST_SOCKET_ROOT, "d-"));
   const saved = { ...process.env };
   let host, backend, peer, calls = 0;
+  let answer = "Deterministic answer";
   const model = createServer((req, res) => {
     req.resume();
     req.on("end", () => {
       calls++;
       res.writeHead(200, { "content-type": "text/event-stream" });
-      for (const [delta, finish_reason] of [[{ role: "assistant", content: "Deterministic answer" }, null], [{}, "stop"]]) {
+      for (const [delta, finish_reason] of [[{ role: "assistant", content: answer }, null], [{}, "stop"]]) {
         res.write(`data: ${JSON.stringify({ id: "fixture", object: "chat.completion.chunk", created: 1, model: "fixture", choices: [{ index: 0, delta, finish_reason }] })}\n\n`);
       }
       res.end("data: [DONE]\n\n");
@@ -73,11 +74,23 @@ test("delegation survives Host/Worker restart and deduplicates real Pi inputs", 
     assert.equal(retry.input.operation_id, first.input.operation_id);
     assert.deepEqual(retry.handle, first.handle);
     await assert.rejects(client.execute("submit", { ...identity, text: "Different request" }), { code: "request_id_reused" });
+    answer = "Paged answer 🙂".repeat(60_000);
     const reply = { ...identity, message_id: "clarification", text: "Explain your answer." };
     await client.execute("reply", reply);
     await completed("clarification");
     await client.execute("reply", reply);
     assert.equal(calls, 2);
+    let cursor, pages = 0;
+    const chunks = [];
+    do {
+      const page = await client.execute("result", { ...identity, after_entry: result.last_entry,
+        ...(cursor ? { cursor } : {}) });
+      chunks.push(...page.messages.map(message => message.text));
+      cursor = page.next_cursor;
+      pages++;
+    } while (cursor);
+    assert.ok(pages > 1);
+    assert.equal(chunks.join(""), answer);
     assert.equal((await peer.request("session/list", { workspace_id: identity.workspace_id })).sessions.length, 1);
   } finally {
     peer?.close();

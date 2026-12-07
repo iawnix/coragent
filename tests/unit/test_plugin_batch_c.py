@@ -36,7 +36,7 @@ def test_chemical_report_email_orchestration_lives_in_chemical_pack_and_resolves
     for py_file in (ROOT / "packs/email").rglob("*.py"):
         assert "chemical.report" not in py_file.read_text(encoding="utf-8")
 
-    # Install packs/email into an isolated installation root and verify _email_scripts resolves it
+    # Install packs/email into an isolated installation root and verify the declared public command resolves it
     inst = tmp_path / "inst"
     installed = _plugins.install_plugin(inst, str(ROOT / "packs/email"))
     monkeypatch.setenv("CORAGENT_INSTALL_ROOT", str(inst))
@@ -47,8 +47,12 @@ def test_chemical_report_email_orchestration_lives_in_chemical_pack_and_resolves
     mod = importlib.util.module_from_spec(spec)
     assert spec.loader is not None
     spec.loader.exec_module(mod)
-    resolved = mod._email_scripts()
-    assert resolved == Path(installed["path"]) / "email/scripts"
+    from research_agent.public.plugins import resolve_command
+    plugin, command = resolve_command('email', 'email_v1')
+    assert plugin['root'] == Path(installed['path'])
+    assert command['command'][-1] == '{plugin}/email/scripts/public_command.py'
+    assert 'notify_lib' not in script.read_text()
+    assert 'research_agent.application' not in script.read_text()
 
 
 def test_configuration_generic_secret_detection():

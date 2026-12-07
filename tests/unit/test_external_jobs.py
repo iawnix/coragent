@@ -788,6 +788,10 @@ def test_node_acceptance_checks_each_selected_node_and_keeps_unverified_backends
     script.write_text("import json\nfrom pathlib import Path\nPath('result.json').write_text(json.dumps({'ok': True}))\n")
     if failure == 'backend_failure':
         script.write_text('raise SystemExit(7)\n')
+    from research_agent.public import execution as public_execution
+    # The per-node orchestration test supplies an in-process public acceptance
+    # adapter so its deterministic profile fixture remains local to this test.
+    monkeypatch.setattr(public_execution, 'accept', acceptance.accept)
     monkeypatch.setattr(acceptance, 'profiles', lambda _: {'fixture': {'root': str(tmp_path), 'checks': [
         {'backend': 'fixture', 'script': 'check.py', 'collect': ['result.json'],
          'result': {'path': 'result.json', 'fields': {'ok': True}}}]}})
@@ -922,3 +926,62 @@ def test_tri_resources_observation_reports_per_node_capacity_and_filters_held_or
     assert pinned['queue']['paused'] is True
     assert pinned['queue']['free'] == {'cpus': 0, 'memory_mb': 0, 'gpus': 0}
     assert pinned['queue']['requested_node'] == 'fed2'
+
+
+def test_batch_status_uses_capability_and_checks_each_identity(queue, tmp_path, monkeypatch):
+    config, _ = queue
+    platform = ExternalJobPlatform(config)
+    first = platform.start(spec(tmp_path, command=('/bin/true',)))
+    second = replace(first, job_id='job_2', cwd=tmp_path / 'second',
+                     metadata={**first.metadata, 'scheduler_id': 'second'})
+    calls = []
+    def invoke(request):
+        calls.append(request['action'])
+        if request['action'] == 'probe':
+            return {'capabilities': ['status_many']}
+        assert request['action'] == 'status_many'
+        assert len(request['requests']) == 2
+        return {'results': [
+            {'scheduler_id': first.metadata['scheduler_id'], 'state': 'queued'},
+            {'scheduler_id': 'wrong', 'state': 'succeeded', 'exit_code': 0, 'execution_finished': True},
+        ]}
+    monkeypatch.setattr(platform, '_invoke', invoke)
+    statuses = platform.statuses([first, second])
+    assert calls == ['probe', 'status_many']
+    assert statuses[0].state == JobState.QUEUED
+    assert statuses[1].state == JobState.UNKNOWN
+    assert 'identity mismatch' in statuses[1].error
+    assert not (Path(second.cwd) / 'status.json').exists()
+
+
+def test_batch_status_legacy_fallback_and_failed_batch_does_not_fan_out(queue, tmp_path, monkeypatch):
+    config, _ = queue
+    platform = ExternalJobPlatform(config)
+    first = platform.start(spec(tmp_path, command=('/bin/true',)))
+    second = replace(first, job_id='job_2', cwd=tmp_path / 'second')
+    calls = []
+    supported = [False]
+    def invoke(request):
+        calls.append(request['action'])
+        if request['action'] == 'probe':
+            return {'capabilities': ['status_many'] if supported[0] else []}
+        if request['action'] == 'status_many':
+            raise RuntimeError('endpoint unavailable')
+        return {'scheduler_id': first.metadata['scheduler_id'], 'state': 'queued'}
+    monkeypatch.setattr(platform, '_invoke', invoke)
+    assert all(s.state == JobState.QUEUED for s in platform.statuses([first, second]))
+    assert calls == ['probe', 'status', 'status']
+    calls.clear()
+    supported[0] = True
+    del platform._status_many_supported  # a new worker/probe observes the upgraded adapter
+    assert all(s.state == JobState.UNKNOWN for s in platform.statuses([first, second]))
+    assert calls == ['probe', 'status_many']
+
+
+def test_public_acceptance_command_works_without_importing_installer_into_core(queue, tmp_path):
+    from research_agent.public.execution import accept
+    report = accept(Path(os.environ['CORAGENT_JOB_CONFIG']), ROOT,
+                    tmp_path / 'public-acceptance', ['local/main'], 10)
+    assert report['schema_version'] == 'coragent-job-readiness/1'
+    assert report['configuration_sha256']
+    assert report['external_services'] == 'not_checked'

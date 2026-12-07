@@ -1,3 +1,4 @@
+import { startQrunFixture } from './qrun-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
@@ -12,12 +13,12 @@ import { TEST_ROOT, TEST_SOCKET_ROOT, managedPython, pinnedPiSource, assertInsta
 const execute = promisify(execFile);
 const packageRoot = resolve(process.env.CORAGENT_TEST_PACKAGE_ROOT || process.cwd());
 
-test('installed plugin uses real Worker Core services and retained APIs expire after return', { timeout: 120000 }, async () => {
+test('installed plugin uses real Worker Core services and retained APIs expire after return', { timeout: 240000 }, async () => {
   await assertInstalledRuntime(packageRoot);
   const root = await mkdtemp(join(TEST_ROOT, 'plugin-core-'));
   const sockets = await mkdtemp(join(TEST_SOCKET_ROOT, 'pc-'));
   const saved = { ...process.env };
-  let backend, receivedTool = false;
+  let backend, closeQueue, receivedTool = false;
   const server = createServer(async (request, response) => {
     let body = ''; for await (const chunk of request) body += chunk;
     const input = JSON.parse(body);
@@ -49,10 +50,12 @@ test('installed plugin uses real Worker Core services and retained APIs expire a
     const workspaceRoot = join(root, 'workspaces'), workspace = join(workspaceRoot, 'fixture'), source = join(root, 'plugin');
     await mkdir(source);
     await execute(managedPython(), [join(packageRoot, 'apps/cli/workspace_mode.py'), '--root', workspace, '--workspace-id', 'fixture']);
+    process.env.CORAGENT_JOB_CONFIG=join(root,'job.toml');
+    closeQueue=await startQrunFixture(process.env.CORAGENT_JOB_CONFIG,root);
     const files = {
       'plugin.json': JSON.stringify({ $schema: 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json', name: 'core-fixture', version: '1.0.0',
         extensions: { 'org.coragent': { api: 1, durable: ['extension.mjs'] } } }),
-      'extension.mjs': `import {writeFile} from 'node:fs/promises';
+      'extension.mjs': `import {writeFile} from 'node:fs/promises'; import {createHash} from 'node:crypto';
         export default host => {
           let previous;
           return {tools:[{name:'exercise',description:'Exercise Core services',parameters:{type:'object',properties:{},additionalProperties:false},metadata:{effect:'external_write'},
@@ -68,6 +71,16 @@ test('installed plugin uses real Worker Core services and retained APIs expire a
             const nodeId=created.details.result.node.id;
             await core.call('research_read',{ref:nodeId}, {key:'read'});
             await core.call('research_update',{node_id:nodeId,note:'Verified plugin service write'}, {key:'note'});
+            const prepared=JSON.stringify({request_id:'plugin-'+api.coragent.operation_id,command:[${JSON.stringify(managedPython())},'-c',"from pathlib import Path;Path('result.txt').write_text('plugin job')"],outputs:[{path:'result.txt',required:true}]});
+            const path=host.workspaceRoot+'/prepared.json'; await writeFile(path,prepared);
+            const started=await core.call('job_start',{node_id:nodeId,request_file:path,request_sha256:createHash('sha256').update(prepared).digest('hex')},{key:'job'});
+            const jobId=started.details.result.job_id;
+            let state;
+            try {
+              for(let i=0;i<200;i++) {state=(await core.call('job_status',{job_id:jobId},{key:'status-'+i})).details.result.state;if(['succeeded','failed','timed_out'].includes(state))break;await new Promise(r=>setTimeout(r,20));}
+              if(state!=='succeeded')throw new Error('Fixture Job did not succeed');
+              await core.call('job_collect',{job_id:jobId},{key:'collect'});
+            } finally {await core.call('job_cancel',{job_id:jobId},{key:'cancel'});}
             const artifact=await core.call('artifact_create',{name:'evidence.txt',content:'Deterministic evidence'}, {key:'artifact'});
             const read=await core.call('artifact_read',{artifact_id:artifact.details.result.artifact_id}, {key:'read-artifact'});
             const result={nodeId,artifact:artifact.details.result,read:read.details.result,task:task.details.result,workspace:core.workspace,expired};
@@ -90,7 +103,8 @@ test('installed plugin uses real Worker Core services and retained APIs expire a
       await rm(join(workspace, 'plugin-result.json'), { force: true });
       receivedTool = false;
       await backend.sendInput({ workspace_id: 'fixture', session_id: session, client_message_id: randomUUID(), text: 'Exercise the Core API', mode: 'auto' });
-      for (let tick = 0; tick < 500; tick++) {
+      const deadline = Date.now() + 60000;
+      while (Date.now() < deadline) {
         if (receivedTool && !(await backend.readSession('fixture', session)).session.is_streaming) break;
         await new Promise(resolve => setTimeout(resolve, 20));
       }
@@ -106,6 +120,7 @@ test('installed plugin uses real Worker Core services and retained APIs expire a
     }
   } finally {
     await backend?.close();
+    await closeQueue?.();
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve));
     for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key];
     Object.assign(process.env, saved);

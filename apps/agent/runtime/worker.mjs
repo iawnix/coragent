@@ -1,3 +1,4 @@
+import { messagePage } from "./message-page.mjs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { backupBeforeMigration } from "./storage.mjs";
@@ -6,10 +7,11 @@ import { inspectRuntime, retryRuntimeTask } from "./inspection.mjs";
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import { createViewStream } from "../transport/view-stream.mjs";
 import { sessionPlugins } from '../plugins/session.mjs';
+import { closePluginResolver } from '../resources/plugin-resolver.mjs';
 
 if (!process.send) throw new Error("Session worker requires a supervised IPC channel");
 process.umask(0o077);
-let runtime, context, watch, release, startup, closing, viewTimer, latestView;
+let messageScope, runtime, context, watch, release, startup, closing, viewTimer, latestView;
 const viewStream = createViewStream();
 const send = value => new Promise((resolve, reject) => {
   if (!process.connected) { resolve(); return; }
@@ -18,6 +20,7 @@ const send = value => new Promise((resolve, reject) => {
 
 
 async function open({ metadata, model }) {
+  messageScope = JSON.stringify([metadata.workspaceId, metadata.id]);
   if (startup) throw new Error("Worker has already been initialized");
   startup = (async () => {
     const require = createRequire(join(process.env.CORAGENT_PI_RUNTIME_ROOT, "package.json"));
@@ -60,7 +63,10 @@ async function close() {
     try { await runtime?.harness.close(context); }
     finally {
       try { await runtime?.cleanup(context); }
-      finally { await release?.(); }
+      finally {
+        try { await closePluginResolver().catch(() => {}); }
+        finally { await release?.(); }
+      }
     }
   })();
   return closing;
@@ -74,10 +80,10 @@ async function handle(method, params) {
   if (!runtime) throw new Error("Worker is not initialized");
   if (method === "runtime/status") return inspectRuntime(runtime.harness, context);
   if (method === "runtime/retry") return retryRuntimeTask(runtime.harness, params.task_id, context);
-  if (method === "snapshot") {
+  if (method === "snapshot" || method === "messages") {
     // A watch may lag the transaction that just acknowledged an input.
     const state = await runtime.conversation.viewState(context);
-    try { return state.value; } finally { await state.dispose(context); }
+    try { return method === "messages" ? messagePage(state.value.entries, params, messageScope) : state.value; } finally { await state.dispose(context); }
   }
   if (method === "compaction/status") return compactionOutcome(runtime.harness, runtime.conversation, params.task_id, context);
   if (method === "service") {

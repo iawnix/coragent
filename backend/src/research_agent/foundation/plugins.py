@@ -69,8 +69,8 @@ def validate_plugin_tools(value, root, *, name_pattern=_TOOL_NAME_PATTERN):
         if tool.get('effect') not in ('read', 'external_write'):
             raise ValueError("plugin tool effect must be read or external_write")
         timeout = tool.get('timeout_seconds', 60)
-        if type(timeout) is not int or not 1 <= timeout <= 600:
-            raise ValueError("plugin tool timeout must be between 1 and 600 seconds")
+        if type(timeout) is not int or not 1 <= timeout <= 2_147_483:
+            raise ValueError("plugin tool timeout must be between 1 and 2147483 seconds")
         names = _string_list(tool, 'pass_environment')
         if any(not ENV_VAR_PATTERN.fullmatch(name) or _is_restricted_pass_env(name) for name in names):
             raise ValueError('invalid plugin tool environment variable')
@@ -121,11 +121,15 @@ def _string_list(manifest: dict[str, Any], field: str) -> list[str]:
     return list(raw)
 
 
+def _raise_walk_error(error: OSError) -> None:
+    raise error
+
+
 def _walk_regular_files(root: Path) -> list[Path]:
     files: list[Path] = []
     if root.is_symlink() or not root.is_dir():
         raise ValueError(f"plugin root must be a physical directory: {root}")
-    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False, onerror=_raise_walk_error):
         current = Path(dirpath)
         kept_dirs: list[str] = []
         for name in sorted(dirnames):
@@ -277,7 +281,7 @@ def verify_plugin(pack_root: str | Path, *, verify_resources: bool = True) -> di
         if not isinstance(entries, dict):
             raise ValueError('invalid plugin ' + kind)
         for identifier, entry in entries.items():
-            if not SECTION_NAME_PATTERN.fullmatch(identifier) or not isinstance(entry, dict) or set(entry) - {'command', 'timeout_seconds', 'description'}:
+            if not SECTION_NAME_PATTERN.fullmatch(identifier) or not isinstance(entry, dict) or set(entry) - {'command', 'timeout_seconds', 'description', 'pass_environment', 'config_environment'}:
                 raise ValueError('invalid plugin ' + kind + ' entry')
             validate_plugin_tools([{'name': identifier, 'description': entry.get('description', identifier),
                 'parameters': {'type': 'object'}, 'effect': 'external_write', **entry}], root, name_pattern=SECTION_NAME_PATTERN)
@@ -289,6 +293,9 @@ def verify_plugin(pack_root: str | Path, *, verify_resources: bool = True) -> di
     requires = manifest.get('requires', {})
     if not isinstance(requires, dict) or any(not PLUGIN_ID_PATTERN.fullmatch(k) or not isinstance(v, str) or not v for k, v in requires.items()):
         raise ValueError('invalid plugin dependencies')
+    optional_requires = manifest.get('optional_requires', {})
+    if not isinstance(optional_requires, dict) or any(not PLUGIN_ID_PATTERN.fullmatch(k) or not isinstance(v, str) or not v for k, v in optional_requires.items()):
+        raise ValueError('invalid optional plugin dependencies')
     mcp = {}
     mcp_path = root / 'mcp.json'
     if mcp_path.is_symlink():
@@ -319,7 +326,7 @@ def verify_plugin(pack_root: str | Path, *, verify_resources: bool = True) -> di
         "environments": environment_paths,
         "config_sections": config_sections,
         "tools": tools,
-        **declarations, "durable": durable, "requires": requires, "mcp": mcp,
+        **declarations, "durable": durable, "requires": requires, "optional_requires": optional_requires, "mcp": mcp,
         "mcp_policy": policy, "mcp_config": mcp_config,
         "digest": "sha256:" + hashlib.sha256(resources_path.read_bytes()).hexdigest() if verify_resources else None,
     }
@@ -427,6 +434,9 @@ def discover_plugins(*, package_root=None, install_root=None, plugin_dirs=None,
             if name not in available or version != '*' and available[name]['version'] != version:
                 raise ValueError('missing or incompatible plugin dependency: ' + name)
             dependencies(name, trail | {identity})
+        for name, version in available[identity].get('optional_requires', {}).items():
+            if name in available and version != '*' and available[name]['version'] != version:
+                raise ValueError('incompatible optional plugin dependency: ' + name)
     for identity in list(available):
         try:
             dependencies(identity, set())

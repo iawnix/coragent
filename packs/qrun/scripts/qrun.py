@@ -1028,7 +1028,7 @@ class Queue:
             raise RequestError('execution identity mismatch')
         return job
 
-    def handle(self, request):
+    def handle(self, request, *, status_view=None):
         if request.get('schema_version') != PROTOCOL:
             raise RequestError('unsupported protocol')
         action = request.get('action')
@@ -1149,7 +1149,7 @@ class Queue:
             cap = {'cpus': self.config['cpus'], 'memory_mb': self.config['memory_mb']}
             if self.config.get('gpus', 0) > 0:
                 cap['gpus'] = self.config['gpus']
-            return {'available': True, 'executor': 'qrun',
+            return {'available': True, 'executor': 'qrun', 'capabilities': ['status_many'],
                     'runtime': self.config.get('runtime', 'systemd'),
                     'scheduling_policy': self.config.get('scheduling_policy', 'fifo'),
                     'reserve_after_seconds': self.config.get('reserve_after_seconds', 0),
@@ -1158,6 +1158,21 @@ class Queue:
                     'capacity': cap,
                     **({'gpu_probe': detect_gpus(self.config.get('gpu_ids'))} if self.config.get('gpus', 0) > 0 else {}),
                     'queue': self.view().query({'action': 'overview'})}
+        if action == 'status_many':
+            requests = request.get('requests')
+            if (not isinstance(requests, list) or not 1 <= len(requests) <= 256
+                    or any(not isinstance(item, dict) or item.get('action') != 'status'
+                           or item.get('schema_version') != PROTOCOL for item in requests)):
+                raise RequestError('status_many requires 1–256 status requests', outcome='not_submitted')
+            view = self.view()
+            results = []
+            for item in requests:
+                try:
+                    results.append(self.handle(item, status_view=view))
+                except (RequestError, OSError, ValueError, RuntimeError) as exc:
+                    results.append({'error': {'code': getattr(exc, 'code', 'qrun_error'),
+                        'message': str(exc), 'retryable': False, 'action_outcome': 'unknown'}})
+            return {'results': results}
         if not isinstance(request.get('request_id'), str) or not re.fullmatch(r'[A-Za-z0-9_.-]{1,200}', request['request_id']):
             raise RequestError('invalid request identity', outcome='not_submitted')
         job = self.lookup(request)
@@ -1186,7 +1201,7 @@ class Queue:
             return {'scheduler_id': request.get('scheduler_id', str(job['seq'])), 'accepted': True}
         if action != 'status':
             raise RequestError('unsupported action')
-        view = self.view()
+        view = status_view if status_view is not None else self.view()
         res_info = {'cpus': job['cpus'], 'memory_mb': job['memory_mb']}
         if job.get('gpus', 0) > 0:
             res_info['gpus'] = job['gpus']
@@ -1372,7 +1387,7 @@ def serve(root):
                         answer = {'stopped': True}
                     else:
                         answer = response(queue, request)
-                        if request.get('action') not in READ_ACTIONS and request.get('action') != 'status':
+                        if request.get('action') not in READ_ACTIONS and request.get('action') not in {'status', 'status_many'}:
                             needs_tick = True
                     encoded = json.dumps(answer).encode() + b'\n'
                     if len(encoded) > MAX_MESSAGE:

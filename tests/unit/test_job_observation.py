@@ -37,13 +37,14 @@ def test_observation_inventory_uses_recorded_routes_without_reading_event_histor
     (first / 'events').mkdir()
     (first / 'events/event_1.json').write_text('unavailable event history')
     result = job_manager.command(tmp_path, 'observations', {})
-    assert result == {'observations': [
+    assert all(row.get('endpoint') for row in result['observations'])
+    assert {**result, 'observations': [{k: v for k, v in row.items() if k != 'endpoint'} for row in result['observations']]} == {'observations': [
         {'monitor_id': 'monitor_1', 'platform': 'Com30/qrun'},
         {'monitor_id': 'monitor_2', 'platform': 'FEDCluster/tri'},
     ], 'registration_errors': []}
     (first / 'binding.json').write_text('{}')
     result = job_manager.command(tmp_path, 'observations', {})
-    assert result['observations'] == [{'monitor_id': 'monitor_2', 'platform': 'FEDCluster/tri'}]
+    assert [{k: v for k, v in row.items() if k != 'endpoint'} for row in result['observations']] == [{'monitor_id': 'monitor_2', 'platform': 'FEDCluster/tri'}]
     assert result['registration_errors'] == ['monitor_1: monitor_binding_schema_invalid']
 
 
@@ -69,13 +70,13 @@ def test_observation_timeout_leaves_last_job_state_and_other_jobs_observable(tmp
     first = monitor(tmp_path, 1, 'slow/qrun')
     monitor(tmp_path, 2, 'healthy/qrun')
     before = (first / 'binding.json').read_bytes()
-    monkeypatch.setattr(job_manager, '_receipt', lambda root, params, runtime: SimpleNamespace(job_id=params['job_id']))
+    monkeypatch.setattr(job_manager, '_receipt', lambda root, params, runtime: SimpleNamespace(job_id=params['job_id'], platform='test'))
     def runtime(_root, job_id):
         def status(_receipt):
             if job_id == 'job_1':
                 _capture([sys.executable, '-c', 'import time;time.sleep(60)'], timeout=60)
             return SimpleNamespace(state=SimpleNamespace(value='running'), exit_code=None)
-        return SimpleNamespace(job_status=status)
+        return SimpleNamespace(_platform=lambda _: SimpleNamespace(status=status))
     monkeypatch.setattr(job_manager, '_recorded_job_manager', runtime)
     committed = []
     monkeypatch.setattr(job_manager, '_commit_observation', lambda root, value: committed.append(value) or value)
@@ -140,3 +141,51 @@ def test_observation_stop_reaps_query_process_group(tmp_path, stop):
                 os.kill(int(child_file.read_text()), signal.SIGKILL)
             except ProcessLookupError:
                 pass
+
+
+def test_batch_observation_groups_durable_routes_and_selects_requested_monitors(tmp_path, monkeypatch):
+    workspace(tmp_path)
+    for index, platform in enumerate(['same/qrun', 'same/qrun', 'other/qrun', 'same/qrun'], 1):
+        monitor(tmp_path, index, platform)
+    calls, committed = [], []
+    def runtime(_root, job_id):
+        def statuses(receipts):
+            calls.append([r.job_id for r in receipts])
+            return [SimpleNamespace(state=SimpleNamespace(value='running'), exit_code=None) for _ in receipts]
+        return SimpleNamespace(_platform=lambda _: SimpleNamespace(statuses=statuses, status=lambda receipt: statuses([receipt])[0]))
+    monkeypatch.setattr(job_manager, '_recorded_job_manager', runtime)
+    monkeypatch.setattr(job_manager, '_receipt', lambda root, params, runtime:
+                        SimpleNamespace(job_id=params['job_id'], platform='test'))
+    monkeypatch.setattr(job_manager, '_commit_observation', lambda root, value: committed.append(value) or value)
+    result = job_manager.command(tmp_path, 'tick', {'monitor_ids': ['monitor_1', 'monitor_2', 'monitor_3']})
+    assert result['registration_errors'] == []
+    assert calls == [['job_1', 'job_2'], ['job_3']]
+    assert [row['monitor_id'] for row in committed] == ['monitor_1', 'monitor_2', 'monitor_3']
+
+
+def test_unset_observation_budget_preserves_platform_command_timeout():
+    from research_agent.jobs.command_scope import remaining_timeout
+    with observation_deadline(0):
+        assert remaining_timeout('query', 180) == 180
+    with observation_deadline(5):
+        with observation_deadline(0):
+            assert remaining_timeout('query', 180) <= 5
+
+
+@pytest.mark.parametrize('state,observation_failed', [('failed', False), ('timed_out', False), ('unknown', True)])
+def test_job_failure_is_not_misreported_as_monitor_failure(tmp_path, monkeypatch, state, observation_failed):
+    from research_agent.jobs import JobState
+    workspace(tmp_path)
+    monitor(tmp_path, 1, 'local/qrun')
+    monkeypatch.setattr(job_manager, '_receipt', lambda root, params, runtime:
+                        SimpleNamespace(job_id=params['job_id'], platform='local/qrun'))
+    status = SimpleNamespace(state=JobState(state), exit_code=1, error='execution diagnostic')
+    monkeypatch.setattr(job_manager, '_recorded_job_manager', lambda *_:
+                        SimpleNamespace(_platform=lambda _: SimpleNamespace(status=lambda _: status)))
+    committed = []
+    monkeypatch.setattr(job_manager, '_commit_observation', lambda root, value:
+                        committed.append(value) or {'monitor_id': value['monitor_id'], 'state': value['status']['state']})
+    result = job_manager.command(tmp_path, 'tick', {})
+    assert result['registration_errors'] == []
+    assert ('error' in result['monitors'][0]) == observation_failed
+    assert committed[0]['status']['error'] == 'execution diagnostic'

@@ -1,26 +1,7 @@
 /** Both runtimes consume the Python resolver's immutable capability description. */
-import { execFile } from 'node:child_process';
 import { resolve } from 'node:path';
-
-function requestResolver(request) {
-  return new Promise((accept, reject) => {
-    const python = process.env.CORAGENT_PYTHON;
-    if (!python) { reject(new Error('CORAGENT_PYTHON is required for plugin resolution')); return; }
-    const child = execFile(python, ['-B', '-m', 'research_agent.foundation.plugin_snapshot'],
-      { timeout: 30000, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, PYTHONNOUSERSITE: '1' } }, (error, stdout, stderr) => {
-        let result;
-        try { result = JSON.parse(stdout); } catch {
-          const detail = String(stderr || '').trim().slice(0, 300);
-          reject(new Error(detail ? `Plugin resolver failed: ${detail}` : 'Plugin resolver failed'));
-          return;
-        }
-        if (error || result.error) reject(new Error(result.error || 'Plugin resolver failed'));
-        else accept(result);
-      });
-    child.stdin.on('error', () => {});
-    child.stdin.end(JSON.stringify(request));
-  });
-}
+import { requestResolver } from './plugin-resolver.mjs';
+export { closePluginResolver } from './plugin-resolver.mjs';
 
 export function verifyPlugin(directory) {
   return requestResolver({ action: 'verify', root: resolve(directory) });

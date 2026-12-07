@@ -433,3 +433,13 @@ def test_email_delivery_honors_plugin_config_root_for_split_state_root(tmp_path:
         assert delivery._configured_path(None) == smtp_toml.resolve()
     finally:
         sys.path.pop(0)
+
+
+def test_process_tool_can_declare_long_execution_with_timer_range_validation(tmp_path):
+    from research_agent.foundation.plugins import validate_plugin_tools
+    (tmp_path / 'tool.py').write_text('pass')
+    tool = {'name': 'long_task', 'description': 'Long operation', 'parameters': {'type': 'object'},
+            'effect': 'external_write', 'command': ['{python}', '{plugin}/tool.py'], 'timeout_seconds': 3600}
+    assert validate_plugin_tools([tool], tmp_path) == [tool]
+    with pytest.raises(ValueError, match='timeout'):
+        validate_plugin_tools([{**tool, 'timeout_seconds': 2_147_484}], tmp_path)
