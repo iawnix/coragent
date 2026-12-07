@@ -1,5 +1,10 @@
 # Task acceptance and delivery
 
+New Tasks persist `workflow_policy="research-evidence/1"`; older v6 Tasks without this field use the same
+policy. This is the selected research acceptance policy, not proof that every research workflow must use
+these gates. Execution items may declare an `artifact_integrity` handoff for operational work; that does
+not waive the criterion assessments below. See execution-platforms for item acceptance.
+
 A report's existence proves retention, not satisfaction of the user's objective. Keep each original criterion until a new user instruction changes it with `refine`. Read `task_read` for `workspace_id`, `user_task_id`, `requirements_revision` and current criteria.
 
 For each criterion, inspect the domain evidence and create a fixed JSON Artifact with `artifact_create` (`name`, `media_type="application/json"`, `content` containing serialized JSON), or register an existing assessment file. Use actual returned IDs:

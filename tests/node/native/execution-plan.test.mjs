@@ -61,6 +61,37 @@ test("submitted items are immutable while independent unsubmitted work can be ex
   assert.equal(projectExecutionPlan({ execution_plan: extended }, jobs).items[0].state, "unknown");
 });
 
+test("item acceptance survives plan extension and cannot be weakened after submission or completion", async () => {
+  const acceptance = { mode: "artifact_integrity", reason: "Prepare input files without a scientific claim." };
+  const draft = { items: [{ ...item("a", "Com30"), acceptance }] };
+  const plan = await resolveExecutionPlan(kernel, draft, policy, null, []);
+  const jobs = [{ job_id: "job_1", execution_item: { id: "a" }, state: "succeeded" }];
+  // Omission means retain, not reset the already pinned gate.
+  const extended = await resolveExecutionPlan(kernel, { items: [item("a", "Com30"), item("b", "Com30", ["a"])] }, policy, plan, jobs);
+  assert.deepEqual(extended.items[0].acceptance, acceptance);
+  assert.equal(extended.items[1].acceptance.mode, "scientific_result");
+  assert.equal(projectExecutionPlan({ execution_plan: extended }, jobs).items[0].acceptance.mode, "artifact_integrity");
+  await assert.rejects(resolveExecutionPlan(kernel, { items: [{ ...draft.items[0],
+    acceptance: { mode: "scientific_result", reason: "Changed gate" } }] }, policy, plan, jobs), /cannot be changed/);
+  const scientific = await resolveExecutionPlan(kernel, { items: [item("a", "Com30")] }, policy, null, []);
+  await assert.rejects(resolveExecutionPlan(kernel, draft, policy, scientific, jobs), /cannot be changed/);
+  scientific.items[0].completion = { artifact_ids: ["art_1"], evidence_refs: ["result_1"] };
+  await assert.rejects(resolveExecutionPlan(kernel, draft, policy, scientific, []), /cannot be changed/);
+});
+
+test("legacy submitted plans retain scientific acceptance and the original Job binding on extension", async () => {
+  const draft = { items: [item("a", "Com30")] };
+  const legacy = await resolveExecutionPlan(kernel, draft, policy, null, []);
+  delete legacy.items[0].acceptance;
+  const task = { execution_selection: policy.selections[0], execution_policy: policy, execution_plan: legacy };
+  const before = executionItemContext(task, "a");
+  const extended = await resolveExecutionPlan(kernel, { items: [...draft.items, item("b", "Com30")] },
+    policy, legacy, [{ execution_item: { id: "a" } }]);
+  assert.equal(extended.items[0].acceptance.mode, "scientific_result");
+  assert.deepEqual(executionItemContext(task, "a"), before, "normalization must not rewrite the old task or Job request");
+  assert.equal(Object.hasOwn(legacy.items[0], "acceptance"), false);
+});
+
 test("policy placement evidence must cite actual user text", async () => {
   const sources = [{ submission_id: "1", text: "Use Com30 with Qrun" }];
   const draft = { placements: [{ target: { platform: "Com30" }, intent: { source_submission_id: "1", source_text: "Use Com30 with Qrun" } }], max_in_flight: 2, max_attempts: 5 };

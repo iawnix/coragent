@@ -97,6 +97,23 @@ silently change an existing batch identity.
 
 ## Persistent user tasks and Monitor
 
+Research acceptance policy is defined in `tasks/workflow-policy.mjs`, separately from Core's transaction,
+revision, ownership and user-control invariants. New v6 Tasks persist `workflow_policy="research-evidence/1"`.
+Missing policy fields on older v6 Tasks retain the original scientific defaults without rewriting records;
+unknown explicit versions are rejected before automatic continuation. This version pins the assessment
+schema/bounds and default execution handoff gate. It is not a user-editable switch to bypass acceptance.
+
+Execution plan items can explicitly declare `acceptance={mode,reason}` before submission. The default
+`scientific_result` requires current Results citing every handoff Artifact. `artifact_integrity` supports
+operational steps such as format conversion using the collected Artifacts themselves as evidence.
+Both require a successful, collected, conflict-free owned Job and readable fixed handoff artifacts.
+The selected gate/reason is retained on plan updates and immutable after submission or completion;
+completion records retain the Job ID and verified evidence identities. Neither gate proves scientific
+truth or waives final Task assessments. Skills guide the choice; domain validators perform scientific checks.
+This change does not generalize Job-only waits, blocked-task recovery or outstanding-Job disposition.
+Those remain explicit follow-up policy boundaries. Rollback does not convert artifact-only handoffs into
+scientific validation: sessions using them need a compatible worker; retain this version to finish such work.
+
 The request-only task facts share the research context budget; the bounded browsing projection still points omitted details to `task_read`. A user task spans Pi runs and compute Jobs. `task_begin`, `task_read` and `task_update` record the authorized objective, cited user submissions, delivery criteria, next action, execution plan, progress evidence and explicit waits or blockers. Scientific hypotheses and plans belong to Nodes; Tasks do not retain another initial scientific plan. Existing tools expose published evidence and Job milestones to task tracking; the Agent explicitly changes the next action, waits and controls when needed. Ordinary questions do not create tasks. A session has at most one nonterminal user task. Its control state lives only in Pi durable documents; Host does not store a duplicate task lifecycle or control receipt.
 
 Workspace, Research Memory, Task and context management remain a cohesive research core. An ordinary

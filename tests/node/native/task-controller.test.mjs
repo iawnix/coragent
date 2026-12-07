@@ -4,7 +4,7 @@ import test from "node:test";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Harness, MemoryStorage, createRegistry, defineExtension, hook, GenerationTask, LiveDoc, InboxDoc } from "@earendil-works/pi-durable";
-import { createModels, fauxProvider, fauxAssistantMessage } from "@earendil-works/pi-ai";
+import { createModels, fauxProvider, fauxAssistantMessage, validateToolArguments } from "@earendil-works/pi-ai";
 import { TODO_CONTEXT as context } from "@earendil-works/chord/context";
 import { pinnedPiSource } from "./test-environment.mjs";
 import { createInputAdmission, bindUserInputConversation } from "../../../apps/agent/runtime/admission/input.mjs";
@@ -1498,6 +1498,7 @@ for (const mutation of ["stale_result", "artifact_changed"]) test(`completion re
 
 test("execution plans release dependencies only for collected artifacts cited by validation", async t => {
   const f = await fixture(t);
+  f.artifacts.set("art_1", "a".repeat(64));
   let task = await f.begin();
   const execute = f.kernel.execute_command;
   let collected = false, cited = false;
@@ -1525,6 +1526,80 @@ test("execution plans release dependencies only for collected artifacts cited by
   assert.deepEqual((await f.controller.binding(context)).execution_context.item.input_artifact_ids, ["art_1"]);
   await f.reopen();
   assert.equal((await f.controller.read({ user_task_id: task.user_task_id }, context)).execution_plan.items[0].completion.artifact_ids[0], "art_1");
+});
+
+test("artifact-only preparation releases dependencies across recovery without satisfying task criteria", async t => {
+  const f = await fixture(t);
+  let task = await f.begin();
+  assert.equal(task.workflow_policy, "research-evidence/1");
+  f.artifacts.set("art_1", "a".repeat(64));
+  let jobs = [];
+  const execute = f.kernel.execute_command;
+  f.kernel.execute_command = async (command, params) => command === "job_list"
+    ? { jobs, next_cursor: null } : execute(command, params);
+  const acceptance = { mode: "artifact_integrity", reason: "Convert the input format for the next calculation." };
+  const items = ["prepare", "compute"].map(id => ({ id, work_id: id, resources: { cpus: 1, memory_mb: 512 },
+    ...(id === "prepare" ? { acceptance } : { depends_on: ["prepare"] }) }));
+  // Exercise the public model schema as well as the controller.
+  const tool = createTaskTools(() => f.controller).find(row => row.name === "task_update");
+  const wrapped = wrapToolForHarness(tool, { toolContext: createToolExecutionContext({ workspace_root: "/workspace",
+    session_id: "session", operation_id: null, allowed_authorities: ["task_control"], allowed_effects: ["read", "task_write"] }),
+    invocation: api => ({ workspaceRoot: "/workspace", sessionId: "session", operationId: String(api.taskId) }) });
+  const planArgs = { action: "set_execution_plan", expected_revision: task.revision, execution_plan: { items } };
+  validateToolArguments(tool, { name: tool.name, arguments: planArgs });
+  for (const invalid of [{ mode: "none", reason: "skip" }, { mode: "artifact_integrity", reason: " " },
+    { ...acceptance, unchecked: true }]) {
+    assert.throws(() => validateToolArguments(tool, { name: tool.name,
+      arguments: { ...planArgs, execution_plan: { items: [{ ...items[0], acceptance: invalid }] } } }));
+  }
+  const planned = await wrapped.execute(planArgs, { taskId: 90001 }, context);
+  assert.equal(planned.isError, undefined);
+  task = await f.controller.current(context);
+  assert.deepEqual(task.execution_plan.items[0].acceptance, acceptance);
+  jobs = [{ job_id: "job_1", state: "succeeded", collection_state: "complete", artifact_refs: ["art_1"],
+    execution_item: { id: "prepare" } }];
+  await f.reopen();
+  const completion = { action: "complete_execution_item", expected_revision: task.revision,
+    execution_item_id: "prepare", artifact_ids: ["art_1"], evidence_refs: ["art_1"] };
+  f.artifacts.set("art_1", "invalid-digest");
+  await assert.rejects(f.controller.update(completion, "invalid-preparation", context), { code: "task_evidence_invalid" });
+  assert.equal((await f.controller.current(context)).execution_plan.items[0].completion, null);
+  f.artifacts.set("art_1", "a".repeat(64));
+  task = await f.controller.update(completion, "accept-preparation", context);
+  assert.equal(task.state, "active");
+  assert.equal(task.completion, null);
+  assert.equal(task.execution_plan.items[0].completion.acceptance.mode, "artifact_integrity");
+  assert.deepEqual(task.execution_plan.items[0].completion.acceptance.evidence_identities, ["artifact:" + "a".repeat(64)]);
+  await f.reopen();
+  assert.deepEqual(await f.controller.update(completion, "accept-preparation", context), task);
+  task = await f.controller.update({ action: "select_execution_item", expected_revision: task.revision,
+    execution_item_id: "compute" }, "select-compute", context);
+  assert.deepEqual((await f.controller.binding(context)).execution_context.item.input_artifact_ids, ["art_1"]);
+  assert.equal(task.execution_plan.items[1].acceptance.mode, "scientific_result");
+  await assert.rejects(f.controller.update({ action: "propose_completion", expected_revision: task.revision,
+    completion_outcome: "full", completion: [] }, "cannot-bypass-criteria", context), { code: "task_completion_incomplete" });
+  assert.equal(f.calls.some(call => call.command === "research_read" && call.params.ref.startsWith("result_")), false);
+});
+
+test("legacy tasks recover without policy rewrites and unknown policy versions cannot resume", async t => {
+  const f = await fixture(t);
+  const task = await f.begin();
+  await f.conversation.commit(async tx => {
+    const stored = await tx.doc(UserTask, f.conversation.id, task.user_task_id, null);
+    delete stored.workflow_policy;
+  }, context);
+  await f.reopen();
+  const legacy = await f.controller.current(context);
+  assert.equal(legacy.revision, task.revision);
+  assert.equal(Object.hasOwn(legacy, "workflow_policy"), false);
+  assert.equal(projectUserTask(legacy).workflow_policy, "research-evidence/1");
+  await f.conversation.commit(async tx => {
+    const stored = await tx.doc(UserTask, f.conversation.id, task.user_task_id, null);
+    stored.workflow_policy = "research-evidence/unknown";
+  }, context);
+  await f.reopen();
+  await assert.rejects(f.controller.current(context), { code: "task_workflow_policy_unsupported" });
+  await assert.rejects(f.controller.reconcile(context), { code: "task_workflow_policy_unsupported" });
 });
 
 test("user-directed limits can change on an existing plan without replacing work or evidence", async t => {

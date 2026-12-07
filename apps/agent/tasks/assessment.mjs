@@ -1,4 +1,6 @@
-// Domain-neutral acceptance contract. Validators/Skills author the checks;
+import { workflowPolicy } from "./workflow-policy.mjs";
+
+// Research acceptance contract. Agents/validators author the checks;
 // this boundary verifies their scope, status and fixed supporting references.
 const statuses = new Set(["met", "unmet", "undetermined"]);
 const requireAssessment = (ok, message) => {
@@ -6,20 +8,21 @@ const requireAssessment = (ok, message) => {
 };
 
 export async function verifyAssessment(kernel, task, item, verifyEvidence, ctx) {
+  const policy = workflowPolicy(task);
   requireAssessment(/^art_[1-9][0-9]*$/.test(item.assessment_ref || ""), "Each criterion needs a fixed JSON assessment Artifact");
-  const artifact = await kernel.execute_command("artifact_read", { artifact_id: item.assessment_ref, limit: 100000 });
-  requireAssessment(!artifact.next_offset, "Assessment exceeds 100000 bytes; keep checks concise and reference supporting Artifacts");
+  const artifact = await kernel.execute_command("artifact_read", { artifact_id: item.assessment_ref, limit: policy.assessmentMaxBytes });
+  requireAssessment(!artifact.next_offset, `Assessment exceeds ${policy.assessmentMaxBytes} bytes; keep checks concise and reference supporting Artifacts`);
   let assessment;
   try { assessment = JSON.parse(artifact.content); } catch { requireAssessment(false, "Assessment must be task-assessment/1 JSON"); }
-  requireAssessment(assessment && assessment.schema_version === "task-assessment/1"
+  requireAssessment(assessment && assessment.schema_version === policy.assessmentSchema
     && assessment.workspace_id === task.workspace_id && assessment.user_task_id === task.user_task_id
     && assessment.requirements_revision === task.requirements_revision
     && assessment.criterion_id === item.criterion_id, "Assessment scope or requirements revision does not match the current task");
   requireAssessment(task.criteria.some(c => c.id === item.criterion_id), "Unknown criterion_id");
   requireAssessment(statuses.has(assessment.status) && assessment.status === item.status, "Assessment and criterion statuses must agree");
   requireAssessment(typeof assessment.reason === "string" && assessment.reason.trim(), "Assessment needs a reason");
-  requireAssessment(Array.isArray(assessment.checks) && assessment.checks.length > 0 && assessment.checks.length <= 64,
-    "Assessment needs 1..64 explicit checks");
+  requireAssessment(Array.isArray(assessment.checks) && assessment.checks.length > 0 && assessment.checks.length <= policy.assessmentMaxChecks,
+    `Assessment needs 1..${policy.assessmentMaxChecks} explicit checks`);
   requireAssessment(Array.isArray(assessment.conflicts), "Assessment must declare unresolved conflicts (an empty array when none)");
   for (const check of assessment.checks) {
     requireAssessment(check && statuses.has(check.status) && typeof check.reason === "string" && check.reason.trim()
