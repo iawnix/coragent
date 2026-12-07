@@ -150,7 +150,7 @@ export function wrapToolForHarness(tool, { toolContext, invocation } = {}) {
   return {
     ...exposedTool,
     replay: ["safe", "idempotent"].includes(tool.metadata?.replay) ? "safe" : "unsafe",
-    executionMode: "sequential",
+    executionMode: exposedTool.executionMode === "parallel" ? "parallel" : "sequential",
     async execute(params, api, context) {
       try {
         if (!enforceInvocationContext && originalParameters) {

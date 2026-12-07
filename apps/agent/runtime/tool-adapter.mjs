@@ -6,7 +6,7 @@ export function adaptCodingTool(tool) {
     parameters: tool.parameters,
     prepareArguments: tool.prepareArguments,
     replay: "safe",
-    executionMode: "sequential",
+    executionMode: "parallel",
     async execute(args, api, context) {
       context.abortSignal?.throwIfAborted();
       // Pi's grep/find/ls return bounded final output and do not emit updates.

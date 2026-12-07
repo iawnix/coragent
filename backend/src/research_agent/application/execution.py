@@ -4,6 +4,8 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -42,6 +44,7 @@ from .execution_start import (  # noqa: F401 - re-exported for callers and tests
 )
 
 _JOB_MANAGERS: dict[str, tuple[dict[str, Any], JobManager]] = {}
+_JOB_MANAGERS_LOCK = threading.Lock()
 _JOB_MANAGERS_MAX = 16
 
 
@@ -74,17 +77,21 @@ def _load_execution_runtime() -> tuple[dict[str, Any], JobManager]:
     config = _job_config_path()
     raw = config.read_bytes()
     digest = hashlib.sha256(raw).hexdigest() + ":" + _adapter_fingerprint(raw)
-    cached = _JOB_MANAGERS.get(digest)
+    with _JOB_MANAGERS_LOCK:
+        cached = _JOB_MANAGERS.get(digest)
     if cached is None:
         try:
             settings = validate_job_config(tomllib.loads(raw.decode("utf-8")))
             platforms, default = platforms_from_settings(settings)
         except (OSError, TypeError, ValueError) as exc:
             raise ValueError(f"invalid job runtime configuration: {config}: {exc}") from exc
-        if len(_JOB_MANAGERS) >= _JOB_MANAGERS_MAX:
-            _JOB_MANAGERS.pop(next(iter(_JOB_MANAGERS)))
-        cached = (settings, JobManager(platforms, default=default))
-        _JOB_MANAGERS[digest] = cached
+        with _JOB_MANAGERS_LOCK:
+            cached = _JOB_MANAGERS.get(digest)
+            if cached is None:
+                if len(_JOB_MANAGERS) >= _JOB_MANAGERS_MAX:
+                    _JOB_MANAGERS.pop(next(iter(_JOB_MANAGERS)))
+                cached = (settings, JobManager(platforms, default=default))
+                _JOB_MANAGERS[digest] = cached
     settings, manager = cached
     return settings, JobManager(manager.platforms, default=manager.default)
 
@@ -284,7 +291,20 @@ def dispatch(operation: str, params: dict[str, Any]) -> dict[str, Any]:
             limit=params.get("limit", 16384),
             identity=params.get("identity"),
         )
-    value = getattr(runtime, f"job_{operation}")(receipt)
+    if operation == "status":
+        wait_seconds = params.get("wait_seconds")
+        deadline = time.monotonic() + float(wait_seconds) if isinstance(wait_seconds, (int, float)) and wait_seconds > 0 else None
+        while True:
+            value = runtime.job_status(receipt)
+            state_val = getattr(getattr(value, "state", None), "value", getattr(value, "state", None)) if not isinstance(value, dict) else value.get("state")
+            if deadline is None or state_val in {"succeeded", "failed", "cancelled"}:
+                break
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            time.sleep(min(0.5, remaining))
+    else:
+        value = getattr(runtime, f"job_{operation}")(receipt)
 
     def json_value(item):
         if hasattr(item, "value"):

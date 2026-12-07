@@ -3833,7 +3833,8 @@
       "domain": "runtime",
       "allowed": [
         "job_id",
-        "event_id"
+        "event_id",
+        "wait_seconds"
       ],
       "required": [],
       "schema": {
@@ -3844,6 +3845,12 @@
           },
           "event_id": {
             "type": "string"
+          },
+          "wait_seconds": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 30,
+            "description": "Optional bounded short wait (0-30 seconds) before returning if the Job is still active. Useful for fast local Jobs; for longer Jobs omit this and use task_update action=wait."
           }
         },
         "required": [],

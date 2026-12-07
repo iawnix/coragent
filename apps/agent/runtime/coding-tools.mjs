@@ -11,7 +11,7 @@ export async function createCodingTools(cwd, getExecutionSelection = async () =>
   }
   return [
     ...[createReadTool(), createWriteTool(), createEditTool(), createBashTool()]
-      .map(tool => ({ ...tool, executionMode: "sequential", ...(tool.name === "bash" ? {
+      .map(tool => ({ ...tool, executionMode: tool.name === "read" ? "parallel" : "sequential", ...(tool.name === "bash" ? {
         async execute(params, api, context) {
           const selection = await getExecutionSelection(context);
           const prefix = selection

@@ -78,3 +78,12 @@ checks directory and file metadata (device, inode, mode, size, mtime and ctime),
 rejects symlinks, and rehashes when metadata changes or the TTL expires. Development
 sources always receive full verification. This avoids repeated Python startup and
 file-content hashing; it does not eliminate directory traversal or sandbox plugins.
+
+## Long-Task Concurrency and Context Controls
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `CORAGENT_BRIDGE_WORKERS` | 8 | Bounded thread pool size (1–32) in the Python kernel bridge for parallel read commands and concurrent `job_start` dispatch |
+| `CORAGENT_CONTEXT_INPUT_TOKENS` | unset | Optional explicit input-token cap (`>= 8192`) for Pi background compaction; recommended `65536–98304` for multi-stage workflows whose jobs outlive provider prompt-cache TTL |
+
+Read-only tools (`read`, `grep`, `find`, `ls`, `task_read`, `research_read`, `research_search`, `job_status`, `job_logs`, `job_platforms`, `job_resources`, `artifact_read`) and `job_start` execute in `parallel` mode while workspace-mutating and task-control tools remain `sequential`. `job_status` accepts an optional bounded `wait_seconds` (0–30) for fast local jobs; longer computations should still use `task_update(wait)` so the supervised `job-manager` wakes the session on completion.

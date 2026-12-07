@@ -124,6 +124,7 @@ export interface ToolParameters {
   job_status: {
     "job_id"?: string;
     "event_id"?: string;
+    "wait_seconds"?: number;
     "root"?: string;
   };
   job_logs: {

@@ -875,6 +875,12 @@
           "maxLength": 256,
           "description": "Exact existing Job monitor event ID from research context. Alternative selector for its Job; do not invent an event ID or pass a research record reference."
         },
+        "wait_seconds": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 30,
+          "description": "Optional bounded short wait (0-30 seconds) for fast local Jobs to settle before returning. For longer Jobs omit this and use task_update action=wait."
+        },
         "root": {
           "type": "string"
         }

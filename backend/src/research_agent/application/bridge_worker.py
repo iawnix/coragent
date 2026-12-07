@@ -1,9 +1,61 @@
 """Persistent Research State/Job command transport owned by a Pi Worker."""
+from concurrent.futures import ThreadPoolExecutor
 import json
+import os
 import sys
+import threading
 from pathlib import Path
 
 from research_agent.foundation.transactions import TransactionCoordinator
+
+_SUPPORTED_METHODS = {
+    "workspace_files", "workspace_catalog", "workspace_initialize", "workspace_attach",
+    "workspace_admit", "execute_command", "transaction_get", "transaction_recover",
+    "transaction_begin", "transaction_prepare", "transaction_commit",
+    "transaction_abort", "transaction_commit_files",
+}
+_CONCURRENT_METHODS = {"workspace_files", "workspace_catalog", "execute_command", "transaction_get"}
+_STDOUT_LOCK = threading.Lock()
+_MUTATION_LOCK = threading.Lock()
+
+
+def _worker_limit() -> int:
+    raw = (os.environ.get("CORAGENT_BRIDGE_WORKERS") or "").strip()
+    if not raw:
+        return 8
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise ValueError("CORAGENT_BRIDGE_WORKERS must be an integer between 1 and 32") from exc
+    if value < 1 or value > 32:
+        raise ValueError("CORAGENT_BRIDGE_WORKERS must be an integer between 1 and 32")
+    return value
+
+
+def _write_response(payload: dict) -> None:
+    encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    with _STDOUT_LOCK:
+        print(encoded, flush=True)
+
+
+def _handle_request(request_id: str, method: str, payload: dict) -> None:
+    try:
+        if method in _CONCURRENT_METHODS:
+            result = dispatch(method, payload)
+        else:
+            with _MUTATION_LOCK:
+                result = dispatch(method, payload)
+        _write_response({"id": request_id, "ok": True, "result": result})
+    except Exception as error:
+        _write_response({
+            "id": request_id,
+            "ok": False,
+            "error": {
+                "code": getattr(error, "code", type(error).__name__),
+                "message": str(error),
+                "details": getattr(error, "details", {}),
+            },
+        })
 
 
 def _object(value, label):
@@ -84,22 +136,33 @@ def dispatch(method, payload):
 
 
 def main() -> None:
-    for line in sys.stdin:
-        if not line.strip():
-            continue
-        request_id = None
-        try:
-            request = _object(json.loads(line), "bridge request")
-            request_id = request.get("id")
-            method = request.get("method")
-            if not isinstance(request_id, str) or not request_id:
-                raise ValueError("bridge request id is required")
-            if method not in {"workspace_files", "workspace_catalog", "workspace_initialize", "workspace_attach", "workspace_admit", "execute_command", "transaction_get", "transaction_recover", "transaction_begin", "transaction_prepare", "transaction_commit", "transaction_abort", "transaction_commit_files"}:
-                raise ValueError("unsupported kernel bridge method: " + str(method))
-            result = dispatch(method, _object(request.get("payload", {}), "bridge payload"))
-            print(json.dumps({"id": request_id, "ok": True, "result": result}, ensure_ascii=False, separators=(",", ":")), flush=True)
-        except Exception as error:
-            print(json.dumps({"id": request_id, "ok": False, "error": {"code": getattr(error, "code", type(error).__name__), "message": str(error), "details": getattr(error, "details", {})}}, ensure_ascii=False, separators=(",", ":")), flush=True)
+    workers = _worker_limit()
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        for line in sys.stdin:
+            if not line.strip():
+                continue
+            request_id = None
+            try:
+                request = _object(json.loads(line), "bridge request")
+                request_id = request.get("id")
+                method = request.get("method")
+                if not isinstance(request_id, str) or not request_id:
+                    raise ValueError("bridge request id is required")
+                if method not in _SUPPORTED_METHODS:
+                    raise ValueError("unsupported kernel bridge method: " + str(method))
+                payload = _object(request.get("payload", {}), "bridge payload")
+            except Exception as error:
+                _write_response({
+                    "id": request_id,
+                    "ok": False,
+                    "error": {
+                        "code": getattr(error, "code", type(error).__name__),
+                        "message": str(error),
+                        "details": getattr(error, "details", {}),
+                    },
+                })
+                continue
+            pool.submit(_handle_request, request_id, method, payload)
 
 
 if __name__ == "__main__":

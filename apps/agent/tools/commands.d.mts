@@ -181,6 +181,7 @@ export interface CommandParameters {
   "job_status": {
     "job_id"?: string;
     "event_id"?: string;
+    "wait_seconds"?: number;
   };
   "job_logs": {
     "job_id"?: string;

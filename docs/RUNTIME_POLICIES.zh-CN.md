@@ -71,3 +71,12 @@ Durable 是受信任的进程内代码；返回值限制无法约束插件内部
 解析器常驻至 Worker 退出。不可变安装版本每次调用仍检查目录、文件的设备号、
 inode、mode、大小、mtime、ctime，拒绝符号链接；元数据变化或 TTL 到期时重算摘要。
 开发目录始终完整校验。因此消除的是重复 Python 冷启和文件内容哈希，目录遍历仍保留。
+
+## 长任务并发与上下文控制策略
+
+| 环境变量 | 默认值 | 含义 |
+| --- | --- | --- |
+| `CORAGENT_BRIDGE_WORKERS` | 8 | Python 内核桥接进程用于并行只读查询与并发 `job_start` 提交的线程池上限（1–32） |
+| `CORAGENT_CONTEXT_INPUT_TOKENS` | 未设置 | 可选的显式输入 Token 软上限（`>= 8192`），供 Pi 后台压缩提前触发；跨上游 Prompt Cache TTL 的多阶段长任务建议设为 `65536–98304` |
+
+只读工具（`read`、`grep`、`find`、`ls`、`task_read`、`research_read`、`research_search`、`job_status`、`job_logs`、`job_platforms`、`job_resources`、`artifact_read`）与 `job_start` 采用 `parallel` 执行模式，其余写状态与任务控制工具保持 `sequential`。`job_status` 支持可选短等参数 `wait_seconds`（0–30 秒）以减少快速本地作业的无效轮询；更长计算仍应通过 `task_update(wait)` 交由后台 `job-manager` 自动唤醒。

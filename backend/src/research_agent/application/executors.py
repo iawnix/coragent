@@ -13,6 +13,7 @@ import hashlib
 import io
 import json
 import os
+import re
 from pathlib import Path
 
 from research_agent.jobs.config_contract import (
@@ -188,7 +189,21 @@ def _prepare(config, target, base, descriptor, resources, inputs, arguments, *, 
             or len(set(input_artifact_ids)) != len(input_artifact_ids)):
         raise ValueError("executor_input_artifacts_invalid")
     from .execution_resources import contract, resolve, check_program
-    inputs = {role: Path(source).expanduser().resolve() for role, source in inputs.items()}
+    resolved_inputs = {}
+    extra_input_artifacts = []
+    workspace_root = Path(context["workspace_root"]) if (context and context.get("workspace_root")) else None
+    for role, source in inputs.items():
+        if isinstance(source, str) and re.fullmatch(r"art_[1-9][0-9]*", source) and workspace_root is not None:
+            from research_agent.artifacts.registry import read_manifest
+
+            read_manifest(workspace_root, source)
+            resolved_inputs[role] = (workspace_root / "artifacts" / source / "payload").resolve()
+            extra_input_artifacts.append(source)
+        else:
+            resolved_inputs[role] = Path(source).expanduser().resolve()
+    inputs = resolved_inputs
+    if extra_input_artifacts:
+        input_artifact_ids = list(dict.fromkeys([*input_artifact_ids, *extra_input_artifacts]))
     module = contract(base, descriptor)
     requirements = module.requirements(descriptor, list(arguments), inputs) if module else {}
     selected, resource_metadata = resolve(settings, target, descriptor['backend'], descriptor['runtime'],
@@ -217,7 +232,13 @@ def _prepare(config, target, base, descriptor, resources, inputs, arguments, *, 
             raise ValueError("executor_input_destinations_overlap")
         source = Path(source).expanduser().resolve()
         if not source.exists():
-            raise ValueError("executor_input_missing: " + str(source))
+            hint = (
+                " (collect outputs with job_collect and pass the resulting artifact_id or artifact location "
+                "instead of transient runs/jobs paths)"
+                if "/runs/jobs/" in source.as_posix()
+                else ""
+            )
+            raise ValueError("executor_input_missing: " + str(source) + hint)
         digest = content_digest(source)
         if expected is not None and expected != "sha256:" + digest:
             raise ValueError("executor_resource_changed: installed resource differs from the verified catalog")

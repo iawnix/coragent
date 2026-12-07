@@ -67,7 +67,9 @@ def _admit_start(root, params):
         old = json.loads(previous.read_text())
         fingerprint = _request_digest(params, include_policy=old.get("request_digest_version") != 2)
         if old.get("request_digest") != fingerprint:
-            raise ValueError("job ID reused with different parameters")
+            raise ValueError(
+                "job ID reused with different parameters; changed inputs or commands require a new request_id without repeat"
+            )
         path = _receipt_path(root, job_id)
         if path.is_file():
             return _start_result(_receipt(root, params), old)
@@ -168,7 +170,10 @@ def _check_admission_limits(
             or repeat.get("predecessor_job_id") not in {i["job_id"] for i in duplicates}
         ):
             shutil.rmtree(staging_root)
-            raise ValueError("repeat_invalid: identify an identical predecessor, reason and budget")
+            raise ValueError(
+                "repeat_invalid: identify an identical predecessor, reason and budget "
+                "(for modified inputs or parameters, submit a new request_id without repeat)"
+            )
         predecessor = next(row for row in duplicates if row["job_id"] == repeat["predecessor_job_id"])
         if active(predecessor):
             raise ValueError("repeat_predecessor_unsettled: reconcile the existing Job before repeating its computation")
