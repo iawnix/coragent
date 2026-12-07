@@ -300,9 +300,6 @@ def _prepare(config, target, base, descriptor, resources, inputs, arguments, *, 
     if not isinstance(work_id, str) or not work_id:
         raise ValueError("work_id_invalid")
     environment = dict(binding.get("environment", {}))
-    if is_custom_script and command:
-        environment.setdefault("CORAGENT_BACKEND_COMMAND", command[0])
-        environment.setdefault("CORAGENT_BACKEND_COMMAND_ARGV", json.dumps(command))
     return {"request_id": "executor_" + hashlib.sha256(work_id.encode()).hexdigest()[:48],
             "work_id": work_id, "command": argv, "execution_target": target_identity(target),
             "inputs": staged, "outputs": outputs, "environment": environment,

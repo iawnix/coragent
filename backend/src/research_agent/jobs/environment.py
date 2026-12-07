@@ -179,6 +179,15 @@ def guarded_command(selected, argv, snapshot, *, module_paths=None):
     script += ''.join('export ' + key + '=' + shlex.quote(value) + '\n'
                       for key, value in resource_environment(
                           selected['submission']['resources'], overrides=selected['binding'].get('environment')).items())
+    if selected["runtime"] == "python":
+        binding_command = selected["binding"].get("command")
+        command_argv = [binding_command] if isinstance(binding_command, str) else list(binding_command or ())
+        if command_argv:
+            binding_env = selected["binding"].get("environment") or {}
+            if "CORAGENT_BACKEND_COMMAND" not in binding_env:
+                script += "export CORAGENT_BACKEND_COMMAND=" + shlex.quote(command_argv[0]) + "\n"
+            if "CORAGENT_BACKEND_COMMAND_ARGV" not in binding_env:
+                script += "export CORAGENT_BACKEND_COMMAND_ARGV=" + shlex.quote(json.dumps(command_argv)) + "\n"
     inputs = []
     if selected["runtime"] == "python":
         import hashlib

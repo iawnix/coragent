@@ -161,9 +161,15 @@ def test_prepare_script_allows_hybrid_binding_and_exposes_backend_command(tmp_pa
         encoding="utf-8",
     )
     monkeypatch.delenv("CORAGENT_TASK_EXECUTION", raising=False)
+    monkeypatch.setenv("CORAGENT_JOB_CONFIG", str(cfg))
     prepared = executors.prepare_script(cfg, {"platform": "local", "scheduler_entry": "main"}, "path_xtb", script)
-    assert prepared["environment"]["CORAGENT_BACKEND_COMMAND"] == "/opt/xtb/bin/xtb"
-    assert json.loads(prepared["environment"]["CORAGENT_BACKEND_COMMAND_ARGV"]) == ["/opt/xtb/bin/xtb"]
+    assert prepared["environment"] == {}
+    guard_script = prepared["command"][2]
+    assert "export CORAGENT_BACKEND_COMMAND=/opt/xtb/bin/xtb" in guard_script
+    assert "export CORAGENT_BACKEND_COMMAND_ARGV=" in guard_script
+    from research_agent.application.execution_environment import check_binding, check_configuration
+    check_configuration(prepared)
+    check_binding(prepared, probe=False)
 
 
 def test_collect_outputs_auto_expands_declared_directory_without_recursive_flag(tmp_path: Path) -> None:
