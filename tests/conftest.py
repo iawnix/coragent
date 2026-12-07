@@ -89,9 +89,12 @@ def qrun_execution_fixture(tmp_path, tmp_path_factory, monkeypatch, isolate_inst
         original(self, config, **kwargs)
 
     monkeypatch.setattr(ExternalJobPlatform, '__init__', configure)
+    from research_agent.application import execution as _execution
+    _execution._JOB_MANAGERS.clear()
     try:
         yield
     finally:
+        _execution._JOB_MANAGERS.clear()
         if process is not None:
             try:
                 for path in (root / 'jobs').glob('*/run.json'):
