@@ -478,8 +478,10 @@ export function normalizeOperationFailure(result) {
 }
 
 function numericHttpStatus(message) {
-  const match = String(message).match(/(?:^|\s)([1-5][0-9]{2})(?=\s|:|$)/);
-  return match ? Number(match[1]) : null;
+  const match = String(message).match(
+    /\bHTTP(?:\/\d(?:\.\d)?)?\s+([1-5][0-9]{2})\b|\bstatus(?:\s+code)?\s*[:=]\s*([1-5][0-9]{2})\b/i,
+  );
+  return match ? Number(match[1] ?? match[2]) : null;
 }
 
 export function failureSummary(code, statusCode = null) {

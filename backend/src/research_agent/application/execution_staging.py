@@ -220,6 +220,9 @@ def _spec(root: Path, params: dict[str, Any]) -> JobSpec:
     process_env = params.get("environment", {})
     if not isinstance(process_env, dict):
         raise ValueError("job environment variables must be an object")
+    from research_agent.jobs.process_environment import validate_job_process_environment
+    binding_env = ((params.get("metadata") or {}).get("execution_binding") or {}).get("binding", {}).get("environment") or {}
+    validate_job_process_environment(process_env, allow_path="PATH" in binding_env)
     manifest_path = root / "workspace_manifest.json"
     workspace_id = (
         json.loads(manifest_path.read_text())["workspace_id"]
@@ -275,7 +278,25 @@ def _recorded_platform(intent):
         raise ValueError("job_intent_version_unsupported")
     from research_agent.jobs.external import ExternalJobPlatform
 
-    platform = ExternalJobPlatform(intent["route"], platform_name=intent["platform"])
+    route = dict(intent["route"])
+    redacted = route.pop("handler_environment_redacted", None)
+    route.pop("handler_environment_sha256", None)
+    if redacted:
+        from research_agent.jobs.config_contract import load_job_config, resolve_job_config_path
+
+        config_path = resolve_job_config_path(required=False)
+        if config_path is None or not config_path.is_file():
+            raise ValueError("job_config_required: redacted handler_environment requires current job.toml")
+        live_target = load_job_config(config_path)["targets"].get(intent["platform"])
+        live_env = (live_target or {}).get("handler_environment") or {}
+        merged_env = dict(route.get("handler_environment") or {})
+        for key in redacted:
+            if key not in live_env:
+                raise ValueError(f"handler_environment secret missing from current job.toml: {key}")
+            merged_env[key] = live_env[key]
+        route["handler_environment"] = merged_env
+
+    platform = ExternalJobPlatform(route, platform_name=intent["platform"])
     platform.target_config_digest = intent["target_config_digest"]
     platform.cluster_name = intent["cluster_name"]
     platform.scope = intent["target_scope"]

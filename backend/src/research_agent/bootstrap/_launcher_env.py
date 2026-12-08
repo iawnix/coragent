@@ -92,11 +92,13 @@ def resolve_installation(package_root: str | Path, install_root: str | Path) -> 
 
 
 def _configured_service(root: Path) -> tuple[str, Path | None]:
+    from research_agent.configuration.configuration import SERVICE_CONFIG_KEYS
+
     path = paths(root).marker
     value = paths(root).read_config().get("service")
     if value is None:
         return "user", None
-    if not isinstance(value, dict) or set(value) - {"schema_version", "scope", "runtime_dir", "user"}:
+    if not isinstance(value, dict) or set(value) - SERVICE_CONFIG_KEYS:
         raise CoRAgentHostError(f"service configuration is invalid: {path}")
     if value.get("schema_version", SERVICE_CONFIG_SCHEMA) != SERVICE_CONFIG_SCHEMA:
         raise CoRAgentHostError(f"service configuration is invalid: {path}")

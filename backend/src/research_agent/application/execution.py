@@ -292,12 +292,13 @@ def dispatch(operation: str, params: dict[str, Any]) -> dict[str, Any]:
             identity=params.get("identity"),
         )
     if operation == "status":
+        from research_agent.jobs.models import TERMINAL_JOB_STATES
+
         wait_seconds = params.get("wait_seconds")
         deadline = time.monotonic() + float(wait_seconds) if isinstance(wait_seconds, (int, float)) and wait_seconds > 0 else None
         while True:
             value = runtime.job_status(receipt)
-            state_val = getattr(getattr(value, "state", None), "value", getattr(value, "state", None)) if not isinstance(value, dict) else value.get("state")
-            if deadline is None or state_val in {"succeeded", "failed", "cancelled"}:
+            if deadline is None or value.state in TERMINAL_JOB_STATES:
                 break
             remaining = deadline - time.monotonic()
             if remaining <= 0:

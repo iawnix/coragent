@@ -381,6 +381,14 @@ def _validate_bindings(value, name, target):
         if not isinstance(env, dict) or any(not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', key)
                 or not isinstance(item, str) or '\0' in item for key, item in env.items()):
             raise ValueError(f"backend {backend}.environment is invalid")
+        reserved_guard_vars = {"CORAGENT_BACKEND_COMMAND", "CORAGENT_BACKEND_COMMAND_ARGV"} & env.keys()
+        if reserved_guard_vars:
+            raise ValueError(f"backend {backend}.environment cannot set reserved guard variable(s): {', '.join(sorted(reserved_guard_vars))}")
+        from research_agent.foundation.secrets import is_secret_key
+
+        secret_vars = sorted(key for key in env if is_secret_key(key))
+        if secret_vars:
+            raise ValueError(f"backend {backend}.environment cannot contain secret variable(s): {', '.join(secret_vars)}")
         if "python" in binding:
             validate_python(binding["python"], f"targets.{name}.backends.{backend}.python")
         command = binding.get("command")
@@ -431,12 +439,17 @@ def _check_execution_status(candidate: Path) -> None:
     if candidate.name != "job.toml":
         return
     status_path = candidate.parent / "configuration-status.json"
-    if not status_path.is_file() or status_path.is_symlink():
+    if not status_path.exists() and not status_path.is_symlink():
         return
+    if status_path.is_symlink() or not status_path.is_file():
+        raise ValueError("execution_configuration_invalid: generated/configuration-status.json must be a regular file")
     try:
-        execution = json.loads(status_path.read_text(encoding="utf-8")).get("execution")
-    except (OSError, ValueError):
-        return
+        document = json.loads(status_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError("execution_configuration_invalid: generated/configuration-status.json is unreadable or corrupt") from exc
+    if not isinstance(document, dict):
+        raise ValueError("execution_configuration_invalid: generated/configuration-status.json must be a JSON object")
+    execution = document.get("execution")
     if isinstance(execution, dict) and execution.get("state") == "invalid":
         raise ValueError("execution_configuration_invalid: check config.toml and generated/configuration-status.json")
 

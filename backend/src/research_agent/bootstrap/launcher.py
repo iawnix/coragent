@@ -185,10 +185,7 @@ def launch(argv: list[str], *, package_root: str | Path, install_root: str | Pat
     except (OSError, ValueError, RuntimeError) as exc:
         raise CoRAgentHostError(str(exc), code="installation_maintenance_required") from exc
     if request.host and "--service-host" not in argv and os.environ.get("CORAGENT_SYSTEMD_HOST") != "1":
-        try:
-            service_scope, _runtime_dir = _configured_service(Path(install_root).expanduser().resolve())
-        except CoRAgentHostError:
-            service_scope = "user"
+        service_scope, _runtime_dir = _configured_service(Path(install_root).expanduser().resolve())
         if service_scope != "none":
             scope = [] if service_scope == "system" else ["--user"]
             raise CoRAgentHostError(

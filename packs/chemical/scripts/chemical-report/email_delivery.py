@@ -209,6 +209,51 @@ def _journal(root: Path, command: str, result: dict[str, Any], request_file: Pat
     return result
 
 
+def _confined_workspace_file(root: Path, raw_path: str, *, label: str, must_exist: bool) -> Path:
+    if not raw_path or "\x00" in raw_path:
+        raise ValueError(f"{label} must be a non-empty path")
+    candidate = Path(raw_path)
+    if not candidate.is_absolute():
+        candidate = root / candidate
+    if any(part == ".." for part in candidate.parts):
+        raise ValueError(f"{label} cannot traverse outside workspace")
+    resolved_root = root.resolve(strict=True)
+    current = candidate
+    while True:
+        if current.is_symlink():
+            raise ValueError(f"{label} cannot contain a symbolic link")
+        if current == resolved_root or current.parent == current:
+            break
+        current = current.parent
+    resolved = candidate.resolve(strict=False)
+    if not resolved.is_relative_to(resolved_root):
+        raise ValueError(f"{label} must reside within the workspace")
+    if must_exist and not resolved.is_file():
+        raise ValueError(f"{label} does not exist")
+    return resolved
+
+
+def _write_json_atomic(path: Path, payload: dict[str, Any]) -> None:
+    import os
+    import tempfile
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=".email-delivery-", suffix=".tmp", dir=str(path.parent))
+    try:
+        os.chmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_name, path)
+    except BaseException:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("check", "prepare", "send", "status"))
@@ -217,9 +262,12 @@ def main() -> int:
     parser.add_argument("--output", required=True)
     parser.add_argument("--receipt-ref")
     args = parser.parse_args()
-    root = Path(args.root).resolve()
-    request_file = Path(args.request_file) if args.request_file else None
+    root = Path(args.root).resolve(strict=True)
+    output = _confined_workspace_file(root, args.output, label="--output", must_exist=False)
+    request_file = None
     try:
+        if args.request_file:
+            request_file = _confined_workspace_file(root, args.request_file, label="--request-file", must_exist=True)
         if args.command == "check":
             result = _email('check', root)
         elif args.command == "status":
@@ -240,9 +288,7 @@ def main() -> int:
     except Exception as exc:
         result = notification_error_payload(exc)
         code = 2
-    output = Path(args.output)
-    output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    _write_json_atomic(output, result)
     print(json.dumps(result, ensure_ascii=False))
     return code
 

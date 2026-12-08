@@ -17,14 +17,22 @@ def _resolve_request_file(root: Path, raw_path: object) -> Path:
             _, resolved = workspace_path(root, raw_path, must_exist=True)
             return resolved
         candidate = root / candidate
-    for part in (candidate, *candidate.parents):
-        if part.is_symlink():
+    if any(part == '..' for part in candidate.parts):
+        raise ValueError('request_file cannot traverse outside workspace')
+    resolved_root = root.resolve(strict=True)
+    current = candidate
+    while True:
+        if current.is_symlink():
             raise ValueError('request_file cannot contain a symbolic link')
-        if part == root:
+        if current == resolved_root or current.parent == current:
             break
-    if not candidate.is_file():
+        current = current.parent
+    resolved = candidate.resolve(strict=False)
+    if not resolved.is_relative_to(resolved_root):
+        raise ValueError('request_file must reside within the workspace')
+    if not resolved.is_file():
         raise ValueError('request_file does not exist')
-    return candidate
+    return resolved
 
 
 def main():

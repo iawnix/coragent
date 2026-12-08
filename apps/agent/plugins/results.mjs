@@ -30,17 +30,31 @@ export function withPluginResultStorage(tool, { workspaceRoot, storeResult } = {
     }
     // No large content/details/core receipts may bypass this boundary.
     let raw;
+    let utf8Bytes;
+    let transportBytes;
     try {
       raw = JSON.stringify(response);
       if (raw === undefined) return response; // normal envelope validation reports this
-      const utf8Bytes = Buffer.byteLength(raw);
+      utf8Bytes = Buffer.byteLength(raw);
       if (utf8Bytes <= inline) return response;
-      const transportBytes = typeof response?.[TRANSPORT_PAYLOAD_BYTES] === 'number'
+      transportBytes = typeof response?.[TRANSPORT_PAYLOAD_BYTES] === 'number'
         ? response[TRANSPORT_PAYLOAD_BYTES]
         : utf8Bytes;
-      if (transportBytes > maximum) {
-        throw new Error('Plugin result exceeds transport limit');
-      }
+    } catch {
+      const failed = response?.details?.envelope?.ok === false;
+      return toolErrorResult(Object.assign(new Error('Plugin result could not be serialized; reconcile the action before retrying'), {
+        code: 'plugin_result_storage_failed', failure_class: tool.metadata?.effect === 'read' ? 'execution' : 'ambiguous',
+        action_outcome: failed ? (response.details?.envelope?.error?.action_outcome ?? 'unknown') : 'executed', retry_safe: false,
+      }), tool.name, api?.callId);
+    }
+    if (transportBytes > maximum) {
+      const failed = response?.details?.envelope?.ok === false;
+      return toolErrorResult(Object.assign(new Error('Plugin result exceeds transport limit'), {
+        code: 'plugin_transport_limit', failure_class: tool.metadata?.effect === 'read' ? 'execution' : 'ambiguous',
+        action_outcome: failed ? (response.details?.envelope?.error?.action_outcome ?? 'unknown') : 'executed', retry_safe: false,
+      }), tool.name, api?.callId);
+    }
+    try {
       // ASCII JSON preserves every Unicode code unit across byte-based artifact pages.
       raw = raw.replace(/[\u007f-\uffff]/g, character => '\\u' + character.charCodeAt(0).toString(16).padStart(4, '0'));
       if (!storeResult || !workspaceRoot) throw new Error('Plugin result artifact storage is unavailable');

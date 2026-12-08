@@ -166,24 +166,7 @@ class Configuration:
         return resolve(copy.deepcopy(value))
 
 
-_SECRET_KEY_EXACT = frozenset({
-    'apikey', 'api_key', 'password', 'passwd', 'secret', 'token',
-    'private_key', 'authorization', 'client_secret', 'access_token', 'refresh_token',
-})
-_SECRET_KEY_SUFFIXES = (
-    '_api_key', '_apikey', '_secret', '_token', '_password', '_passwd',
-    '_private_key', '_credential',
-)
-_SAFE_SECRET_REF_SUFFIXES = (
-    '_env', '_file', '_path', '_dir', '_mode', '_header', '_name', 'tokens',
-)
-
-
-def _is_secret_key(key: str) -> bool:
-    lower = key.lower()
-    if lower.endswith(_SAFE_SECRET_REF_SUFFIXES):
-        return False
-    return lower in _SECRET_KEY_EXACT or lower.endswith(_SECRET_KEY_SUFFIXES)
+from research_agent.foundation.secrets import contains_url_credentials, is_secret_key as _is_secret_key
 
 
 def _contains_plaintext_secret(value) -> bool:
@@ -195,13 +178,18 @@ def _contains_plaintext_secret(value) -> bool:
                 return True
     elif isinstance(value, list):
         return any(_contains_plaintext_secret(item) for item in value)
+    elif isinstance(value, str) and contains_url_credentials(value):
+        return True
     return False
+
+
+SERVICE_CONFIG_KEYS = frozenset({'scope', 'user', 'runtime_dir', 'schema_version', 'pass_environment'})
 
 
 def validate_settings(document):
     """Reject malformed operator settings before any installation mutation."""
     fields = {
-        'service': {'scope', 'user', 'runtime_dir', 'schema_version', 'pass_environment'},
+        'service': set(SERVICE_CONFIG_KEYS),
         'web': {'enabled', 'host', 'port', 'allow_remote', 'base_path'},
         'runtime': {'env_root', 'conda_root', 'http_proxy'},
         'phone': {'access', 'relay_url'},

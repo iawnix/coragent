@@ -8,6 +8,7 @@ import shutil
 import stat
 
 from .environment import _capture
+from .process_environment import supervisor_environment
 
 
 def _has_symlink_below(boundary: Path, target: Path) -> bool:
@@ -37,7 +38,7 @@ class LocalTransport:
         self.root = self.raw_root.resolve()
 
     def run(self, script, *, check=True):
-        result = _capture(["/bin/sh", "-c", script], timeout=self.timeout)
+        result = _capture(["/bin/sh", "-c", script], env=supervisor_environment(), timeout=self.timeout)
         if check:
             result.check_returncode()
         return result

@@ -325,6 +325,8 @@ def _stage_start(root, runtime, params, job_id, preparation=None, prepared_param
     target = runtime.platforms[target_name]
     from research_agent.jobs.config_contract import SUBMISSION_FIELDS
 
+    from research_agent.foundation.secrets import is_secret_key as _is_secret_key
+
     route = {
         key: value
         for key, value in target.config.items()
@@ -334,7 +336,6 @@ def _stage_start(root, runtime, params, job_id, preparation=None, prepared_param
             "ssh_host",
             "ssh_config",
             "handler",
-            "handler_environment",
             "adapter",
             "adapter_pin",
             "work_root",
@@ -344,6 +345,17 @@ def _stage_start(root, runtime, params, job_id, preparation=None, prepared_param
             "transfer_timeout_seconds",
         }
     }
+    raw_handler_env = target.config.get("handler_environment")
+    if isinstance(raw_handler_env, dict) and raw_handler_env:
+        public_handler_env = {k: v for k, v in raw_handler_env.items() if not _is_secret_key(k)}
+        redacted_keys = sorted(k for k in raw_handler_env if _is_secret_key(k))
+        if public_handler_env:
+            route["handler_environment"] = public_handler_env
+        if redacted_keys:
+            route["handler_environment_redacted"] = redacted_keys
+            route["handler_environment_sha256"] = hashlib.sha256(
+                json.dumps(dict(raw_handler_env), sort_keys=True).encode()
+            ).hexdigest()
     target_digest = target.target_config_digest
     target_driver = target.driver
     target_scope = target.scope

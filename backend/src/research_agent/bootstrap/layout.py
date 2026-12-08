@@ -226,13 +226,14 @@ class AppLayout:
         return Path(base) / self.identity / 'guards'
     @property
     def identity(self):
-        if self.marker.is_file() and not self.marker.is_symlink():
-            try:
-                recorded = json.loads(self.marker.read_text(encoding='utf-8')).get('installation_id')
-                if isinstance(recorded, str) and recorded.strip():
-                    return recorded.strip()
-            except (OSError, ValueError):
-                pass
+        if self.marker.exists() or self.marker.is_symlink():
+            if self.marker.is_symlink() or not self.marker.is_file():
+                raise ValueError('installation record must be a regular file')
+            document = json.loads(self.marker.read_text(encoding='utf-8'))
+            recorded = document.get('installation_id') if isinstance(document, dict) else None
+            if not isinstance(recorded, str) or not recorded.strip():
+                raise ValueError('installation record is missing installation_id')
+            return recorded.strip()
         return hashlib.sha256(os.fsencode(self.root)).hexdigest()[:16]
 
     def effective_execution(self, *, resolve_credentials=False):
