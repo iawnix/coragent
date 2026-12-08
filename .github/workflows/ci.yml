@@ -3,6 +3,7 @@ on:
   push:
     branches: [main, dev]
   pull_request:
+  workflow_call:
 permissions:
   contents: read
 jobs:
@@ -37,13 +38,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends ripgrep fd-find
-          # Ubuntu names the binary fdfind; Pi resolves the canonical fd name.
-          tools="$CORAGENT_TEST_ENV_ROOT/toolchains/bin"
-          mkdir -p "$tools"
-          ln -s "$(command -v fdfind)" "$tools/fd"
-          echo "$tools" >> "$GITHUB_PATH"
           rg --version
-          "$tools/fd" --version
+          fdfind --version
       - name: Enable isolated test namespaces on the disposable runner
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Start an owned user manager when absent
@@ -60,14 +56,18 @@ jobs:
         shell: bash -el {0}
         run: |
           export CORAGENT_TEST_CONDA="$(command -v conda)"
-          python3 tools/test/runner.py prepare
+          components="$(python3 -B -c 'import tomllib; print(",".join(tomllib.load(open("tools/test/manifest.toml", "rb"))["suites"]["${{ matrix.suite }}"]["requires"]))')"
+          profiles="$(python3 -B -c 'import tomllib; print(",".join(tomllib.load(open("tools/test/manifest.toml", "rb"))["suites"]["${{ matrix.suite }}"].get("job_profiles", [])))')"
+          python3 tools/test/runner.py prepare --components "$components" --job-profiles "$profiles"
       - name: Isolated suite
         shell: bash -el {0}
         run: python3 tools/test/runner.py ${{ matrix.suite }}
       - name: Audit and clean owned resources
         if: always()
         shell: bash -el {0}
-        run: python3 tools/test/runner.py doctor
+        run: |
+          components="$(python3 -B -c 'import tomllib; print(",".join(tomllib.load(open("tools/test/manifest.toml", "rb"))["suites"]["${{ matrix.suite }}"]["requires"]))')"
+          python3 tools/test/runner.py doctor --components "$components"
       - name: Stop the manager only if this job created it
         if: always() && matrix.suite == 'system-services'
         shell: bash

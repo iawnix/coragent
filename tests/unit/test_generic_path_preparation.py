@@ -204,6 +204,7 @@ def test_failed_embedding_retains_branch_failures(tmp_path, monkeypatch):
     assert (tmp_path/'result/candidates.json').is_file()
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_generic_irc_preparer_runs_from_declared_staged_resources(tmp_path):
     from research_agent.application.executors import prepare as prepare_job
     from tests.unit.test_job_recovery import workspace

@@ -14,6 +14,7 @@ def bound_context(selection):
             'policy': {'max_in_flight': 4, 'max_attempts': 100}}
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_task_ownership_survives_job_submission_and_read_only_pagination(tmp_path):
     workspace(tmp_path)
     for suffix, task in [('a', 'task_1'), ('b', 'task_2')]:
@@ -36,6 +37,7 @@ def test_task_ownership_survives_job_submission_and_read_only_pagination(tmp_pat
         'job_1': 'task_1', 'job_2': 'task_2'}
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_submission_identity_cannot_be_rebound_to_another_task(tmp_path):
     workspace(tmp_path)
     params = {'root': str(tmp_path), 'request_id': 'job_bound', 'session_id': 'session_owner',
@@ -47,6 +49,7 @@ def test_submission_identity_cannot_be_rebound_to_another_task(tmp_path):
     assert intent['user_task_id'] == 'task_1'
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_task_ownership_is_not_a_model_supplied_metadata_field(tmp_path):
     workspace(tmp_path)
     with pytest.raises(ValueError, match='runtime_only'):
@@ -68,6 +71,7 @@ def test_job_pages_follow_numeric_order(tmp_path):
     assert [row['job_id'] for row in next_page['jobs']] == ['job_10', 'job_11', 'job_12']
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 @pytest.mark.parametrize('form', ['raw', 'file', 'reference', 'target_alias'])
 def test_task_destination_is_checked_before_staging_even_for_prepared_jobs(tmp_path, form):
     import hashlib
@@ -87,6 +91,7 @@ def test_task_destination_is_checked_before_staging_even_for_prepared_jobs(tmp_p
     assert not list((tmp_path / 'runs/jobs').glob('job_*'))
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_matching_task_destination_does_not_block_normal_execution(tmp_path):
     workspace(tmp_path)
     result = dispatch('start', {'root': str(tmp_path), 'request_id': 'allowed', 'execution_context': bound_context(dispatch('resolve_target', {'root': str(tmp_path)})),
@@ -94,6 +99,7 @@ def test_matching_task_destination_does_not_block_normal_execution(tmp_path):
     assert result['platform'] == 'local/main'
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 @pytest.mark.parametrize('prepared', [False, True])
 def test_pinned_route_change_rejected_before_any_dispatch(tmp_path, prepared):
     import os

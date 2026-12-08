@@ -40,6 +40,7 @@ def binding(path):
     return text
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_external_native_executor_runs_without_core_changes_or_python_binding(tmp_path, monkeypatch):
     catalog(tmp_path / "catalog", monkeypatch)
     root = tmp_path / "workspace"
@@ -154,6 +155,7 @@ def test_unregistered_version_or_undeclared_input_cannot_prepare(tmp_path, monke
         prepare(config, {'platform': 'local', 'scheduler_entry': 'main'}, "external.copy", "3", {})
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_prepared_native_entry_cannot_replace_its_bound_executable(tmp_path, monkeypatch):
     from research_agent.jobs.environment import guarded_command
     from research_agent.application.execution_environment import check_binding
@@ -169,6 +171,7 @@ def test_prepared_native_entry_cannot_replace_its_bound_executable(tmp_path, mon
         check_binding(request, probe=False)
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 @pytest.mark.parametrize('write_output', [True, False])
 def test_task_specific_script_uses_explicit_binding_and_pinned_dependencies(tmp_path, monkeypatch, write_output):
     import os
@@ -211,6 +214,7 @@ def test_task_specific_script_uses_explicit_binding_and_pinned_dependencies(tmp_
     assert execute("job_collect", root, {"job_id": receipt["job_id"]})["output_validation"]["complete"] == write_output
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_validator_on_remote_default_uses_remote_python_and_selected_resources(tmp_path, monkeypatch, mock_environment_probe):
     from research_agent.application.validators import prepare as prepare_validator
     from research_agent.application.evidence import dispatch as evidence
@@ -246,6 +250,7 @@ def test_validator_on_remote_default_uses_remote_python_and_selected_resources(t
         prepare_validator(tmp_path, {**params, "execution_target": {'platform': 'local', 'scheduler_entry': 'main'}})
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 @pytest.mark.parametrize("kind", ["seed", "path-candidates", "generic-path-candidates"])
 def test_structure_generation_collects_every_output_with_binding_and_attempt(tmp_path, kind):
     import os
@@ -347,6 +352,7 @@ def test_readiness_distinguishes_shared_backend_configuration_from_verification(
     assert all(row['status'] == 'not_configured' for row in result['empty/main'].values())
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 @pytest.mark.skipif(importlib.util.find_spec('numpy') is None or importlib.util.find_spec('rdkit') is None,
                     reason='fixture environment lacks structure-analysis dependencies')
 def test_installed_resolver_is_used_by_an_isolated_name_resolution_job(tmp_path, monkeypatch):
@@ -417,6 +423,7 @@ def test_installed_resolver_is_used_by_an_isolated_name_resolution_job(tmp_path,
             thread.join(timeout=5)
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 @pytest.mark.skipif(importlib.util.find_spec('numpy') is None or importlib.util.find_spec('rdkit') is None,
                     reason='fixture environment lacks structure-analysis dependencies')
 def test_name_lookup_fallback_candidates_and_geometry_run_as_managed_jobs(tmp_path):

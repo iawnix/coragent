@@ -73,6 +73,7 @@ def test_selected_gaussian_help_uses_runner_contract_without_target_access(monke
     assert '--script' in cli(executors, monkeypatch, capsys, '--help')
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_gaussian_recipes_check_wrapper_and_program_on_selected_local_target():
     settings = load_job_config(os.environ['CORAGENT_JOB_CONFIG'])
     backends = settings['targets']['local/main']['backends']
@@ -160,6 +161,7 @@ def test_missing_recipe_binding_and_failed_probe_are_distinct(tmp_path, monkeypa
     assert failed['status'] == 'check_failed' and failed['error'] == 'environment_executable_missing'
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_generic_bindings_can_be_checked_without_loading_recipes(monkeypatch):
     monkeypatch.setattr(environment_check, 'installed_catalogs', lambda: pytest.fail('backend checks need no catalog'))
     assert environment_check.check_target(targets(), {'platform': 'local', 'scheduler_entry': 'main'}, backend='shell')['status'] == 'verified'
@@ -172,6 +174,7 @@ def test_generic_bindings_can_be_checked_without_loading_recipes(monkeypatch):
     assert environment_check.check_target(settings, {'platform': 'local', 'scheduler_entry': 'main'}, backend='custom', runtime='native')['status'] == 'verified'
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_recipe_checks_dependencies_and_command_compatibility(monkeypatch):
     settings = load_job_config(os.environ['CORAGENT_JOB_CONFIG'])
     entry = {'id': 'external.analysis', 'version': '1', 'backend': 'validation',

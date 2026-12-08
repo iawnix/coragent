@@ -153,6 +153,7 @@ def test_registered_validator_rejects_resource_target_collisions(tmp_path, monke
         prepare(tmp_path,{'validator_id':'fixture.validator', "validator_version": "1",'input_artifact_ids':['art_unused']})
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_generic_jobs_execute_candidate_gaussian_and_registered_validators(tmp_path):
     from tests.unit.test_job_recovery import workspace
     from research_agent.application.evidence import dispatch as artifact

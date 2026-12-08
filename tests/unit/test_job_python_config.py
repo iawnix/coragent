@@ -97,6 +97,7 @@ def test_installer_refuses_unverified_prefix_and_does_not_publish_bad_receipt(tm
     assert not (prefix / 'coragent-environment.json').exists()
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 @pytest.mark.parametrize('adopt', [False, True])
 def test_installer_cli_uses_selected_target(tmp_path, adopt):
     import json

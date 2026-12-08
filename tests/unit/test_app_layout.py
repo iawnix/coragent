@@ -379,3 +379,40 @@ def test_disposable_component_inputs_rebuild_without_changing_main_config(layout
     layout.materialize(strict=True)
     assert layout.job_config.read_bytes() == expected
     assert layout.config_file.read_bytes() == original
+
+
+def test_uninstall_publishes_maintenance_before_stopping_services(layout, monkeypatch):
+    from coragent_packaging.installer import uninstall as module
+    from research_agent.bootstrap.installation_maintenance import assert_installation_available
+    layout.initialize()
+    args = module.parse_args(['--install-root', str(layout.root), '--service-scope', 'none', '--non-interactive', '--yes'])
+    def stop(*_):
+        with pytest.raises(RuntimeError, match='installation_maintenance_required'):
+            assert_installation_available(layout.root)
+        raise RuntimeError('fixture stop failure')
+    monkeypatch.setattr(module, 'stop_services', stop)
+    with pytest.raises(RuntimeError, match='fixture stop failure'):
+        module.uninstall(args)
+    assert layout.root.exists()
+    with pytest.raises(RuntimeError, match='installation_maintenance_required'):
+        assert_installation_available(layout.root)
+
+
+@pytest.mark.parametrize('template', [False, True])
+@pytest.mark.parametrize('failure', ['disable', 'still_active'])
+def test_uninstall_requires_confirmed_service_stop(tmp_path, monkeypatch, template, failure):
+    import argparse
+    import subprocess
+    from coragent_packaging.installer import uninstall as module
+    unit = 'coragent@.service' if template else 'coragent.service'
+    monkeypatch.setattr(module.shutil, 'which', lambda _: '/fixture/systemctl')
+    monkeypatch.setattr(module, 'service_belongs_to_root', lambda name, *_: name == unit)
+    monkeypatch.setattr(module, 'app_server_instances', lambda _: ['coragent@fixture.service'])
+    def run(command, **kwargs):
+        if 'disable' in command and failure == 'disable':
+            if kwargs['check']: raise subprocess.CalledProcessError(1, command)
+            return subprocess.CompletedProcess(command, 1)
+        return subprocess.CompletedProcess(command, 0)
+    monkeypatch.setattr(module.subprocess, 'run', run)
+    with pytest.raises((RuntimeError, subprocess.CalledProcessError)):
+        module.stop_services(argparse.Namespace(service_scope='user', keep_link_relay=False), tmp_path)

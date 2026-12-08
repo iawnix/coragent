@@ -244,6 +244,7 @@ print(' Normal termination of Gaussian 16')
 ''');path.chmod(0o700);return path
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 @pytest.mark.parametrize('operation',['electronic-gaussian','state-tracking','mecp-gaussian','crossing-check','gradient-gaussian','neb-gaussian'])
 def test_electronic_and_crossing_jobs(tmp_path,monkeypatch,operation):
     from research_agent.application.api import execute

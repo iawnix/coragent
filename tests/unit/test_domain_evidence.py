@@ -93,6 +93,7 @@ def test_managed_validation_error_retains_reason_and_location_without_credential
     assert 'Traceback' not in run.stderr
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_registered_comparison_runs_as_job_and_mismatch_remains_publishable(tmp_path):
     from tests.unit.test_job_recovery import workspace
     from tests.unit.test_chemical_path_execution import run_job, selected

@@ -21,6 +21,7 @@ def finish(root, job):
     pytest.fail('fixture job did not finish')
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_job_binds_one_node_revision_and_retries_do_not_rebind(tmp_path):
     workspace(tmp_path)
     created = create(tmp_path, {'goal':'Validate candidate', 'plan':'First plan'})
@@ -55,6 +56,7 @@ def test_job_binds_one_node_revision_and_retries_do_not_rebind(tmp_path):
     assert any(r['origin']=='runtime' and r['node_id']==node['id'] and r['node_revision']==1 for r in records)
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_projection_failure_does_not_prevent_execution_collection_or_monitor(tmp_path, monkeypatch):
     from research_agent.research import records
     workspace(tmp_path)
@@ -79,6 +81,7 @@ def test_projection_failure_does_not_prevent_execution_collection_or_monitor(tmp
     assert len(events) == len(receipts) > 0
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_equal_bytes_from_another_material_do_not_prove_input_origin(tmp_path):
     workspace(tmp_path)
     first = material('create', {'root':str(tmp_path), 'name':'first', 'content':'identical'})

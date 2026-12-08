@@ -24,6 +24,7 @@ def _wait(runtime: JobManager, receipt):
     raise AssertionError("job did not reach a terminal state")
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_arbitrary_argv_job_collects_declared_output(tmp_path: Path) -> None:
     work = tmp_path / "work"
     work.mkdir()
@@ -48,6 +49,7 @@ def test_arbitrary_argv_job_collects_declared_output(tmp_path: Path) -> None:
     }]
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_job_probe_reports_missing_cwd_or_inputs_without_execution(tmp_path: Path) -> None:
     runtime = _job_manager()
     spec = JobSpec(metadata={"resources": {"cpus": 1, "memory_mb": 512}}, job_id="job_1", command=(sys.executable, "-c", "raise SystemExit(99)"), cwd=tmp_path / "missing")
@@ -63,6 +65,7 @@ def test_output_paths_cannot_escape_job_cwd(tmp_path: Path) -> None:
         JobSpec(metadata={"resources": {"cpus": 1, "memory_mb": 512}}, job_id="job_1", command=(sys.executable,), cwd=tmp_path, outputs=(JobOutput("../outside"),))
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_job_runtime_preserves_research_identity_without_domain_parsing(tmp_path: Path) -> None:
     tmp_path = tmp_path / "job"
     tmp_path.mkdir()

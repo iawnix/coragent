@@ -51,6 +51,7 @@ def run_guard(cwd, command):
                           capture_output=True, text=True, timeout=15)
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_actual_python_environment_matches_receipt_and_declared_dependencies():
     settings, selected = target()
     try:
@@ -69,6 +70,7 @@ def test_actual_python_environment_matches_receipt_and_declared_dependencies():
         probe_binding(settings, selected, {'imports': ['research_agent_nonexistent_dependency']})
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_target_conda_package_hash_must_match_the_declared_lock(tmp_path):
     settings, selected = target()
     binding = selected['python']
@@ -80,6 +82,7 @@ def test_target_conda_package_hash_must_match_the_declared_lock(tmp_path):
         probe_binding(settings, selected, {})
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 @pytest.mark.parametrize('change', ['missing', 'extra', 'malformed_json', 'non_object',
                                    'missing_archive', 'invalid_archive', 'invalid_hash', 'missing_hash', 'duplicate'])
 def test_target_conda_records_must_match_the_complete_locked_inventory(change):
@@ -111,6 +114,7 @@ def test_target_conda_records_must_match_the_complete_locked_inventory(change):
         probe_binding(settings, selected, {})
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_python_probe_reads_conda_records_without_invoking_conda_list(tmp_path):
     import shlex
     settings, selected = target()
@@ -123,6 +127,7 @@ def test_python_probe_reads_conda_records_without_invoking_conda_list(tmp_path):
     assert not calls.exists()
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 @pytest.mark.parametrize('changed', ['lock', 'receipt', 'inventory', 'prefix'])
 def test_target_changes_are_detected_without_trusting_runner_self_reports(changed, tmp_path):
     settings, selected = target()
@@ -142,6 +147,7 @@ def test_target_changes_are_detected_without_trusting_runner_self_reports(change
         probe_binding(settings, selected, {})
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_queued_python_job_rechecks_receipt_and_guard_code_before_script(tmp_path):
     prepared = request(tmp_path)
     cwd = stage(tmp_path, prepared)
@@ -180,6 +186,7 @@ def test_native_target_needs_no_python_and_checks_activation_before_sourcing(tmp
     assert probe_binding(settings, selected, {})['sha256'] != snapshot['sha256']
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_submission_rejects_drift_before_attempt_but_replay_returns_original_receipt(tmp_path):
     root = tmp_path / 'workspace'
     root.mkdir()
@@ -208,6 +215,7 @@ def test_submission_rejects_drift_before_attempt_but_replay_returns_original_rec
     assert len(list((root/'operations/executions').glob('*.json'))) == 1
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_target_probe_does_not_hold_state_lock(tmp_path, monkeypatch):
     root = tmp_path / 'workspace'
     root.mkdir()
@@ -240,6 +248,7 @@ def test_target_probe_does_not_hold_state_lock(tmp_path, monkeypatch):
     assert status['state'] == 'succeeded'
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_execution_binding_cannot_be_a_claim_without_the_guard(tmp_path):
     from research_agent.application.execution_environment import check_binding
     prepared = request(tmp_path)
@@ -248,6 +257,7 @@ def test_execution_binding_cannot_be_a_claim_without_the_guard(tmp_path):
         check_binding(prepared, probe=False)
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_identical_guard_copy_can_cross_wheel_and_source_submission(tmp_path):
     from research_agent.application.execution_environment import check_binding
     prepared = request(tmp_path)
@@ -262,6 +272,7 @@ def test_identical_guard_copy_can_cross_wheel_and_source_submission(tmp_path):
         check_binding(prepared, probe=False)
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 @pytest.mark.parametrize('field,value', [('queue', 'extra'), ('queue_wait_seconds', 30), ('resources', {'cpus': 99})])
 def test_prepared_submission_rejects_added_or_changed_resource_fields(tmp_path, field, value):
     from research_agent.application.execution_environment import check_configuration
@@ -271,6 +282,7 @@ def test_prepared_submission_rejects_added_or_changed_resource_fields(tmp_path, 
         check_configuration(prepared)
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_guard_cannot_be_reused_for_a_different_script(tmp_path):
     from research_agent.application.execution_environment import check_binding
     prepared = request(tmp_path)
@@ -281,6 +293,7 @@ def test_guard_cannot_be_reused_for_a_different_script(tmp_path):
         check_binding(prepared, probe=False)
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_ssh_probe_runs_target_checks_and_cleans_remote_scratch(tmp_path, monkeypatch):
     settings, selected = target()
     target_settings = settings['targets']['local/main']

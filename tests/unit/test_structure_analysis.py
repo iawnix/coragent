@@ -240,6 +240,7 @@ def test_cli_does_not_overwrite_input_or_create_invalid_result(tmp_path):
     assert not output.exists()
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 @pytest.mark.parametrize('executor,expected', [('chemical.map-candidates', 'chemical-correspondence/1'),
                                              ('chemical.conformer-compare', 'chemical-conformer-comparison/1'),
                                              ('chemical.reorder-tensors', 'chemical-tensors/1')])

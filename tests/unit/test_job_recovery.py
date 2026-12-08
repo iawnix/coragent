@@ -33,6 +33,7 @@ def spec(root, command, **kwargs):
                    metadata={'resources': {'cpus': 1, 'memory_mb': 512}}, **kwargs)
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 @pytest.mark.parametrize('code', [0, 23])
 def test_exit_receipt_survives_without_controller_polling(tmp_path, code):
     receipt = platform().start(spec(tmp_path / 'job', f'raise SystemExit({code})'))
@@ -48,6 +49,7 @@ def test_exit_receipt_survives_without_controller_polling(tmp_path, code):
     assert result.exit_code == code
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_timeout_and_cancel_survive_controller_restart(tmp_path):
     receipt = platform().start(spec(tmp_path / 'timeout', 'import time; time.sleep(60)', timeout_seconds=.15))
     assert finished(receipt).state == JobState.TIMED_OUT
@@ -56,6 +58,7 @@ def test_timeout_and_cancel_survive_controller_restart(tmp_path):
     assert finished(receipt).state == JobState.CANCELLED
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_missing_outputs_do_not_rewrite_successful_exit(tmp_path):
     receipt = platform().start(spec(tmp_path / 'job', "open('empty','w').close()",
         outputs=(JobOutput('empty', required=True, min_bytes=1), JobOutput('missing', required=True))))
@@ -66,6 +69,7 @@ def test_missing_outputs_do_not_rewrite_successful_exit(tmp_path):
         {'path': 'empty', 'error': 'too_small'}, {'path': 'missing', 'error': 'missing'}]}
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_same_job_name_in_distinct_directories_keeps_separate_results(tmp_path):
     old = platform().start(spec(tmp_path / 'first', 'pass'))
     assert finished(old).state == JobState.SUCCEEDED
@@ -79,6 +83,7 @@ def workspace(root):
     admit_research_workspace(root)
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_job_attempt_collection_and_repeated_request_are_durable(tmp_path):
     workspace(tmp_path)
     source=tmp_path/'in.txt';source.write_text('input')
@@ -101,6 +106,7 @@ def test_job_attempt_collection_and_repeated_request_are_durable(tmp_path):
         dispatch('start',{**request,'command':[sys.executable,'-c','pass']})
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_caller_request_id_replays_without_submitting_again(tmp_path):
     workspace(tmp_path)
     request = {

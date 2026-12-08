@@ -37,7 +37,8 @@ python3 tools/test/runner.py verify
 
 Native Pi Harness（当前固定 Pi 1.4）不需要 tmux，也是唯一支持的运行时，原 Pi 1.1
 加载器与旧 `.jsonl` 会话兼容守卫已移除。不提供后端选择开关。不要用未固定或被修改的
-Pi checkout 迁就测试。清单当前将 `remote-smoke`、`live-eval` 和 `live-recovery` 标为不可用：remote smoke 尚无可执行场景，live 场景使用已退役合同。仅补充配置不能启用；后续真实模型/远端验收需要当前合同的场景及明确的外部测试授权。
+Pi checkout 迁就测试。退役 live 场景已从当前清单移除，历史版本保留在 Git 中。remote smoke 尚无可执行场景；
+真实模型/远端验收需要当前合同的场景及明确的外部测试授权。
 
 权威测试清单是 `tools/test/manifest.toml`，由 `tools/test/runner.py` 调度。
 Python 测试按 `tests/unit/`、`tests/contract/` 和 `tests/integration/` 分组；Node

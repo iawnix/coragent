@@ -256,6 +256,7 @@ def test_executor_declared_closure_runs_without_source_tree(tmp_path):
         assert checked(json.loads((staged/'results/candidates'/row['id']/'material.json').read_text()))['ids']==row['atom_ids']
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 @pytest.mark.parametrize('collapse', [False, True])
 def test_registered_job_collects_candidates_or_rejection_evidence(tmp_path, collapse):
     import time

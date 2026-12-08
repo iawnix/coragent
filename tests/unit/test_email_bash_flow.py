@@ -1,3 +1,4 @@
+import pytest
 """Exercise scientific Job collection then report/email through bash against an isolated TLS SMTP sink."""
 import json
 import os
@@ -15,6 +16,7 @@ from research_agent.research.nodes import create, update
 from research_agent.application.evidence import dispatch as artifact
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_computation_then_report_and_email_through_bash(tmp_path, monkeypatch):
     source = Path(__file__).resolve().parents[2] / 'backend/src'
     monkeypatch.setenv('PYTHONPATH', str(source))

@@ -770,6 +770,7 @@ def test_existing_job_monitor_cancel_and_history_do_not_require_current_configur
     assert len(tasks(state)) == 1
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 @pytest.mark.parametrize('failure', [None, 'wrong_node', 'backend_failure'])
 def test_node_acceptance_checks_each_selected_node_and_keeps_unverified_backends(queue, tmp_path, monkeypatch, failure):
     from coragent_packaging.installer import _job_acceptance as acceptance
@@ -978,6 +979,7 @@ def test_batch_status_legacy_fallback_and_failed_batch_does_not_fan_out(queue, t
     assert calls == ['probe', 'status_many']
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_public_acceptance_command_works_without_importing_installer_into_core(queue, tmp_path):
     from research_agent.public.execution import accept
     report = accept(Path(os.environ['CORAGENT_JOB_CONFIG']), ROOT,

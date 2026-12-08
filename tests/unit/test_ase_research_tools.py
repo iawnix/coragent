@@ -310,6 +310,7 @@ def test_report_rejects_unbound_evidence_or_incomparable_energy(tmp_path,fault):
     assert not (tmp_path/'report').exists()
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 @pytest.mark.parametrize('operation',['neb-xtb','neb-gaussian','local-diagnostics','trajectory','research-report'])
 def test_registered_tools_through_real_jobs(tmp_path,monkeypatch,operation):
     from research_agent.application.api import execute

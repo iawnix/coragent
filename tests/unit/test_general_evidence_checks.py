@@ -358,6 +358,7 @@ def test_gaussian_irc_adapter_retains_coordinate_points_and_missing_basin_eviden
     assert irc_check(m, e, [parsed, paths[1]], targets)['verdict'] == 'pass'
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 @pytest.mark.parametrize('executor', ['chemical.stationary-check', 'chemical.mode-check', 'chemical.irc-check', 'chemical.gaussian-evidence', 'chemical.ts-connectivity-inputs', 'chemical.displacement-check'])
 def test_independent_checks_execute_and_collect_through_real_jobs(tmp_path, executor):
     from research_agent.application.api import execute

@@ -9,10 +9,15 @@ concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 jobs:
+  deterministic:
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
   release:
-    name: Build and publish release
+    needs: deterministic
+    name: Accept and publish release
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
         with:
@@ -23,6 +28,22 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      - uses: conda-incubator/setup-miniconda@v3
+        with:
+          auto-activate-base: false
+          channels: conda-forge
+          channel-priority: strict
+      - name: Configure isolated release acceptance
+        run: |
+          echo "CORAGENT_TEST_ENV_ROOT=$RUNNER_TEMP/ra" >> "$GITHUB_ENV"
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends ripgrep fd-find
+      - name: Prepare locked acceptance dependencies
+        shell: bash -el {0}
+        run: |
+          export CORAGENT_TEST_CONDA="$(command -v conda)"
+          python3 -B tools/test/runner.py prepare --job-profiles ''
       - name: Install release build dependencies
         shell: bash
         run: python3 -m pip install --upgrade "setuptools>=77" wheel "jsonschema>=4.23,<5" "packaging>=24,<27"
@@ -103,6 +124,17 @@ jobs:
             echo "plugins_manifest=$dist_dir/coragent-plugins-manifest.json"
             echo "checksums=$dist_dir/SHA256SUMS.txt"
           } >> "$GITHUB_OUTPUT"
+      - name: Accept the exact release archive
+        shell: bash -el {0}
+        env:
+          ARCHIVE_PATH: ${{ steps.build.outputs.archive }}
+        run: |
+          export CORAGENT_TEST_CONDA="$(command -v conda)"
+          python3 -B tools/test/runner.py release --artifact "$ARCHIVE_PATH"
+      - name: Audit owned acceptance resources
+        if: always()
+        shell: bash -el {0}
+        run: python3 -B tools/test/runner.py doctor
       - name: Publish GitHub Release
         shell: bash
         env:

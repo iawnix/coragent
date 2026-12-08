@@ -44,12 +44,12 @@ def configure_paths(env_root: Path) -> None:
     os.umask(0o077)
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     root.chmod(0o700)
-    for name in ('tmp', 'registry', 'runs', 'evidence', 'builds', 'toolchains'):
+    for name in ('t', 'registry', 'runs', 'evidence', 'builds', 'deps'):
         (root / name).mkdir(parents=True, exist_ok=True)
     os.environ['CORAGENT_TEST_ENV_ROOT'] = str(root)
-    os.environ['CORAGENT_TEST_ROOT'] = str(root / 'tmp')
-    os.environ['TMPDIR'] = str(root / 'tmp')
-    tempfile.tempdir = str(root / 'tmp')
+    os.environ['CORAGENT_TEST_ROOT'] = str(root / 't')
+    os.environ['TMPDIR'] = str(root / 't')
+    tempfile.tempdir = str(root / 't')
     for variable, directory in (('npm_config_cache','npm'),('PIP_CACHE_DIR','pip'),('CONDA_PKGS_DIRS','conda'),('XDG_CACHE_HOME','xdg')):
         path = root / 'cache' / directory
         path.mkdir(parents=True, exist_ok=True)

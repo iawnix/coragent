@@ -339,6 +339,7 @@ def test_gaussian_projection_handles_coupled_axes_and_rejects_inconsistent_targe
         constrained_start(xyz, [axes[0], axes[0]], [2., 3.])
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 @pytest.mark.parametrize('operation',['qst-prepare','scan-xtb','scan-gaussian','neb-xtb','gradient-xtb'])
 def test_registered_path_operations_through_jobs(tmp_path,monkeypatch,operation):
     from research_agent.application.api import execute
