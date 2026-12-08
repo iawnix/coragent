@@ -316,7 +316,7 @@ for (const scenario of ["single", "branches", "block-resume", "execution-recover
     }
     const count = requests;
     const research = await backend.monitor("monitor/task/read", { ...scope, user_task_id: overview.task.user_task_id });
-    assert.equal(research.task.schema_version, "coragent-user-task/6");
+    assert.equal(research.task.schema_version, "coragent-user-task/7");
     assert.equal(research.task.execution_target, null);
     assert.equal(research.task.execution_selection, null);
     assert.equal(research.task.execution_policy, null);

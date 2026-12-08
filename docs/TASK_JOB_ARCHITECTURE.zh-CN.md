@@ -83,7 +83,7 @@ producer 与 reason 都由运行时验证，参与幂等身份。Monitor 的执�
 ## 升级边界
 
 当前 Host 使用 `coragent-host/3`，旧客户端必须同步更新：旧 producer=monitor、旧内部 monitor-wake、旧 JobRuntime 导入、
-旧研究 Review 接口不提供别名。Task 使用 `coragent-user-task/6`，Node 使用 `research-node/2`；
+旧研究 Review 接口不提供别名。Task 使用 `coragent-user-task/7`，Node 使用 `research-node/2`；
 运行时、合同与 Skill 必须同步部署。未完成的旧输入不接受无来源或无原因的恢复；旧 Task/Node
 格式明确拒绝，没有字段别名、隐式转换或并行协议。升级前应结束旧执行并保留原研究记录；
 旧格式不自动迁移，需新建工作区并显式导入有用材料，不能直接绑定旧格式节点。

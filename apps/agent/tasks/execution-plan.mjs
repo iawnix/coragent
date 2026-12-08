@@ -1,5 +1,5 @@
 import { resolveTaskSelection } from "./execution-selection.mjs";
-import { executionAcceptance } from "./workflow-policy.mjs";
+import { executionAcceptance, newExecutionAcceptance, workflowPolicy } from "./workflow-policy.mjs";
 
 const key = target => `${target.platform}/${target.scheduler_entry}`;
 const fail = message => { throw Object.assign(new Error(message), { code: "execution_plan_invalid" }); };
@@ -50,6 +50,8 @@ export async function resolveExecutionPolicy(kernel, policy, selection, sources)
 }
 
 export async function resolveExecutionPlan(kernel, draft, policy, previous, jobs, task) {
+  workflowPolicy(task);
+  for (const item of previous?.items || []) executionAcceptance(item.acceptance);
   const items = [], assigned = new Map(), assignedNodes = new Map();
   const previousItems = new Map((previous?.items || []).map(item => [item.id, item]));
   const fitsResources = (free, allocated, requested) => {
@@ -63,7 +65,8 @@ export async function resolveExecutionPlan(kernel, draft, policy, previous, jobs
   };
   for (const item of draft.items) {
     const old = previousItems.get(item.id);
-    const acceptance = executionAcceptance(item.acceptance === undefined ? old?.acceptance : item.acceptance, task);
+    const acceptance = executionAcceptance(item.acceptance === undefined
+      ? old ? old.acceptance : newExecutionAcceptance(task) : item.acceptance);
     let selection = item.target
       ? await kernel.execute_command("job_resolve_target", { target: item.target }) : policy.selections[0];
     let placement_reason = "Explicit placement or policy default";
@@ -168,8 +171,7 @@ export async function resolveExecutionPlan(kernel, draft, policy, previous, jobs
     }
   }
   if (ready.length !== items.length) fail("Execution dependencies contain a cycle");
-  const comparable = ({ acceptance, completion, ...rest }) => JSON.stringify({ ...rest,
-    acceptance: executionAcceptance(acceptance, task) });
+  const comparable = ({ completion, ...rest }) => JSON.stringify(rest);
   for (const old of previous?.items || []) {
     const current = byId.get(old.id);
     const submitted = jobs.some(job => job.execution_item?.id === old.id);
@@ -186,13 +188,10 @@ export function executionItemContext(task, id) {
   { code: "execution_selection_required" });
   const pinned = selection => ({ target: selection.target, route_digest: selection.route_digest });
   const policy = executionLimits(task.execution_policy);
-  // Preserve the transport shape of legacy tasks whose request digests include
-  // the full policy. New tasks explicitly persist all three limits.
-  if (!Object.hasOwn(task.execution_policy, "max_retries_per_work")) delete policy.max_retries_per_work;
   if (!task.execution_plan) return { selection: pinned(task.execution_selection), policy };
   const item = task.execution_plan.items.find(row => row.id === id);
   if (!item) fail("Select an execution item before preparation or submission");
-  executionAcceptance(item.acceptance, task);
+  executionAcceptance(item.acceptance);
   if (item.completion) fail("The execution item is already complete");
   const inputs = [...item.input_artifact_ids];
   for (const dependency of item.depends_on) {
@@ -218,7 +217,7 @@ export function projectExecutionPlan(task, jobs) {
     items: task.execution_plan.items.map(item => {
       const job = jobs.findLast(row => row.execution_item?.id === item.id);
       return { id: item.id, target: item.selection.target, work_id: item.work_id,
-        acceptance: executionAcceptance(item.acceptance, task),
+        acceptance: executionAcceptance(item.acceptance),
         state: item.completion ? "succeeded" : job ? (job.state === "succeeded"
           ? job.collection_state === "complete" ? "validating" : "collecting" : job.state) : item.depends_on.some(id =>
           !task.execution_plan.items.find(row => row.id === id).completion) ? "blocked" : "ready",

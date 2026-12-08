@@ -117,7 +117,7 @@ test("idle active tasks continue beyond three evidence-free runs and explicit bl
   const { controller, conversation, faux, begin, admission } = await fixture(t);
   const task = await begin();
   assert.match(task.user_task_id, /^task_/);
-  assert.equal(task.schema_version, "coragent-user-task/6");
+  assert.equal(task.schema_version, "coragent-user-task/7");
   assert.deepEqual(task.research, { entry_node_ids: [], focus_node_ids: [] });
   assert.match(task.sources[0].text, /evidence-backed/);
   assert.equal("initial_plan" in task, false);
@@ -1581,25 +1581,26 @@ test("artifact-only preparation releases dependencies across recovery without sa
   assert.equal(f.calls.some(call => call.command === "research_read" && call.params.ref.startsWith("result_")), false);
 });
 
-test("legacy tasks recover without policy rewrites and unknown policy versions cannot resume", async t => {
+for (const scenario of ["old_schema", "missing_policy", "unknown_policy", "missing_acceptance"])
+test(`unsupported persisted task ${scenario} cannot be read or resumed`, async t => {
   const f = await fixture(t);
-  const task = await f.begin();
+  let task = await f.begin();
+  task = await f.controller.update({ action: "set_execution_plan", expected_revision: task.revision,
+    execution_plan: { items: [{ id: "a", work_id: "a", resources: { cpus: 1, memory_mb: 512 } }] } }, "plan", context);
   await f.conversation.commit(async tx => {
     const stored = await tx.doc(UserTask, f.conversation.id, task.user_task_id, null);
-    delete stored.workflow_policy;
+    if (scenario === "old_schema") stored.schema_version = "coragent-user-task/6";
+    if (scenario === "missing_policy") delete stored.workflow_policy;
+    if (scenario === "unknown_policy") stored.workflow_policy = "research-evidence/unknown";
+    if (scenario === "missing_acceptance") delete stored.execution_plan.items[0].acceptance;
   }, context);
   await f.reopen();
-  const legacy = await f.controller.current(context);
-  assert.equal(legacy.revision, task.revision);
-  assert.equal(Object.hasOwn(legacy, "workflow_policy"), false);
-  assert.equal(projectUserTask(legacy).workflow_policy, "research-evidence/1");
-  await f.conversation.commit(async tx => {
-    const stored = await tx.doc(UserTask, f.conversation.id, task.user_task_id, null);
-    stored.workflow_policy = "research-evidence/unknown";
-  }, context);
-  await f.reopen();
-  await assert.rejects(f.controller.current(context), { code: "task_workflow_policy_unsupported" });
-  await assert.rejects(f.controller.reconcile(context), { code: "task_workflow_policy_unsupported" });
+  const code = scenario === "old_schema" ? "task_schema_unsupported"
+    : scenario === "missing_acceptance" ? "execution_plan_invalid" : "task_workflow_policy_unsupported";
+  await assert.rejects(f.controller.current(context), { code });
+  await assert.rejects(f.controller.reconcile(context), { code });
+  const persisted = await f.harness.snapshot(UserTask, f.conversation.id, task.user_task_id, context);
+  assert.equal(persisted.revision, task.revision, "rejection must not migrate or rewrite the task");
 });
 
 test("user-directed limits can change on an existing plan without replacing work or evidence", async t => {

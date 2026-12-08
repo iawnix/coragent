@@ -1,6 +1,7 @@
 # 任务验收与交付
 
-新 Task 保存 `workflow_policy="research-evidence/1"`；没有该字段的旧 v6 Task 使用同一政策。
+Task 使用 `coragent-user-task/7`，必须保存 `workflow_policy="research-evidence/1"`。
+旧 Task 格式及缺失政策或执行项验收字段均被拒绝，不迁移、不兜底；升级后新建会话和 Task。
 这是当前选定的研究验收政策，不代表所有研究流程都必须使用这些门槛。
 执行项可为操作性工作声明 `artifact_integrity` 交接方式，但不免除以下逐项交付评估。
 执行项验收见 execution-platforms。

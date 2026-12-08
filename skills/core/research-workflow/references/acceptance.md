@@ -1,7 +1,8 @@
 # Task acceptance and delivery
 
-New Tasks persist `workflow_policy="research-evidence/1"`; older v6 Tasks without this field use the same
-policy. This is the selected research acceptance policy, not proof that every research workflow must use
+Tasks use `coragent-user-task/7` and require `workflow_policy="research-evidence/1"`.
+Earlier Task formats and missing policy/acceptance fields are rejected, without migration or fallback.
+After upgrading, use a new session and Task. This is the selected research acceptance policy, not proof that every research workflow must use
 these gates. Execution items may declare an `artifact_integrity` handoff for operational work; that does
 not waive the criterion assessments below. See execution-platforms for item acceptance.
 

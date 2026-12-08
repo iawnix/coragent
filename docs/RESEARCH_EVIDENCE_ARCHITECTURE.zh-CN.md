@@ -41,7 +41,7 @@ Artifact；正文出现编号不等于结构化引用。引用不存在或读取
 无需等研究全部结束。解释一批结果、调整路线、等待或交付前，Agent 维护简短的当前判断，
 同时保留已确立内容、未解决问题、仍有效的反证与限制，避免只记录最后一次 Job。
 
-Node 的 plan 统一保存当前假设和调查思路，note 留存过程决策；Result 不接受 progress 参数。同一发现按用途记录为 note 或 Result，不要求重复写入两者或 Task 进展。执行事实与发布证据由现有工具追踪；具体下一步只由 Task 的 next_action 保存，进入等待时与所等 Job 同次更新，避免保留过期动作。Node 使用 research-node/2，Task 使用 coragent-user-task/6，运行时、合同和 Skill 必须同步升级，不保留旧字段别名或双协议。
+Node 的 plan 统一保存当前假设和调查思路，note 留存过程决策；Result 不接受 progress 参数。同一发现按用途记录为 note 或 Result，不要求重复写入两者或 Task 进展。执行事实与发布证据由现有工具追踪；具体下一步只由 Task 的 next_action 保存，进入等待时与所等 Job 同次更新，避免保留过期动作。Node 使用 research-node/2，Task 使用 coragent-user-task/7，运行时、合同和 Skill 必须同步升级，不保留旧字段别名或双协议。
 
 新 Result 保存发布时的节点上下文摘要，已有 basis_refs 保留引用来源版本。读取 Result、当前判断卡片与生成的 Markdown 时派生需复核提示：节点上下文变化、引用结果被替代、外部节点来源版本变化。单独追加笔记不会替换当前综合判断，也不会据此判定旧结果错误；Brief 纳入近期 note 只用于恢复过程，不晋升为结论。
 

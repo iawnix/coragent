@@ -61,7 +61,7 @@ export function createTaskMutations({
       requireValue(!existing || terminal.has(existing.state), "task_already_exists", "This conversation already has a nonterminal user task; update it");
       const task = await tx.doc(UserTask, conversation.id, id, null);
       Object.assign(task, {
-        schema_version: "coragent-user-task/6",
+        schema_version: "coragent-user-task/7",
         workflow_policy: WORKFLOW_POLICY,
         user_task_id: id,
         workspace_id: workspaceId,

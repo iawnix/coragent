@@ -61,6 +61,7 @@ depends_on 引用工作项 ID，不能有循环或不存在的依赖。省略 ta
 `{"mode":"artifact_integrity","reason":"转换输入文件，不作科学结论。"}`。
 仅在固定的已收集产物足以支撑下一步时选择该方式；科学结论仍需领域检查。
 工作项提交或完成后，验收方式及理由不能修改。
+缺少 `acceptance` 的已持久化工作项直接拒绝；新建默认值不用于修复旧计划。
 
 执行成功并收集输出后，以 `task_update action=complete_execution_item` 提交
 `execution_item_id`、`artifact_ids` 和 `evidence_refs`：

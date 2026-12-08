@@ -3,7 +3,7 @@ import test from "node:test";
 import { verifyAssessment, checkCompletion } from "../../apps/agent/tasks/assessment.mjs";
 import { resolveTaskSelection } from "../../apps/agent/tasks/execution-selection.mjs";
 
-const task = { workspace_id: "workspace", user_task_id: "task_1", requirements_revision: 2,
+const task = { workflow_policy: "research-evidence/1", workspace_id: "workspace", user_task_id: "task_1", requirements_revision: 2,
   criteria: [{ id: "connection", description: "Verify the connection" }] };
 const item = { criterion_id: "connection", status: "met", assessment_ref: "art_2", evidence_refs: ["art_1"] };
 const document = () => ({ schema_version: "task-assessment/1", ...task, criterion_id: "connection", status: "met",

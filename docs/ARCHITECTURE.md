@@ -25,7 +25,7 @@ The `research_agent.research` namespace is the sole research implementation. Run
 
 A Node is a persistent research question. `goal` states the question and `plan` holds its current hypotheses and investigation approach. Append-only notes preserve observations, decisions and changes of direction; Results fix conclusions worth citing. Restore and reuse the relevant existing question before creating another Node. Calculation steps, parameter or platform changes, geometries and failures stay within that question unless a new research objective needs its own continuing investigation and judgment. No model-maintained Attempt entity is required.
 
-Compound studies use existing `part_of`, `requires` and `alternative_to` relations when distinct research objectives emerge. A root Node is optional; shared questions can have multiple parents. The research scope of `coragent-user-task/6` consists of `research.entry_node_ids` and `research.focus_node_ids`, set together through `task_update` action `set_research`. These are navigation references, not ownership, a schedule or a second plan. The first Node can supply an initial binding; later Nodes are related and selected deliberately, rather than automatically added to both lists. Nodes use `research-node/2`; Result schema remains unchanged.
+Compound studies use existing `part_of`, `requires` and `alternative_to` relations when distinct research objectives emerge. A root Node is optional; shared questions can have multiple parents. The research scope of `coragent-user-task/7` consists of `research.entry_node_ids` and `research.focus_node_ids`, set together through `task_update` action `set_research`. These are navigation references, not ownership, a schedule or a second plan. The first Node can supply an initial binding; later Nodes are related and selected deliberately, rather than automatically added to both lists. Nodes use `research-node/2`; Result schema remains unchanged.
 
 Node status is `open`, `paused` or `closed`. Closing means stopping active work on that question; it does not imply scientific success or cancel a Job. The authored revision changes when Node content changes, independently of background execution observations. Concurrent content changes require a new reading and explicit merge; append-only notes do not replace another author's judgment.
 
@@ -57,7 +57,7 @@ Research objects use workspace-scoped numeric IDs (`task_1`, `node_1`, `job_1`, 
 
 `runs/jobs/` owns execution working directories. `operations/` owns durable intents, observations, collection/delivery receipts and exact short references. `artifacts/<id>/payload` and `manifest.json` own fixed file versions. Mutable Node work files must be registered before a Result cites them as published material. Reports remain ordinary user-facing files with fixed delivered versions.
 
-Transactions publish coherent research updates and recover interrupted commits. Runtime, contracts and Skills must be deployed together for `research-node/2` and `coragent-user-task/6`. Earlier Node/Task formats and old graph/notebook workspaces are rejected without migration or mutation. Create a new workspace and explicitly import useful materials; no dual reader or compatibility writer is supported.
+Transactions publish coherent research updates and recover interrupted commits. Runtime, contracts and Skills must be deployed together for `research-node/2` and `coragent-user-task/7`. Earlier Node/Task formats and old graph/notebook workspaces are rejected without migration or mutation. Create a new workspace and explicitly import useful materials; no dual reader or compatibility writer is supported.
 
 ## Context and next_run
 
@@ -98,15 +98,18 @@ silently change an existing batch identity.
 ## Persistent user tasks and Monitor
 
 Research acceptance policy is defined in `tasks/workflow-policy.mjs`, separately from Core's transaction,
-revision, ownership and user-control invariants. New v6 Tasks persist `workflow_policy="research-evidence/1"`.
-Missing policy fields on older v6 Tasks retain the original scientific defaults without rewriting records;
-unknown explicit versions are rejected before automatic continuation. This version pins the assessment
+revision, ownership and user-control invariants. Tasks use `coragent-user-task/7` and require
+`workflow_policy="research-evidence/1"`. Earlier Task formats, missing policy/acceptance fields and unknown
+policy versions are rejected before automatic continuation, without migration or default-field repair.
+Create a new session and Task after upgrading; finish existing work with its original runtime first.
+This version pins the assessment
 schema/bounds and default execution handoff gate. It is not a user-editable switch to bypass acceptance.
 
 Execution plan items can explicitly declare `acceptance={mode,reason}` before submission. The default
 `scientific_result` requires current Results citing every handoff Artifact. `artifact_integrity` supports
 operational steps such as format conversion using the collected Artifacts themselves as evidence.
 Both require a successful, collected, conflict-free owned Job and readable fixed handoff artifacts.
+Only creation of a new item supplies the default gate; persisted items must contain an explicit acceptance.
 The selected gate/reason is retained on plan updates and immutable after submission or completion;
 completion records retain the Job ID and verified evidence identities. Neither gate proves scientific
 truth or waives final Task assessments. Skills guide the choice; domain validators perform scientific checks.

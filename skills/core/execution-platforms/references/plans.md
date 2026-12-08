@@ -63,6 +63,7 @@ Declare each item's dependency handoff gate in `acceptance` when setting the pla
 format conversion, explicitly use `{"mode":"artifact_integrity","reason":"Convert input files; no scientific conclusion is asserted."}`.
 Choose this only when fixed collected outputs suffice for the next step. Scientific conclusions still require
 domain checks. Submitted or completed items cannot change their gate or its reason.
+Persisted items without `acceptance` are rejected; the creation default does not repair older plans.
 
 After successful execution, collect outputs and call `task_update action=complete_execution_item` with
 `execution_item_id`, `artifact_ids` and `evidence_refs`:

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { resolveExecutionPolicy, resolveExecutionPlan, executionItemContext, projectExecutionPlan,
+import { resolveExecutionPolicy, resolveExecutionPlan as resolvePlan, executionItemContext, projectExecutionPlan,
   resolveTaskExecution, executionLimits, validateExecutionLimits } from "../../../apps/agent/tasks/execution-plan.mjs";
 
 const selection = platform => ({ target: { platform, scheduler_entry: "main" }, executor: "qrun",
@@ -10,6 +10,8 @@ const kernel = { async execute_command(command, params) {
   return selection(params.target.platform);
 } };
 const policy = { selections: [selection("FEDCluster"), selection("Com30")], max_in_flight: 2, max_attempts: 10 };
+const resolveExecutionPlan = (kernel, draft, policy, previous, jobs) => resolvePlan(kernel, draft, policy, previous, jobs,
+  { workflow_policy: "research-evidence/1" });
 const item = (id, platform, depends_on = []) => ({ id, work_id: id, target: { platform }, depends_on,
   resources: { cpus: 2, memory_mb: 1024 } });
 
@@ -79,16 +81,17 @@ test("item acceptance survives plan extension and cannot be weakened after submi
   await assert.rejects(resolveExecutionPlan(kernel, draft, policy, scientific, []), /cannot be changed/);
 });
 
-test("legacy submitted plans retain scientific acceptance and the original Job binding on extension", async () => {
+test("persisted plans missing acceptance are rejected rather than normalized on read or revision", async () => {
   const draft = { items: [item("a", "Com30")] };
   const legacy = await resolveExecutionPlan(kernel, draft, policy, null, []);
   delete legacy.items[0].acceptance;
   const task = { execution_selection: policy.selections[0], execution_policy: policy, execution_plan: legacy };
-  const before = executionItemContext(task, "a");
-  const extended = await resolveExecutionPlan(kernel, { items: [...draft.items, item("b", "Com30")] },
-    policy, legacy, [{ execution_item: { id: "a" } }]);
-  assert.equal(extended.items[0].acceptance.mode, "scientific_result");
-  assert.deepEqual(executionItemContext(task, "a"), before, "normalization must not rewrite the old task or Job request");
+  assert.throws(() => executionItemContext(task, "a"), { code: "execution_plan_invalid" });
+  assert.throws(() => projectExecutionPlan(task, []), { code: "execution_plan_invalid" });
+  await assert.rejects(resolveExecutionPlan(kernel, { items: [...draft.items, item("b", "Com30")] },
+    policy, legacy, [{ execution_item: { id: "a" } }]), { code: "execution_plan_invalid" });
+  await assert.rejects(resolveExecutionPlan(kernel, { items: [item("b", "Com30")] },
+    policy, legacy, []), { code: "execution_plan_invalid" });
   assert.equal(Object.hasOwn(legacy.items[0], "acceptance"), false);
 });
 

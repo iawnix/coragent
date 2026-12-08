@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { defineDoc, defineDocFamily } from "@earendil-works/pi-durable";
 import shared from "../tools/tool-schemas.json" with { type: "json" };
-import { workflowPolicy } from "./workflow-policy.mjs";
+import { workflowPolicy, executionAcceptance } from "./workflow-policy.mjs";
 
 export const UserTasks = defineDoc({
   kind: "coragent.user-tasks",
@@ -124,8 +124,9 @@ export const contextProjection = data => {
 };
 
 export const taskRecord = task => {
-  if (task) requireValue(task.schema_version === "coragent-user-task/6", "task_schema_unsupported", "User tasks require coragent-user-task/6");
+  if (task) requireValue(task.schema_version === "coragent-user-task/7", "task_schema_unsupported", "User tasks require coragent-user-task/7");
   if (task) workflowPolicy(task);
+  for (const item of task?.execution_plan?.items || []) executionAcceptance(item.acceptance);
   return task;
 };
 

@@ -1,5 +1,5 @@
 // Research acceptance policy, separate from transaction, ownership and user-control
-// invariants. Versioned semantics must remain readable for persisted tasks.
+// invariants. Persisted tasks must declare the supported policy explicitly.
 export const WORKFLOW_POLICY = "research-evidence/1";
 const policy = Object.freeze({
   id: WORKFLOW_POLICY,
@@ -13,17 +13,17 @@ const requirePolicy = (ok, code, message) => {
 };
 
 export function workflowPolicy(task) {
-  // Missing means the pre-policy v6 contract; an unknown explicit version must
-  // never silently fall back to a different policy during recovery.
-  requirePolicy(task?.workflow_policy === undefined || task.workflow_policy === WORKFLOW_POLICY,
-    "task_workflow_policy_unsupported", "Unsupported task workflow policy");
+  requirePolicy(task?.workflow_policy === WORKFLOW_POLICY,
+    "task_workflow_policy_unsupported", "Task requires workflow_policy=research-evidence/1; old tasks are not migrated");
   return policy;
 }
 
-export function executionAcceptance(value, task) {
-  const defaults = workflowPolicy(task);
-  if (value === undefined) return { mode: defaults.executionAcceptance,
+export function newExecutionAcceptance(task) {
+  return { mode: workflowPolicy(task).executionAcceptance,
     reason: "Validate the scientific result before releasing dependent work." };
+}
+
+export function executionAcceptance(value) {
   requirePolicy(value && typeof value === "object" && !Array.isArray(value)
     && Object.keys(value).every(key => ["mode", "reason"].includes(key))
     && ["scientific_result", "artifact_integrity"].includes(value.mode)
@@ -33,7 +33,8 @@ export function executionAcceptance(value, task) {
 }
 
 export async function verifyExecutionAcceptance({ kernel, task, item, job, params, verifyEvidence, ctx }) {
-  const acceptance = executionAcceptance(item.acceptance, task);
+  workflowPolicy(task);
+  const acceptance = executionAcceptance(item.acceptance);
   requirePolicy(job?.state === "succeeded" && job.collection_state === "complete" && !job.execution_conflict,
     "execution_item_unsettled", "Collect a successfully completed Job before validating the item");
   requirePolicy(Array.isArray(params.artifact_ids) && params.artifact_ids.length > 0
