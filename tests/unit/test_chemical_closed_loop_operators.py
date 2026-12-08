@@ -359,8 +359,16 @@ else:
 
 def test_cf22d_opt_freq_refine_and_ts_verify_closed_loop(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     cf_dir = ROOT / "packs/chemical/scripts/cf22d"
-    sys.path.insert(0, str(cf_dir))
-    sys.path.insert(0, str(SHARED_DIR))
+    monkeypatch.syspath_prepend(str(cf_dir))
+    monkeypatch.syspath_prepend(str(SHARED_DIR))
+    # These entrypoints use local module names in separate production processes.
+    # Bind those names explicitly in this in-process test, then restore them so
+    # another engine's cli/runner imports cannot depend on pytest shard order.
+    for name in ("cli", "runner"):
+        spec = importlib.util.spec_from_file_location(name, cf_dir / (name + ".py"))
+        module = importlib.util.module_from_spec(spec)
+        monkeypatch.setitem(sys.modules, name, module)
+        spec.loader.exec_module(module)
     run_mod = _load_module("cf22d_run_test", cf_dir / "run.py")
 
     def fake_run_pyscf(config):
