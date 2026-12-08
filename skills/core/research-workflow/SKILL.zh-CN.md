@@ -18,7 +18,9 @@ description: 开始或恢复持续研究任务、选择执行目标、管理 Job
 
 ## 执行与记录
 
-准备、提交、收集与文件位置遵循 [Job 与材料工作流](references/jobs-and-artifacts.zh-CN.md)。未绑定任务首次计算前，按[执行目标选择](references/execution-targets.zh-CN.md)使用 `task_update action=bind_execution`。控制辅助程序使用 `CORAGENT_PYTHON`；科学准备使用 `CORAGENT_JOB_CONFIG`，并继承任务固定目标。不要把科学依赖安装到控制环境。
+常规受管计算速查链路：`job_platforms` → `task_begin`（绑定执行目标）→ `research_create`（或先用 `research_search` / `research_read` 复用已有 Node）→ 通过 `executors --output` 准备并直接核对返回的 `summary`（除非排查报错，无需额外一轮读取完整请求 JSON）→ `job_start` → `job_status` / `task_update action=wait` → `job_collect` → `artifact_read` → `research_result`。基于已收集 Artifact 的轻量确定性算术、单位换算或表格汇总，可直接本地完成并用 `artifact_create` 存证，无需单独提交调度器 Job；科学计算与已注册验证器仍必须通过受管 Job 执行。
+
+准备、提交、收集与文件位置的完整规则见 [Job 与材料工作流](references/jobs-and-artifacts.zh-CN.md)。未绑定任务首次计算前，按[执行目标选择](references/execution-targets.zh-CN.md)使用 `task_update action=bind_execution`。控制辅助程序使用 `CORAGENT_PYTHON`；科学准备使用 `CORAGENT_JOB_CONFIG`，并继承任务固定目标。不要把科学依赖安装到控制环境。
 
 文件准备放在返回的 Node `work_dir` 或 `research/work`，报告放在 `reports/`。研究 Job 关联目标 `node_id`。发布结论前检查原始输出和领域科学判据。研究问题的拆分与结论记录遵循 research-memory。
 

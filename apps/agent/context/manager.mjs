@@ -82,8 +82,9 @@ export function contextPolicy(settings, value = process.env.CORAGENT_CONTEXT_INP
     throw new Error("CORAGENT_CONTEXT_INPUT_TOKENS must be an integer of at least 8192");
   }
   if (inputTokens === undefined) return settings;
+  const recentCap = inputTokens <= 40000 ? Math.floor(inputTokens / 4) : Math.floor(inputTokens / 3);
   return { ...settings, compaction: { ...settings.compaction, maxInputTokens: inputTokens,
-    keepRecentTokens: Math.min(settings.compaction?.keepRecentTokens ?? 20000, Math.floor(inputTokens / 3)),
+    keepRecentTokens: Math.min(settings.compaction?.keepRecentTokens ?? 20000, recentCap),
     backgroundTokens: Math.min(8192, Math.floor(inputTokens / 8)),
   } };
 }
@@ -246,7 +247,10 @@ export function createContextManager({ bridge, coordinator, sessionId, estimateC
         await coordinator.commit_files({ request_id: `request-context:${identity}`, operation: "research.request_context",
           payload: telemetry, writes: { [`operations/contexts/${identity}.json`]: telemetry }, result: { digest: identity } });
       } catch { /* Observability failure does not change the model's factual context. */ }
-      if (blocked) return { block: `context_budget_exceeded: input estimate ${estimate.tokens}, budget ${limit}, reserve ${reserve}, window ${request.model.contextWindow}`, compact: true };
+      if (blocked) {
+        const hint = limit < 40000 ? "; CORAGENT_CONTEXT_INPUT_TOKENS may be below base prompt+tool overhead" : "";
+        return { block: `context_budget_exceeded: input estimate ${estimate.tokens}, budget ${limit}, reserve ${reserve}, window ${request.model.contextWindow}${hint}`, compact: true };
+      }
       return { messages };
     },
   };

@@ -8,7 +8,7 @@
 
 活动 Task 已有持久化计算位置后，按已安装领域 Skill 准备请求；位置为 null 时先用 `task_update action=bind_execution` 或创建执行计划，有计划时还须选中可执行项。把返回的 request_file 和 request_sha256 交给 job_start；用 node_id 明确研究归属。其它执行字段已固定在请求文件中。直接 argv 提交需声明实际输入、输出和 execution_target。准备允许不关联研究 Node，这与 Task 的计算位置绑定是不同事项；普通 bash 和平台诊断不要求该绑定。
 
-已有操作覆盖计算需求时，使用它自带检查的准备入口和运行器。自定义科学脚本通过配置的执行准备入口使用 `--script <file.py> --backend <binding>`，并保留适用的领域输入检查。直接 argv 提交不会选择科学 Python 或软件后端，也不会运行领域检查器。环境探测不等于输入验证。准备请求和报告排版使用原生工具，科学计算使用受管 Job。
+已有操作覆盖计算需求时，使用它自带检查的准备入口和运行器。自定义科学脚本通过配置的执行准备入口使用 `--script <file.py> --backend <binding>`，并保留适用的领域输入检查。直接 argv 提交不会选择科学 Python 或软件后端，也不会运行领域检查器。环境探测不等于输入验证。准备请求、报告排版，以及基于已收集 Artifact 的轻量确定性后处理（精确加减差值、单位换算、不调用科学软件的摘要表）可直接在本地运行并用 `artifact_create` 存证，无需单独提交调度器 Job；科学计算与已注册验证器使用受管 Job。
 
 适配层在提交时固定 Node 版本和实际输入；后来修改方案不改变旧 Job 检验的内容。Job Manager 是派发和终止事实的来源。job_status 查看、job_cancel 请求取消、job_reconcile 协调不确定性、job_collect 保存输出和来源，重复收集不会重新执行。
 
@@ -16,7 +16,7 @@ artifact_create 保存新文本，artifact_register 导入文件，artifact_read
 
 下面的工具调用顺序使用占位符，实际调用时替换为返回值：
 
-1. 通过 bash 使用所选 executor 和 `--output prepared/request.json` 准备请求并检查内容。返回的 `request_file` 和 `request_sha256` 描述待提交工作，此时尚未执行科学计算。准备失败时先修正参数。科学计算无论预计耗时长短，都通过 Job 执行。
+1. 通过 bash 使用所选 executor 和 `--output prepared/request.json` 准备请求，并直接核对返回的 `summary`（`execution_target`、`backend`、`execution_argv`、`inputs`、`outputs`、`resources`）；除非排查异常，无需额外一轮读取完整请求 JSON。返回的 `request_file` 和 `request_sha256` 描述待提交工作，此时尚未执行科学计算。准备失败时先修正参数。科学计算无论预计耗时长短，都通过 Job 执行。
 2. `job_start({"node_id":"<node_id>","request_file":"<request_file>","request_sha256":"<request_sha256>"})`。不要添加请求中已固定的执行字段；需要修改时重新准备。`prepared_ref` 可以替代文件与摘要组合，不能同时传。Job 的 `timeout_seconds` 控制计算时限，bash 的 timeout 控制准备时限。
 3. `job_status({"job_id":"<job_start 返回的 job_id>"})` 查看执行状态，不收集文件，也不确认科学有效性。继续使用同一 Job ID，直到执行结束。实际返回的监控 event_id 也可用于选择对应 Job。
 4. `job_collect({"job_id":"<同一 job_id>"})` 保存可用产物与日志，包括失败 Job 的输出。检查 output_validation 和 result_receipt.collection_state，部分收集不等于完整证据。使用 `artifact_read({"artifact_id":"<所选 artifacts 条目的 artifact_id>"})` 或其返回的 artifact_ref 读取相关材料。

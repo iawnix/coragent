@@ -18,7 +18,9 @@ Use this Skill before starting or resuming sustained research, changing its exec
 
 ## Execute and record
 
-Use [Job and material workflow](references/jobs-and-artifacts.md) for preparation, submission, collection and file placement. Before the first calculation on an unbound task, use `task_update action=bind_execution` as described by [Execution target selection](references/execution-targets.md). Control helpers use `CORAGENT_PYTHON`; scientific preparation uses `CORAGENT_JOB_CONFIG` and inherits the task target. Do not install scientific dependencies in the control environment.
+Quick loop for ordinary managed calculations: `job_platforms` → `task_begin` (with execution binding) → `research_create` (or reuse existing Node via `research_search` / `research_read`) → prepare with `executors --output` and check the returned `summary` (no extra turn to read the full request JSON unless diagnosing an error) → `job_start` → `job_status` / `task_update action=wait` → `job_collect` → `artifact_read` → `research_result`. Lightweight deterministic arithmetic, unit conversion, or formatting over already-collected Artifacts may run locally and be stored via `artifact_create` instead of submitting a separate scheduler Job; scientific calculations and registered validators always use managed Jobs.
+
+Use [Job and material workflow](references/jobs-and-artifacts.md) for full details on preparation, submission, collection and file placement. Before the first calculation on an unbound task, use `task_update action=bind_execution` as described by [Execution target selection](references/execution-targets.md). Control helpers use `CORAGENT_PYTHON`; scientific preparation uses `CORAGENT_JOB_CONFIG` and inherits the task target. Do not install scientific dependencies in the control environment.
 
 Prepare files in the returned Node `work_dir` or `research/work`; place reports in `reports/`. Associate research Jobs with the intended `node_id`. Inspect original outputs and the domain's scientific checks before publishing conclusions. Use research-memory for question decomposition and conclusion records.
 

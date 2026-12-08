@@ -104,7 +104,10 @@ def test_preparation_cli_emits_only_a_file_and_digest_in_workspace(tmp_path):
                              "--executor", "chemical.xtb", "--version", "1", "--input", "geometry=" + str(xyz), "--output", str(output),
                              "--", "--task", "sp"], env=env, capture_output=True, text=True, check=True)
     value = json.loads(result.stdout)
-    assert value == {"request_file": str(output), "request_sha256": hashlib.sha256(output.read_bytes()).hexdigest()}
+    assert value["request_file"] == str(output)
+    assert value["request_sha256"] == hashlib.sha256(output.read_bytes()).hexdigest()
+    assert value["summary"]["execution_target"] == {"platform": "local", "scheduler_entry": "main"}
+    assert value["summary"]["executor"] == "chemical.xtb@1"
     assert any(row['source'] == str(xyz) for row in json.loads(output.read_text())["inputs"])
     assert read(tmp_path) == before
     assert not list((tmp_path / "operations/references/records").glob("*.json"))
