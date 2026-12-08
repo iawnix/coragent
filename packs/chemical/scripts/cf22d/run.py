@@ -12,7 +12,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_shared"))
 from science import prepare, digest, finite_energy, finish, read_xyz
 from geometry_safety import assess, require_safe
-from workflow_ops import build_ts_verification, displace_geometry, write_xyz
+from workflow_ops import build_ts_diagnostics, displace_geometry, write_xyz
 
 from runner import build_config, run_pyscf
 from cli import build_parser, parse_arguments
@@ -109,7 +109,7 @@ def main(argv: list[str] | None = None) -> int:
             result["refinement"] = {
                 "attempts": attempts,
                 "eliminated": len(final_imag) == 0,
-                "outcome_status": "verified_minimum" if len(final_imag) == 0 else "uneliminated_imaginary_mode",
+                "outcome_status": "no_imaginary_modes" if len(final_imag) == 0 else "uneliminated_imaginary_mode",
                 "initial_imaginary_cm-1": initial_imag,
                 "final_imaginary_cm-1": final_imag,
             }
@@ -122,12 +122,12 @@ def main(argv: list[str] | None = None) -> int:
             geometry = ts_geom
             imag = list(ts_rec["summary"].get("imaginary_frequencies_cm-1") or [])
             if len(imag) != 1:
-                result["ts_verification"] = build_ts_verification(
+                result["ts_diagnostics"] = build_ts_diagnostics(
                     ts_energy=ts_rec["energy_hartree"],
                     ts_free_energy=ts_rec["free_energy_hartree"],
                     imag_freqs=imag,
                     endpoint_source="mode_displacement",
-                    extra={"outcome_status": "not_first_order_saddle"},
+                    extra={"outcome_status": "not_single_imaginary_mode"},
                 )
             else:
                 mode_info = _lowest_imag_mode(ts_dir)
@@ -144,7 +144,7 @@ def main(argv: list[str] | None = None) -> int:
                 result["steps"].extend([plus_rec, minus_rec])
                 shutil.copyfile(plus_geom, out / "endpoint_plus.xyz")
                 shutil.copyfile(minus_geom, out / "endpoint_minus.xyz")
-                result["ts_verification"] = build_ts_verification(
+                result["ts_diagnostics"] = build_ts_diagnostics(
                     ts_energy=ts_rec["energy_hartree"],
                     ts_free_energy=ts_rec["free_energy_hartree"],
                     imag_freqs=imag,

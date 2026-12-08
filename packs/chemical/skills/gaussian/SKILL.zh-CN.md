@@ -42,3 +42,18 @@ Gaussian 用于优化、单点、QST/TS、频率、IRC、松弛扫描、电子�
 route 与解析细节见 [L101 输入指南](references/l101_input_guide.zh-CN.md)、[电子态](references/electronic_states.zh-CN.md)、[松弛扫描](references/relaxed_scans.zh-CN.md)和 [Gaussian 验证](references/gaussian_validation.zh-CN.md)。
 
 资源统一在 Job 准备阶段设置：`--cpus 12 --job-memory-mb 16384` 申请 12 核、16 GiB 总内存。省略的程序线程数跟随申请，Gaussian 的 `%mem` 会留出至少 256 MiB 且不少于总量 10% 的开销（此例为 14745 MiB）。显式 GJF 的 `%nprocshared`/`%mem` 会被读取但不改写；未指定作业资源时用于推导申请，已指定时检查线程冲突和内存余量。调整资源必须重新准备请求；默认值不是硬件上限。
+
+## 科学解释
+
+快捷任务输出 `ts_diagnostics`，`scientific_validation` 保持 `not_assessed`。
+单虚频不证明驻点；端点 RMSD 差异不证明反应连通性或目标材料身份；能量不同也不能
+将同一几何判成不同产物。必须使用 `validation-energetics` 的驻点、模式和 IRC 证据
+检查，并声明反应物/产物、电子态及原子映射。区分 E 与 G，解释势垒前核对温度与标准态。
+
+`--endpoint-policy strict` 默认要求正反 IRC 完整。显式选择 `endpoint_relaxation`
+才允许优化未完成路径的端点；`mode_displacement` 只使用正负模式种子，不执行 IRC。
+IRC 失败不会自动替换方法，结果记录所选策略。
+
+显式设置程序内存（`--memory-mb` 或 GJF `%mem`）与 Job 总内存可选择自己的开销预算，
+只要求程序内存不超过总量；省略程序内存才采用默认预留。准备回执记录
+`memory_policy` 和 `overhead_budget_mb`，预算不是实测 RSS 保证。

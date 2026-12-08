@@ -2,7 +2,8 @@
 
 Current scan, NEB image and MECP surface evaluations are sequential: concurrency
 is one. A parallel implementation must update this contract along with its runner.
-Gaussian/PySCF memory reserves at least 256 MiB and 10% of the job total for overhead.
+Omitted Gaussian/PySCF memory reserves at least 256 MiB and 10% for overhead.
+Explicit program and job memory select the operator's own overhead budget.
 This is a conservative default budget, not a prediction of actual peak RSS.
 """
 import contextlib
@@ -144,9 +145,9 @@ def prepare(descriptor, arguments, inputs, resources):
     if has_memory:
         if 'memory_mb' not in resources:
             raise ValueError('job_resource_invalid: numeric job memory_mb is required for this runner')
-        usable = program_memory(resources['memory_mb'])
-        if memory is not None and memory > usable:
-            raise ValueError(f'job_resource_conflict: program memory={memory} MiB needs at least {job_memory(memory)} MiB total job memory including overhead')
+        usable = program_memory(resources['memory_mb']) if memory is None else memory
+        if memory is not None and memory > resources['memory_mb']:
+            raise ValueError(f"job_resource_conflict: program memory={memory} MiB exceeds total job memory={resources['memory_mb']} MiB")
         memory = usable if memory is None else memory
     if descriptor['backend'] not in ('path_xtb', 'path_gaussian') and descriptor['id'] != 'chemical.xtb':
         if _option(arguments, '--threads') is None:
@@ -155,7 +156,8 @@ def prepare(descriptor, arguments, inputs, resources):
             arguments += ['--memory-mb', str(memory)]
     report = {'status': 'checked', 'scope': 'declared program settings, not measured peak usage',
               'threads': total_cpus, 'concurrent_processes': 1,
-              **({'program_memory_mb': memory} if has_memory else {})}
+              **({'program_memory_mb': memory, 'overhead_budget_mb': resources['memory_mb'] - memory,
+                  'memory_policy': 'program_memory_within_job_allocation'} if has_memory else {})}
     if descriptor['id'] == 'chemical.gaussian-input':
         report['input_validation'] = _inspect_gaussian(descriptor, arguments, inputs['input'])
         report['scope'] = 'declared program settings and Gaussian input safety, not measured peak usage or scientific validity'

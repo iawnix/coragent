@@ -186,8 +186,8 @@ elif "--ohess" in args:
     assert proc.returncode == 0, proc.stderr
     res = json.loads((out_ts / "result.json").read_text())
     assert res["ts_optimization"]["converged"] is True
-    assert res["ts_verification"]["is_first_order_saddle"] is True
-    assert res["ts_verification"]["distinct_endpoints"] is True
+    assert res["ts_diagnostics"]["has_one_imaginary_mode"] is True
+    assert res["ts_diagnostics"]["geometrically_distinct_endpoints"] is True
     assert (out_ts / "ts_opt.xyz").is_file()
     assert (out_ts / "endpoint_plus.xyz").is_file()
     assert (out_ts / "endpoint_minus.xyz").is_file()
@@ -214,14 +214,32 @@ elif "--ohess" in args:
     assert ce["n_after_dedup"] == 2
     assert ce["n_valid_minima"] == 2
     assert (out_conf / "conformers.xyz").is_file()
+    assert ce["coverage"]["complete_for_input"] is True
+    assert ce["coverage"]["deferred_input_indices"] == []
+    limited = tmp_path / "limited"
+    subprocess.run([sys.executable, str(xtb_dir / "run.py"), "--xyz", str(ens), "--task", "conformer-screen",
+                    "--executable", str(fake_xtb), "--output-dir", str(limited), "--rmsd-threshold", "0.2",
+                    "--max-conformers", "1"], capture_output=True, text=True, check=True)
+    budgeted = json.loads((limited / "result.json").read_text())["conformer_ensemble"]
+    assert budgeted["n_after_dedup"] == 2
+    assert budgeted["coverage"] == {
+        "scope": "provided input ensemble, not exhaustive chemical sampling", "evaluation_budget": 1,
+        "evaluated": 1, "deferred_input_indices": [2], "complete_for_input": False,
+        "termination_reason": "evaluation_budget",
+    }
 
 
-def test_gaussian_opt_freq_refine_and_ts_irc_verify_closed_loop(tmp_path: Path):
+@pytest.mark.parametrize('policy,complete,success', [
+    ('strict', True, True), ('strict', False, False),
+    ('endpoint_relaxation', False, True), ('mode_displacement', False, True),
+])
+def test_gaussian_opt_freq_refine_and_ts_irc_verify_closed_loop(tmp_path: Path, monkeypatch, policy, complete, success):
+    monkeypatch.setenv('FIXTURE_IRC_COMPLETE', str(int(complete)))
     g_dir = ROOT / "packs/chemical/scripts/gaussian"
     fake_g16 = tmp_path / "fake_g16.py"
     fake_g16.write_text(
         """#!/usr/bin/env python3
-import sys
+import sys, os
 from pathlib import Path
 
 gjf = sys.stdin.read()
@@ -259,6 +277,7 @@ if "IRC=(" in route:
     print(f" --------------------------------------------------\\n {route}\\n --------------------------------------------------")
     print(geom_block(1.05))
     print(f" SCF Done:  E(RHF) =  -1.095000000     A.U.")
+    print(f" Point Number 1 in {direction} path direction")
     print(f" Point Number:   1          Path Number:   1")
     print(" CURRENT STRUCTURE (Angstroms)\\n"
           "     1     1   0.000000   0.000000   0.000000\\n"
@@ -270,7 +289,8 @@ if "IRC=(" in route:
           "     1     1   0.000000   0.000000   0.000000\\n"
           f"     2     1   0.000000   0.000000   {z_end:.6f}")
     print(f" NET REACTION COORDINATE UP TO THIS POINT =    0.25000")
-    print(f" Calculation of {direction} path complete.\\n Normal termination of Gaussian 16.")
+    if os.environ["FIXTURE_IRC_COMPLETE"] == "1": print(f" Calculation of {direction} path complete.")
+    print(" Normal termination of Gaussian 16.")
 else:
     if cwd == "opt_freq_0":
         e_val, g_val, f1, z2 = -1.100, -1.090, -150.0, 1.00
@@ -315,16 +335,21 @@ else:
     # 2. ts-irc-verify
     out_ts = tmp_path / "g_ts"
     p2 = subprocess.run(
-        [sys.executable, str(g_dir / "run.py"), "--xyz", str(seed), "--task", "ts-irc-verify",
+        [sys.executable, str(g_dir / "run.py"), "--xyz", str(seed), "--task", "ts-irc-verify", "--endpoint-policy", policy,
          "--method", "HF", "--basis", "STO-3G", "--executable", str(fake_g16), "--output-dir", str(out_ts)],
         capture_output=True, text=True, check=False,
     )
+    if not success:
+        assert p2.returncode != 0
+        assert not (out_ts / 'endpoint_plus.xyz').exists()
+        assert not (out_ts / 'ts_plus_seed.xyz').exists()
+        return
     assert p2.returncode == 0, p2.stderr
     r2 = json.loads((out_ts / "result.json").read_text())
-    ver = r2["ts_verification"]
-    assert ver["is_first_order_saddle"] is True
-    assert ver["endpoint_source"] == "irc"
-    assert ver["distinct_endpoints"] is True
+    ver = r2["ts_diagnostics"]
+    assert ver["has_one_imaginary_mode"] is True
+    assert ver["endpoint_source"] == policy
+    assert ver["geometrically_distinct_endpoints"] is True
     assert abs(ver["endpoint_plus"]["delta_e_barrier_kcal"] - 0.04 * 627.5094740631) < 1e-3
     assert abs(ver["endpoint_minus"]["delta_e_barrier_kcal"] - 0.05 * 627.5094740631) < 1e-3
     assert (out_ts / "ts_opt.xyz").is_file()
@@ -382,9 +407,9 @@ def test_cf22d_opt_freq_refine_and_ts_verify_closed_loop(tmp_path: Path, monkeyp
     rc2 = run_mod.main(["--xyz", str(seed), "--task", "ts_verify", "--output-dir", str(out_ts), "--basis", "sto-3g"])
     assert rc2 == 0
     r2 = json.loads((out_ts / "result.json").read_text())
-    ver = r2["ts_verification"]
-    assert ver["is_first_order_saddle"] is True
-    assert ver["distinct_endpoints"] is True
+    ver = r2["ts_diagnostics"]
+    assert ver["has_one_imaginary_mode"] is True
+    assert ver["geometrically_distinct_endpoints"] is True
     assert abs(ver["endpoint_plus"]["delta_e_barrier_kcal"] - 0.04 * 627.5094740631) < 1e-3
     assert abs(ver["endpoint_minus"]["delta_e_barrier_kcal"] - 0.05 * 627.5094740631) < 1e-3
     assert (out_ts / "ts_opt.xyz").is_file()

@@ -49,6 +49,7 @@ def gaussian(config, tmp_path, **kw):
     return prepare(config, {'platform': 'local', 'scheduler_entry': 'main'}, 'chemical.gaussian', '1', {'geometry': geometry(tmp_path)}, ['--task', 'sp'], **kw)
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 @pytest.mark.skipif(importlib.util.find_spec('numpy') is None, reason='fixture environment lacks NumPy for Gaussian execution')
 def test_explicit_allocation_reaches_tri_and_gaussian_without_changing_defaults(tmp_path, queue):
     target, state = queue
@@ -87,6 +88,7 @@ def test_explicit_allocation_reaches_tri_and_gaussian_without_changing_defaults(
         execute('job_cancel', root, {'job_id': receipt['job_id']})
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_default_backend_and_partial_job_resources_share_one_resolver(tmp_path, mock_environment_probe):
     config = configured(tmp_path)
     with config.open('a') as stream:
@@ -104,6 +106,7 @@ def test_default_backend_and_partial_job_resources_share_one_resolver(tmp_path, 
         check_configuration(override)
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_script_resources_are_pinned_without_claiming_internal_parallelism(tmp_path):
     config = configured(tmp_path)
     script = tmp_path / 'analysis.py'
@@ -118,6 +121,7 @@ def test_script_resources_are_pinned_without_claiming_internal_parallelism(tmp_p
         check_configuration(prepared)
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_target_activation_cannot_restore_stale_thread_defaults(tmp_path):
     from tests.unit.test_execution_environment import stage, run_guard
     config = configured(tmp_path)
@@ -133,6 +137,7 @@ def test_target_activation_cannot_restore_stale_thread_defaults(tmp_path):
     assert json.loads(result.stdout) == ['12', '12', '12', '12', '16384']
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 @pytest.mark.parametrize('executor', ['chemical.gaussian', 'chemical.cf22d', 'chemical.crest', 'chemical.xtb'])
 def test_shortcut_program_threads_follow_job_allocation(tmp_path, mock_environment_probe, executor):
     config = configured(tmp_path)
@@ -146,6 +151,7 @@ def test_shortcut_program_threads_follow_job_allocation(tmp_path, mock_environme
         assert argv[argv.index('--threads') + 1] == '12'
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_explicit_gaussian_input_drives_allocation_and_is_not_rewritten(tmp_path, mock_environment_probe):
     config = configured(tmp_path)
     source = tmp_path / 'input.gjf'
@@ -160,8 +166,11 @@ def test_explicit_gaussian_input_drives_allocation_and_is_not_rewritten(tmp_path
     check_binding(request, probe=False)
     with pytest.raises(ValueError, match='job_resource_conflict'):
         build(submission={'resources': {'cpus': 4}})
-    with pytest.raises(ValueError, match='including overhead'):
-        build(submission={'resources': {'memory_mb': 8192}})
+    explicit = build(submission={'resources': {'memory_mb': 8192}})
+    assert explicit['metadata']['program_resources']['overhead_budget_mb'] == 0
+    assert explicit['metadata']['program_resources']['memory_policy'] == 'program_memory_within_job_allocation'
+    with pytest.raises(ValueError, match='exceeds total job memory'):
+        build(submission={'resources': {'memory_mb': 8191}})
     assert source.read_bytes() == before
 
 
@@ -171,6 +180,7 @@ def explicit_gaussian_input(path, *, route='SP', body=None):
     return path
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 @pytest.mark.parametrize('route,body,expected', [
     ('Opt=QST2', 'reactant\n\n0 1\nH 0.0 0.0 0.0\nH 0.0 0.0 0.74\n\n'
                  '0 1\nH 0.0 0.0 0.0\nH 0.0 0.0 0.74\n\n', 'QST2 requires'),
@@ -213,6 +223,7 @@ print(json.dumps(report))
     assert json.loads(completed.stdout)['input_validation']['geometry_safety']['status'] == 'passed'
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_explicit_gaussian_preparation_and_submission_recheck_current_bytes(tmp_path, mock_environment_probe):
     config = configured(tmp_path)
     source = explicit_gaussian_input(tmp_path / 'input.gjf')
@@ -232,9 +243,10 @@ def test_explicit_gaussian_preparation_and_submission_recheck_current_bytes(tmp_
         check_binding(prepared, probe=False)
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 @pytest.mark.parametrize('arguments,submission', [
     (['--threads', '8'], {'resources': {'cpus': 12}}),
-    (['--memory-mb', '8192'], {'resources': {'memory_mb': 8192}}),
+    (['--memory-mb', '8192'], {'resources': {'memory_mb': 8191}}),
 ])
 def test_conflicting_scientific_flags_fail_before_probe(tmp_path, monkeypatch, arguments, submission):
     config = configured(tmp_path)
@@ -244,6 +256,7 @@ def test_conflicting_scientific_flags_fail_before_probe(tmp_path, monkeypatch, a
                 ['--task', 'sp', *arguments], submission=submission)
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 @pytest.mark.parametrize('operation,version', [('scan-xtb', '1'), ('neb-gaussian', '2'), ('electronic-gaussian', '1'), ('mecp-gaussian', '1')])
 def test_serial_path_resources_use_per_process_settings_not_image_count(tmp_path, mock_environment_probe, operation, version):
     config = configured(tmp_path)
@@ -258,6 +271,7 @@ def test_serial_path_resources_use_per_process_settings_not_image_count(tmp_path
         prepare(config, {'platform': 'local', 'scheduler_entry': 'main'}, 'chemical.' + operation, version, {'input': source}, submission={'resources': {'cpus': 4}})
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_binding_thread_override_allows_bounded_undersubscription_and_rejects_oversubscription(tmp_path, mock_environment_probe):
     config = configured(tmp_path)
     base_text = config.read_text()
@@ -280,6 +294,7 @@ def test_binding_thread_override_allows_bounded_undersubscription_and_rejects_ov
         gaussian(config, tmp_path, submission={'resources': {'cpus': 12}})
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_input_changes_and_program_argument_tampering_are_rechecked(tmp_path, mock_environment_probe):
     from research_agent.jobs.environment import guarded_command
     config = configured(tmp_path)
@@ -296,6 +311,7 @@ def test_input_changes_and_program_argument_tampering_are_rechecked(tmp_path, mo
         check_binding(prepared, probe=False)
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 @pytest.mark.skipif(importlib.util.find_spec('numpy') is None, reason='fixture environment lacks NumPy for Gaussian binding probe')
 def test_preparer_cli_has_a_single_job_resource_entry_point(tmp_path):
     config = configured(tmp_path)
@@ -311,6 +327,7 @@ def test_preparer_cli_has_a_single_job_resource_entry_point(tmp_path):
     assert json.loads(result.stdout)['request_sha256'] == hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_raw_job_uses_the_same_public_submission_field(tmp_path, queue):
     target, state = queue
     configured(tmp_path, external=target)
@@ -327,6 +344,7 @@ def test_raw_job_uses_the_same_public_submission_field(tmp_path, queue):
         execute('job_cancel', root, {'job_id': receipt['job_id']})
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 @pytest.mark.parametrize('resource', [{'cpus': 0}, {'cpus': True}, {'memory_mb': -1}, {'gpus': 0}, {'select': '1:ncpus=4'}, {'walltime': '00:00:00'}])
 def test_invalid_or_unsupported_job_resources_fail_during_preparation(tmp_path, resource):
     config = configured(tmp_path)
