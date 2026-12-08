@@ -6,6 +6,7 @@ import {
   validateExecutionLimits,
 } from "./execution-plan.mjs";
 import { verifyAssessment, checkCompletion } from "./assessment.mjs";
+import { WORKFLOW_POLICY, verifyExecutionAcceptance } from "./workflow-policy.mjs";
 import { classifyExecutionFailure, normalizeTaskBlockKind } from "./recovery.mjs";
 import {
   UserTask,
@@ -60,7 +61,8 @@ export function createTaskMutations({
       requireValue(!existing || terminal.has(existing.state), "task_already_exists", "This conversation already has a nonterminal user task; update it");
       const task = await tx.doc(UserTask, conversation.id, id, null);
       Object.assign(task, {
-        schema_version: "coragent-user-task/6",
+        schema_version: "coragent-user-task/7",
+        workflow_policy: WORKFLOW_POLICY,
         user_task_id: id,
         workspace_id: workspaceId,
         session_id: sessionId,
@@ -228,31 +230,15 @@ export function createTaskMutations({
     const planJobs = ["set_execution_plan", "select_execution_item", "complete_execution_item"].includes(params.action)
       ? await ownedJobs(basis.user_task_id) : [];
     const executionPlan = params.action === "set_execution_plan"
-      ? await resolveExecutionPlan(kernel, params.execution_plan, policy || basis.execution_policy, basis.execution_plan, planJobs) : null;
+      ? await resolveExecutionPlan(kernel, params.execution_plan, policy || basis.execution_policy, basis.execution_plan, planJobs, basis) : null;
     if (params.action === "select_execution_item") executionItemContext(basis, params.execution_item_id);
+    let itemAcceptance = null;
     if (params.action === "complete_execution_item") {
       executionItemContext(basis, params.execution_item_id);
       const job = planJobs.findLast(row => row.execution_item?.id === params.execution_item_id);
-      requireValue(job?.state === "succeeded" && job.collection_state === "complete" && !job.execution_conflict,
-        "execution_item_unsettled", "Collect a successfully completed Job before validating the item");
-      requireValue(params.artifact_ids.every(id => job.artifact_refs.includes(id)),
-        "execution_item_artifacts_invalid", "Handoff artifacts must come from the item's collected Job");
-      requireValue(params.evidence_refs.some(ref => ref.startsWith("result_")),
-        "execution_item_validation_required", "Publish scientific validation as a Result before releasing dependencies");
-      await verifyEvidence(params.evidence_refs, ctx, { completion: true, current: true, userTaskId: basis.user_task_id });
-      const cited = new Set();
-      for (const ref of params.evidence_refs.filter(ref => ref.startsWith("result_"))) {
-        let offset = 0, text = "";
-        do {
-          const page = await kernel.execute_command("research_read", { ref, offset, limit: 32000 });
-          text += page.text;
-          offset = page.next_offset;
-        } while (offset !== null);
-        const result = JSON.parse(text);
-        for (const artifact of [...result.inputs, ...result.evidence_refs]) cited.add(artifact);
-      }
-      requireValue(params.artifact_ids.every(id => cited.has(id)), "execution_item_validation_unrelated",
-        "Validation Results must cite every handoff Artifact as input or evidence");
+      itemAcceptance = await verifyExecutionAcceptance({ kernel, task: basis,
+        item: basis.execution_plan.items.find(row => row.id === params.execution_item_id),
+        job, params, verifyEvidence, ctx });
     }
     if (params.criteria) requireValue(new Set(params.criteria.map(c => c.id)).size === params.criteria.length,
       "task_criteria_invalid", "Criterion IDs must be unique");
@@ -387,7 +373,8 @@ export function createTaskMutations({
         task.active_execution_item = params.execution_item_id;
       } else if (params.action === "complete_execution_item") {
         const item = task.execution_plan.items.find(row => row.id === params.execution_item_id);
-        item.completion = { artifact_ids: params.artifact_ids, evidence_refs: params.evidence_refs, at: stamp() };
+        item.completion = { artifact_ids: params.artifact_ids, evidence_refs: params.evidence_refs,
+          acceptance: itemAcceptance, at: stamp() };
         if (task.active_execution_item === item.id) task.active_execution_item = null;
       } else if (params.action === "progress") {
         if (recordProgress(task, identities)) await recordUserRecoveryProgress(tx, task);

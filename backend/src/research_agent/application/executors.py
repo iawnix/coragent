@@ -399,9 +399,42 @@ def main():
         path = Path(args.output).expanduser().resolve()
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(encoded)
-        print(json.dumps({"request_file": str(path), "request_sha256": hashlib.sha256(encoded).hexdigest()}))
+        print(json.dumps({
+            "request_file": str(path),
+            "request_sha256": hashlib.sha256(encoded).hexdigest(),
+            "summary": _request_summary(request),
+        }))
     else:
         print(encoded.decode(), end="")
+
+
+def _request_summary(request):
+    """Return a compact, secret-free summary of a prepared Job request for CLI stdout."""
+    meta = request.get("metadata") or {}
+    binding = meta.get("execution_binding") or {}
+    summary = {
+        "execution_target": request.get("execution_target"),
+        "backend": binding.get("backend"),
+        "runtime": binding.get("runtime"),
+    }
+    if isinstance(meta.get("executor"), dict):
+        summary["executor"] = f"{meta['executor'].get('id')}@{meta['executor'].get('version')}"
+    elif isinstance(meta.get("script"), dict):
+        summary["script"] = meta["script"].get("entry")
+    summary["execution_argv"] = meta.get("execution_argv") or []
+    summary["inputs"] = [
+        row["destination"]
+        for row in (request.get("inputs") or [])
+        if isinstance(row, dict) and row.get("destination") and not str(row["destination"]).startswith(".coragent/")
+    ]
+    summary["outputs"] = [
+        row["path"]
+        for row in (request.get("outputs") or [])
+        if isinstance(row, dict) and row.get("path")
+    ]
+    if meta.get("resources"):
+        summary["resources"] = meta["resources"]
+    return summary
 
 
 if __name__ == "__main__":

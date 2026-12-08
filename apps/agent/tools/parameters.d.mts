@@ -286,6 +286,10 @@ export interface ToolParameters {
       "items": Array<{
         "id": string;
         "work_id": string;
+        "acceptance"?: {
+          "mode": "scientific_result" | "artifact_integrity";
+          "reason": string;
+        };
         "target"?: {
           "platform": string;
           "scheduler_entry"?: string;

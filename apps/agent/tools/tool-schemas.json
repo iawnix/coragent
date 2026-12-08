@@ -1886,6 +1886,29 @@
                     "type": "string",
                     "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
                   },
+                  "acceptance": {
+                    "type": "object",
+                    "properties": {
+                      "mode": {
+                        "type": "string",
+                        "enum": [
+                          "scientific_result",
+                          "artifact_integrity"
+                        ]
+                      },
+                      "reason": {
+                        "type": "string",
+                        "minLength": 1,
+                        "pattern": "\\S"
+                      }
+                    },
+                    "required": [
+                      "mode",
+                      "reason"
+                    ],
+                    "additionalProperties": false,
+                    "description": "Declare the dependency handoff gate before submitting this item. Omission preserves an existing item's gate or defaults to scientific_result for a new item. scientific_result requires a current Result citing every handoff Artifact; artifact_integrity requires every handoff Artifact as evidence and verifies readable, fixed collected outputs without a scientific claim. Explain why the gate fits this step. Both require a successful collected Job; submitted/completed items cannot change their gate. Task completion criteria and assessments remain mandatory."
+                  },
                   "target": {
                     "type": "object",
                     "properties": {

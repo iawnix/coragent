@@ -44,7 +44,7 @@ Node 的 `closed` 表示结束该问题的活动，不表示科学验证成功�
 
 ## Task 关联研究问题
 
-`coragent-user-task/6` 的 research 字段保存两组引用：
+`coragent-user-task/7` 的 research 字段保存两组引用：
 
 - `research.entry_node_ids`：该委托的研究入口。
 - `research.focus_node_ids`：当前关注的问题。
@@ -93,7 +93,7 @@ Task 完成需要交付条件的证据和最终回复交付。所有 Node 关闭
 这一步；已交付任务关联的共享 Node 可以继续开放。用户预算仍应保留在要求和计划中，
 当前没有安装级的结构化花费预算执行器。
 
-Node 使用 `research-node/2`，Task 使用 `coragent-user-task/6`。运行时、合同与 Skill
+Node 使用 `research-node/2`，Task 使用 `coragent-user-task/7`。运行时、合同与 Skill
 必须同步部署；旧字段和旧版本没有兼容别名、并行协议或自动迁移。
 
 相关实现为 `apps/agent/tasks/controller.mjs`、`apps/agent/context/manager.mjs`

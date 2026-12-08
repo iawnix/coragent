@@ -294,3 +294,33 @@ pathlib.Path("xtb.out").write_text(f''' * xtb version 6.7.1
     assert abs(ver["endpoint_plus"]["delta_e_barrier_kcal"] - 0.02 * 627.5094740631) < 1e-4
     assert abs(ver["endpoint_minus"]["delta_e_barrier_kcal"] - 0.035 * 627.5094740631) < 1e-4
 
+
+def test_executors_request_summary_excludes_guard_files_and_secrets(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mock_environment_probe) -> None:
+    script = tmp_path / "post.py"
+    script.write_text("print('ok')\n", encoding="utf-8")
+    cfg = tmp_path / "job.toml"
+    cfg.write_text(
+        "[execution]\nschema_version = 2\ndefault_platform = 'local'\n"
+        "[execution.platforms.local]\ndefault_scheduler = 'main'\ntransport = 'local'\n"
+        f"storage.work_root = {json.dumps(str(tmp_path))}\n"
+        "schedulers.main.executor = 'qrun'\nschedulers.main.handler = ['qrun', 'handler']\n"
+        "submission = {resources = {cpus = 2, memory_mb = 1024}}\n"
+        "[execution.platforms.local.bindings.path_xtb]\ncommand = ['/opt/xtb/bin/xtb']\n"
+        "[execution.platforms.local.bindings.path_xtb.python]\n"
+        "manager = 'conda'\nconda_executable = '/opt/conda/bin/conda'\nprefix = '/opt/path'\nlock_ref = '/opt/locks/path.lock'\n",
+        encoding="utf-8",
+    )
+    monkeypatch.delenv("CORAGENT_TASK_EXECUTION", raising=False)
+    prepared = executors.prepare_script(
+        cfg, {"platform": "local", "scheduler_entry": "main"}, "path_xtb", script, collect=["out_dir"],
+    )
+    summary = executors._request_summary(prepared)
+    assert summary["execution_target"] == {"platform": "local", "scheduler_entry": "main"}
+    assert summary["backend"] == "path_xtb"
+    assert summary["runtime"] == "python"
+    assert summary["script"] == "post.py"
+    assert summary["outputs"] == ["out_dir"]
+    assert summary["resources"] == {"cpus": 2, "memory_mb": 1024}
+    assert all(not p.startswith(".coragent/") for p in summary["inputs"])
+
+

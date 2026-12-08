@@ -73,7 +73,8 @@ type ExecutionSelection = {
   resolved_at: string;
 };
 type UserTask = {
-  schema_version: "coragent-user-task/6";
+  schema_version: "coragent-user-task/7";
+  workflow_policy: "research-evidence/1";
   user_task_id: string;
   workspace_id: string;
   session_id: string;
@@ -298,7 +299,10 @@ Job lifecycle. Missing collection or scientific-analysis evidence must not be
 presented as successful analysis merely because execution succeeded.
 
 A session without registered tasks returns no current task. This protocol requires
-`coragent-user-task/6` and `research-snapshot/3`. Run indexes
+`coragent-user-task/7` with an explicit `workflow_policy` and `research-snapshot/3`.
+Earlier Task versions and persisted execution items without `acceptance` are rejected;
+there is no migration or missing-field fallback. Use a new session and Task after upgrading.
+Run indexes
 cover execution observed by the Task Controller; runs without an index are not
 invented from the active task graph. The diagnostic view presents
 structured execution summaries, not model reasoning or secret tool arguments.

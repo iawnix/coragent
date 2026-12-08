@@ -3,6 +3,14 @@
 Keep one research Task with multiple work items. Each Job pins one platform and entry; this does not
 split a tightly coupled MPI process across unrelated clusters.
 
+## Contents
+
+- [Placement and dispatch](#placement-and-dispatch)
+- [Item acceptance](#item-acceptance)
+- [Retries and capacity](#retries-and-capacity)
+
+## Placement and dispatch
+
 When an unbound Task needs calculation, bind its default and explicitly permitted placements with
 `task_update action=bind_execution`:
 
@@ -31,7 +39,7 @@ be in the allowed placements. Do not invent permission. `task_begin` may receive
 when calculation is already intended; ordinary research task creation omits them.
 
 Use task_update action=set_execution_plan with execution_plan.items. Each item requires id, work_id and
-resources (cpus and memory_mb); optional fields are target, depends_on and input_artifact_ids. References in
+resources (cpus and memory_mb); optional fields include target, depends_on, input_artifact_ids and acceptance. References in
 depends_on are item IDs. Reject cycles and unknown dependencies. Omitting target uses the policy default.
 Submitted/completed items cannot be changed or removed by a plan revision.
 For an unbound task, the first `set_execution_plan` can include the execution target, intent and policy to
@@ -48,12 +56,30 @@ Use task_read execution_progress for ready/blocked items and their Job states. D
 items within the budget; wait through the existing task workflow when all remaining work is blocked on Jobs.
 Never resubmit an uncertain item with a fresh request ID; use job_reconcile on its existing Job.
 
-After successful execution, collect outputs and publish a scientific validation Result. Complete the item with
-task_update action=complete_execution_item, execution_item_id, artifact_ids and evidence_refs including that
-Result. Only artifacts from its collected Job can be handed off. Downstream context requires these artifacts
-as inputs; the preparer stages their verified payloads at inputs/artifacts/<artifact_id>/payload.
-Validation Results must cite every handoff Artifact in inputs or evidence_refs. Collection/transfer failure
-requires recollection, not another scientific execution. Native exit success alone does not release dependencies.
+## Item acceptance
+
+Declare each item's dependency handoff gate in `acceptance` when setting the plan. New items default to
+`scientific_result`; omission on a revised item retains its previous gate. For an operational step such as
+format conversion, explicitly use `{"mode":"artifact_integrity","reason":"Convert input files; no scientific conclusion is asserted."}`.
+Choose this only when fixed collected outputs suffice for the next step. Scientific conclusions still require
+domain checks. Submitted or completed items cannot change their gate or its reason.
+Persisted items without `acceptance` are rejected; the creation default does not repair older plans.
+
+After successful execution, collect outputs and call `task_update action=complete_execution_item` with
+`execution_item_id`, `artifact_ids` and `evidence_refs`:
+
+- `scientific_result`: publish a current scientific validation Result, include it in `evidence_refs`, and cite
+  every handoff Artifact in the Result's `inputs` or `evidence_refs`.
+- `artifact_integrity`: include every handoff Artifact itself in `evidence_refs`; no scientific Result is required.
+  Core verifies readable, fixed outputs from the successful collected Job. This does not verify semantic or scientific correctness.
+
+Both modes reject failed, uncollected or conflicting Jobs and artifacts outside the item's collected Job.
+`task_read` exposes the selected gate and the completion's Job/evidence identities. Downstream context requires
+the handoff artifacts as inputs; the preparer stages their verified payloads at `inputs/artifacts/<artifact_id>/payload`.
+Collection/transfer failure requires recollection, not another execution. Native exit success alone does not
+release dependencies. Completing a step does not complete the Task or relax any final criterion assessment.
+
+## Retries and capacity
 
 Pause stops new dispatch; cancellation distinguishes retaining Jobs from requesting their cancellation.
 Preserve submitted work and evidence in plan revisions. Retry a settled failed/timed-out/cancelled item with

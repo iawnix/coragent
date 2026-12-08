@@ -1,5 +1,11 @@
 # 任务验收与交付
 
+Task 使用 `coragent-user-task/7`，必须保存 `workflow_policy="research-evidence/1"`。
+旧 Task 格式及缺失政策或执行项验收字段均被拒绝，不迁移、不兜底；升级后新建会话和 Task。
+这是当前选定的研究验收政策，不代表所有研究流程都必须使用这些门槛。
+执行项可为操作性工作声明 `artifact_integrity` 交接方式，但不免除以下逐项交付评估。
+执行项验收见 execution-platforms。
+
 报告已保存，只证明留存了报告，不证明用户目标已经满足。保留原有每项验收要求；只有新的用户要求才能通过 `refine` 修改。用 `task_read` 获取 `workspace_id`、`user_task_id`、`requirements_revision` 和当前 criteria。
 
 逐项检查领域证据，再用 `artifact_create` 保存固定 JSON 评估文件（`name`、`media_type="application/json"`、`content` 为 JSON 字符串），也可注册已有评估文件。示例 ID 必须替换成实际返回值：

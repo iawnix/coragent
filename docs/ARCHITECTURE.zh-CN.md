@@ -24,7 +24,7 @@ CoRAgent 只使用 Pi 原生 Harness 循环。Workspace 是跨会话存在的研
 
 Node 承载持续研究的问题，goal 保存问题，plan 统一保存当前假设和调查思路。追加式 note 留存观察、决策和思路变化，Result 固定值得引用的结论。先恢复并复用相关已有问题，再考虑创建 Node；计算步骤、调参数、换平台、换构型和失败重试都留在所属问题，只有新研究目标需要独立持续调查和判断时才另建 Node。不要求模型创建 Attempt 对象。
 
-出现独立研究目标后，以现有 `part_of`、`requires`、`alternative_to` 关系组织复杂研究。根节点可选，共享问题可以有多个父节点。`coragent-user-task/6` 的研究范围由 `research.entry_node_ids` 与 `research.focus_node_ids` 组成，通过 `task_update` 的 `set_research` 动作一起替换。这些是导航引用，不是所有权、执行顺序或第二份计划。首个 Node 可以提供初始绑定，后续 Node 应明确关联与选择，不会自动加入两份列表。Node 使用 `research-node/2`，Result schema 保持不变。
+出现独立研究目标后，以现有 `part_of`、`requires`、`alternative_to` 关系组织复杂研究。根节点可选，共享问题可以有多个父节点。`coragent-user-task/7` 的研究范围由 `research.entry_node_ids` 与 `research.focus_node_ids` 组成，通过 `task_update` 的 `set_research` 动作一起替换。这些是导航引用，不是所有权、执行顺序或第二份计划。首个 Node 可以提供初始绑定，后续 Node 应明确关联与选择，不会自动加入两份列表。Node 使用 `research-node/2`，Result schema 保持不变。
 
 Node 状态为 open / paused / closed。关闭表示停止主动推进，不表示科学成功，也不取消 Job。内容修订号独立于后台执行观察；并发修改需要重新读取并明确合并，单纯追加笔记不覆盖其他人的判断。
 
@@ -56,7 +56,7 @@ uses / cites 必须来自确证材料输入或明确结果引用。文件名相�
 
 `runs/jobs/` 是执行工作目录；`operations/` 保存意图、观察、收集/投递回执和精确短引用；`artifacts/<id>/payload` 及 manifest 保存固定文件及来源。可变工作文件登记后才能成为正式结果材料。报告仍是面向用户的文件，实际交付版本固定。
 
-事务保证完整更新和中断恢复。`research-node/2` 与 `coragent-user-task/6` 要求运行时、合同和 Skill 同步部署。旧 Node/Task 格式及旧图、notebook 工作区均明确拒绝，不迁移、不改写。新建工作区并显式导入材料，没有双协议读写层。
+事务保证完整更新和中断恢复。`research-node/2` 与 `coragent-user-task/7` 要求运行时、合同和 Skill 同步部署。旧 Node/Task 格式及旧图、notebook 工作区均明确拒绝，不迁移、不改写。新建工作区并显式导入材料，没有双协议读写层。
 
 ## 上下文与 next_run
 
@@ -89,6 +89,21 @@ Job 状态，健康信息分别记录观测与投递的成功时间及错误。
 已有超大批次需要先核实 Pi 从未接收原请求，再明确维护修复；升级不会自动改写其批次身份。
 
 ## 持久用户任务与 Monitor
+
+研究验收政策由 `tasks/workflow-policy.mjs` 定义，与 Core 的事务、版本、归属及用户控制约束分开。
+Task 使用 `coragent-user-task/7`，必须保存 `workflow_policy="research-evidence/1"`。
+旧 Task 格式、缺失政策或执行项验收字段、未知政策版本均在自动续跑前被拒绝，不迁移、不补默认字段。
+升级前用原运行时完成已有工作，升级后新建会话和 Task。该版本固定评估格式、大小边界及执行项默认交接方式，
+不是供调用者跳过验收的开关。
+
+执行计划可在提交工作项前显式声明 `acceptance={mode,reason}`。默认 `scientific_result` 要求当前有效的
+Result 引用每个交接 Artifact；`artifact_integrity` 用于格式转换等操作步骤，以已收集的 Artifact 本身为证据。
+两者都要求任务所属 Job 成功、收集完成、没有执行冲突，且交接产物可读取并具有固定摘要。
+仅新建工作项时写入默认方式；已持久化的工作项必须包含显式验收字段。
+修订计划时保留原方式和理由，提交或完成后不可修改；完成记录保留 Job ID 和核验的证据身份。
+这两种门槛都不证明科学结论为真，也不免除最终 Task 评估。Skill 指导选择，领域验证器执行科学检查。
+本次不扩展仅支持 Job 的等待、阻塞任务恢复及未结束 Job 的处置；这些是后续需明确的政策边界。
+回退版本不会将产物完整性交接转换为科学验证；使用新方式的会话需要兼容 Worker，应保留本版本完成已有工作。
 
 请求阶段的任务事实与研究内容共用预算；有界浏览投影仍将省略详情指向 `task_read`。用户任务跨越多个 Pi run 和计算 Job。`task_begin`、`task_read`、`task_update` 保存已授权目标、用户提交来源、交付条件、下一步、执行计划、进展证据和具体等待/阻塞；科学假设和计划属于 Node，Task 不另存初始科学计划。现有工具向任务跟踪提供已发布证据和 Job 里程碑，下一步、等待和控制仍由 Agent 按需明确变更。普通问答不自动建立任务；每个 session 最多一个非终态用户任务。任务控制状态只存在 Pi durable 文档中，Host 不另存任务状态机或控制回执。
 

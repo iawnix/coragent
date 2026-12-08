@@ -1,3 +1,5 @@
+import { workflowPolicy } from "./workflow-policy.mjs";
+
 // Bound serialized bytes, including JSON escapes and multibyte text.
 function boundedText(value, bytes) {
   if (value === null || Buffer.byteLength(JSON.stringify(value)) <= bytes) return value;
@@ -93,6 +95,7 @@ export function projectUserTask(task) {
   const criteria = task.criteria.slice(0, 8);
   const projection = {
     user_task_id: task.user_task_id, title: text(task.title, 256), objective: text(task.objective, 2048),
+    workflow_policy: workflowPolicy(task).id,
     execution_target: task.execution_target ?? null, execution_selection: task.execution_selection ? {
       target: task.execution_selection.target, executor: task.execution_selection.executor, version: task.execution_selection.version,
       selection_mode: task.execution_selection.selection_mode,

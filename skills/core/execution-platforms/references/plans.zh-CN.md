@@ -3,6 +3,14 @@
 同一个研究 Task 包含多个工作项，每个 Job 固定一个平台与入口。这不表示把一个紧耦合 MPI
 进程自动拆到互不相通的集群。
 
+## 内容
+
+- [位置与派发](#位置与派发)
+- [工作项验收](#工作项验收)
+- [重试与容量](#重试与容量)
+
+## 位置与派发
+
 未绑定的 Task 实际需要计算时，通过 `task_update action=bind_execution` 指定默认位置和明确允许的位置：
 
 ```json
@@ -30,7 +38,7 @@
 execution 字段；普通研究任务创建时省略这些字段。
 
 通过 task_update action=set_execution_plan 设置 execution_plan.items。每项必填 id、work_id
-和 resources（cpus、memory_mb），可选 target、depends_on、input_artifact_ids。
+和 resources（cpus、memory_mb），可选 target、depends_on、input_artifact_ids、acceptance。
 depends_on 引用工作项 ID，不能有循环或不存在的依赖。省略 target 使用策略默认位置。
 计划修订不能修改或移除已提交、已完成的项。
 未绑定任务的首次 set_execution_plan 可同时传入 execution_target、execution_intent、execution_policy，
@@ -46,12 +54,30 @@ depends_on 引用工作项 ID，不能有循环或不存在的依赖。省略 ta
 在预算内推进独立可执行项；剩余工作都等待 Job 时使用现有任务等待流程。
 提交结果不明时用 job_reconcile 核对原 Job，不能换请求 ID 再提交。
 
-运行成功后收集输出，发布科学验证 Result，再以 task_update action=complete_execution_item
-提交 execution_item_id、artifact_ids 和包含该 Result 的 evidence_refs。
-只能交接该项 Job 收集得到的 Artifact。后继上下文将要求这些 Artifact 作为输入，
-准备器会自动暂存核验后的内容到 inputs/artifacts/<artifact_id>/payload。
-验证 Result 的 inputs 或 evidence_refs 必须引用每个交接 Artifact。收集或传输失败只需重试收集，不重跑科学计算。
-仅有退出码成功不能放行依赖。
+## 工作项验收
+
+设置计划时，在各项的 `acceptance` 中声明依赖交接验收方式。新项默认 `scientific_result`，
+修订已有项时省略则保留原方式。格式转换等操作步骤可显式声明
+`{"mode":"artifact_integrity","reason":"转换输入文件，不作科学结论。"}`。
+仅在固定的已收集产物足以支撑下一步时选择该方式；科学结论仍需领域检查。
+工作项提交或完成后，验收方式及理由不能修改。
+缺少 `acceptance` 的已持久化工作项直接拒绝；新建默认值不用于修复旧计划。
+
+执行成功并收集输出后，以 `task_update action=complete_execution_item` 提交
+`execution_item_id`、`artifact_ids` 和 `evidence_refs`：
+
+- `scientific_result`：发布当前科学验证 Result，并列入 `evidence_refs`；Result 的
+  `inputs` 或 `evidence_refs` 必须引用每个交接 Artifact。
+- `artifact_integrity`：将每个交接 Artifact 本身列入 `evidence_refs`，无需科学 Result。
+  Core 核验成功且收集完成的 Job 所属产物是否可读取、具有固定摘要，不证明语义或科学正确性。
+
+两种方式都拒绝失败、未收集完成、有执行冲突的 Job，以及不属于该项收集结果的 Artifact。
+`task_read` 显示选定方式及完成记录中的 Job、证据身份。后继上下文要求交接 Artifact 作为输入，
+准备器将核验后的内容暂存到 `inputs/artifacts/<artifact_id>/payload`。
+收集或传输失败只需重试收集，不重跑执行。仅有退出码成功不能放行依赖。
+工作项完成不等于 Task 完成，也不放宽最终各项条件的评估。
+
+## 重试与容量
 
 暂停停止新派发；取消区分保留 Job 和请求终止 Job。计划修订保留已提交工作和证据。
 确认 failed／timed_out／cancelled 的工作项沿用 item/work_id，以新请求身份重试，只消耗该工作的重试额度。
