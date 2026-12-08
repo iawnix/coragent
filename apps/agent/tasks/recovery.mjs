@@ -39,16 +39,10 @@ export function classifyExecutionFailure(record = {}) {
   return { failure_domain: "agent_runtime", failure_kind: "runtime_error" };
 }
 
-/** A provider quota outage is a resource blocker even when the Agent chose the
- * legacy generic execution_failure task kind. Preserve the requested kind for
- * all other cases so existing Task semantics remain unchanged. */
-export function normalizeTaskBlockKind(requestedKind, recovery, reason = "") {
-  // An independent Job failure can coexist with a model outage. Do not copy
-  // that outage onto an unrelated blocker merely because recovery is pending.
-  if (requestedKind === "execution_failure" && recovery?.reason === "model_error"
+export function isProviderQuotaRecovery(recovery, reason = "") {
+  return recovery?.reason === "model_error"
     && classifyExecutionFailure(recovery).failure_kind === "provider_quota"
-    && providerQuotaPattern.test(reason)) return "resource_unavailable";
-  return requestedKind;
+    && providerQuotaPattern.test(reason);
 }
 
 // Pi has already finished its request-level retries. Only recognizable transient

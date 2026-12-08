@@ -14,27 +14,23 @@ SCHEMA = 'coragent-installation/3'
 
 
 def parse_execution_dropin(raw, source):
-    """Normalize a standalone compute-environment plugin TOML into an execution fragment."""
+    """Validate a standalone compute-environment drop-in TOML under `[execution]`."""
     if not isinstance(raw, dict):
         raise ValueError(f'execution drop-in {source} must be a TOML table')
-    if 'execution' in raw:
-        extra = set(raw) - {'execution'}
-        if extra:
-            raise ValueError(f'execution drop-in {source} has unsupported top-level sections: {sorted(extra)}')
-        body = raw['execution']
-        if not isinstance(body, dict):
-            raise ValueError(f'execution drop-in {source} [execution] must be a table')
-    else:
-        extra = set(raw) - {'schema_version', 'default_platform', 'platforms'}
-        if extra:
-            raise ValueError(f'execution drop-in {source} has unsupported top-level keys: {sorted(extra)}')
-        body = raw
-    schema_version = body.get('schema_version', 2)
+    if set(raw) != {'execution'}:
+        raise ValueError(f'execution drop-in {source} must declare only a top-level [execution] table')
+    body = raw['execution']
+    if not isinstance(body, dict):
+        raise ValueError(f'execution drop-in {source} [execution] must be a table')
+    extra = set(body) - {'schema_version', 'default_platform', 'platforms'}
+    if extra:
+        raise ValueError(f'execution drop-in {source} has unsupported [execution] keys: {sorted(extra)}')
+    schema_version = body.get('schema_version')
     if schema_version != 2:
-        raise ValueError(f'execution drop-in {source} requires schema_version = 2')
+        raise ValueError(f'execution drop-in {source} requires [execution] schema_version = 2')
     platforms = body.get('platforms')
     if not isinstance(platforms, dict) or not platforms:
-        raise ValueError(f'execution drop-in {source} must declare at least one platform under [platforms.*] or [execution.platforms.*]')
+        raise ValueError(f'execution drop-in {source} must declare at least one platform under [execution.platforms.*]')
     fragment = {'schema_version': 2, 'platforms': copy.deepcopy(platforms)}
     if 'default_platform' in body:
         fragment['default_platform'] = body['default_platform']

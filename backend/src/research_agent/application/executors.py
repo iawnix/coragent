@@ -412,7 +412,9 @@ def _request_summary(request):
     """Return a compact, secret-free summary of a prepared Job request for CLI stdout."""
     meta = request.get("metadata") or {}
     binding = meta.get("execution_binding") or {}
+    resource_keys = set((meta.get("resources_sha256") or {}).keys())
     summary = {
+        "work_id": request.get("work_id"),
         "execution_target": request.get("execution_target"),
         "backend": binding.get("backend"),
         "runtime": binding.get("runtime"),
@@ -425,15 +427,25 @@ def _request_summary(request):
     summary["inputs"] = [
         row["destination"]
         for row in (request.get("inputs") or [])
-        if isinstance(row, dict) and row.get("destination") and not str(row["destination"]).startswith(".coragent/")
+        if isinstance(row, dict)
+        and row.get("destination")
+        and not str(row["destination"]).startswith(".coragent/")
+        and row["destination"] not in resource_keys
     ]
+    if resource_keys:
+        summary["resource_file_count"] = len(resource_keys)
+    if meta.get("input_roles"):
+        summary["input_roles"] = {role: info.get("destination") for role, info in meta["input_roles"].items() if isinstance(info, dict)}
+    if request.get("input_artifact_ids"):
+        summary["input_artifact_ids"] = list(request["input_artifact_ids"])
     summary["outputs"] = [
         row["path"]
         for row in (request.get("outputs") or [])
         if isinstance(row, dict) and row.get("path")
     ]
-    if meta.get("resources"):
-        summary["resources"] = meta["resources"]
+    for field in ("resources", "queue", "account", "qos", "constraint", "gres", "program_resources"):
+        if meta.get(field):
+            summary[field] = meta[field]
     return summary
 
 

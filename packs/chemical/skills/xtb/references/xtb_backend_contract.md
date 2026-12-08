@@ -8,6 +8,6 @@ and unclassified.
 
 The path adapters `chemical.scan-xtb@1`, `chemical.gradient-xtb@1` and
 `chemical.neb-xtb@2` use the optional `path_xtb` binding under
-`candidate-generation`. They own their restraint, gradient and NEB evidence
+`reaction-mechanism`. They own their restraint, gradient and NEB evidence
 contracts. This backend contract does not select an operation or interpret its
 scientific result. Native command examples are in [operation recipes](../../validation-energetics/references/xtb_operation_recipes.md).

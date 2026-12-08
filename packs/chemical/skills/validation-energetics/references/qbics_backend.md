@@ -14,6 +14,6 @@ Use QBICS when the study concerns a same-spin crossing or related crossing-point
 2. Inspect the selected environment's QBICS executable with its version/help output and read the installed program documentation. Record the executable digest and required files.
 3. Prepare a generic Job with an explicit script/backend, staged input files, control parameters, and collected output paths. Use the [method-selection request pattern](request_preparation.md).
 4. Run the crossing search, parse the native evidence with a declared script, and retain state energies, gradients, convergence, and seam/character diagnostics.
-5. Compare the candidate with `surface-crossing` checks when its distinct-spin Gaussian crossing contract applies; use the installed QBICS documentation for QBICS-specific criteria.
+5. Compare the candidate with `reaction-mechanism` checks when its distinct-spin Gaussian crossing contract applies; use the installed QBICS documentation for QBICS-specific criteria.
 
 A task-specific wrapper may be invoked through generic `job_start` with `--script` and `--backend`. Preserve the exact command, environment, inputs, outputs, and parser version in the research record. The repository's bundled projected-gradient implementation is described in [surface-crossing](../../reaction-mechanism/SKILL.md) and is a separate operation.

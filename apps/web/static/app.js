@@ -3,10 +3,16 @@ const $ = id => document.getElementById(id);
 const state = {token:"", workspace:null, next:null, generation:0, detail:null, detailGeneration:0, detailLoading:false};
 const source = {user:"用户任务", runtime:"执行记录", agent:"研究笔记"};
 const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const basePrefix = (() => {
+  const path = location.pathname.endsWith("/") ? location.pathname.slice(0, -1) : location.pathname.replace(/\/index\.html$/, "");
+  return path === "/" ? "" : path;
+})();
+const apiPrefix = `${basePrefix}/api/`;
 let authenticate;
 async function api(path) {
-  const target = new URL(path, location.href);
-  if (target.origin !== location.origin || !target.pathname.startsWith("/api/")) throw Error("无效的读取地址");
+  const normalized = path.startsWith("/api/") ? `${basePrefix}${path}` : path;
+  const target = new URL(normalized, location.href);
+  if (target.origin !== location.origin || !target.pathname.startsWith(apiPrefix)) throw Error("无效的读取地址");
   const result = await fetch(target, {cache:"no-store", headers: state.token ? {Authorization:`Bearer ${state.token}`} : {}});
   if (result.status === 401) {
     state.token = "";

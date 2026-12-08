@@ -6,7 +6,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { createDelegationClient, delegationHandle, normalizeRecoveringInputStatus } from "../../../apps/agent/delegation/client.mjs";
+import { createDelegationClient, delegationHandle } from "../../../apps/agent/delegation/client.mjs";
 import { createRpcPeer, HOST_PROTOCOL } from "../../../apps/agent/transport/host-client.mjs";
 
 const identity = { workspace_id: "research", request_id: "delegation-1" };
@@ -205,38 +205,4 @@ test("CLI emits one JSON record, accepts stdin, returns errors and closes socket
   assert.equal(invalid.code, 2);
   assert.equal(invalid.result.ok, false);
   assert.equal(peers.size, 0);
-});
-
-test("status normalizes request_blocked context_budget_exceeded during active or completed auto-compaction recovery", async () => {
-  const blockedInput = {
-    accepted: true,
-    state: "failed",
-    submission: { reason: "request_blocked", detail: "context_budget_exceeded: input estimate 57000, budget 55000, reserve 16384, window 500000" },
-    error: { code: "request_blocked", message: "context_budget_exceeded: input estimate 57000, budget 55000" },
-  };
-  const recovering = normalizeRecoveringInputStatus(blockedInput, {
-    execution: { state: "running" }, continuation: { state: "pending" }, task: { state: "active" },
-  });
-  assert.equal(recovering.state, "running");
-  assert.equal(recovering.raw_state, "failed");
-  assert.equal(recovering.recovery.active, true);
-  assert.equal(recovering.recovery.reason, "context_compaction");
-
-  const recovered = normalizeRecoveringInputStatus(blockedInput, {
-    execution: { state: "idle" }, task: { state: "completed" },
-  });
-  assert.equal(recovered.state, "completed");
-  assert.equal(recovered.recovery.recovered, true);
-
-  const trulyFailed = normalizeRecoveringInputStatus(blockedInput, {
-    execution: { state: "idle" }, task: { state: "blocked" },
-  });
-  assert.equal(trulyFailed.state, "failed");
-  assert.equal(trulyFailed.recovery, undefined);
-
-  const nonBudgetError = normalizeRecoveringInputStatus(
-    { accepted: true, state: "failed", submission: { reason: "provider_error", detail: "503" } },
-    { execution: { state: "running" }, task: { state: "active" } },
-  );
-  assert.equal(nonBudgetError.state, "failed");
 });

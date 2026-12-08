@@ -5,5 +5,5 @@
 文档列出的产物形式；不支持的原生任务输出保留为原始记录，不归类为科学结论。
 
 路径适配器 `chemical.scan-xtb@1`、`chemical.gradient-xtb@1`、`chemical.neb-xtb@2` 使用
-`candidate-generation` 下可选的 `path_xtb` 绑定，并由操作层负责约束、梯度和 NEB 证据合同。
+`reaction-mechanism` 下可选的 `path_xtb` 绑定，并由操作层负责约束、梯度和 NEB 证据合同。
 本后端合同不选择操作，也不解释科学结果。原生命令示例见[xTB 操作配方](../../validation-energetics/references/xtb_operation_recipes.zh-CN.md)。

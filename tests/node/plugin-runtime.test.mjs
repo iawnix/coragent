@@ -294,7 +294,7 @@ test('configured MCP wait timeout preserves uncertain write semantics', async t 
     error.action_outcome === 'unknown' && error.retry_safe === false && error.failure_class === 'ambiguous');
 });
 
-for (const legacy of [false, true]) test(`offline recovery retains the bound tools and reconnects (${legacy ? 'v1' : 'v2'})`, async t => {
+test('offline recovery retains the bound tools and reconnects (v2)', async t => {
   const savedDelay = process.env.CORAGENT_MCP_RECONNECT_DELAY_MS;
   process.env.CORAGENT_MCP_RECONNECT_DELAY_MS = '0';
   t.after(() => { if (savedDelay === undefined) delete process.env.CORAGENT_MCP_RECONNECT_DELAY_MS; else process.env.CORAGENT_MCP_RECONNECT_DELAY_MS = savedDelay; });
@@ -307,14 +307,6 @@ for (const legacy of [false, true]) test(`offline recovery retains the bound too
   const online = await loadPluginRuntime([plugin], options);
   await bindRuntimeSurface(data,plugin.digest,online);
   await online.cleanup();
-  if (legacy) {
-    const record = await readRuntimeSurface(data,plugin.digest);
-    delete record.digest; delete record.mcp_contracts;
-    record.schema_version='coragent-session-capabilities/1'; record.unavailable=[];
-    const canonical = value=>JSON.stringify(value,(_k,v)=>v && typeof v==='object' && !Array.isArray(v)?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);
-    record.digest='sha256:'+createHash('sha256').update(canonical(record)).digest('hex');
-    await writeFile(join(data,'extension-capabilities.json'),JSON.stringify(record),{mode:0o600});
-  }
   const original = await readFile(join(data,'extension-capabilities.json'),'utf8');
   const recordedSurface = await readRuntimeSurface(data,plugin.digest);
   const offline = join(data,plugin.id,'offline');
@@ -395,18 +387,20 @@ test('MCP connect timeout emits no unhandledRejection and isolates the server', 
   assert.equal(runtime.diagnostics[0]?.state, 'service_unavailable');
 });
 
-test('v1 legacy recovery does not resurrect failed non-MCP local tools as MCP stubs', async t => {
-  const {plugin,data} = await fixture(t,{}, {'server.mjs':server,
-    'mcp.json':JSON.stringify({$schema:'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json',mcpServers:{fixture:{type:'stdio',command:process.execPath,args:['${PLUGIN_ROOT}/server.mjs']}}})});
-  const recordedSurface = {
-    schema_version: 'coragent-session-capabilities/1',
-    tools: [
-      {name: capabilityName('other-failed', 'process', 'run'), description: 'Other tool', parameters: {type:'object',properties:{}}, metadata: {authority:'external_side_effect',effect:'read',replay:'safe',phase:'orient'}},
-    ],
-  };
-  const restored = await loadPluginRuntime([plugin], {workspaceRoot:data,dataRoot:data,recordedSurface});
-  t.after(()=>restored.cleanup());
-  assert.equal(restored.tools.length, 0);
+test('retired coragent-session-capabilities/1 sidecars are rejected fail-closed', async t => {
+  const {plugin,data} = await fixture(t,{durable:['local.mjs']}, {
+    'local.mjs': `export default ()=>({tools:[{name:'local',description:'Local tool',parameters:{type:'object',properties:{}},metadata:{effect:'read'},execute:async()=>({content:[{type:'text',text:'local'}]})}]});`,
+  });
+  const online = await loadPluginRuntime([plugin], {workspaceRoot:data,dataRoot:data});
+  await bindRuntimeSurface(data,plugin.digest,online);
+  await online.cleanup();
+  const record = await readRuntimeSurface(data,plugin.digest);
+  delete record.digest; delete record.mcp_contracts;
+  record.schema_version = 'coragent-session-capabilities/1';
+  const canonical = value=>JSON.stringify(value,(_k,v)=>v && typeof v==='object' && !Array.isArray(v)?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);
+  record.digest = 'sha256:'+createHash('sha256').update(canonical(record)).digest('hex');
+  await writeFile(join(data,'extension-capabilities.json'),JSON.stringify(record),{mode:0o600});
+  await assert.rejects(readRuntimeSurface(data,plugin.digest), {code: 'session_extensions_unavailable'});
 });
 
 test('process, Durable and MCP results over 1 MiB share lossless bounded artifact references', async t => {

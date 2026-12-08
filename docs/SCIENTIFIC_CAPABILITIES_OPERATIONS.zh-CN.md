@@ -33,7 +33,7 @@
 
 ## 环境与进程归属
 
-`CORAGENT_JOB_CONFIG` 指向生成的组件 job.toml，所选后端提供程序、Python 绑定、激活脚本及资源默认值。结构/材料分析及通用科学检查执行器使用化学扩展的 `structure` 后端，注册的 validator 配方使用 `validation`；各目标须配置自己的依赖。执行入口与验证器可以声明 `requirements`，其中 `python` 和 `packages` 使用 Python 版本约束，`imports` 列出需要实际导入的模块；原生入口不声明 Python 依赖。
+`CORAGENT_JOB_CONFIG` 指向生成的组件 job.toml，所选后端提供程序、Python 绑定、激活脚本及资源默认值。结构/材料分析及通用科学检查执行器使用化学扩展的 `structure` 后端，注册的 validator 配方使用 `validation-energetics`；各目标须配置自己的依赖。执行入口与验证器可以声明 `requirements`，其中 `python` 和 `packages` 使用 Python 版本约束，`imports` 列出需要实际导入的模块；原生入口不声明 Python 依赖。
 
 准备器在选定本地或 SSH 目标上核验解释器前缀、Conda 显式锁、pip 固定版本、安装回执、包清单，以及程序和激活文件摘要。请求身份包含这次观测；新提交时复查，真正运行时由暂存并固定摘要的检查程序再次复查。激活文件先检查再加载。变化导致拒绝执行，既有 Job 的查询和重试仍返回原身份。核验保证环境与记录一致，科学能力仍须由实际求解与验证证明。
 
@@ -85,7 +85,7 @@ xTB 的便捷封装仍接受 `sp/opt/opt-sp`；有界扫描和 NEB 使用独立�
 NEB 统一使用 ASE 版本 2 接入 Gaussian/xTB calculator，旧 NumPy 实现已删除。QBICS 仍需明确核实外部命令或脚本；内置交叉搜索使用
 Gaussian 与本地 NumPy 算法。态跟踪需要提供 AO 密度/重叠张量，尚未实现从 Gaussian
 检查点自动提取。经典 TS/IRC 检查不认证跨态或激发态连续性。驻点、模式和端点证据使用[通用检查](../packs/chemical/skills/validation-energetics/references/general_checks.zh-CN.md)。
-局部诊断与搜索恢复指南分别见 material-preparation/method-selection。独立轨迹与报告 Job 包含分子图、数据表和能量曲线，做法与证据要求见[报告 Skill](../packs/chemical/skills/chemical-report/SKILL.zh-CN.md)。
+局部诊断与搜索恢复指南分别见 structure-prep / validation-energetics。独立轨迹与报告 Job 包含分子图、数据表和能量曲线，做法与证据要求见[报告 Skill](../packs/chemical/skills/chemical-report/SKILL.zh-CN.md)。
 
 ## 验证
 

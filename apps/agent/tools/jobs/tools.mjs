@@ -2,7 +2,7 @@ import { TOOL_CONTRACTS, formatToolJson, toolResult } from "../shared.mjs";
 import { boundWorkspaceRoot } from "../context.mjs";
 import { withJobQueryRecovery } from "./query-recovery.mjs";
 
-const COMPACT_COLLECT_THRESHOLD = 8;
+const MAX_INLINE_COLLECT_ARTIFACTS = 64;
 
 function relativeJobPath(sourcePath, jobId) {
   if (typeof sourcePath !== "string") return sourcePath ?? "";
@@ -11,13 +11,13 @@ function relativeJobPath(sourcePath, jobId) {
 }
 
 /**
- * Domain-agnostic compact text view for large job_collect responses.
- * Preserves every artifact_id, relative path, size, validation, and receipt
- * while eliminating repeated absolute paths and duplicate provenance blocks.
- * Full raw data remains intact in toolResult.details.result.
+ * Single canonical compact text view for all job_collect responses.
+ * Preserves every artifact_id, relative path, size_bytes, validation, and receipt
+ * without switching schemas by artifact count. Full raw data remains intact in
+ * toolResult.details.result.
  */
 export function formatJobCollectResult(result) {
-  if (!result || typeof result !== "object" || !Array.isArray(result.artifacts) || result.artifacts.length <= COMPACT_COLLECT_THRESHOLD) {
+  if (!result || typeof result !== "object" || !Array.isArray(result.artifacts)) {
     return formatToolJson(result);
   }
   const jobId = result.job_id ?? result.result_receipt?.job_id ?? null;
@@ -27,28 +27,37 @@ export function formatJobCollectResult(result) {
     ...(firstProv.node_id !== undefined ? { node_id: firstProv.node_id } : {}),
     ...(firstProv.node_revision !== undefined ? { node_revision: firstProv.node_revision } : {}),
   };
-  const compactArtifacts = result.artifacts
+  const sortedArtifacts = result.artifacts
     .map(art => {
       const path = relativeJobPath(art?.provenance?.source_path ?? art?.location ?? "", jobId);
       const depth = path ? path.split("/").length : 999;
+      const prov = art?.provenance;
+      const customProv = prov && (
+        (prov.job_id ?? null) !== sharedProvenance.job_id
+        || prov.node_id !== sharedProvenance.node_id
+        || prov.node_revision !== sharedProvenance.node_revision
+      ) ? prov : undefined;
       return {
         depth,
         row: {
           artifact_id: art.artifact_id,
           path,
-          ...(art.size_bytes !== undefined ? { bytes: art.size_bytes } : {}),
+          ...(art.size_bytes !== undefined ? { size_bytes: art.size_bytes } : {}),
+          ...(customProv ? { provenance: customProv } : {}),
         },
       };
     })
-    .sort((a, b) => a.depth - b.depth || a.row.path.localeCompare(b.row.path))
+    .sort((a, b) => a.depth - b.depth || (a.row.path < b.row.path ? -1 : a.row.path > b.row.path ? 1 : 0))
     .map(entry => entry.row);
+  const inlineArtifacts = sortedArtifacts.slice(0, MAX_INLINE_COLLECT_ARTIFACTS);
+  const omittedCount = Math.max(0, sortedArtifacts.length - inlineArtifacts.length);
   const missingOutputs = Array.isArray(result.outputs)
     ? result.outputs.filter(o => o && o.exists === false).map(o => ({ path: o.path, required: Boolean(o.required) }))
     : [];
   let compactReceipt = result.result_receipt;
   if (compactReceipt && typeof compactReceipt === "object") {
     const { artifact_refs: _refs, ...restReceipt } = compactReceipt;
-    compactReceipt = { ...restReceipt, artifact_count: compactArtifacts.length };
+    compactReceipt = { ...restReceipt, artifact_count: sortedArtifacts.length };
   }
   const summary = {
     job_id: jobId,
@@ -57,7 +66,8 @@ export function formatJobCollectResult(result) {
     ...(compactReceipt !== undefined ? { result_receipt: compactReceipt } : {}),
     shared_provenance: sharedProvenance,
     artifact_location_template: "artifacts/<artifact_id>/payload",
-    artifacts: compactArtifacts,
+    artifacts: inlineArtifacts,
+    ...(omittedCount > 0 ? { omitted_artifact_count: omittedCount } : {}),
     ...(missingOutputs.length > 0 ? { missing_outputs: missingOutputs } : {}),
     ...(result.execution_conflict ? { execution_conflict: result.execution_conflict } : {}),
   };

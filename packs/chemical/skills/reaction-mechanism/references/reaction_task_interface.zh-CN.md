@@ -22,7 +22,7 @@
 | 候选生成 | 构造有界几何、扫描、QST、NEB 或取向样本并记录来源 | 鞍点认证、端点势阱归属或机理结论 |
 | 验证（包括 IRC） | 检查驻点、模式、电子态、几何、立体化学和双向连通性证据 | 生成候选或选择方法 |
 
-`candidate-generation` 可以通过 Job 调用 Gaussian、xTB 或 ASE 后端；`validation` 可以准备并
+`reaction-mechanism` 可以通过 Job 调用 Gaussian、xTB 或 ASE 后端；`validation-energetics` 可以准备并
 通过 Gaussian 或其它有依据的 runner 执行 IRC，也可以消费受支持后端产生的规范化证据。后端
 决定输入和解析边界，操作 Skill 决定科学问题。
 

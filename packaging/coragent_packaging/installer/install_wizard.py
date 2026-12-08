@@ -340,12 +340,6 @@ def parse_args(argv: list[str] | None = None, *, use_environment: bool = True) -
         help="Directory containing installation-owned Pi models.json and auth.json.",
     )
     parser.add_argument("--conda-root")
-    parser.add_argument("--job-profile", action="append", metavar="PLATFORM/ENTRY:PROFILE", help="Prepare a domain environment (structure, pyscf, render, wrapper, path). Repeat for multiple targets.")
-    parser.add_argument("--job-software-root", action="append", metavar="PLATFORM/ENTRY=PATH", help="Dedicated target directory for managed scientific environments.")
-    parser.add_argument("--job-conda", action="append", metavar="PLATFORM/ENTRY=PATH", help="Target-local Conda executable; required when provisioning a new remote target.")
-    parser.add_argument("--verify-job-target", action="append", metavar="PLATFORM/ENTRY", help="Also verify this remote target through real scheduled Jobs.")
-    parser.add_argument("--job-check-timeout", type=int, default=180, help="Maximum seconds per acceptance Job, including queue wait.")
-    parser.add_argument("--job-offline", action="store_true", help="Provision scientific environments from prepared caches only.")
     parser.add_argument("--without-default-job-environment", action="store_true", help="Create a control-only installation when no job.toml is supplied.")
     parser.add_argument("--allow-dirty", action="store_true", help="Allow a dirty local source checkout for validation installs.")
     parser.add_argument(
@@ -357,17 +351,16 @@ def parse_args(argv: list[str] | None = None, *, use_environment: bool = True) -
     remote = parser.add_argument_group("remote terminal SSH")
     remote.add_argument("--remote-host", help="SSH host that owns the remote CoRAgent Host.")
     remote.add_argument("--remote-host-socket", help="Absolute Unix socket path of the remote CoRAgent Host.")
-    remote.add_argument("--remote-proxy-path", help="Absolute path to coragent-host-proxy.mjs on the remote host.")
+    remote.add_argument("--remote-proxy-path", help="Absolute path to apps/agent/transport/ssh.mjs on the remote host.")
     remote.add_argument("--ssh-config", help="Absolute OpenSSH config file for the remote terminal.")
     remote.add_argument("--ssh-option", action="append", default=None, help="Additional OpenSSH option; repeatable.")
     parser.add_argument("--phone-access", choices=("disabled", "link"), help="CoRHub access mode.")
     parser.add_argument(
         "--link-relay-root",
-        "--relay-install-root",
         default=os.environ.get("CORAGENT_LINK_RELAY_ROOT"),
         help="Existing local CoRAgent Link Relay installation root (auto-detected when omitted).",
     )
-    parser.add_argument("--link-url", "--relay-public-url", default=os.environ.get("CORAGENT_LINK_URL") if use_environment else None, help="CoRAgent Link Relay HTTPS origin.")
+    parser.add_argument("--link-url", default=os.environ.get("CORAGENT_LINK_URL") if use_environment else None, help="CoRAgent Link Relay HTTPS origin.")
     parser.add_argument(
         "--link-enrollment-url",
         default=os.environ.get("CORAGENT_LINK_ENROLLMENT_URL"),
@@ -418,9 +411,6 @@ def parse_args(argv: list[str] | None = None, *, use_environment: bool = True) -
     from coragent_packaging.installer._configuration import apply
 
     apply(args)
-    if getattr(args, "core_only", False):
-        if any(getattr(args, opt, None) for opt in ("job_profile", "verify_job_target")):
-            raise ValueError("--core-only cannot be combined with compute provisioning options; use './install.sh compute'")
     return args
 
 

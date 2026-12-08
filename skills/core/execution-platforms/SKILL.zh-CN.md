@@ -11,7 +11,7 @@ description: 选择命名计算平台与调度入口，查询资源，准备本�
 
 使用 `execution_target: {"platform":"Com30","scheduler_entry":"qrun"}` 选择位置。
 不需要另配 `com30_qrun` 标签。省略入口表示使用该平台的默认入口。
-名称与别名统一由 `job_resolve_target` 解析；歧义或不可用入口必须在提交前解决。
+名称与别名由 `task_begin` 和 `task_update`（`bind_execution`、`refine`、`set_execution_plan`）自动解析；歧义或不可用入口必须在提交前解决。
 平台繁忙不代表获准把计算或数据移到其他平台。
 
 普通研究 Task 没有计算位置。实际需要计算时先读取 `task_read`：若 `execution_selection` 为 null，

@@ -42,7 +42,7 @@ from `job_probe` and software dependency checks are distinct.
 
 ## Environments and ownership
 
-The generated component job.toml, selected by `CORAGENT_JOB_CONFIG`, provides the command, Python binding, activation and resource defaults. Structure/material analysis and the general scientific-check executors use the chemical extension's `structure` backend; registered validator recipes use `validation`. Executors and validators can declare `requirements`: Python version specifiers in `python` and `packages`, and modules to actually import in `imports`. Native entries do not declare Python dependencies.
+The generated component job.toml, selected by `CORAGENT_JOB_CONFIG`, provides the command, Python binding, activation and resource defaults. Structure/material analysis and the general scientific-check executors use the chemical extension's `structure` backend; registered validator recipes use `validation-energetics`. Executors and validators can declare `requirements`: Python version specifiers in `python` and `packages`, and modules to actually import in `imports`. Native entries do not declare Python dependencies.
 
 Preparation probes the selected local or SSH target: interpreter prefix, explicit Conda lock, pinned pip versions, installation receipt, package inventory, executable and activation file digests. This observation contributes to request identity. New submissions recheck it, and the staged, digest-pinned guard checks again when execution begins. Activation is verified before sourcing. Drift prevents execution; retries of an existing Job still return its original identity. Environment agreement does not itself prove a scientific method works.
 

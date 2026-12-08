@@ -33,6 +33,6 @@ The result contains the optimized geometry when requested, energy/thermochemistr
 
 ## Reaction-path operations
 
-`chemical.scan-xtb@1` is the constrained scan/preoptimization calculator used by `candidate-generation` and `reactive-geometry`; `chemical.gradient-xtb@1` supplies gradients; `chemical.neb-xtb@2` runs the optional path_xTB calculator through ASE NEB v2. Custom Python scripts using `xtb` can also be prepared directly with `executors --script my_script.py --backend path_xtb` (the activated native binary path is exposed via `CORAGENT_BACKEND_COMMAND`). Use xTB for broad searches, then refine promising frames with CF22D or Gaussian when the study requires higher-level evidence.
+`chemical.scan-xtb@1` is the constrained scan/preoptimization calculator used by `reaction-mechanism` and `reaction-mechanism`; `chemical.gradient-xtb@1` supplies gradients; `chemical.neb-xtb@2` runs the optional path_xTB calculator through ASE NEB v2. Custom Python scripts using `xtb` can also be prepared directly with `executors --script my_script.py --backend path_xtb` (the activated native binary path is exposed via `CORAGENT_BACKEND_COMMAND`). Use xTB for broad searches, then refine promising frames with CF22D or Gaussian when the study requires higher-level evidence.
 
 Read [xTB executor](references/xtb_executor.md) and [backend contract](references/xtb_backend_contract.md) for fields and native output parsing. Other native xTB features can run in a generic Job with explicit control files and collected outputs.

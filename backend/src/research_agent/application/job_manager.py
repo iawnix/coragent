@@ -112,8 +112,6 @@ def _command(root,base,action,args):
 def _tick(root, base, args):
     from research_agent.jobs.command_scope import observation_deadline
     selected = args.get('monitor_ids')
-    if selected is None and args.get('monitor_id'):
-        selected = [args['monitor_id']]
     if selected is not None:
         if (not isinstance(selected, list) or not selected or len(selected) > 256
                 or any(not isinstance(value, str) or not value or value in {'.', '..'}

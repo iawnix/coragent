@@ -2,7 +2,7 @@
 
 [中文](molecular_preparation.zh-CN.md)
 
-Use `material-preparation` to prepare graphs and correspondence before generating
+Use `structure-prep` to prepare graphs and correspondence before generating
 reaction geometries. Follow its [mapping procedure](../../structure-prep/references/reaction_mapping.md).
 
 1. Resolve names with `chemical.resolve@1`, import SMILES with `chemical.material@1`,

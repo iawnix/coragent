@@ -28,9 +28,9 @@ sources; it does not contact SMTP or send a test message.
 5. If the receipt is `unknown`, inspect the delivery record and SMTP state before another attempt. Keep the receipt with the research report.
 
 ```text
-"$CORAGENT_PYTHON" <this Skill directory>/scripts/email_cli.py check --root <workspace> --output <workspace>/email-check.json
-"$CORAGENT_PYTHON" <this Skill directory>/scripts/email_cli.py prepare --root <workspace> --request-file <workspace>/email-message.json --output <workspace>/email-prepared.json
-"$CORAGENT_PYTHON" <this Skill directory>/scripts/email_cli.py send --root <workspace> --request-file <workspace>/email-prepared.json --output <workspace>/email-result.json
+"$CORAGENT_PYTHON" <this Skill directory>/../../scripts/email_cli.py check --root <workspace> --output <workspace>/email-check.json
+"$CORAGENT_PYTHON" <this Skill directory>/../../scripts/email_cli.py prepare --root <workspace> --request-file <workspace>/email-message.json --output <workspace>/email-prepared.json
+"$CORAGENT_PYTHON" <this Skill directory>/../../scripts/email_cli.py send --root <workspace> --request-file <workspace>/email-prepared.json --output <workspace>/email-result.json
 ```
 
 The caller owns message composition, recipient intent, and domain authorization. SMTP credentials stay in the configured environment and are absent from requests and receipts. Read [delivery protocol](references/email_delivery.md) for schema, receipt states, attachment pinning, and reconciliation.

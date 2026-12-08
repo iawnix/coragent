@@ -21,7 +21,7 @@ Use this Skill when Gaussian is the chosen backend for optimization, single poin
 - `chemical.state-tracking@1`: state-character tracking from declared electronic inputs.
 - `chemical.gaussian-evidence@1`: normalized raw-log sections used by validation.
 
-The path-specific gradient and NEB adapters live in `candidate-generation`; Gaussian saddle and IRC checks live in `validation`.
+The path-specific gradient and NEB adapters live in `reaction-mechanism`; Gaussian saddle and IRC checks live in `validation-energetics`.
 
 For the calculations above, prepare the registered adapter request and submit that request with `job_start`. `chemical.gaussian-input@1` checks its explicit input during preparation and again before Gaussian starts; the XYZ shortcut checks geometry when it runs. A software/environment check only establishes that Gaussian can run; it does not validate a new input. Keep the checked adapter in custom multi-step workflows instead of replacing it with an unchecked `g16 < input.gjf` shell command. General shell tools remain available for staging, analysis, and operations outside these adapters.
 

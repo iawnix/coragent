@@ -7,15 +7,15 @@ description: 配置 Qrun、TRI、PBS、Torque 和 Slurm 执行目标，转换资
 
 ## 脚本路由
 
-按下表选择 handler，并读取对应调度器参考。handler 都只依赖 Python 标准库：stdin 接收请求 JSON，stdout 返回回执或状态 JSON。随附脚本路径相对于本 Skill 目录；Qrun 使用执行主机上安装的独立程序。
+按下表选择 handler，并读取对应调度器参考。handler 都只依赖 Python 标准库：stdin 接收请求 JSON，stdout 返回回执或状态 JSON。随附脚本路径位于插件根目录 `scripts/`（相对本 Skill 目录为 `../../scripts/`）；Qrun 使用执行主机上安装的独立程序。
 
 | 调度器 | 入口 | 说明 |
 | --- | --- | --- |
 | Qrun | 已安装的 `qrun handler` | [Qrun](references/qrun.zh-CN.md) |
-| TRI | `scripts/tri.py` | [TRI](references/tri.zh-CN.md) |
-| PBS | `scripts/batch.py pbs` | [PBS](references/pbs.zh-CN.md) |
-| Torque | `scripts/batch.py torque` | [Torque](references/torque.zh-CN.md) |
-| Slurm | `scripts/batch.py slurm` | [Slurm](references/slurm.zh-CN.md) |
+| TRI | `../../scripts/tri.py` | [TRI](references/tri.zh-CN.md) |
+| PBS | `../../scripts/batch.py pbs` | [PBS](references/pbs.zh-CN.md) |
+| Torque | `../../scripts/batch.py torque` | [Torque](references/torque.zh-CN.md) |
+| Slurm | `../../scripts/batch.py slurm` | [Slurm](references/slurm.zh-CN.md) |
 
 所有 handler 通过相同外部 Job 协议实现 `probe`、`submit`、`status`、`cancel`、`recover`。安装配置用 `execution.platforms.<platform>.schedulers.<entry>.handler` 选择脚本，并声明匹配的 `executor`。科学 Skill 负责方法和软件后端；`research-workflow` 解析并固定执行目标。普通计算通过 `job_start`、`job_status`、`job_reconcile`、`job_cancel`、`job_collect` 管理。
 

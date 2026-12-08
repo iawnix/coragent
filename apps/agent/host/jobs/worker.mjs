@@ -14,8 +14,8 @@ import { packageRoot } from "../../platform/resources.mjs";
 const python = process.env.CORAGENT_PYTHON || "python3";
 
 
-// Job Manager only wakes the owning Agent; notification decisions belong to email Skill.
-export async function deliverJobEvent({ workspace, delivery, deliveries = [delivery], runJson, sendWake, onDelivered }) {
+// Job Manager only wakes the owning Agent; external delivery decisions belong to installed delivery plugins.
+export async function deliverJobEvent({ workspace, deliveries, runJson, sendWake, onDelivered }) {
   const errors = [];
   const requestId = deliveries[0].request_id;
   let claim;
@@ -293,7 +293,7 @@ async function runJobManagerJson(command, workspace, extra = [], signal) {
 export function parseJobWorkerArguments(arguments_) {
   const values = { intervalMs: Number(process.env.CORAGENT_JOB_POLL_INTERVAL_MS || "5000"), once: false };
   const properties = { "workspace-root": "workspaceRoot", "host-socket": "hostSocket", "state-root": "stateRoot",
-    "server-directory": "serverDirectory", "server-id": "serverId", "interval-ms": "intervalMs" };
+    "interval-ms": "intervalMs" };
   for (let index = 0; index < arguments_.length; index += 1) {
     const argument = arguments_[index];
     if (argument === "--once") { values.once = true; continue; }
@@ -304,8 +304,6 @@ export function parseJobWorkerArguments(arguments_) {
     if (!value || value.startsWith("--")) throw new Error(`${argument} requires one value`);
     values[property] = property === "intervalMs" ? Number(value) : value;
   }
-  values.hostSocket ??= values.serverDirectory && values.serverId ? join(values.serverDirectory, `${values.serverId}.sock`) : undefined;
-  values.stateRoot ??= values.serverDirectory;
   if (!values.workspaceRoot || !values.hostSocket) throw new Error("monitor requires --workspace-root and --host-socket");
   if (!Number.isInteger(values.intervalMs) || values.intervalMs < 250 || values.intervalMs > 86_400_000) throw new Error("monitor interval must be between 250 and 86400000 milliseconds");
   return values;

@@ -188,8 +188,6 @@ def validate_options(args: argparse.Namespace, *, discover_fn=discover_link_rela
     if not args.install_root:
         raise ValueError("--install-root is required in non-interactive mode")
     args.install_root = str(validate_install_root(Path(args.install_root)))
-    if not 1 <= args.job_check_timeout <= 3600:
-        raise ValueError("--job-check-timeout must be between 1 and 3600 seconds")
     if args.package_archive and not args.package_manifest:
         raise ValueError("--package-archive requires --package-manifest")
     for filename in (args.package_manifest, args.package_archive):
@@ -204,12 +202,7 @@ def validate_options(args: argparse.Namespace, *, discover_fn=discover_link_rela
             parsed_job = tomllib.loads(source.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
             raise ValueError(f"invalid job TOML configuration: {source}: {error}") from error
-        _validate_job_config(
-            _job_install.contract().configuration_document(_job_install.plan(args)["settings"])
-            if args.job_profile
-            else parsed_job,
-            args,
-        )
+        _validate_job_config(parsed_job, args)
     else:
         layout = app_paths(args.install_root)
         execution = layout.configuration.read(required=False).get("execution")
@@ -393,7 +386,7 @@ def verify_job_bindings(args, installed, backend_configs):
         _job_install.verify_publication(
             args._prepared_job_plan,
             installed["runtime"]["python_executable"],
-            timeout=args.job_check_timeout,
+            timeout=getattr(args, "job_check_timeout", 180),
         )
         return
     job = backend_configs.get("job", {})

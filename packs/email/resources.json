@@ -10,8 +10,8 @@
     "scripts/notify_lib/errors.py": "sha256:7dc09f5a7ed33bcf17deac92ee1b0a0e4261382e15ab19845b231eb3b8551d12",
     "scripts/public_command.py": "sha256:1789a30709a5ab775fd26585c1586d8ef67d9dc5451c036f64dc13ddb4b531b1",
     "scripts/tool.py": "sha256:53d7d155d1c424fcbdd673be92cf7e81d00fe025eefe87ac805635950ba91f87",
-    "skills/email/SKILL.md": "sha256:f7e30ceed5bd8896679cec9d08920094142b542e685fcbc59d3e5aa82ad213b0",
-    "skills/email/SKILL.zh-CN.md": "sha256:b25174c10306bc86be3469c16fcb69ee307484eb0e6476e6d67f354d6e973f45",
+    "skills/email/SKILL.md": "sha256:14a49037c14e36570e857be91101cf166209d96e73317586688aabc0b8c4c81c",
+    "skills/email/SKILL.zh-CN.md": "sha256:aced0a40f4a5803456d4aebc78b2de73189e6228283a5f985b68939b02e61a68",
     "skills/email/references/email_delivery.md": "sha256:8ab5c7a18d0d0bb4237ca2e84fb01cb2a096b8a97724202e765cd7e5ea9da66d",
     "skills/email/references/email_delivery.zh-CN.md": "sha256:eecf0da926f1b823bfcfaa82f2fbbee4cba0c7a0410c67e539463113477f5527"
   }

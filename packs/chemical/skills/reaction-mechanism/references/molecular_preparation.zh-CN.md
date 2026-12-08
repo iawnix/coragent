@@ -2,7 +2,7 @@
 
 [English](molecular_preparation.md)
 
-用 `material-preparation` 先准备分子图与原子对应，再生成反应几何。
+用 `structure-prep` 先准备分子图与原子对应，再生成反应几何。
 具体见其[映射准备步骤](../../structure-prep/references/reaction_mapping.zh-CN.md)。
 
 1. 用 `chemical.resolve@1` 解析名称，`chemical.material@1` 导入 SMILES，

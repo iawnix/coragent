@@ -31,6 +31,6 @@ description: 通过 PySCF 绑定运行 CF22D，支持单点、优化、频率、
 
 ## 实际用法
 
-当基组、电子态和收敛设置可控时，用 CF22D 做一致的筛选和几何精修。TS 工作先从 `candidate-generation` 得到化学上合理的候选，再运行 `ts` 并交给 `validation`。势垒或自由能计算则把相容的 CF22D 能量和频率结果交给 `energetics`。
+当基组、电子态和收敛设置可控时，用 CF22D 做一致的筛选和几何精修。TS 工作先从 `reaction-mechanism` 得到化学上合理的候选，再运行 `ts` 并交给 `validation-energetics`。势垒或自由能计算则把相容的 CF22D 能量和频率结果交给 `validation-energetics`。
 
 任务 schema 和结果文件见 [CF22D 工作流](references/cf22d_workflow.zh-CN.md)、[环境诊断](references/environment_doctor.zh-CN.md)和[共享 runner 合同](../validation-energetics/references/runner_results.zh-CN.md)。

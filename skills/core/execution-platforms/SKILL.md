@@ -5,14 +5,17 @@ description: Select named local or SSH computation platforms, scheduler entries,
 
 # Execution platforms
 
+[Chinese version](SKILL.zh-CN.md)
+
 Use `job_platforms` to discover configured platforms and scheduler entries. A platform owns transport,
 common software bindings and storage; an entry chooses the executor. `local`/`ssh` describes submission
 connectivity, independently of `tri`, `qrun`, `pbs`, `torque`, `slurm` or `external`.
 
 Select with `execution_target: {"platform":"Com30","scheduler_entry":"qrun"}`. There is no separately
-configured `com30_qrun` label. Omit the entry only to use that platform's default. `job_resolve_target`
-is the runtime authority for matching names and aliases; ambiguous or unavailable entries must be resolved
-before submission. A busy platform does not authorize moving data or computation elsewhere.
+configured `com30_qrun` label. Omit the entry only to use that platform's default. `task_begin` and
+`task_update` (`bind_execution`, `refine`, `set_execution_plan`) resolve names and aliases automatically;
+ambiguous or unavailable entries must be resolved before submission. A busy platform does not authorize
+moving data or computation elsewhere.
 
 An ordinary research Task has no calculation destination. When calculation is needed, read `task_read`:
 if `execution_selection` is null, call `task_update` with the current `expected_revision`,

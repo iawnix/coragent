@@ -140,14 +140,14 @@ function descriptor(plugin, server, definition) {
     metadata: { authority: 'external_side_effect', effect, replay: effect === 'read' ? 'safe' : 'never', phase: effect === 'read' ? 'orient' : 'execute' },
   };
 }
-const ordered = (plugin, server, definitions) => definitions.map(def => descriptor(plugin, server, def)).sort((a, b) => a.name.localeCompare(b.name));
+const byCodePoint = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+const ordered = (plugin, server, definitions) => definitions.map(def => descriptor(plugin, server, def)).sort((a, b) => byCodePoint(a.name, b.name));
 
 export async function loadMcpServices(plugin, options, diagnostics) {
   return Promise.all(Object.entries(plugin.mcp).map(async ([server, declaration]) => {
     const key = plugin.id + '/' + server;
     const namePrefix = `p_${`${plugin.id}/${server}/`.toLowerCase().replace(/[^a-z0-9_]/g, '_').slice(0, 48)}`;
     let bound = options.recordedSurface?.mcp_contracts?.[key];
-    const legacy = options.recordedSurface?.schema_version === 'coragent-session-capabilities/1';
     let definitions = bound ?? [], client, transport, connecting, closed = false, lastFailure = 0;
     const setHealth = (state, error) => {
       const index = diagnostics.findIndex(row => row.id === plugin.id && row.server === server);
@@ -197,7 +197,7 @@ export async function loadMcpServices(plugin, options, diagnostics) {
           if (new Set(listed.map(item => item.name)).size !== listed.length) throw contractFailure();
           if (bound !== undefined && canonical(ordered(plugin, server, listed)) !== canonical(ordered(plugin, server, bound))) throw contractFailure();
           definitions = listed;
-          if (!legacy && bound === undefined) bound = structuredClone(listed);
+          if (bound === undefined) bound = structuredClone(listed);
           if (closed) throw unavailable('MCP service closed during connection');
           lastFailure = 0; setHealth('available');
           return client;
@@ -260,7 +260,7 @@ export async function loadMcpServices(plugin, options, diagnostics) {
         details: { result: result.structuredContent, mcp_result: result, plugin: { id: plugin.id, digest: plugin.digest, version: plugin.version } },
       };
     };
-    if (bound === undefined && !legacy) {
+    if (bound === undefined) {
       try { await connect(); } catch { /* Only this service is unavailable; keep the plugin's other contributions. */ }
     } else if (Array.isArray(bound) && bound.length === 0) {
       setHealth('unbound', 'MCP service was unavailable when this session started; start a new session to enable its tools');
@@ -277,7 +277,6 @@ export async function loadMcpServices(plugin, options, diagnostics) {
       },
       invoke,
       tools() {
-        if (legacy) return [];
         return definitions.map(def => {
           const expected = descriptor(plugin, server, def);
           return { ...expected, label: `${plugin.name}: ${def.title ?? def.name}`,
@@ -287,35 +286,4 @@ export async function loadMcpServices(plugin, options, diagnostics) {
       async close() { closed = true; await disconnect().catch(() => {}); await connecting?.catch(() => {}); await disconnect(); },
     };
   }));
-}
-
-/** v1 sidecars lacked MCP raw names/owners. Discover a matching, identical
- * contract before dispatch, while retaining the recorded public tool schema. */
-export function restoreLegacyMcpTools(recorded, localTools, services) {
-  if (!services.length || !Array.isArray(recorded)) return [];
-  const names = new Set(localTools.map(tool => tool.name));
-  const restored = [];
-  for (const expected of recorded) {
-    if (!expected || typeof expected !== 'object' || typeof expected.name !== 'string' || names.has(expected.name)) continue;
-    const candidates = services.filter(service => expected.name.startsWith(service.namePrefix));
-    if (!candidates.length) continue;
-    restored.push({
-      ...expected, label: expected.name,
-      async execute(params, _api, context) {
-        let offline = false, contractChanged = false;
-        for (const service of candidates) {
-          try { if (await service.find(expected)) return service.invoke(expected, params, context); }
-          catch (error) {
-            if (error.code === 'service_unavailable') offline = true;
-            else if (error.code === 'plugin_mcp_contract_changed') contractChanged = true;
-            else throw error;
-          }
-        }
-        if (contractChanged) throw contractFailure();
-        if (offline) throw unavailable('The recorded MCP tool is unavailable while its service is offline');
-        throw contractFailure();
-      },
-    });
-  }
-  return restored;
 }

@@ -17,43 +17,6 @@ export function delegationHandle(workspaceId, requestId) {
   return { workspace_id: workspaceId, request_id: requestId, session_id: `agent-${hash([workspaceId, requestId])}` };
 }
 
-/**
- * When a request hits context_budget_exceeded, Host compacts and launches an
- * automatic continuation while the original input receipt still carries
- * state="failed" (reason="request_blocked"). Reflect the live recovery state
- * so external A2A callers do not misdiagnose healthy compaction as failure.
- */
-export function normalizeRecoveringInputStatus(rawInput, overview) {
-  if (!rawInput || rawInput.state !== "failed") return rawInput;
-  const sub = rawInput.submission;
-  const detail = sub?.detail ?? rawInput.error?.message ?? "";
-  if (sub?.reason !== "request_blocked" || typeof detail !== "string" || !detail.startsWith("context_budget_exceeded")) {
-    return rawInput;
-  }
-  const execState = overview?.execution?.state ?? null;
-  const contState = overview?.continuation?.state ?? null;
-  const taskState = overview?.task?.state ?? null;
-  const activelyRecovering = execState === "running" || contState === "pending"
-    || ["active", "completing", "waiting"].includes(taskState);
-  if (activelyRecovering) {
-    return {
-      ...rawInput,
-      state: "running",
-      raw_state: "failed",
-      recovery: { active: true, recovered: false, reason: "context_compaction", detail },
-    };
-  }
-  if (["completed", "partial"].includes(taskState)) {
-    return {
-      ...rawInput,
-      state: "completed",
-      raw_state: "failed",
-      recovery: { active: false, recovered: true, reason: "context_compaction", detail },
-    };
-  }
-  return rawInput;
-}
-
 export function validateDelegationRequest(operation, params) {
   if (!OPERATIONS.has(operation)) throw fail("invalid_request", "Expected submit, status, reply, result or cancel");
   if (!params || typeof params !== "object" || Array.isArray(params)) throw fail("invalid_request", "params must be an object");
@@ -132,10 +95,9 @@ export function createDelegationClient(request) {
         if (!input.accepted) throw fail(input.error?.code || "input_rejected", input.error?.message || "Input rejected");
         result = { input };
       } else if (operation === "status") {
-        const rawInput = await inputStatus(inputId);
+        const input = await inputStatus(inputId);
         const overview = await request("monitor/overview", scope);
         const tasks = await request("monitor/tasks", { ...scope, limit: params.limit ?? 50, ...(params.cursor ? { cursor: params.cursor } : {}) });
-        const input = normalizeRecoveringInputStatus(rawInput, overview);
         result = { input, overview, tasks };
       } else if (operation === "result") {
         const input = await inputStatus(inputId);

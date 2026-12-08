@@ -26,9 +26,9 @@ description: 通过配置的 SMTP 发送已授权邮件，固定附件并保存�
 5. 若回执为 `unknown`，先检查交付记录和 SMTP 状态，再决定是否重试，并把回执保存在研究报告中。
 
 ```text
-"$CORAGENT_PYTHON" <此 Skill 目录>/scripts/email_cli.py check --root <工作区> --output <工作区>/email-check.json
-"$CORAGENT_PYTHON" <此 Skill 目录>/scripts/email_cli.py prepare --root <工作区> --request-file <工作区>/email-message.json --output <工作区>/email-prepared.json
-"$CORAGENT_PYTHON" <此 Skill 目录>/scripts/email_cli.py send --root <工作区> --request-file <工作区>/email-prepared.json --output <工作区>/email-result.json
+"$CORAGENT_PYTHON" <此 Skill 目录>/../../../../scripts/email_cli.py check --root <工作区> --output <工作区>/email-check.json
+"$CORAGENT_PYTHON" <此 Skill 目录>/../../../../scripts/email_cli.py prepare --root <工作区> --request-file <工作区>/email-message.json --output <工作区>/email-prepared.json
+"$CORAGENT_PYTHON" <此 Skill 目录>/../../../../scripts/email_cli.py send --root <工作区> --request-file <工作区>/email-prepared.json --output <工作区>/email-result.json
 ```
 
 调用方负责邮件内容、收件人意图和领域授权。SMTP 凭据保存在配置环境中，不写入请求或回执。schema、回执状态、附件固定和核对流程见[交付协议](references/email_delivery.zh-CN.md)。

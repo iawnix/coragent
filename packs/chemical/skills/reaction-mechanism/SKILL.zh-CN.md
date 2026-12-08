@@ -30,7 +30,7 @@ description: 开展化学反应机理研究：构建反应复合物、生成 TS 
   - [候选生成](references/candidate_generation.zh-CN.md) — 通过扫描、插值或启发式方法生成 TS 与中间体初猜。
   - [路径搜索](references/path_search.zh-CN.md) — 运行与检查最小能量路径搜索。
   - [路径执行](references/pathway_execution.zh-CN.md) — 执行多步路径生成工作流。
-  - [ASE NEB 执行器](references/ase_neb_executor.zh-CN.md) — 结合 xTB、Gaussian 或 CF22D 运行 `chemical.neb-*@2` 路径搜索。
+  - [ASE NEB 执行器](references/ase_neb_executor.zh-CN.md) — 结合 xTB 或 Gaussian 运行 `chemical.neb-*@2` 路径搜索。
   - [LLM TS 构造](references/llm_ts_construction.zh-CN.md) — 依据机理关键坐标构造定向 TS 初猜几何。
   - [交叉点执行](references/crossing_execution.zh-CN.md) — 搜索不同自旋或电子态间的最小能量交叉点（MECP）。
 - **能力映射、调用卡与脚本布局**：

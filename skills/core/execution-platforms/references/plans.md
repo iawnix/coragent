@@ -93,7 +93,7 @@ For optional automatic placement set execution_policy.automatic_placement=true. 
 and candidates instead of target. Every candidate must belong to the pinned policy. Selection requires
 known sufficient free CPU/memory and a configured backend, excludes paused/stale observations, and accounts
 for earlier allocations in the same plan. It records a placement_reason; preparation still verifies software.
-Unknown capacity (including GPU and current non-Qrun handlers) cannot justify automatic placement.
+Unknown capacity (schedulers that do not report live per-node/pool availability) cannot justify automatic placement; Qrun pool capacity and TRI per-node CPU/memory/GPU capacity support automatic placement.
 Use explicit placement for those entries. max_in_flight limits admission in the workspace; the underlying
 scheduler/Qrun pool controls shared capacity across workspaces.
 

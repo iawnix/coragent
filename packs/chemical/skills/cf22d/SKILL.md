@@ -43,6 +43,6 @@ Start the prepared request with `job_start`, then submit and collect the Job. Th
 
 ## Practical method use
 
-Use CF22D for consistent screening and geometry refinement when its basis, state, and convergence settings are controlled. For TS work, provide a chemically constructed candidate from `candidate-generation`, run the TS task, and send the output to `validation`. For barriers or free energies, pair compatible CF22D energies with frequencies and pass the collected results to `energetics`.
+Use CF22D for consistent screening and geometry refinement when its basis, state, and convergence settings are controlled. For TS work, provide a chemically constructed candidate from `reaction-mechanism`, run the TS task, and send the output to `validation-energetics`. For barriers or free energies, pair compatible CF22D energies with frequencies and pass the collected results to `validation-energetics`.
 
 The detailed task schema and artifact names are in [CF22D workflow](references/cf22d_workflow.md), [environment diagnosis](references/environment_doctor.md), and the shared [runner result contract](../validation-energetics/references/runner_results.md).

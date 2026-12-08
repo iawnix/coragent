@@ -2,7 +2,7 @@
 
 `scripts/path/prepare_path.py` 根据声明的基元步骤准备 Gaussian 输入，不推断产物、不选择机理、
 不执行 Gaussian，也不认证鞍点。显式变换使用 `chemical.path-candidates@1`，不需要按反应名称
-新增工具。IRC 输入准备由 `validation` 独立实现；候选生成不提供也不导入 IRC 实现。
+新增工具。IRC 输入准备由 `validation-energetics` 独立实现；候选生成不提供也不导入 IRC 实现。
 
 ## 内容
 

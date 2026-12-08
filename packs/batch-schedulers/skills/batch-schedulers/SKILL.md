@@ -5,17 +5,19 @@ description: Use Qrun, TRI, PBS, Torque and Slurm scheduler entries, translate r
 
 # Batch scheduler integration
 
+[Chinese version](SKILL.zh-CN.md)
+
 ## Script routing
 
-Select the handler below and read the matching scheduler reference. The handlers use only Python's standard library; request JSON goes on stdin and receipt/status JSON comes from stdout. Bundled script paths are relative to this Skill directory; Qrun uses the standalone program installed on the execution host.
+Select the handler below and read the matching scheduler reference. The handlers use only Python's standard library; request JSON goes on stdin and receipt/status JSON comes from stdout. Bundled script paths live under the plugin root `scripts/` (`../../scripts/` relative to this Skill directory); Qrun uses the standalone program installed on the execution host.
 
 | Scheduler | Entrypoint | Reference |
 | --- | --- | --- |
 | Qrun | Installed `qrun handler` | [Qrun](references/qrun.md) |
-| TRI | `scripts/tri.py` | [TRI](references/tri.md) |
-| PBS | `scripts/batch.py pbs` | [PBS](references/pbs.md) |
-| Torque | `scripts/batch.py torque` | [Torque](references/torque.md) |
-| Slurm | `scripts/batch.py slurm` | [Slurm](references/slurm.md) |
+| TRI | `../../scripts/tri.py` | [TRI](references/tri.md) |
+| PBS | `../../scripts/batch.py pbs` | [PBS](references/pbs.md) |
+| Torque | `../../scripts/batch.py torque` | [Torque](references/torque.md) |
+| Slurm | `../../scripts/batch.py slurm` | [Slurm](references/slurm.md) |
 
 All implement `probe`, `submit`, `status`, `cancel` and `recover` through the same external-Job protocol. The installation selects the handler with `execution.platforms.<platform>.schedulers.<entry>.handler` and declares the matching `executor` value. Scientific Skills choose methods and software backends; `research-workflow` resolves and pins the execution target. Ordinary calculations use `job_start`, `job_status`, `job_reconcile`, `job_cancel` and `job_collect`.
 

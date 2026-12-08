@@ -23,9 +23,9 @@ from .execution_staging import (
 )
 
 
-def _request_digest(params, *, include_policy=False):
+def _request_digest(params):
     semantic = {k: v for k, v in params.items() if k not in {"root", "workspace_root", "session_id", "principal"}}
-    if not include_policy and semantic.get("execution_context"):
+    if semantic.get("execution_context"):
         # Admission limits may change without changing the computation or its
         # idempotency key. Placement and work identity remain part of the digest.
         semantic["execution_context"] = {
@@ -65,7 +65,9 @@ def _admit_start(root, params):
     previous = root / _intent_path(root, job_id)
     if previous.is_file():
         old = json.loads(previous.read_text())
-        fingerprint = _request_digest(params, include_policy=old.get("request_digest_version") != 2)
+        if old.get("request_digest_version") != 2:
+            raise ValueError("job_intent_digest_version_unsupported")
+        fingerprint = _request_digest(params)
         if old.get("request_digest") != fingerprint:
             raise ValueError(
                 "job ID reused with different parameters; changed inputs or commands require a new request_id without repeat"
@@ -457,15 +459,9 @@ def _start(root, runtime, params, preparation=None, *, prepared_repeat=False, se
     with coordinator.locked():
         params = {**params, "job_id": allocate_id(root, "job", params["request_id"])}
         if prepared_repeat:
-            previous = root / _intent_path(root, params["job_id"])
-            old = json.loads(previous.read_text()) if previous.is_file() else None
-            # Preserve legacy prepared repeats already submitted under the base
-            # identity. New repeats derive an idempotent attempt identity while
-            # retaining the prepared bytes and logical work_id.
-            if not old or old.get("repeat") != params["repeat"]:
-                repeat_digest = hashlib.sha256(json.dumps(params["repeat"], sort_keys=True).encode()).hexdigest()
-                params = {**params, "request_id": params["request_id"] + ":repeat:" + repeat_digest}
-                params["job_id"] = allocate_id(root, "job", params["request_id"])
+            repeat_digest = hashlib.sha256(json.dumps(params["repeat"], sort_keys=True).encode()).hexdigest()
+            params = {**params, "request_id": params["request_id"] + ":repeat:" + repeat_digest}
+            params["job_id"] = allocate_id(root, "job", params["request_id"])
         replay = _admit_start(root, params)
     if replay is not None:
         return replay

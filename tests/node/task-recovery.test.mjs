@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { classifyExecutionFailure, normalizeTaskBlockKind, taskRecoveryPolicy, retryableSubmission, recoveryReady } from "../../apps/agent/tasks/recovery.mjs";
+import { classifyExecutionFailure, isProviderQuotaRecovery, taskRecoveryPolicy, retryableSubmission, recoveryReady } from "../../apps/agent/tasks/recovery.mjs";
 
 test("execution recovery keeps provider quota failures in the Agent runtime domain", () => {
   assert.deepEqual(classifyExecutionFailure({ reason: "model_error", detail: "429 DAILY_LIMIT_EXCEEDED" }), {
@@ -13,9 +13,9 @@ test("execution recovery keeps provider quota failures in the Agent runtime doma
     failure_domain: "agent_runtime", failure_kind: "agent_fault",
   });
   const recovery = { reason: "model_error", detail: "429 DAILY_LIMIT_EXCEEDED" };
-  assert.equal(normalizeTaskBlockKind("execution_failure", recovery, "429 DAILY_LIMIT_EXCEEDED"), "resource_unavailable");
-  assert.equal(normalizeTaskBlockKind("execution_failure", recovery, "Gaussian did not converge"), "execution_failure");
-  assert.equal(normalizeTaskBlockKind("execution_failure", { failure_domain: "agent_runtime", failure_kind: "provider_error" }), "execution_failure");
+  assert.equal(isProviderQuotaRecovery(recovery, "429 DAILY_LIMIT_EXCEEDED"), true);
+  assert.equal(isProviderQuotaRecovery(recovery, "Gaussian did not converge"), false);
+  assert.equal(isProviderQuotaRecovery({ failure_domain: "agent_runtime", failure_kind: "provider_error" }), false);
 });
 
 test("daily quotas require attention while ordinary 429s remain retryable", () => {

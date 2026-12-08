@@ -2,7 +2,7 @@
 
 [English](llm_ts_construction.md)
 
-当需要依托化学推理主动构造过渡态（TS）候选，而不是只依赖端点盲插值或死板串行编辑时，阅读本指南。本指南明确区分**创造端自由度**（机理重构、Code-as-Geometry 构造、计算前化学自审、多视角视觉审查、物理轨迹归因）与**验证端硬护栏**（`geometry-preflight`、受检求解器输入与 `validation`）。
+当需要依托化学推理主动构造过渡态（TS）候选，而不是只依赖端点盲插值或死板串行编辑时，阅读本指南。本指南明确区分**创造端自由度**（机理重构、Code-as-Geometry 构造、计算前化学自审、多视角视觉审查、物理轨迹归因）与**验证端硬护栏**（`structure-prep`、受检求解器输入与 `validation-energetics`）。
 
 ## 内容
 
@@ -35,7 +35,7 @@
   - `kabsch_align(mobile_coords, anchor_indices, target_points)`：多锚点刚体对齐，将片段同时拟合到 2 个及以上成键目标位点（适用于 Diels–Alder、1,3-偶极环加成、双齿配位和多点氢键 TS），并返回锚点 RMSD。
   - `pyramidalize_center(coords, center_idx, neighbor_indices, apex_direction, out_of_plane_deg, neighbor_groups=None)`：将 SN2 中心碳平面化（`0°`）或将羰基碳略微锥化（`12–20°`），同时刚性带动各取代基。
   - `connected_mobile_group(num_atoms, edges, fixed_idx, mobile_seed_idx)`：按分子键图自动推导非环移动取代基索引，避免手工列原子 ID 时漏原子或误扯断环。
-- 每个脚本生成的候选都必须先经 `geometry-preflight`（`chemical.geometry-safety@1`，`profile: "ts_candidate"`，显式给出 `reaction_pairs` / `bonded_pairs` / `reference_coordinates`），再交给 `chemical.qst-prepare@1`（作为 QST3 `guess`）、`chemical.scan-xtb@1`（短程受限预松弛）、`chemical.neb-xtb@2`（自定义 `images`）或直接 TS 优化（`chemical.gaussian-input@1` / `chemical.cf22d@1`）。
+- 每个脚本生成的候选都必须先经 `structure-prep`（`chemical.geometry-safety@1`，`profile: "ts_candidate"`，显式给出 `reaction_pairs` / `bonded_pairs` / `reference_coordinates`），再交给 `chemical.qst-prepare@1`（作为 QST3 `guess`）、`chemical.scan-xtb@1`（短程受限预松弛）、`chemical.neb-xtb@2`（自定义 `images`）或直接 TS 优化（`chemical.gaussian-input@1` / `chemical.cf22d@1`）。
 
 ## 计算前化学自审与视觉空间审查
 
@@ -75,7 +75,7 @@
 
 ## 在 Research Memory 中沉淀可复用 TS 经验
 
-每当一个 TS 候选走通完整 `validation`（或暴露出决定性的几何/机理陷阱）时，在所属 Node 中记下一条简短、可供 `research_search` 后续检索的 note 或 Result：
+每当一个 TS 候选走通完整 `validation-energetics`（或暴露出决定性的几何/机理陷阱）时，在所属 Node 中记下一条简短、可供 `research_search` 后续检索的 note 或 Result：
 
 - 反应基序、电子态与环境条件；
 - 顺利收敛的关键成断键归一化距离比（相对共价半径和）以及关键键角/二面角；

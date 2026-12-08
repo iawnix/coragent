@@ -42,12 +42,15 @@ test("wrapToolForHarness preserves parallel executionMode on read-only tools and
   assert.equal(TOOL_CONTRACTS.job_start.replay, "never");
 });
 
-test("formatJobCollectResult compacts large collections domain-agnostically without losing IDs or paths", () => {
+test("formatJobCollectResult emits one consistent compact schema for both small and large collections", () => {
   const small = {
     job_id: "job_1",
     artifacts: [{ artifact_id: "art_1", location: "/ws/artifacts/art_1/payload", size_bytes: 10, provenance: { job_id: "job_1", source_path: "runs/jobs/job_1/a.bin" } }],
   };
-  assert.deepEqual(JSON.parse(formatJobCollectResult(small)), small);
+  const smallParsed = JSON.parse(formatJobCollectResult(small));
+  assert.equal(smallParsed.job_id, "job_1");
+  assert.deepEqual(smallParsed.artifacts, [{ artifact_id: "art_1", path: "a.bin", size_bytes: 10 }]);
+  assert.deepEqual(smallParsed.shared_provenance, { job_id: "job_1" });
 
   const artifacts = [
     ...Array.from({ length: 12 }, (_, i) => ({

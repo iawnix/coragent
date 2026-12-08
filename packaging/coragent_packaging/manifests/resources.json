@@ -1,11 +1,11 @@
 {
   "schema_version": "coragent-resources/1",
   "files": {
-    "skills/core/execution-platforms/SKILL.md": "sha256:401c65d818f3f05dd0ffdcd578f857e4bbb31fa47852eefa6cff0f6bfe625fd3",
-    "skills/core/execution-platforms/SKILL.zh-CN.md": "sha256:20580ffb655b52182e404a95c2a7742969fb53d9d2fba31db9712e81a57d713d",
+    "skills/core/execution-platforms/SKILL.md": "sha256:140e8df0c2c22b41428f373fa5ad65b40f2e27416d1ec6fa8a0389c26d37905b",
+    "skills/core/execution-platforms/SKILL.zh-CN.md": "sha256:f14cecb7d5b80b34743f8bd384fb3f5057de3a0c398075fe4509eea0b2ce6a68",
     "skills/core/execution-platforms/references/configuration.md": "sha256:1f4ddbf430d2f2ef516fa618ca407c546c75b6e1d25cc08163e70fc0e9cbb32c",
     "skills/core/execution-platforms/references/configuration.zh-CN.md": "sha256:d78d15722118eeeada7a955a3b734d8a6ea6e4002310c78198a8863807b80828",
-    "skills/core/execution-platforms/references/plans.md": "sha256:4f3d4a73d245224b0972aeb6ab32affb89e1d7e7e6b89f0d2513cc15afb57672",
+    "skills/core/execution-platforms/references/plans.md": "sha256:723a863ded162f7d2efe82dd3b3a0888418b8f1eb7418f7fe30c9845096d8312",
     "skills/core/execution-platforms/references/plans.zh-CN.md": "sha256:f59c1a1f5f37de61a5f4463e623b82958f9484c0df8b29a673228e4489c3c652",
     "skills/core/research-memory/SKILL.md": "sha256:a01ebb847fa648bfd8c67e8a4ccabfff2f1370177388b9956da2b7edcf551f06",
     "skills/core/research-memory/SKILL.zh-CN.md": "sha256:54f3e83823426667fb50450052966f8f7ec5dc161cdc1e46f75de494411ed61b",
@@ -28,6 +28,6 @@
     "skills/core/research-workflow/references/task-lifecycle.md": "sha256:cb2fbfc6ed3f1e03f58b628370497463c0044a757b686e97b5f74c5c5cb1d2da",
     "skills/core/research-workflow/references/task-lifecycle.zh-CN.md": "sha256:e0d11e6f0034e66d7145456f4014020a9ce52f90cd33a3e33978020c53c0a9a9",
     "apps/agent/prompts/coragent.md": "sha256:8cf3d71c00c3365ef8a2be9f34050929337c59beb3ee5a0e0a26a37516b26a47",
-    "apps/agent/prompts/coragent.zh-CN.md": "sha256:257d501e65b898f8a1328921685c980d4d477801fea145516693807b04d278f5"
+    "apps/agent/prompts/coragent.zh-CN.md": "sha256:db79ef4920d1f6345822cdee929dbe05f45eded971e43794dd2463d154f01680"
   }
 }

@@ -25,8 +25,8 @@ unresolved and is not silently inferred from a geometry.
 | Candidate generation | Constructing bounded geometries, scans, QST, NEB or orientation samples and recording provenance | Saddle-point certification, endpoint basin assignment or mechanism conclusions |
 | Validation, including IRC | Checking stationary-point, mode, state, geometry, stereochemical and bidirectional connectivity evidence | Generating a candidate or choosing a method |
 
-`candidate-generation` may call a Gaussian, xTB or ASE backend through a Job.
-`validation` may prepare and run IRC through a Gaussian backend or another
+`reaction-mechanism` may call a Gaussian, xTB or ASE backend through a Job.
+`validation-energetics` may prepare and run IRC through a Gaussian backend or another
 justified runner, and consume normalized evidence from any supported backend. The backend determines
 input and parser limits; the operation Skill determines the scientific question.
 

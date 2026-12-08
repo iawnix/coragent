@@ -1,5 +1,5 @@
 import { withPluginResultStorage } from './results.mjs';
-import { loadMcpServices, restoreLegacyMcpTools } from './mcp.mjs';
+import { loadMcpServices } from './mcp.mjs';
 /** Host adapter for verified Durable extensions and standard MCP connections. */
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -63,11 +63,6 @@ export async function loadPluginRuntime(plugins, options = {}) {
   for (const plugin of plugins) {
     const owned = [], pluginTools = [], pluginExtensions = [];
     try {
-      if (options.recordedSurface?.schema_version === 'coragent-session-capabilities/1'
-          && options.recordedSurface.unavailable?.includes(plugin.id)) {
-        diagnostics.push({id: plugin.id, state: 'unavailable', error: 'This legacy session did not bind this plugin; use a new session to enable it'});
-        continue;
-      }
       if (Object.keys(plugin.requires).some(id => !available.has(id))) throw new Error('Plugin dependency did not start');
       const dataRoot = options.dataRoot && join(options.dataRoot, plugin.id);
       const configDir = options.configRoot && join(options.configRoot, plugin.id);
@@ -167,16 +162,6 @@ export async function loadPluginRuntime(plugins, options = {}) {
       const raw = error instanceof Error ? error.message : '';
       const firstLine = raw.split(/\r?\n/, 1)[0].replace(/Bearer\s+\S+/gi, 'Bearer [redacted]').replace(/:\/\/[^/@\s]+@/g, '://[redacted]@').trim();
       diagnostics.push({ id: plugin.id, state: 'unavailable', error: firstLine.slice(0, 200) || 'Plugin runtime could not start' });
-    }
-  }
-  if (options.recordedSurface?.schema_version === 'coragent-session-capabilities/1') {
-    const legacyTools = restoreLegacyMcpTools(options.recordedSurface.tools, tools, mcpServices);
-    const names = new Set(tools.map(tool => tool.name));
-    for (const tool of legacyTools) {
-      validateHarnessToolDefinition(tool);
-      if (names.has(tool.name)) throw new Error('Duplicate plugin tool');
-      names.add(tool.name);
-      tools.push(tool);
     }
   }
   return { tools: tools.map(tool => withPluginResultStorage(tool, options)), extensions, diagnostics, cleanup, mcpContracts };

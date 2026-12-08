@@ -74,7 +74,7 @@ export function createSessionInsights({ theme, truncateToWidth, wrapTextWithAnsi
         ...(!monitorUnavailable ? (monitor.jobs?.active || []).slice(0, 4).map(job => `${clean(job.job_id)} · ${clean(job.state)}`) : []),
         ...(!monitorUnavailable && (monitor.jobs?.active_omitted || (monitor.jobs?.active || []).length > 4) ? ["More jobs: /monitor jobs"] : []), "",
         ...(!state.runtimeError && !stale(runtime) ? runtime.tasks.filter(task => task.retryable).slice(0, 2).flatMap(taskLines) : []),
-        ...(task && (["paused", "blocked"].includes(task.state) || task.execution_recovery?.state === "attention_required")
+        ...(task && (["paused", "blocked", "partial"].includes(task.state) || task.execution_recovery?.state === "attention_required")
           ? [`Resume: /monitor task resume ${task.user_task_id}`] : []),
         "/research · /monitor · /tasks", "/sidebar off to hide",
       ];

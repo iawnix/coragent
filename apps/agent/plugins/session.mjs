@@ -28,18 +28,16 @@ export async function readRuntimeSurface(directory, bindingDigest) {
     const value = JSON.parse(await readFile(path, 'utf8'));
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw fault('Session capability binding is invalid or changed');
     const { digest, ...surface } = value;
-    if (!['coragent-session-capabilities/1', 'coragent-session-capabilities/2'].includes(value.schema_version)
+    if (value.schema_version !== 'coragent-session-capabilities/2'
         || value.binding_digest !== bindingDigest
         || !Array.isArray(value.tools)
         || digest !== 'sha256:' + createHash('sha256').update(canonical(surface)).digest('hex')) throw fault('Session capability binding is invalid or changed');
-    if (value.schema_version === 'coragent-session-capabilities/2') {
-      const contracts = value.mcp_contracts;
-      if (!contracts || typeof contracts !== 'object' || Array.isArray(contracts)
-          || Object.values(contracts).some(list => !Array.isArray(list) || list.some(item =>
-            !item || typeof item !== 'object' || typeof item.name !== 'string' || !item.name.trim()
-            || !item.inputSchema || typeof item.inputSchema !== 'object' || Array.isArray(item.inputSchema)))) {
-        throw fault('Session capability binding is invalid or changed');
-      }
+    const contracts = value.mcp_contracts;
+    if (!contracts || typeof contracts !== 'object' || Array.isArray(contracts)
+        || Object.values(contracts).some(list => !Array.isArray(list) || list.some(item =>
+          !item || typeof item !== 'object' || typeof item.name !== 'string' || !item.name.trim()
+          || !item.inputSchema || typeof item.inputSchema !== 'object' || Array.isArray(item.inputSchema)))) {
+      throw fault('Session capability binding is invalid or changed');
     }
     return value;
   } catch (cause) {
@@ -76,8 +74,8 @@ export async function bindRuntimeSurface(directory, bindingDigest, runtime) {
     if (!stat.isFile() || stat.isSymbolicLink() || (stat.mode & 0o077)) throw fault('Session capability binding must be a private regular file');
     const existing = await readRuntimeSurface(physicalDir, bindingDigest);
     const comparable = value => {
-      const {digest, unavailable, schema_version, mcp_contracts, ...contract} = value;
-      return { ...contract, ...(existing.schema_version === 'coragent-session-capabilities/2' ? {mcp_contracts: mcp_contracts ?? {}} : {}) };
+      const { digest: _digest, ...contract } = value;
+      return contract;
     };
     if (canonical(comparable(existing)) !== canonical(comparable(record))) throw fault('Session plugin interface changed; restore its recorded contract or start a new session');
     return;

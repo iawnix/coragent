@@ -25,21 +25,21 @@ CREST 可以生成单分子构象集合、刚性片段复合物集合、按能�
 2. 用 `chemical.crest@1` 设置 GFN 方法、搜索/优化级别、溶剂、线程、超时和能量窗口。
 3. 检查运行状态与 `primary.parsing_status`：completed 运行的 limited 解析表示还有未读输出，不是搜索失败。需要完整集合时，明确提高读取预算并重解析已保留文件，不因读取上限重跑 CREST；需要后续复用时，用 `chemical.crest-ensemble@1` 导入原运行或派生重解析回执。
 4. 用 `chemical.ensemble-select@1` 按声明规则选成员。若反应扭转角或进攻面不同，应保留多个低能成员。
-5. 对分离反应物，用 `chemical.complex-sample@1` 的 `assemble` 或 `perturb` 模式采样，检查接触后交给 `reactive-geometry` 或 `candidate-generation`。
+5. 对分离反应物，用 `chemical.complex-sample@1` 的 `assemble` 或 `perturb` 模式采样，检查接触后交给 `reaction-mechanism`。
 6. 在研究方法下优化或单点评估选中的成员，再用相同方法和电子态比较反应候选。
 
 运行记录保留成员 ID、坐标、母体、溶剂、方法、能量、筛选决定和部分完成状态。后续引用某个构象或复合物姿态时使用这些 ID。
 
 ## 已注册操作与脚本
 
-- `chemical.crest@1` -> [crest/scripts/crest_run.py](../../scripts/crest/crest_run.py)；参数包括 `--method gfn1|gfn2`、`--search-level`、`--opt-level`、`--solvent`、`--energy-window`、`--max-members`、`--threads` 和 `--timeout`。
+- `chemical.crest@1` -> [scripts/crest/crest_run.py](../../scripts/crest/crest_run.py)；参数包括 `--method gfn1|gfn2`、`--search-level`、`--opt-level`、`--solvent`、`--energy-window`、`--max-members`、`--threads` 和 `--timeout`。
 - `chemical.crest-ensemble@1` -> `ensemble.py`，导入 material 与 CREST 运行结果。
 - `chemical.ensemble-select@1` -> `ensemble.py`，按规则筛选集合。
 - `chemical.complex-sample@1` -> `ensemble.py`，组装或扰动刚性片段。
 
 通过标准 executor 和 Job 生命周期执行。输入 schema 见[后端合同](references/crest_backend_contract.zh-CN.md)，集合选择和复合物记录见[集合合同](references/crest_ensemble.zh-CN.md)。
 
-`scripts/crest_io.py` 提供[重解析命令](references/crest_ensemble.zh-CN.md#重解析已保留输出)，读取既有证据并生成新回执，不调用 CREST，不覆盖源文件。
+`../../scripts/crest/crest_io.py` 提供[重解析命令](references/crest_ensemble.zh-CN.md#重解析已保留输出)，读取既有证据并生成新回执，不调用 CREST，不覆盖源文件。
 
 ## 如何交给下一步
 

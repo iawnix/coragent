@@ -30,7 +30,7 @@ Use this Skill to plan and drive end-to-end reaction mechanism studies: modeling
   - [Candidate generation](references/candidate_generation.md) — generate TS and intermediate guesses from scans, interpolation, or heuristics.
   - [Path search](references/path_search.md) — run and inspect minimum-energy path searches.
   - [Pathway execution](references/pathway_execution.md) — execute multi-step pathway generation workflows.
-  - [ASE NEB executor](references/ase_neb_executor.md) — run `chemical.neb-*@2` band searches with xTB, Gaussian, or CF22D calculators.
+  - [ASE NEB executor](references/ase_neb_executor.md) — run `chemical.neb-*@2` band searches with xTB or Gaussian calculators.
   - [LLM TS construction](references/llm_ts_construction.md) — synthesize targeted TS guess geometries from mechanistic coordinates.
   - [Crossing execution](references/crossing_execution.md) — locate minimum-energy crossing points (MECP) across spin/electronic states.
 - **Capabilities, call cards & scripts**:

@@ -11,20 +11,32 @@ REGISTRY = ROOT / 'packs/chemical/skills/validation-energetics/references/operat
 
 def main() -> None:
     catalog = json.loads(CATALOG.read_text())
-    expected = [*((entry['id'], 'executor') for entry in catalog['executors']),
-                *((entry['id'], 'validator') for entry in catalog['validators']),
-                *((entry['id'], 'profile') for entry in catalog.get('acceptance_profiles', []))]
+    valid_skills = {p.name for p in (ROOT / 'packs/chemical/skills').iterdir() if p.is_dir() and (p / 'SKILL.md').is_file()}
+    expected = [
+        *((entry['id'], 'executor', entry['skill']) for entry in catalog['executors']),
+        *((entry['id'], 'validator', entry.get('skill')) for entry in catalog['validators']),
+        *((entry['id'], 'profile', entry.get('skill')) for entry in catalog.get('acceptance_profiles', [])),
+    ]
     rows = [line for line in REGISTRY.read_text().splitlines() if line.startswith('| `')]
     found = []
     for row in rows:
-        match = re.match(r'^\| `([^`]+)` \| `([^`]+)` \|', row)
+        match = re.match(r'^\| `([^`]+)` \| `([^`]+)` \| `([^`]+)` \|', row)
         if not match:
             raise SystemExit(f'invalid operation/backend registry row: {row}')
-        found.append((match.group(1), match.group(2)))
+        skill = match.group(3)
+        if skill not in valid_skills:
+            raise SystemExit(f'operation/backend registry references unknown skill {skill!r}: {row}')
+        found.append((match.group(1), match.group(2), skill))
     if len(found) != len(set(found)):
-        raise SystemExit('operation/backend registry contains duplicate ID/type records')
-    if sorted(found) != sorted(expected):
-        raise SystemExit(f'operation/backend registry mismatch: missing={sorted(set(expected)-set(found))}, extra={sorted(set(found)-set(expected))}')
+        raise SystemExit('operation/backend registry contains duplicate ID/type/skill records')
+    expected_ids = sorted((item[0], item[1]) for item in expected)
+    found_ids = sorted((item[0], item[1]) for item in found)
+    if found_ids != expected_ids:
+        raise SystemExit(f'operation/backend registry mismatch: missing={sorted(set(expected_ids)-set(found_ids))}, extra={sorted(set(found_ids)-set(expected_ids))}')
+    expected_skills = {(item[0], item[1]): item[2] for item in expected if item[2] is not None}
+    for rec_id, rec_type, skill in found:
+        if (rec_id, rec_type) in expected_skills and expected_skills[(rec_id, rec_type)] != skill:
+            raise SystemExit(f'operation/backend registry owner skill mismatch for {rec_id}: expected {expected_skills[(rec_id, rec_type)]!r}, got {skill!r}')
     print(f'operation/backend registry covers {len(found)} registered records')
 
 if __name__ == '__main__':

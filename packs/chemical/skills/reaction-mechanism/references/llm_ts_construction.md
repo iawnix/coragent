@@ -2,7 +2,7 @@
 
 [中文](llm_ts_construction.zh-CN.md)
 
-Use this guide when constructing transition-state candidates from chemical reasoning rather than relying solely on blind endpoint interpolation or rigid sequential edits. It separates **creative construction freedom** (mechanistic framing, Code-as-Geometry synthesis, pre-compute self-critique, visual inspection, and physical failure reflection) from **hard verification guardrails** (`geometry-preflight`, checked solver inputs, and `validation`).
+Use this guide when constructing transition-state candidates from chemical reasoning rather than relying solely on blind endpoint interpolation or rigid sequential edits. It separates **creative construction freedom** (mechanistic framing, Code-as-Geometry synthesis, pre-compute self-critique, visual inspection, and physical failure reflection) from **hard verification guardrails** (`structure-prep`, checked solver inputs, and `validation-energetics`).
 
 ## Contents
 
@@ -35,7 +35,7 @@ Do **not** ask yourself to type raw 3D Cartesian `(x, y, z)` coordinates for a p
   - `kabsch_align(mobile_coords, anchor_indices, target_points)`: rigidly dock a fragment onto 2+ simultaneous forming-bond targets (ideal for Diels–Alder, 1,3-dipolar cycloadditions, bidentate coordination, and multi-point H-bonded TS guesses) and inspect the anchor RMSD.
   - `pyramidalize_center(coords, center_idx, neighbor_indices, apex_direction, out_of_plane_deg, neighbor_groups=None)`: planarize an SN2 carbon (`0°`) or pyramidalize a carbonyl carbon (`12–20°`) while carrying attached substituent groups rigidly.
   - `connected_mobile_group(num_atoms, edges, fixed_idx, mobile_seed_idx)`: derive non-ring mobile substituent indices automatically from the bond graph so scripts do not miss atoms or tear rings.
-- Always run `geometry-preflight` (`chemical.geometry-safety@1` with `profile: "ts_candidate"` and explicit `reaction_pairs` / `bonded_pairs` / `reference_coordinates`) on every scripted candidate before handing it to `chemical.qst-prepare@1` (as QST3 `guess`), `chemical.scan-xtb@1` (short restrained preoptimization), `chemical.neb-xtb@2` (custom `images`), or direct TS optimization (`chemical.gaussian-input@1` / `chemical.cf22d@1`).
+- Always run `structure-prep` (`chemical.geometry-safety@1` with `profile: "ts_candidate"` and explicit `reaction_pairs` / `bonded_pairs` / `reference_coordinates`) on every scripted candidate before handing it to `chemical.qst-prepare@1` (as QST3 `guess`), `chemical.scan-xtb@1` (short restrained preoptimization), `chemical.neb-xtb@2` (custom `images`), or direct TS optimization (`chemical.gaussian-input@1` / `chemical.cf22d@1`).
 
 ## Pre-compute self-critique and visual inspection
 
@@ -75,7 +75,7 @@ Use `chemical.search-recovery@1` alongside this diagnosis to keep route transiti
 
 ## Capturing reusable TS experience in Research Memory
 
-When a TS candidate succeeds through full `validation` (or reveals a decisive geometric/mechanistic failure trap), record a concise reusable note or Result in the owning Node (so `research_search` can retrieve it later):
+When a TS candidate succeeds through full `validation-energetics` (or reveals a decisive geometric/mechanistic failure trap), record a concise reusable note or Result in the owning Node (so `research_search` can retrieve it later):
 
 - Reaction motif, electronic state, and environment;
 - Effective forming/breaking bond-length ratios (normalized to covalent-radius sums) and critical angles/dihedrals that converged cleanly;

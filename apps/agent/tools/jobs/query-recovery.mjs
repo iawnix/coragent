@@ -32,10 +32,18 @@ export async function withJobQueryRecovery(root, method, params, invoke) {
   try {
     return await invoke();
   } catch (error) {
-    if (/job_not_found|job_id_invalid|job_selector_conflict|job_selector_required/.test(String(error.message))) {
-      scope.errors.set(key, String(error.message));
+    const message = String(error.message);
+    if (/job_selector_conflict|job_selector_required|job_id_invalid/.test(message)) {
+      const code = message.match(/job_selector_conflict|job_selector_required|job_id_invalid/)[0];
+      error.code = error.code || code;
+      error.failure_class = "validation";
+      error.retry_safe = false;
+      throw error;
+    }
+    if (/job_not_found/.test(message)) {
+      scope.errors.set(key, message);
       scope.failures++;
-      throw recoveryError(error.message, scope.failures);
+      throw recoveryError(message, scope.failures);
     }
     throw error;
   }

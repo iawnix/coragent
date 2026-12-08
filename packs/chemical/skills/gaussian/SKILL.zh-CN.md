@@ -15,7 +15,7 @@ Gaussian 用于优化、单点、QST/TS、频率、IRC、松弛扫描、电子�
 
 ## 已注册适配器
 
-`chemical.gaussian@1`：XYZ 快捷方式，支持 `sp/opt/opt-sp/opt-freq`、虚频自动消除闭环 `opt-freq-refine` 与单 Job `ts-irc-verify`（`Opt=(TS,CalcFC) Freq` → 双向 IRC → 双侧端点 `Opt Freq` → 统一能垒，支持可选 `--solvent` SMD 溶剂）；`chemical.gaussian-input@1`：完整 `.gjf/.com`，可做 QST、TS、频率、IRC、扫描和 Link1；`chemical.electronic-gaussian@1`：给定态的 `sp/opt`；`chemical.state-tracking@1`：电子态特征跟踪；`chemical.gaussian-evidence@1`：供 validation 使用的日志证据。路径梯度/NEB 位于 `candidate-generation`，鞍点/IRC 检查位于 `validation`。
+`chemical.gaussian@1`：XYZ 快捷方式，支持 `sp/opt/opt-sp/opt-freq`、虚频自动消除闭环 `opt-freq-refine` 与单 Job `ts-irc-verify`（`Opt=(TS,CalcFC) Freq` → 双向 IRC → 双侧端点 `Opt Freq` → 统一能垒，支持可选 `--solvent` SMD 溶剂）；`chemical.gaussian-input@1`：完整 `.gjf/.com`，可做 QST、TS、频率、IRC、扫描和 Link1；`chemical.electronic-gaussian@1`：给定态的 `sp/opt`；`chemical.state-tracking@1`：电子态特征跟踪；`chemical.gaussian-evidence@1`：供 validation 使用的日志证据。路径梯度/NEB 位于 `reaction-mechanism`，鞍点/IRC 检查位于 `validation-energetics`。
 
 上述计算应通过已注册适配器准备请求，再将该请求交给 `job_start`。`chemical.gaussian-input@1` 在准备阶段和 Gaussian 启动前分别检查显式输入；XYZ 快捷方式在运行时检查几何。软件/环境检查只确认 Gaussian 能运行，不代表新输入已通过检查。自定义多步流程中也应保留有检查的适配器调用，不要替换成未经检查的 `g16 < input.gjf` 脚本；文件准备、分析以及适配器范围以外的操作仍可使用通用 shell 工具。
 

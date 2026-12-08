@@ -1,6 +1,6 @@
 # CF22D workflow
 
-The installed scripts/run.py accepts XYZ in angstrom, charge, PySCF spin (2S), basis, grid level, SCF thresholds, optimization step limit, threads and memory. Use --help for supported flags; --xc only accepts CF22D. Defaults are grid level 6, SCF tolerance 1e-10, 400 cycles and def2-tzvp; override basis explicitly for a requested comparison.
+The installed scripts/run.py accepts XYZ in angstrom, charge, spin multiplicity `--multiplicity` (`2S+1`, converted internally to PySCF `2S`), basis, grid level, SCF thresholds, optimization step limit, threads and memory. Use --help for supported flags; --xc only accepts CF22D. Defaults are grid level 6, SCF tolerance 1e-10, 400 cycles and def2-tzvp; override basis explicitly for a requested comparison.
 
 Supported tasks: sp, opt, opt-sp, ts, freq, thermo, opt_freq, ts_freq. opt-sp has separate opt and sp directories and binds the final optimized geometry to the SP input digest. The restored opt runner also evaluates a final SCF; that does not remove the explicit SP in opt-sp. Frequency and thermo tasks require converged SCF. TS workflows preserve the source default initial Hessian unless explicitly disabled.
 

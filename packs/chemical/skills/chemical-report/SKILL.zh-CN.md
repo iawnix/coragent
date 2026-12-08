@@ -16,10 +16,10 @@ description: 根据化学结构、计算、验证与能量证据组装可追溯�
 ## 报告流程
 
 1. 收集 result JSON、CSV、几何、日志、验证记录和来源 digest；建立每行对应一个结构、候选、能量状态或路径帧的数据集。
-2. 用 `scripts/build.py` 先生成证据表：
+2. 用 `../../scripts/chemical-report/build.py` 先生成证据表：
 
 ```bash
-"$CORAGENT_PYTHON" <installed-report-skill>/scripts/build.py --result local=<workspace>/path/to/result.json --output-dir <workspace>/reports/comparison-v1
+"$CORAGENT_PYTHON" <this Skill directory>/../../scripts/chemical-report/build.py --result local=<workspace>/path/to/result.json --output-dir <workspace>/reports/comparison-v1
 ```
 
 3. 用 `chemical.render@1` 渲染给定几何（`--style`、`--size`、`--charge`、`--multiplicity`），图注写明 Artifact 和电子态。

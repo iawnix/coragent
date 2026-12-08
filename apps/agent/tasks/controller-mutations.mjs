@@ -7,7 +7,7 @@ import {
 } from "./execution-plan.mjs";
 import { verifyAssessment, checkCompletion } from "./assessment.mjs";
 import { WORKFLOW_POLICY, verifyExecutionAcceptance } from "./workflow-policy.mjs";
-import { classifyExecutionFailure, normalizeTaskBlockKind } from "./recovery.mjs";
+import { classifyExecutionFailure, isProviderQuotaRecovery } from "./recovery.mjs";
 import {
   UserTask,
   BlockFinalization,
@@ -391,8 +391,11 @@ export function createTaskMutations({
         requireValue(params.reason, "task_reason_required", "A blocker needs an explanation");
         const live = await tx.doc(LiveDoc, conversation.id);
         const finalization = await tx.doc(BlockFinalization, conversation.id, task.user_task_id, null);
-        const blockKind = normalizeTaskBlockKind(params.block_kind, task.execution_recovery, params.reason);
-        const failureDetails = blockKind !== params.block_kind
+        const quotaOutage = isProviderQuotaRecovery(task.execution_recovery, params.reason);
+        if (quotaOutage && params.block_kind === "execution_failure") {
+          throw taskError("task_block_kind_invalid", "Provider quota outages require block_kind='resource_unavailable', not 'execution_failure'");
+        }
+        const failureDetails = quotaOutage && params.block_kind === "resource_unavailable"
           ? { ...classifyExecutionFailure(task.execution_recovery), submission_id: task.execution_recovery.submission_id } : {};
         // Generation task IDs change after tools; Pi input IDs identify the continuing run.
         Object.assign(finalization, {
@@ -403,7 +406,7 @@ export function createTaskMutations({
         task.state = "blocked";
         task.reason = params.reason;
         task.wait = null;
-        task.block_details = { kind: blockKind, resume_when: params.resume_when, evidence_refs: params.evidence_refs ?? [], ...failureDetails };
+        task.block_details = { kind: params.block_kind, resume_when: params.resume_when, evidence_refs: params.evidence_refs ?? [], ...failureDetails };
         task.execution_recovery = null;
         clearCompletion(task);
       } else if (params.action === "propose_completion") {

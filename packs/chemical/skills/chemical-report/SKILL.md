@@ -16,10 +16,10 @@ Use this Skill when a study needs a readable evidence package. A report should a
 ## Report workflow
 
 1. Collect result JSON, CSV, geometries, logs, validation records, and source digests. Build a small dataset with one row per structure, candidate, energy state, or path frame.
-2. Use `scripts/build.py` for a first evidence table:
+2. Use `../../scripts/chemical-report/build.py` for a first evidence table:
 
 ```bash
-"$CORAGENT_PYTHON" <installed-report-skill>/scripts/build.py --result local=<workspace>/path/to/result.json --output-dir <workspace>/reports/comparison-v1
+"$CORAGENT_PYTHON" <this Skill directory>/../../scripts/chemical-report/build.py --result local=<workspace>/path/to/result.json --output-dir <workspace>/reports/comparison-v1
 ```
 
 3. Render supplied geometries with `chemical.render@1` (`--style`, `--size`, `--charge`, `--multiplicity`) and include captions identifying the Artifact and state.

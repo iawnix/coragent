@@ -33,6 +33,6 @@ xTB 适合快速构象精修、固定几何能量筛选、频率与热化学、�
 
 ## 反应路径操作
 
-`chemical.scan-xtb@1` 是 `candidate-generation` 和 `reactive-geometry` 使用的受限扫描/预优化计算器；`chemical.gradient-xtb@1` 提供梯度；`chemical.neb-xtb@2` 通过 ASE NEB v2 使用 path_xTB。需要调用 xTB 的自定义 Python 脚本也可直接通过 `executors --script my_script.py --backend path_xtb` 准备（激活后的原生可执行路径通过 `CORAGENT_BACKEND_COMMAND` 传入）。xTB 适合宽搜索，重要候选再用 CF22D 或 Gaussian 精修。
+`chemical.scan-xtb@1` 是 `reaction-mechanism` 和 `reaction-mechanism` 使用的受限扫描/预优化计算器；`chemical.gradient-xtb@1` 提供梯度；`chemical.neb-xtb@2` 通过 ASE NEB v2 使用 path_xTB。需要调用 xTB 的自定义 Python 脚本也可直接通过 `executors --script my_script.py --backend path_xtb` 准备（激活后的原生可执行路径通过 `CORAGENT_BACKEND_COMMAND` 传入）。xTB 适合宽搜索，重要候选再用 CF22D 或 Gaussian 精修。
 
 字段和原生输出解析见 [xTB 执行器](references/xtb_executor.zh-CN.md)与[后端合同](references/xtb_backend_contract.zh-CN.md)。其它原生功能可通过 generic Job 配置控制文件和收集输出。

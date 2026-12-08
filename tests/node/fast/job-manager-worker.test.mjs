@@ -27,7 +27,7 @@ async function fixture(t) {
   const delivery = { event_id: event.event_id, session_id: "existing-session", request_id: "monitor:evt_1" };
   const completed = new Set();
   const receipts = [];
-  return { workspace, canonicalId, event, delivery, completed, receipts,
+  return { workspace, canonicalId, event, delivery, deliveries: [delivery], completed, receipts,
     async runJson(command, _workspace, args) {
       assert.equal(args[args.indexOf("--request-id") + 1], delivery.request_id);
       const channel = args[args.indexOf("--channel") + 1];
@@ -308,7 +308,7 @@ test("a complete event batch uses one claim and one completion", async t => {
   const events = Array.from({ length: JOB_EVENT_IDS_LIMIT }, (_, index) => ({ ...state.event, event_id: String(index + 1) }));
   const commands = [];
   let deliveredIds;
-  const errors = await deliverJobEvent({ workspace: state.workspace, delivery: state.delivery,
+  const errors = await deliverJobEvent({ workspace: state.workspace, deliveries: [state.delivery],
     async runJson(command) {
       commands.push(command);
       if (command === "claim") return { claimed: true, claim_token: "all", request_id: state.delivery.request_id,
