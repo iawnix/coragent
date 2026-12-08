@@ -65,7 +65,7 @@ test('H6: browser gateway filters SSE notifications to its own workspace and ses
   peer.emit('notification', { method: 'monitor/event', params: { workspace_id: 'ws_a', event: { session_id: 'sess_other', id: 'e1' } } });
   peer.emit('notification', { method: 'monitor/event', params: { workspace_id: 'ws_other', event: { session_id: 'sess_1', id: 'e2' } } });
   peer.emit('notification', { method: 'session/event', params: { workspace_id: 'ws_a', session_id: 'sess_other' } });
-  peer.emit('notification', { method: 'session/view', params: { workspace_id: 'ws_a', session_id: 'sess_other', frame: {} } });
+  peer.emit('notification', { method: 'session/event', params: { workspace_id: 'ws_a', session_id: 'sess_other', frame: {} } });
   peer.emit('notification', { method: 'monitor/event', params: { workspace_id: 'ws_a', event: { session_id: 'sess_1', id: 'e_match' } } });
   peer.emit('notification', { method: 'session/event', params: { workspace_id: 'ws_a', session_id: 'sess_1', seq: 1 } });
   await got;

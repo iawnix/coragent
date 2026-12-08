@@ -6,7 +6,7 @@ import { failureSummary, normalizeOperationFailure } from "../../../apps/agent/r
 const workspaceCatalog = (...ids) => ({ list: async () => ids.map(workspace_id => ({ workspace_id })) });
 
 test("normalizes auth_unavailable failures with an HTTP status and operation id", () => {
-  const detail = "503 auth_unavailable: no auth available providers=codex, model=gpt-5.6-sol\nlast upstream error: server_error: Our servers are currently overloaded";
+  const detail = "HTTP 503 auth_unavailable: no auth available providers=codex, model=gpt-5.6-sol\nlast upstream error: server_error: Our servers are currently overloaded";
   assert.deepEqual(
     normalizeOperationFailure({
       operationId: "run-1",

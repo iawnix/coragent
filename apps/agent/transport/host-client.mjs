@@ -25,6 +25,9 @@ export function createRpcPeer(socket, { requestTimeoutMs = 45_000, onRequest } =
   let inFlight = 0;
   let paused = false;
   let closed = false;
+  let fragment = null;
+  const outgoing = [];
+  let queuedBytes = 0, writing = false;
   const fail = (error) => {
     if (closed) return;
     closed = true;
@@ -33,6 +36,7 @@ export function createRpcPeer(socket, { requestTimeoutMs = 45_000, onRequest } =
       request.reject(error);
     }
     pending.clear();
+    fragment = null; outgoing.length = 0; queuedBytes = 0;
     peer.emit("close", error);
   };
   const readable = socket.readable && typeof socket.readable.on === "function" ? socket.readable : socket;
@@ -42,12 +46,41 @@ export function createRpcPeer(socket, { requestTimeoutMs = 45_000, onRequest } =
     else if (typeof socket.destroy === "function") socket.destroy();
     else writable.destroy?.();
   };
+  // Frames are bounded; logical replies may contain a complete durable history.
+  // One writer owns ordering, including all fragments, and honors stream pressure.
+  function* frames(payload) {
+    if (payload.length + 1 <= MAX_FRAME_BYTES) { yield Buffer.concat([payload, Buffer.from("\n")]); return; }
+    const id = randomUUID(), size = 1024 * 1024;
+    for (let offset = 0, index = 0; offset < payload.length; offset += size, index++) {
+      yield Buffer.from(JSON.stringify({ chunk: { id, index, bytes: payload.length,
+        final: offset + size >= payload.length, data: payload.subarray(offset, offset + size).toString("base64") } }) + "\n");
+    }
+  }
+  const pump = () => {
+    if (writing || closed) return;
+    writing = true;
+    try {
+      while (outgoing.length && !closed) {
+        const current = outgoing[0], next = current.frames.next();
+        if (next.done) { outgoing.shift(); queuedBytes -= current.bytes; continue; }
+        if (!writable.write(next.value)) {
+          writable.once("drain", () => { writing = false; pump(); });
+          return;
+        }
+      }
+      writing = false;
+    } catch (error) { fail(error); closeTransport(); }
+  };
   const send = (value) => {
     if (closed || writable.destroyed === true) throw protocolError("connection_closed", "Host connection is closed", true);
-    const frame = Buffer.from(`${JSON.stringify(value)}\n`);
-    if (frame.length > MAX_FRAME_BYTES) throw protocolError("frame_too_large", "Host message exceeds the size limit");
-    if ((writable.writableLength || 0) > MAX_FRAME_BYTES * 2) throw protocolError("slow_consumer", "Host connection cannot keep up", true);
-    writable.write(frame);
+    const payload = Buffer.from(JSON.stringify(value));
+    if (value.method && value.id !== undefined && payload.length + 1 > MAX_FRAME_BYTES) {
+      throw protocolError("frame_too_large", "Host request exceeds the size limit");
+    }
+    // The active transfer is allowed to be large; waiting transfers are bounded.
+    if (queuedBytes - (outgoing[0]?.bytes || 0) > MAX_FRAME_BYTES * 2) throw protocolError("slow_consumer", "Host connection cannot keep up", true);
+    outgoing.push({ bytes: payload.length, frames: frames(payload) }); queuedBytes += payload.length;
+    pump();
   };
   const receive = async (message) => {
     if (!message || typeof message !== "object" || Array.isArray(message)) throw protocolError("invalid_message", "Expected an RPC object");
@@ -82,6 +115,22 @@ export function createRpcPeer(socket, { requestTimeoutMs = 45_000, onRequest } =
     let parsed;
     try {
       parsed = JSON.parse(frame.toString("utf8"));
+      if (parsed?.chunk) {
+        const part = parsed.chunk;
+        if (Object.keys(parsed).length !== 1 || typeof part.id !== "string" || !part.id
+          || !Number.isSafeInteger(part.index) || part.index < 0 || !Number.isSafeInteger(part.bytes) || part.bytes < 1
+          || typeof part.final !== "boolean" || typeof part.data !== "string"
+          || Buffer.from(part.data, "base64").toString("base64") !== part.data
+          || (onRequest && part.bytes > MAX_FRAME_BYTES)) throw new Error("Invalid RPC fragment");
+        fragment ??= { id: part.id, bytes: part.bytes, index: 0, size: 0, chunks: [] };
+        if (part.id !== fragment.id || part.bytes !== fragment.bytes || part.index !== fragment.index++) throw new Error("Out of order RPC fragment");
+        const data = Buffer.from(part.data, "base64"); fragment.size += data.length;
+        if (!data.length || fragment.size > fragment.bytes || (!part.final && fragment.size === fragment.bytes)) throw new Error("Invalid RPC fragment size");
+        fragment.chunks.push(data);
+        if (!part.final) return true;
+        if (fragment.size !== fragment.bytes) throw new Error("Incomplete RPC message");
+        parsed = JSON.parse(Buffer.concat(fragment.chunks, fragment.size).toString("utf8")); fragment = null;
+      } else if (fragment) throw new Error("Interrupted RPC message");
     } catch {
       closeTransport();
       return false;

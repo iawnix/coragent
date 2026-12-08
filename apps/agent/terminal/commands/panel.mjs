@@ -25,6 +25,7 @@ export function createCommandPresentation(options) {
       let viewport;
       let start = 0, itemHeight = 1, headerHeight = 1, pressed;
       return {
+        mode: 'panel',
         setViewport(height) { viewport = height; },
         invalidate() {},
         render(width) {

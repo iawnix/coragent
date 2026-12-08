@@ -80,11 +80,13 @@ export function createHostSessions({ sessionBackend, workspace, deduplicate, cli
     sessionSequences.set(sessionKey, record.sequence);
     record.updatedAt = new Date().toISOString();
     const subscribed = hasEventSubscribers(sessionKey);
+    const view_frame = record.view ? (record.viewStream ??= createViewStream()).next(record.view, record.sequence, true) : undefined;
     if ((eventConsumers.has(sessionKey) || subscribed) && record.snapshot) {
-      const params = { workspace_id: record.session.workspace_id, session_id: record.session.session_id, cursor: { epoch, sequence: record.sequence }, type, snapshot: { ...record.snapshot, online: true, can_prompt: true }, session: liveSummary(record), event };
+      const params = { workspace_id: record.session.workspace_id, session_id: record.session.session_id, cursor: { epoch, sequence: record.sequence }, type, view_frame, snapshot: { ...record.snapshot, online: true, can_prompt: true }, session: liveSummary(record), event };
       record.history ??= [];
       const item = Object.freeze({
         cursor: params.cursor,
+        view_frame: params.view_frame,
         type: params.type,
         snapshot: params.snapshot,
         session: params.session,
@@ -105,13 +107,6 @@ export function createHostSessions({ sessionBackend, workspace, deduplicate, cli
       if (subscribed) for (const client of clients) if (client.subscriptions.has(sessionKey)) {
         try { client.peer.notify("session/event", params); } catch { client.peer.close(); }
       }
-    }
-    if (record.view) for (const client of clients) {
-      const stream = client.viewSubscriptions?.get(sessionKey);
-      if (!stream) continue;
-      const frame = stream.next(record.view);
-      if (frame) try { client.peer.notify("session/view", { workspace_id: record.session.workspace_id, session_id: record.session.session_id, frame }); }
-      catch { client.peer.close(); }
     }
   }
 
@@ -179,21 +174,7 @@ export function createHostSessions({ sessionBackend, workspace, deduplicate, cli
     }
     if (method === "session/list") return { sessions: (await listSessions(params.workspace_id)).map((session) => stripSessionClient(session)) };
     if (method === "session/read" || method === "session/attach") {
-      if (method === "session/attach" && params.view_stream === true) {
-        if (params.presentation !== "terminal") throw protocolError("invalid_input", "View streams require terminal presentation");
-        await workspace(params.workspace_id);
-        validateId(params.session_id, "session_id");
-        const initial = await sessionBackend.readView(params.workspace_id, params.session_id);
-        const key = keyFor(params.workspace_id, params.session_id);
-        const liveRecord = live.get(key);
-        if (liveRecord && !liveRecord.view) liveRecord.view = initial;
-        const stream = createViewStream();
-        const frame = stream.next(liveRecord?.view ?? initial);
-        client.subscriptions.delete(key);
-        removeEventConsumer(key, client);
-        (client.viewSubscriptions ??= new Map()).set(key, stream);
-        return { frame };
-      }
+      if (Object.hasOwn(params, "view_stream")) throw protocolError("invalid_input", "Use the unified session/attach contract");
       await workspace(params.workspace_id);
       validateId(params.session_id, "session_id");
       const requestedCursor = parseSessionCursor(params, epoch);
@@ -203,14 +184,25 @@ export function createHostSessions({ sessionBackend, workspace, deduplicate, cli
       const sessionKey = keyFor(params.workspace_id, params.session_id);
       if (method === "session/attach") {
         addEventConsumer(sessionKey, client);
-        client.viewSubscriptions?.delete(sessionKey);
         client.subscriptions.add(sessionKey);
       }
-      const liveRecord = live.get(sessionKey);
+      let liveRecord = live.get(sessionKey);
+      if (!liveRecord) {
+        liveRecord = { session: result.session, snapshot: result.snapshot, sequence: sessionSequences.get(sessionKey) || 0,
+          updatedAt: new Date().toISOString(), history: [] };
+        live.set(sessionKey, liveRecord);
+      }
+      if (!liveRecord.view && result.view) {
+        liveRecord.view = result.view;
+        liveRecord.viewStream = createViewStream();
+        liveRecord.viewStream.next(result.view, liveRecord.sequence);
+      }
+      const { view: _view, ...publicResult } = result;
       const replay = sameEpoch ? (liveRecord?.history || []).map(row => row.item).filter(item => item.cursor.sequence > afterSequence) : [];
       const cursorSequence = liveRecord?.sequence ?? 0;
       const response = sanitizeClientResult({
-        ...result,
+        ...publicResult,
+        ...(liveRecord.view ? { view_frame: { sequence: liveRecord.sequence, view: liveRecord.view } } : {}),
         ...(method === "session/attach" ? { events: replay } : {}),
         cursor: { epoch, sequence: cursorSequence },
       }, params.presentation === "terminal");
@@ -223,7 +215,6 @@ export function createHostSessions({ sessionBackend, workspace, deduplicate, cli
       validateId(params.session_id, "session_id");
       const sessionKey = keyFor(params.workspace_id, params.session_id);
       client.subscriptions.delete(sessionKey);
-      client.viewSubscriptions?.delete(sessionKey);
       removeEventConsumer(sessionKey, client);
       return { accepted: true };
     }
@@ -235,10 +226,13 @@ export function createHostSessions({ sessionBackend, workspace, deduplicate, cli
           ? await sessionBackend.createSession({ workspace_id: params.workspace_id, session_id: params.session_id, model: params.model })
           : await sessionBackend.resumeSession({ workspace_id: params.workspace_id, session_id: params.session_id, model: params.model });
         const sessionKey = keyFor(params.workspace_id, result.session.session_id);
-        if (params.presentation !== "terminal") addEventConsumer(sessionKey, client);
-        acceptBackendEvent({ workspace_id: params.workspace_id, session_id: result.session.session_id, snapshot: result.snapshot, session: result.session, event: null });
+        addEventConsumer(sessionKey, client);
+        acceptBackendEvent({ workspace_id: params.workspace_id, session_id: result.session.session_id, snapshot: result.snapshot, view: result.view, session: result.session, event: null });
         const createdRecord = live.get(sessionKey);
-        return sanitizeClientResult({ ...result, cursor: { epoch, sequence: createdRecord.sequence } }, params.presentation === "terminal");
+        const { view, ...publicResult } = result;
+        return sanitizeClientResult({ ...publicResult,
+          ...(view ? { view_frame: { sequence: createdRecord.sequence, view: createdRecord.view } } : {}),
+          cursor: { epoch, sequence: createdRecord.sequence } }, params.presentation === "terminal");
       });
     }
     if (method === "session/remove") {
@@ -251,7 +245,6 @@ export function createHostSessions({ sessionBackend, workspace, deduplicate, cli
         eventConsumers.delete(key);
         for (const peerClient of clients) {
           peerClient.subscriptions.delete(key);
-          peerClient.viewSubscriptions?.delete(key);
         }
         return removed;
       });

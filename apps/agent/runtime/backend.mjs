@@ -149,7 +149,9 @@ export async function createCoRAgentHarnessBackend(options = {}) {
     binding.view = await binding.worker.request("snapshot");
     binding.snapshot = normalizeLane(binding.view, null, binding.snapshot); binding.sequence++;
     await refreshOutcome(binding);
+    publish(binding);
     return { session: summaryFor(binding.summary, binding), snapshot: hostSnapshot(binding.snapshot),
+      view: { ...binding.view, failure: hostSnapshot(binding.snapshot).runtime_error },
       client: clientDescriptor(binding.summary.id) };
   }
   const recovery = recoverSessionCatalog({ sessions: [...summaries.values()], workspaceCatalog,
@@ -180,11 +182,6 @@ export async function createCoRAgentHarnessBackend(options = {}) {
         .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
     },
     async readSession(workspaceId, sessionId) { return resultFor(await openBinding(workspaceId, sessionId)); },
-    async readView(workspaceId, sessionId) {
-      const binding = await openBinding(workspaceId, sessionId);
-      if (!binding.snapshot.operation) await refreshOutcome(binding);
-      return { ...binding.view, failure: hostSnapshot(binding.snapshot).runtime_error };
-    },
     async createSession({ workspace_id: workspaceId, session_id: sessionId, model }) {
       const cwd = await workspace(workspaceId);
       const summary = await catalog.create({ workspaceId, sessionId, cwd });

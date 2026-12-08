@@ -13,11 +13,11 @@ function peer(initial) {
   const stream = createViewStream();
   return Object.assign(new EventEmitter(), { closed:false, requests:[],
     async request(method, params) {
-      this.requests.push(method); assert.equal(method,'session/attach'); assert.equal(params.view_stream,true);
-      return {frame:wire(stream.next(initial))};
+      this.requests.push(method); assert.equal(method,'session/attach'); assert.equal(params.view_stream,undefined);
+      const frame=wire(stream.next(initial)); return {view_frame:frame,cursor:{epoch:'test',sequence:frame.sequence}};
     },
     close() { if (!this.closed) { this.closed=true; this.emit('close',new Error('fixture disconnect')); } },
-    notify(value) { const frame=stream.next(value); if (frame) this.emit('notification',{method:'session/view',params:{workspace_id:'work',session_id:'session',frame:wire(frame)}}); },
+    notify(value) { const frame=stream.next(value); if (frame) this.emit('notification',{method:'session/event',params:{workspace_id:'work',session_id:'session',view_frame:wire(frame),cursor:{epoch:'test',sequence:frame.sequence}}}); },
   });
 }
 const subscribe = (connection, views, options={}) => subscribeSession({connect:async()=>connection,workspaceId:'work',sessionId:'session',onView:value=>views.push(value),onError:assert.fail,...options});
@@ -78,7 +78,7 @@ test('notifications preceding attach response are buffered and sequence gaps rec
   t.after(stop); await until(()=>release); first.notify(view('before reply')); release();
   await until(()=>views.length===2);
   assert.equal(views.at(-1).docs['pi.live'].generation.message.content[0].text,'before reply');
-  first.emit('notification',{method:'session/view',params:{workspace_id:'work',session_id:'session',frame:{sequence:4,base:3,docs:{}}}});
+  first.emit('notification',{method:'session/event',params:{workspace_id:'work',session_id:'session',cursor:{epoch:'test',sequence:4},view_frame:{sequence:4,base:3,docs:{}}}});
   await until(()=>views.length===3); assert.equal(first.closed,true); assert.equal(errors.length,1);
   assert.equal(views.at(-1).entries[0].id,1);
   first.notify(view('stale')); assert.equal(views.length,3);

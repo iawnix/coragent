@@ -9,7 +9,7 @@
 
 | 项目 | 当前值 |
 | --- | --- |
-| Host initialize 请求和响应 | `coragent-host/3` |
+| Host initialize 请求和响应 | `coragent-host/4` |
 | Link WebSocket 子协议、配对响应 protocol | `coragent-link.v1` |
 | Phone 设备 token 前缀 | `cad_` |
 | Host token 前缀 | `cah_`，仅 Host 使用 |
@@ -32,7 +32,7 @@ Host 和 Link 是两个传输层，版本号独立。客户端应使用当前 Ho
   "id": "phone-1",
   "method": "initialize",
   "params": {
-    "protocol": "coragent-host/3",
+    "protocol": "coragent-host/4",
     "server_id": "00000000-0000-4000-8000-000000000001",
     "client": { "name": "corhub" }
   }
@@ -54,7 +54,18 @@ Monitor 方法、请求字段、分页和 DTO 以[Monitor 合同](../contracts/m
 `final_response_retry`。Task DTO 使用 `research_context`，其可用性、投影完整性及摘要状态
 含义见[研究上下文](RESEARCH_CONTEXT.zh-CN.md)。
 
-`monitor/event` 和 `session/event` 是刷新提示；重连后重新取得快照。
+`monitor/event` 是刷新提示。`session/event` 与 attach/read 共用
+`cursor: {epoch, sequence}`，包含 `view_frame`；frame.sequence 与 cursor.sequence
+相等，增量 base 指向上一帧。各客户端使用同一协议，不再提供独立终端事件通道。
+重连重新取得快照并丢弃不属于当前 epoch 的事件。
+
+单个 NDJSON 帧上限为 16 MiB。更大的响应/通知按顺序传输为
+`{"chunk":{"id":"...","index":0,"bytes":123,"final":false,"data":"base64..."}}`。
+每个逻辑消息的片段必须连续，index 从 0 递增，bytes 是完整 UTF-8 JSON 字节数。
+解码后逐块累加字节，最后一块 final=true 时验证总长度并解析一次 JSON。
+禁止提前按声明长度分配内存；顺序、长度或编码错误关闭连接。
+客户端请求仍受 16 MiB 限制；大输入应使用领域分页/材料接口。
+旧 Host 协议客户端需要更新握手、分块和会话合同。
 `files/*` 提供目录、内容范围读取及材料固定能力，详见[文件合同](../contracts/files/README.md)。
 这些查询不调用模型，也不会自动恢复用户暂停的任务。
 

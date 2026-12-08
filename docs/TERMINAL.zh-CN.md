@@ -25,7 +25,7 @@ transcript、用户任务控制回执和 SQLite durable lane。CoRAgent TUI、Ph
 不会启动第二个 agent loop。
 
 Host client 的 RPC transport 可以是本机 Unix socket，也可以通过 SSH 启动远端
-`coragent-host-proxy`，把同一份 `coragent-host/3` NDJSON 通过 SSH stdin/stdout 转发到远端私有
+`coragent-host-proxy`，把同一份 `coragent-host/4` NDJSON 通过 SSH stdin/stdout 转发到远端私有
 socket。SSH transport 只改变连接路径，不改变 workspace、session 或 Agent lane 的拥有者。
 
 连接远端安装时，需要同时提供远端 Host socket 和 proxy 路径：
@@ -225,12 +225,12 @@ Result 已被取代时，标明需要复核，避免旧判断看起来已经包�
 
 ## Phone、浏览器与 Monitor
 
-Phone 客户端必须通过 CoRAgent Link 使用版本化 `coragent-host/3` NDJSON 方法。Relay 只转发不透明
+Phone 客户端必须通过 CoRAgent Link 使用版本化 `coragent-host/4` NDJSON 方法。Relay 只转发不透明
 帧，不拥有 session 或 Research Memory。可选 browser gateway 只附着一个已经存在的会话，
 通过 loopback HTTP/SSE 提供 snapshot 和事件，不启动 Pi 或 worker。这个传输 gateway
 与只读的 [CoRAgent Web](../apps/web/README.zh-CN.md) 研究浏览器分开，后者不提交 prompt。
 
-Host 握手仅接受 `protocol: "coragent-host/3"`，v1 客户端必须更新。能力列表与调用方法统一用斜杠。
+Host 握手仅接受 `protocol: "coragent-host/4"`，v1 客户端必须更新。能力列表与调用方法统一用斜杠。
 会话读取和附着只接受 `after_cursor: {epoch, sequence}`；Host epoch 改变时返回当前快照，
 不重放旧 epoch 的事件。会话创建/恢复及 `model/select` 统一使用 `model: {provider, id}`。
 会话列表只返回 `{sessions: [...]}`，不携带旧 backend 或格式标记。
@@ -298,10 +298,11 @@ workspace `.pi/sessions` 历史不是受支持的输入，Native runtime 不会 
 
 ### 流式更新与动画
 
-终端以 `presentation: "terminal"`、`view_stream: true` 调用 `session/attach`，
-首次返回完整视图，之后通过 `session/view` 推送带序号的历史条目变更和文档更新。
-序号不连续时重新连接并获取完整快照；正常流式输出不再调用 `session/query`。
-Worker 到 Host 也使用增量传输，手机端继续使用现有快照与事件协议。
+所有客户端统一调用 `session/attach`，取得 `cursor: {epoch, sequence}` 和
+`view_frame`。之后只通过 `session/event` 推送相同游标、快照和视图增量。
+frame 的 sequence 等于 Host 游标序号，base 指向前一个 frame；序号缺口或 epoch
+改变时重新附着。正常流式输出不查询 Worker，Worker IPC 保留内部增量传输。
+超长逻辑响应使用有序 NDJSON 分块，不因单帧限制静默截断历史。
 文档增量在字段级别发送；例如新 token 不会重复传输未变化的工具列表和运行状态。
 文档字段减少时发送替换标记，客户端会删除旧字段，不把已结束的状态留在界面中。
 Pi Durable 的已提交条目不可变，Worker 重新物化视图时按条目 ID 复用历史边界，避免

@@ -49,6 +49,7 @@ test("real Host supervises job-manager CLI process and wakes a waiting task when
   let refreshedRevAfterAssess = false;
   let proposed = false;
   let wokeByMonitor = false;
+  let lastToolResult;
 
   const model = createServer((req, res) => {
     const chunks = [];
@@ -65,6 +66,7 @@ test("real Host supervises job-manager CLI process and wakes a waiting task when
           if (m) subId = m[1];
         }
         if (msg.role === "tool") {
+          lastToolResult = text;
           try {
             const parsed = JSON.parse(text);
             const payload = parsed?.result ?? parsed;
@@ -77,7 +79,7 @@ test("real Host supervises job-manager CLI process and wakes a waiting task when
             if (typeof payload?.id === "string" && payload.id.startsWith("node_")) nodeId = payload.id;
             if (typeof payload?.job_id === "string" && !jobId) jobId = payload.job_id;
             if (Array.isArray(payload?.artifacts)) {
-              const outArt = payload.artifacts.find(a => String(a?.provenance?.source_path || "").endsWith("out.txt"));
+              const outArt = payload.artifacts.find(a => a.path === "out.txt");
               if (outArt) artId = outArt.artifact_id;
             }
             if (typeof payload?.artifact_id === "string" && payload.artifact_id.startsWith("art_") && resultId) assessArtId = payload.artifact_id;
@@ -329,7 +331,7 @@ qrun.Systemd = LocalRuntime; qrun.Queue = Q; qrun.serve(Path(${JSON.stringify(qr
       }
       await delay(250);
     }
-    assert.ok(finalTask, `Task was not woken to completed by supervised job-manager (step=${step}, taskId=${taskId}, bound=${bound}, nodeId=${nodeId}, jobId=${jobId}, waited=${waited}, saidWait=${saidWait}, artId=${artId}, resultId=${resultId}, assessArtId=${assessArtId}, proposed=${proposed}): ${hostStderr}`);
+    assert.ok(finalTask, `last tool result: ${lastToolResult}\nTask was not woken to completed by supervised job-manager (step=${step}, taskId=${taskId}, bound=${bound}, nodeId=${nodeId}, jobId=${jobId}, waited=${waited}, saidWait=${saidWait}, artId=${artId}, resultId=${resultId}, assessArtId=${assessArtId}, proposed=${proposed}): ${hostStderr}`);
     assert.equal(finalTask.state, "completed");
     assert.equal(wokeByMonitor, true);
 

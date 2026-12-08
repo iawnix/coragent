@@ -177,7 +177,11 @@ async function runStudy(checkpoint) {
       text: 'Run the local midpoint integration example on the three fixed grids, verify convergence, and report the evidence.', mode: 'auto' });
     let captured, taskId;
     if (checkpoint) {
-      for (let tick = 0; tick < 600; tick++) {
+      // This backend-only fixture has no Host event delivery. Its real Task
+      // Controller discovers durable Job completion on the 30-second poll;
+      // allow two polls plus startup time before declaring a lost checkpoint.
+      const checkpointDeadline = Date.now() + 75_000;
+      while (Date.now() < checkpointDeadline) {
         if (fixtureError) throw fixtureError;
         captured = await readFile(join(workspace, 'checkpoint.json'), 'utf8').then(JSON.parse).catch(() => null);
         if (captured) break;
