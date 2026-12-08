@@ -77,7 +77,7 @@ test("real Host supervises job-manager CLI process and wakes a waiting task when
             if (typeof payload?.id === "string" && payload.id.startsWith("node_")) nodeId = payload.id;
             if (typeof payload?.job_id === "string" && !jobId) jobId = payload.job_id;
             if (Array.isArray(payload?.artifacts)) {
-              const outArt = payload.artifacts.find(a => String(a?.provenance?.source_path || "").endsWith("out.txt"));
+              const outArt = payload.artifacts.find(a => String(a?.path || "").endsWith("out.txt"));
               if (outArt) artId = outArt.artifact_id;
             }
             if (typeof payload?.artifact_id === "string" && payload.artifact_id.startsWith("art_") && resultId) assessArtId = payload.artifact_id;

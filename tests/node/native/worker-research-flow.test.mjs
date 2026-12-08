@@ -118,8 +118,8 @@ test("Worker reads installed Skills, runs a Job, publishes a Node result after a
       if (createdResult) nodeId = createdResult.node.id;
       const collected = request.messages.filter(message => message.role === "tool").map(message => {
         try { return JSON.parse(message.content); } catch { return null; }
-      }).find(result => result?.artifacts?.some(artifact => artifact.provenance?.source_path?.endsWith("result.txt")));
-      if (collected) outputArtifact = collected.artifacts.find(artifact => artifact.provenance?.source_path?.endsWith("result.txt")).artifact_id;
+      }).find(result => result?.artifacts?.some(artifact => artifact.path?.endsWith("result.txt")));
+      if (collected) outputArtifact = collected.artifacts.find(artifact => artifact.path?.endsWith("result.txt")).artifact_id;
       const pendingStep = steps[requests.length - 1] || "Unexpected continuation.";
       const step = typeof pendingStep === "function" ? pendingStep() : pendingStep;
       if (step?.name === "job_status") {

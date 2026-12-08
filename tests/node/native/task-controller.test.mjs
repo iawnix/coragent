@@ -891,8 +891,17 @@ for (const quotaBlock of [true, false]) test(`provider quota recovery preserves 
   assert.equal(audit.submission_id, current.execution_recovery.submission_id);
   const resumeWhen = quotaBlock ? "The model provider quota is restored." : "The Gaussian input is corrected.";
   const evidenceRefs = quotaBlock ? ["result_1"] : ["job_2"];
+  if (quotaBlock) {
+    await assert.rejects(
+      env.controller.update({ action: "block", expected_revision: current.revision,
+        block_kind: "execution_failure", reason: "The model provider reports DAILY_LIMIT_EXCEEDED.",
+        resume_when: resumeWhen, evidence_refs: evidenceRefs }, "quota-block-wrong-kind", context),
+      { code: "task_block_kind_invalid" },
+    );
+  }
   const blocked = await env.controller.update({ action: "block", expected_revision: current.revision,
-    block_kind: "execution_failure", reason: quotaBlock ? "The model provider reports DAILY_LIMIT_EXCEEDED." : "Gaussian did not converge.",
+    block_kind: quotaBlock ? "resource_unavailable" : "execution_failure",
+    reason: quotaBlock ? "The model provider reports DAILY_LIMIT_EXCEEDED." : "Gaussian did not converge.",
     resume_when: resumeWhen, evidence_refs: evidenceRefs }, "quota-block", context);
   assert.deepEqual(blocked.block_details, {
     kind: quotaBlock ? "resource_unavailable" : "execution_failure", resume_when: resumeWhen, evidence_refs: evidenceRefs,

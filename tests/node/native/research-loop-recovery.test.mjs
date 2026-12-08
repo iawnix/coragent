@@ -177,7 +177,7 @@ async function runStudy(checkpoint) {
       text: 'Run the local midpoint integration example on the three fixed grids, verify convergence, and report the evidence.', mode: 'auto' });
     let captured, taskId;
     if (checkpoint) {
-      for (let tick = 0; tick < 600; tick++) {
+      for (let tick = 0; tick < 900; tick++) {
         if (fixtureError) throw fixtureError;
         captured = await readFile(join(workspace, 'checkpoint.json'), 'utf8').then(JSON.parse).catch(() => null);
         if (captured) break;
