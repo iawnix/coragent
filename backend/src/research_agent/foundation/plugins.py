@@ -36,7 +36,6 @@ _FORBIDDEN_PASS_ENV = frozenset({
     "PLUGIN_ROOT", "PLUGIN_DATA", "OPENAI_API_KEY", "ANTHROPIC_API_KEY",
     "GEMINI_API_KEY", "GOOGLE_API_KEY", "AZURE_OPENAI_API_KEY",
     "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "GH_TOKEN", "GITHUB_TOKEN",
-    "TRI_AUTH_TOKEN", "TRI_NODE_TOKEN",
 })
 
 
@@ -80,6 +79,13 @@ def validate_plugin_tools(value, root, *, name_pattern=_TOOL_NAME_PATTERN):
         command = tool.get('command')
         if not isinstance(command, list) or not command or any(not isinstance(arg, str) or not arg or '\0' in arg for arg in command):
             raise ValueError("plugin tool command must be a non-empty argv")
+        head = command[0]
+        head_name = PurePosixPath(head).name
+        if not (head in {'{python}', '{node}'} or head.startswith('{plugin}/')
+                or re.fullmatch(r'(?:python(?:\d+(?:\.\d+)?)?|node(?:-\d+)?|nodejs)', head_name)):
+            raise ValueError("plugin tool command[0] must be a verified plugin entrypoint or Python/Node runtime")
+        if any(arg in {'-c', '-e', '--eval', '-p', '--print'} for arg in command[1:]):
+            raise ValueError("plugin tool command cannot use inline code evaluation flags")
         resources = [arg.removeprefix('{plugin}/') for arg in command if arg.startswith('{plugin}/')]
         if not resources:
             raise ValueError("plugin tool command must reference its own verified entrypoint")
@@ -133,19 +139,19 @@ def _walk_regular_files(root: Path) -> list[Path]:
         current = Path(dirpath)
         kept_dirs: list[str] = []
         for name in sorted(dirnames):
-            if name == "__pycache__":
-                continue
             child = current / name
             if child.is_symlink():
                 raise ValueError(f"plugin cannot contain symlink directory: {child.relative_to(root).as_posix()}")
+            if name == "__pycache__":
+                continue
             kept_dirs.append(name)
         dirnames[:] = kept_dirs
         for name in sorted(filenames):
-            if name.endswith((".pyc", ".pyo")):
-                continue
             child = current / name
             if child.is_symlink():
                 raise ValueError(f"plugin cannot contain symlink file: {child.relative_to(root).as_posix()}")
+            if name.endswith((".pyc", ".pyo")):
+                continue
             if not child.is_file():
                 raise ValueError(f"plugin entry is not a regular file: {child.relative_to(root).as_posix()}")
             files.append(child)
@@ -285,6 +291,8 @@ def verify_plugin(pack_root: str | Path, *, verify_resources: bool = True) -> di
                 raise ValueError('invalid plugin ' + kind + ' entry')
             validate_plugin_tools([{'name': identifier, 'description': entry.get('description', identifier),
                 'parameters': {'type': 'object'}, 'effect': 'external_write', **entry}], root, name_pattern=SECTION_NAME_PATTERN)
+            if any(ref.split('.')[0] not in config_sections for ref in entry.get('config_environment', [])):
+                raise ValueError(f'{kind} entry references an undeclared configuration section')
         declarations[kind] = entries
     durable = _string_list(manifest, 'durable')
     for entry in durable:
@@ -469,7 +477,11 @@ def discover_plugin_config_sections(*, package_root=None, install_root=None, plu
 
 def load_verified_module(path: str | Path, expected_sha256: str, module_name: str):
     """Execute exactly the verified source bytes; never consult __pycache__ bytecode."""
+    from research_agent.foundation.io import path_has_symlink
+
     source_path = Path(path)
+    if path_has_symlink(source_path) or not source_path.is_file():
+        raise ValueError(f"verified module must be a physical regular file without symlinks: {source_path}")
     data = source_path.read_bytes()
     if "sha256:" + hashlib.sha256(data).hexdigest() != expected_sha256:
         raise ValueError(f"verified module changed since integrity check: {source_path}")

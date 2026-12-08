@@ -19,9 +19,10 @@ EXTRA_ARG_PATTERN = r"[^\n\r\0]{1,256}"
 _RESERVED_LONG_EXTRA_FLAGS = frozenset({
     "--", "--parsable", "--comment", "--job-name", "--chdir",
     "--output", "--error", "--wrap", "--requeue", "--no-requeue", "--export",
+    "--prolog", "--epilog", "--task-prolog", "--task-epilog", "--get-user-env", "--input",
 })
 _RESERVED_SHORT_EXTRA_FLAGS = frozenset({
-    "-J", "-D", "-o", "-e", "-N", "-v", "-V", "-r", "-m",
+    "-J", "-D", "-o", "-e", "-N", "-v", "-V", "-r", "-m", "-S", "-W", "-d", "-i",
 })
 _SCOPED_JOB_CONFIG = threading.local()
 TIMEOUT_LIMITS = {"connect_timeout_seconds": 300, "command_timeout_seconds": 3600,
@@ -575,7 +576,10 @@ def _validate_extra_args(value):
         if not isinstance(item, str) or not item or len(item) > 256 or any(ch in item for ch in "\n\r\0"):
             raise ValueError("submission.extra_args contains an invalid argument")
         head = item.split("=", 1)[0]
-        if head in _RESERVED_LONG_EXTRA_FLAGS:
+        if head in _RESERVED_LONG_EXTRA_FLAGS or (
+            head.startswith("--") and len(head) >= 4
+            and any(flag.startswith(head) for flag in _RESERVED_LONG_EXTRA_FLAGS if flag != "--")
+        ):
             raise ValueError(f"submission.extra_args cannot override reserved scheduler flag: {head}")
         if any(item == flag or item.startswith(flag) for flag in _RESERVED_SHORT_EXTRA_FLAGS):
             raise ValueError(f"submission.extra_args cannot override reserved scheduler flag: {item[:2]}")

@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { lstatSync, readFileSync } from "node:fs";
+import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { timingSafeEqual } from "node:crypto";
@@ -113,17 +113,32 @@ function readPrivateTokenFile(filePath) {
   if (info.isSymbolicLink() || !info.isFile() || (info.mode & 0o077) !== 0) {
     throw new Error("Gateway --auth-token-file must be a private regular file (0400 or 0600) without symlinks");
   }
+  if (typeof process.getuid === "function" && info.uid !== process.getuid()) {
+    throw new Error("Gateway --auth-token-file must be owned by the current user");
+  }
+  if (realpathSync(target) !== target) {
+    throw new Error("Gateway --auth-token-file path cannot contain symlinks");
+  }
   return readFileSync(target, "utf8").trim();
 }
 
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "::1", "localhost"]);
+
 async function main(args) {
-  const options = { host: "127.0.0.1", port: "8767" };
+  const options = { host: "127.0.0.1", port: "8767", "allow-remote": false };
   for (let index = 0; index < args.length; index++) {
     const key = args[index].replace(/^--/u, "");
+    if (key === "allow-remote") {
+      options["allow-remote"] = true;
+      continue;
+    }
     if (!["connect", "workspace", "session-id", "host", "port", "auth-token-file"].includes(key) || !args[index + 1]) {
       throw new Error(`Unknown gateway option: ${args[index]}`);
     }
     options[key] = args[++index];
+  }
+  if (!LOOPBACK_HOSTS.has(options.host) && !options["allow-remote"]) {
+    throw new Error("Gateway binds loopback hosts only by default; pass --allow-remote explicitly to expose a non-loopback address");
   }
   const authToken = options["auth-token-file"]
     ? readPrivateTokenFile(options["auth-token-file"])

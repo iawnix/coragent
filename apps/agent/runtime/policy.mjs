@@ -48,7 +48,7 @@ export function createPackageSourceReadGuard({
     return {
       block: {
         reason: [
-          "TS package implementation and tests are not usage documentation in the installed research runtime.",
+          "CoRAgent package implementation and tests are not usage documentation in the installed research runtime.",
           "Use the registered tool schema and research_read with an exact ref,",
           "or the listed Skill locations and their references/scripts. Diagnose or change package implementation",
           "from the separate authored checkout, then build and install a validated release.",
@@ -67,11 +67,7 @@ function resolveToolPath(value, cwd) {
 
 function canonicalPath(path) {
   if (!existsSync(path)) return resolve(path);
-  try {
-    return realpathSync.native(path);
-  } catch {
-    return resolve(path);
-  }
+  return realpathSync.native(path);
 }
 
 function isWithin(root, target) {

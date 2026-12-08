@@ -22,15 +22,24 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def options(tmp_path, *extra, packs=('chemical',)):
     # These tests exercise the independent environment maintenance helper.
-    profiles, remaining = [], []
+    profiles, software_roots, condas, verify_targets, remaining = [], [], [], [], []
+    timeout = 180
     iterator = iter(extra)
     for value in iterator:
         if value == '--job-profile': profiles.append(next(iterator))
+        elif value == '--job-software-root': software_roots.append(next(iterator))
+        elif value == '--job-conda': condas.append(next(iterator))
+        elif value == '--verify-job-target': verify_targets.append(next(iterator))
+        elif value == '--job-check-timeout': timeout = int(next(iterator))
         else: remaining.append(value)
     pack_args = [item for pack in packs for item in ('--plugin', pack)]
     args = wizard.parse_args(['--install-root', str(tmp_path/'install'), '--conda-root', str(tmp_path/'conda'),
                               *pack_args, *remaining], use_environment=False)
     args.job_profile = profiles
+    args.job_software_root = software_roots
+    args.job_conda = condas
+    args.verify_job_target = verify_targets
+    args.job_check_timeout = timeout
     return args
 
 
@@ -110,11 +119,12 @@ def test_profile_completes_partial_native_binding_and_rejects_unknown_target(tmp
 
 
 def test_core_installer_rejects_cluster_provisioning_options(tmp_path, monkeypatch):
-    with pytest.raises(ValueError, match='separately'):
+    with pytest.raises(SystemExit) as exc:
         wizard.parse_args(['--job-profile','local/main:chemical.structure'])
+    assert exc.value.code == 2
     monkeypatch.setenv('CORAGENT_JOB_PROFILE','local/main:chemical.render')
-    with pytest.raises(ValueError, match='separately'):
-        wizard.parse_args([])
+    parsed = wizard.parse_args([])
+    assert not hasattr(parsed, 'job_profile')
 
 
 def test_existing_bindings_are_preserved_and_remote_is_not_contacted(tmp_path, monkeypatch):

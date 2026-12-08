@@ -17,11 +17,18 @@ import stat
 
 _CONFIG_ENV_VAR_PATTERN = re.compile(r'^[A-Za-z_][A-Za-z0-9_]{0,63}$')
 _FORBIDDEN_CONFIG_ENV_EXACT = frozenset({
-    'PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'PLUGIN_ROOT', 'PLUGIN_DATA',
+    'PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'SSH_AUTH_SOCK', 'SSH_AGENT_PID',
+    'PLUGIN_ROOT', 'PLUGIN_DATA', 'OPENAI_API_KEY', 'ANTHROPIC_API_KEY',
+    'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'AZURE_OPENAI_API_KEY',
+    'AWS_SECRET_ACCESS_KEY', 'AWS_SESSION_TOKEN', 'GH_TOKEN', 'GITHUB_TOKEN',
     'CORAGENT_CONFIG', 'CORAGENT_CREDENTIALS_FILE', 'CORAGENT_INSTALL_ROOT',
     'CORAGENT_PACKAGE_ROOT', 'CORAGENT_SESSION_PLUGIN_LOCK',
 })
-_FORBIDDEN_CONFIG_ENV_PREFIXES = ('LD_', 'DYLD_', 'PYTHON', 'NODE_', 'PI_', 'CORAGENT_PLUGIN_', 'CORAGENT_INTERNAL_')
+_FORBIDDEN_CONFIG_ENV_PREFIXES = (
+    'LD_', 'DYLD_', 'PYTHON', 'NODE_', 'PI_', 'SSH_', 'AWS_', 'OPENAI_',
+    'ANTHROPIC_', 'GEMINI_', 'GITHUB_', 'GH_',
+    'CORAGENT_PLUGIN_', 'CORAGENT_INTERNAL_', 'CORAGENT_INPUT_PRODUCER_', 'CORAGENT_WEB_',
+)
 
 
 def _is_restricted_config_env(name: str) -> bool:
@@ -135,7 +142,8 @@ def resolve_request(request):
                   'diagnostics': binding['diagnostics'], 'digest': binding['digest'], 'binding_path': str(path)}
     elif request.get('action') == 'environment':
         plugin = verify_plugin(request['root'])
-        if request.get('expected_digest') and plugin['digest'] != request['expected_digest']:
+        expected_digest = request.get('expected_digest')
+        if not isinstance(expected_digest, str) or not expected_digest or plugin['digest'] != expected_digest:
             raise ValueError('plugin revision changed')
         tool = next(t for t in plugin['tools'] if t['name'] == request['tool'])
         result = {}
@@ -154,7 +162,8 @@ def resolve_request(request):
                     result[variable] = os.environ[variable]
     elif request.get('action') == 'mcp_configuration':
         plugin = verify_plugin(request['root'])
-        if request.get('expected_digest') and plugin['digest'] != request['expected_digest']:
+        expected_digest = request.get('expected_digest')
+        if not isinstance(expected_digest, str) or not expected_digest or plugin['digest'] != expected_digest:
             raise ValueError('plugin revision changed')
         section = plugin['mcp_config'].get(request['server'])
         result = {}

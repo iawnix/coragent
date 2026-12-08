@@ -1294,7 +1294,7 @@
             "complete_execution_item",
             "set_execution_limits"
           ],
-          "description": "refine requires source_submission_ids; progress requires evidence_refs; wait requires wait and next_action; block requires reason, block_kind and resume_when; all kinds except missing_user_input also require evidence_refs; propose_completion requires completion; set_research requires research. Send only the fields for the selected action. apply_user_control applies an explicit user pause/resume/cancel instruction with control and source_submission_ids; cancel also requires jobs. correct_execution fixes an incorrect target interpretation using an original task source, execution_intent and reason; it does not authorize a new destination. bind_execution fixes the first calculation destination using the existing task sources; call it before preparation or direct job_start. With no target it resolves the configured default subject to the original user constraints. set_execution_plan also binds an unbound task. Once bound, destination changes still require refine or correct_execution. set_execution_limits adjusts only numeric limits, including for an existing plan; cite new user source_submission_ids and a reason. Null removes a limit. It preserves placements, Jobs and artifacts."
+          "description": "refine requires source_submission_ids; progress requires evidence_refs; wait requires wait and next_action; block requires reason, block_kind and resume_when; all kinds except missing_user_input also require evidence_refs; propose_completion requires completion; set_research requires research. Send only the fields for the selected action. apply_user_control applies an explicit user pause/resume/cancel instruction with control and source_submission_ids; cancel also requires jobs. correct_execution fixes an incorrect target interpretation using an original task source, execution_intent and reason; it does not authorize a new destination. bind_execution fixes the first calculation destination using the existing task sources; call it before preparation or direct job_start. With no target it resolves the configured default subject to the original user constraints. set_execution_plan also binds an unbound task. select_execution_item activates a specific execution_item_id from the current execution plan before preparation or job_start. complete_execution_item marks an execution_item_id complete using owned evidence_refs (or artifact_ids for artifact_integrity mode). Once bound, destination changes still require refine or correct_execution. set_execution_limits adjusts only numeric limits, including for an existing plan; cite new user source_submission_ids and a reason. Null removes a limit. It preserves placements, Jobs and artifacts."
         },
         "reason": {
           "type": "string",
@@ -1375,7 +1375,7 @@
           "minItems": 1,
           "uniqueItems": true,
           "maxItems": 64,
-          "description": "progress or block: existing Result/Artifact references or Jobs owned by this task. Node/note/user references can provide context but do not establish new substantive progress. Job collection receipts are not accepted here; cite the Job or its collected Artifacts. Use owned job_id, Result or Artifact references. job_result_* receipts are not accepted here; use their job_id or collected Artifact references. For block, all kinds except missing_user_input require verified Result, Artifact or owned Job evidence; plans and notes alone are insufficient."
+          "description": "progress, block, or complete_execution_item: existing Result/Artifact references or Jobs owned by this task. Node/note/user references can provide context but do not establish new substantive progress. job_result_* collection receipts are not accepted here; cite the Job ID or its collected Artifact references. For block, all kinds except missing_user_input require verified Result, Artifact or owned Job evidence; plans and notes alone are insufficient."
         },
         "next_action": {
           "type": "string",
@@ -1731,7 +1731,8 @@
         },
         "execution_item_id": {
           "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+          "description": "select_execution_item or complete_execution_item: identifier of the target item in the task's active execution plan."
         },
         "artifact_ids": {
           "type": "array",
@@ -1739,7 +1740,8 @@
             "type": "string",
             "pattern": "^art_[1-9][0-9]*$"
           },
-          "minItems": 1
+          "minItems": 1,
+          "description": "complete_execution_item (artifact_integrity acceptance mode): collected Artifact IDs proving the item's required outputs exist and pass integrity checks."
         },
         "execution_limits": {
           "$ref": "shared.json#/definitions/execution_limits"

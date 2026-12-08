@@ -31,11 +31,9 @@ STORES = 'installation/job-environment-stores.json'
 
 @lru_cache
 def contract(root=ROOT):
-    spec = importlib.util.spec_from_file_location('installation_job_contract',
-        root / 'backend/src/research_agent/jobs/config_contract.py')
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    from research_agent.jobs import config_contract
+
+    return config_contract
 
 
 def digest(value):
@@ -59,19 +57,9 @@ def write_private(path, content):
 
 
 def toml_bytes(document):
-    lines = []
-    def table(path, values):
-        if path:
-            lines.append('[' + '.'.join(json.dumps(key, ensure_ascii=False) for key in path) + ']')
-        for key, value in values.items():
-            if not isinstance(value, dict):
-                lines.append(json.dumps(key, ensure_ascii=False) + ' = ' + json.dumps(value, ensure_ascii=False))
-        lines.append('')
-        for key, value in values.items():
-            if isinstance(value, dict):
-                table((*path, key), value)
-    table((), document)
-    return ('\n'.join(lines) + '\n').encode()
+    from research_agent.configuration.configuration import toml_text
+
+    return toml_text(document).encode('utf-8')
 
 
 def resource(root, relative):

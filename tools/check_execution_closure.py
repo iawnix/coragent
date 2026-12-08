@@ -20,7 +20,8 @@ def source(rel: str) -> Path:
 def main() -> None:
     count = 0
     for entry in [*CATALOG['executors'], *CATALOG['validators']]:
-        source(entry['entry'])
+        if entry.get('entry') is not None:
+            source(entry['entry'])
         for rel, expected in (entry.get('resources') or {}).items():
             if isinstance(expected, dict):
                 rel, expected = expected['path'], expected['sha256']

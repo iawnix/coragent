@@ -97,11 +97,13 @@ def commit_sections(root, **sections):
                     for index, item in enumerate(current)]
         return current
 
+    from research_agent.foundation.secrets import is_secret_key
+
     def redact(value, prefix):
         if isinstance(value, dict):
             for key, item in list(value.items()):
                 name = prefix + '.' + key
-                if isinstance(item, str) and key in {'apiKey', 'password', 'TRI_AUTH_TOKEN', 'TRI_NODE_TOKEN'}:
+                if isinstance(item, str) and isinstance(key, str) and is_secret_key(key):
                     if not item.startswith('credential:'):
                         credentials.setdefault('secrets', {})[name] = item
                         value[key] = 'credential:' + name

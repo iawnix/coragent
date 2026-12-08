@@ -43,7 +43,7 @@ if (socketPath) {
 
 function parseArguments(arguments_) {
   if (arguments_.length !== 2 || arguments_[0] !== "--socket" || !arguments_[1] || !arguments_[1].startsWith("/")) {
-    throw new Error("usage: coragent-host-proxy --socket /absolute/path/to/host.sock");
+    throw new Error("usage: ssh.mjs --socket /absolute/path/to/host.sock");
   }
   if (/[\u0000\n\r]/u.test(arguments_[1])) throw new Error("socket path contains a control character");
   return arguments_[1];

@@ -7,6 +7,7 @@ import { startCoRAgentHost } from "./host/server.mjs";
 import { createCoRAgentHarnessBackend } from "./runtime/backend.mjs";
 
 import { packageRoot } from "./platform/resources.mjs";
+process.umask(0o077);
 const args = process.argv.slice(2);
 const mode = args.shift() || "server";
 if (mode !== "server") throw new Error("Use CoRAgent --workspace for the Pi client; this entrypoint starts the Host.");

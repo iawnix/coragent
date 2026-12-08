@@ -158,7 +158,7 @@ def test_migration_backup_and_rebind_preserve_and_rewrite_plugin_bindings(tmp_pa
 
     # Add an execution.d drop-in and resources.json
     old_layout.execution_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-    (old_layout.execution_dir / "site.toml").write_text("[platforms]\n", encoding="utf-8")
+    (old_layout.execution_dir / "site.toml").write_text("[execution.platforms]\n", encoding="utf-8")
     (old_layout.state / "installation/resources.json").write_text(
         json.dumps({"schema_version": "coragent-managed-resources/1", "instances": {}}) + "\n", encoding="utf-8"
     )
@@ -170,11 +170,12 @@ def test_migration_backup_and_rebind_preserve_and_rewrite_plugin_bindings(tmp_pa
         sess_dir, "sess1", "ws1", install_root=old_root
     )
     surface = {
-        "schema_version": "coragent-session-capabilities/1",
+        "schema_version": "coragent-session-capabilities/2",
         "binding_digest": binding["digest"],
         "tools": [],
         "extensions": [],
         "skills": [],
+        "mcp_contracts": {},
         "unavailable": [],
     }
     cap_record = {**surface, "digest": migration._canonical_json_sha256(surface)}

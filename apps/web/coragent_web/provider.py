@@ -64,7 +64,7 @@ class ProviderClient:
                 text=True,
                 timeout=self.timeout,
                 check=False,
-                env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
+                env={**{k: v for k, v in os.environ.items() if k != "CORAGENT_WEB_AUTH_TOKEN"}, "PYTHONDONTWRITEBYTECODE": "1"},
             )
         except subprocess.TimeoutExpired as error:
             raise ProviderClientError("Research memory provider timed out", retryable=True) from error
@@ -105,7 +105,7 @@ class ProviderClient:
                 text=True,
                 timeout=self.timeout,
                 check=False,
-                env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
+                env={**{k: v for k, v in os.environ.items() if k != "CORAGENT_WEB_AUTH_TOKEN"}, "PYTHONDONTWRITEBYTECODE": "1"},
             )
         except (OSError, subprocess.TimeoutExpired) as error:
             raise ProviderClientError("Research memory provider registration is unavailable", retryable=True) from error

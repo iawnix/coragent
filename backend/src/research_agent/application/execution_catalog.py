@@ -164,11 +164,12 @@ def installed_catalogs(package_root=None, *, plugin_dirs=None, install_root=None
                             if len({check['id'] for check in checks}) != len(checks):
                                 raise ValueError('acceptance_check_duplicate')
                 pending.append({**catalog, 'root': str(root), **({'plugin_id': plugin_id} if plugin_id else {})})
-        except Exception as error:
+        except (OSError, ValueError) as error:
             if strict or plugin_id is None:
                 raise
             if diagnostics is not None:
-                diagnostics.append({'id': plugin_id, 'state': 'unavailable', 'error': 'Invalid execution catalog'})
+                first_line = str(error).splitlines()[0][:200] if str(error) else 'Invalid execution catalog'
+                diagnostics.append({'id': plugin_id, 'state': 'unavailable', 'error': first_line})
             continue
         names.update(group_names)
         for kind in identities:

@@ -82,15 +82,17 @@ export async function loadProductSkills({ packageRoot = installedRoot, installRo
         if (names.has(skill.name)) throw new Error('Duplicate Skill in plugin');
         names.add(skill.name);
       }
-      skills.push(...loaded.skills.map(skill => {
+      for (const skill of loaded.skills) {
         const key = relative(plugin.root, skill.filePath).split(sep).join('/');
         const digest = plugin.resources[key];
         if (!digest) throw new Error(`Plugin skill missing from verified resource manifest: ${key}`);
-        return { ...skill, name: `${plugin.id}/${skill.name}`,
+        const liveDigest = `sha256:${createHash('sha256').update(await readFile(skill.filePath)).digest('hex')}`;
+        if (liveDigest !== digest) throw new Error(`Plugin skill digest mismatch: ${key}`);
+        skills.push({ ...skill, name: `${plugin.id}/${skill.name}`,
           digest,
           plugin_id: plugin.id, plugin_digest: plugin.digest, provenance_schema: 'coragent-skill-provenance/1',
-        };
-      }));
+        });
+      }
       resourceFiles.push(...plugin.resourceFiles);
       plugins.push(plugin);
     } catch (error) { diagnostics.push({ id: plugin.id, state: 'unavailable', error: error.message }); }
