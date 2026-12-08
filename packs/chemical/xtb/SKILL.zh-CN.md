@@ -19,9 +19,11 @@ xTB 适合快速构象精修、固定几何能量筛选、频率与热化学、�
 - `sp` / `opt` / `opt-sp`：单点或几何优化；
 - `hess` / `ohess`：Hessian 频率 + 298.15 K 热化学（ZPE、H、G、虚频数），`ohess` 同步完成优化与频率；
 - `ohess-refine`：单 Job 闭环极小点精修，检测到虚频时自动沿最低虚频本征矢微扰（`--disp-step`，默认 `0.15` Å）并重跑 `--ohess`（最多 `--max-refine` 轮，默认 `2`）；
-- `ts-verify`：单 Job 过渡态验证，运行 `--hess` 核查是否仅 1 个虚频，自动沿该模式正负微扰并并行执行两端 `--ohess`，返回势垒（`ΔE‡`、`ΔG‡`）与端点区分判定。
+- `ts-verify`：单 Job 过渡态验证，运行 `--hess` 核查是否仅 1 个虚频，自动沿该模式正负微扰并并行执行两端 `--ohess`，返回势垒（`ΔE‡`、`ΔG‡`）与端点区分判定；
+- `ts-opt-verify`：单 Job 真驻点 TS 优化 + 闭环验证，通过 P-RFO/Bofill（`--max-ts-steps`、`--hess-recalc`、`--grad-tol`）将候选态收敛为一阶鞍点，再自动完成 `ts-verify` 双侧端点验证；
+- `conformer-screen`：单 Job 多帧 XYZ 构象去重（`--rmsd-threshold`）、并行 `ohess-refine` 与指定温度（`--temperature`，默认 `298.15` K）Boltzmann 加权系综自由能汇总。
 
-主要参数：`--charge`、`--multiplicity`、`--opt-level normal|tight|verytight`、`--solvent <alpb溶剂>`、`--max-refine`、`--disp-step`。
+主要参数：`--charge`、`--multiplicity`、`--opt-level normal|tight|verytight`、`--solvent <alpb溶剂>`、`--max-refine`、`--disp-step`、`--max-ts-steps`、`--grad-tol`、`--rmsd-threshold`、`--max-conformers`、`--temperature`。
 
 ```bash
 "$CORAGENT_PYTHON" -m research_agent.application.executors --config "$CORAGENT_JOB_CONFIG" --executor chemical.xtb --version 1 --input geometry=art_1 --output prepared/xtb.json -- --task ohess-refine --charge 0 --multiplicity 1 --opt-level tight

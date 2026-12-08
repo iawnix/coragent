@@ -59,11 +59,12 @@
         "_shared/path_validation.py": "sha256:9da86b96640ebb969ebc675d09eb91a995b0ac9773af024a64ef0d6528758db2",
         "_shared/reaction_checks.py": "sha256:a8d4b1bd463521213d092a74222c9ff7c2f5802a3dc4d84fb7e14bf770a56191",
         "_shared/science.py": "sha256:6cbee46b539cbfa05e48e657c64bf596a80a86b92fcece59d6fe5cab668bf2a8",
+        "_shared/workflow_ops.py": "sha256:5073079108d5f5f8870695ffc5d293f35813be901845168d99d1edd3ec444adf",
         "_shared/xyz.py": "sha256:40144fd8c30dac3b650a89064b49821f22a90e06f2063e5e27f1a49e3df7b1a9",
-        "cf22d/scripts/cli.py": "sha256:dac9108465e7fe6b4c555f9a7b1113c6e64a38412628fc16dc0274ad965e4699",
+        "cf22d/scripts/cli.py": "sha256:eb8e1800ae47a17a52518d3bd0878b06737732be1cbe38fad2dede221aa6b30c",
         "cf22d/scripts/doctor.py": "sha256:4455e8f7c09390d2575fc3a186170421a8da4d54570556c8565d726c12d5ddb6",
-        "cf22d/scripts/run.py": "sha256:1126b01c6f10bd5ef0cd008a7cc689a14ec9d6c69001b31fe31c4ec65992937c",
-        "cf22d/scripts/runner.py": "sha256:431275e69ab1ecfa4ddf52e81748b4f903fcc08b8ff519c98770236251803e44",
+        "cf22d/scripts/run.py": "sha256:bd74bb8e278cc0248abb23435a16022a620e22fc1ca1e8c5be255f45a89cefdb",
+        "cf22d/scripts/runner.py": "sha256:5846d5aaca297669f613a0018eba92ade1c9e85aba0b86f7a1b94bffd57e3852",
         "cf22d/scripts/settings.py": "sha256:1000334822fc6ad40d16fc4f82d65f7088116478f7562c70f74675d4d7c2d80b"
       },
       "module_paths": [
@@ -126,10 +127,11 @@
         "_shared/path_validation.py": "sha256:9da86b96640ebb969ebc675d09eb91a995b0ac9773af024a64ef0d6528758db2",
         "_shared/reaction_checks.py": "sha256:a8d4b1bd463521213d092a74222c9ff7c2f5802a3dc4d84fb7e14bf770a56191",
         "_shared/science.py": "sha256:6cbee46b539cbfa05e48e657c64bf596a80a86b92fcece59d6fe5cab668bf2a8",
+        "_shared/workflow_ops.py": "sha256:5073079108d5f5f8870695ffc5d293f35813be901845168d99d1edd3ec444adf",
         "_shared/xyz.py": "sha256:40144fd8c30dac3b650a89064b49821f22a90e06f2063e5e27f1a49e3df7b1a9",
-        "xtb/scripts/cli.py": "sha256:7b22e9a6de60c17f4dee080d57eb34373cd2757fb85149270b715a0a6460ede8",
+        "xtb/scripts/cli.py": "sha256:60291738568c6a679b21bd0f5c815f4f477e6141ca2fa3d542607c527d5a81da",
         "xtb/scripts/parser.py": "sha256:ea76d9e7e07fbd01663437069d6bb086f354f9e383108c90ae64c5737af3beef",
-        "xtb/scripts/run.py": "sha256:6f2706913c9f98ca287c7ca17ef639a62b6625ce545daddb272968eed17dc24d"
+        "xtb/scripts/run.py": "sha256:d2518e2f7bfbbee8ad1b5866502fe36b20840662b308c7266a693b18f69da3ba"
       },
       "module_paths": [
         "_shared"
@@ -195,13 +197,14 @@
         "_shared/path_validation.py": "sha256:9da86b96640ebb969ebc675d09eb91a995b0ac9773af024a64ef0d6528758db2",
         "_shared/reaction_checks.py": "sha256:a8d4b1bd463521213d092a74222c9ff7c2f5802a3dc4d84fb7e14bf770a56191",
         "_shared/science.py": "sha256:6cbee46b539cbfa05e48e657c64bf596a80a86b92fcece59d6fe5cab668bf2a8",
+        "_shared/workflow_ops.py": "sha256:5073079108d5f5f8870695ffc5d293f35813be901845168d99d1edd3ec444adf",
         "_shared/xyz.py": "sha256:40144fd8c30dac3b650a89064b49821f22a90e06f2063e5e27f1a49e3df7b1a9",
-        "gaussian/scripts/cli.py": "sha256:b020439cd06a75962e9d75752b65b621264b7897d71ccea2167c49d5e0476bbc",
+        "gaussian/scripts/cli.py": "sha256:22e47e817a423fa772f7c2c5c3f1231621f175828997f56d7484d4c3b99b39d2",
         "gaussian/scripts/gaussian_binding.py": "sha256:e7b2d3dc7e91b8d62bb2647f0e680f4c726a7ea74a7019855b9cac5a7f2e9810",
         "gaussian/scripts/gaussian_cclib.py": "sha256:1381875e1181152fd505f6ff784fe4f60bc138ad43519315b473d840f3c056f3",
         "gaussian/scripts/gaussian_io.py": "sha256:fa7f56d6388bbf10f4d2466368451ba3b8dc384c1005908e40ee08dad020054b",
         "gaussian/scripts/input_job.py": "sha256:f8ee439afed24c2e00ea174d114b2f2997caec8a432f5854ef171be56a5e7eac",
-        "gaussian/scripts/run.py": "sha256:6cb3730d975b8b658dc1bfcb442ee02b19e0802135c156957932339475f05ff3"
+        "gaussian/scripts/run.py": "sha256:bcad2948c47757a8231cef50b5c2b97fdb5ad74c271b75f347de393d0a95af88"
       },
       "module_paths": [
         "_shared"
@@ -280,12 +283,12 @@
         "_shared/reaction_checks.py": "sha256:a8d4b1bd463521213d092a74222c9ff7c2f5802a3dc4d84fb7e14bf770a56191",
         "_shared/science.py": "sha256:6cbee46b539cbfa05e48e657c64bf596a80a86b92fcece59d6fe5cab668bf2a8",
         "_shared/xyz.py": "sha256:40144fd8c30dac3b650a89064b49821f22a90e06f2063e5e27f1a49e3df7b1a9",
-        "gaussian/scripts/cli.py": "sha256:b020439cd06a75962e9d75752b65b621264b7897d71ccea2167c49d5e0476bbc",
+        "gaussian/scripts/cli.py": "sha256:22e47e817a423fa772f7c2c5c3f1231621f175828997f56d7484d4c3b99b39d2",
         "gaussian/scripts/gaussian_binding.py": "sha256:e7b2d3dc7e91b8d62bb2647f0e680f4c726a7ea74a7019855b9cac5a7f2e9810",
         "gaussian/scripts/gaussian_cclib.py": "sha256:1381875e1181152fd505f6ff784fe4f60bc138ad43519315b473d840f3c056f3",
         "gaussian/scripts/gaussian_io.py": "sha256:fa7f56d6388bbf10f4d2466368451ba3b8dc384c1005908e40ee08dad020054b",
         "gaussian/scripts/input_job.py": "sha256:f8ee439afed24c2e00ea174d114b2f2997caec8a432f5854ef171be56a5e7eac",
-        "gaussian/scripts/run.py": "sha256:6cb3730d975b8b658dc1bfcb442ee02b19e0802135c156957932339475f05ff3"
+        "gaussian/scripts/run.py": "sha256:bcad2948c47757a8231cef50b5c2b97fdb5ad74c271b75f347de393d0a95af88"
       },
       "module_paths": [
         "_shared"
@@ -1070,10 +1073,10 @@
         "_shared/reaction_checks.py": "sha256:a8d4b1bd463521213d092a74222c9ff7c2f5802a3dc4d84fb7e14bf770a56191",
         "_shared/science.py": "sha256:6cbee46b539cbfa05e48e657c64bf596a80a86b92fcece59d6fe5cab668bf2a8",
         "_shared/xyz.py": "sha256:40144fd8c30dac3b650a89064b49821f22a90e06f2063e5e27f1a49e3df7b1a9",
-        "cf22d/scripts/cli.py": "sha256:dac9108465e7fe6b4c555f9a7b1113c6e64a38412628fc16dc0274ad965e4699",
+        "cf22d/scripts/cli.py": "sha256:eb8e1800ae47a17a52518d3bd0878b06737732be1cbe38fad2dede221aa6b30c",
         "cf22d/scripts/doctor.py": "sha256:4455e8f7c09390d2575fc3a186170421a8da4d54570556c8565d726c12d5ddb6",
-        "cf22d/scripts/run.py": "sha256:1126b01c6f10bd5ef0cd008a7cc689a14ec9d6c69001b31fe31c4ec65992937c",
-        "cf22d/scripts/runner.py": "sha256:431275e69ab1ecfa4ddf52e81748b4f903fcc08b8ff519c98770236251803e44",
+        "cf22d/scripts/run.py": "sha256:bd74bb8e278cc0248abb23435a16022a620e22fc1ca1e8c5be255f45a89cefdb",
+        "cf22d/scripts/runner.py": "sha256:5846d5aaca297669f613a0018eba92ade1c9e85aba0b86f7a1b94bffd57e3852",
         "cf22d/scripts/settings.py": "sha256:1000334822fc6ad40d16fc4f82d65f7088116478f7562c70f74675d4d7c2d80b"
       },
       "module_paths": [

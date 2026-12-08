@@ -15,7 +15,7 @@ description: 通过 PySCF 绑定运行 CF22D，支持单点、优化、频率、
 
 ## 任务类型
 
-`chemical.cf22d@1` 支持：`sp`（给定几何的能量/梯度）、`opt`（几何优化）、`opt-sp`（优化后单点）、`ts`（初始 Hessian TS 优化）、`freq`（频率）、`thermo`（热量）以及 `opt_freq`、`ts_freq`。极小点用 `opt/opt_freq`，TS 候选用 `ts/ts_freq`，固定几何比较用 `sp`，几何和电子态确定后再做 `freq/thermo`。
+`chemical.cf22d@1` 支持：`sp`（给定几何的能量/梯度）、`opt`（几何优化）、`opt-sp`（优化后单点）、`ts`（初始 Hessian TS 优化）、`freq`（频率）、`thermo`（热量）、`opt_freq`、`ts_freq`，以及单 Job 闭环算子 `opt_freq_refine`（虚频自动位移再优化）与 `ts_verify`（`ts_freq` 后自动沿虚频 `±` 微扰做双侧端点 `opt_freq` 并输出统一 `ts_verification` 势垒）。极小点用 `opt/opt_freq/opt_freq_refine`，TS 候选用 `ts/ts_freq/ts_verify`，固定几何比较用 `sp`，几何和电子态确定后再做 `freq/thermo`。
 
 ## 输入设置
 

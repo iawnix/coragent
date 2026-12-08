@@ -19,9 +19,11 @@ Use xTB for fast conformer refinement, fixed-geometry energy screening, Hessian/
 - `sp` / `opt` / `opt-sp`: single point or optimization;
 - `hess` / `ohess`: Hessian frequencies + 298.15 K thermochemistry (ZPE, H, G, imaginary-mode count), with optional optimization;
 - `ohess-refine`: closed-loop minimum refinement that automatically displaces along the lowest imaginary mode (`--disp-step`, default `0.15` Å) and re-runs `--ohess` up to `--max-refine` cycles (default `2`) in one Job;
-- `ts-verify`: single-Job TS verification that runs `--hess`, checks for exactly 1 imaginary mode, displaces `±disp-step` along that eigenvector, runs `--ohess` on both endpoints in parallel, and reports barriers (`ΔE‡`, `ΔG‡`) and endpoint distinctness.
+- `ts-verify`: single-Job TS verification that runs `--hess`, checks for exactly 1 imaginary mode, displaces `±disp-step` along that eigenvector, runs `--ohess` on both endpoints in parallel, and reports barriers (`ΔE‡`, `ΔG‡`) and endpoint distinctness;
+- `ts-opt-verify`: single-Job P-RFO/Bofill first-order saddle-point optimization (`--max-ts-steps`, `--hess-recalc`, `--grad-tol`) converging a TS candidate to a true stationary saddle followed automatically by `ts-verify` endpoint verification;
+- `conformer-screen`: single-Job multi-frame XYZ conformer deduplication (`--rmsd-threshold`), parallel `ohess-refine`, and Boltzmann-weighted ensemble free energy (`--temperature`, default `298.15` K).
 
-Main options: `--charge`, `--multiplicity`, `--opt-level normal|tight|verytight`, `--solvent <alpb_name>`, `--max-refine`, `--disp-step`.
+Main options: `--charge`, `--multiplicity`, `--opt-level normal|tight|verytight`, `--solvent <alpb_name>`, `--max-refine`, `--disp-step`, `--max-ts-steps`, `--grad-tol`, `--rmsd-threshold`, `--max-conformers`, `--temperature`.
 
 ```bash
 "$CORAGENT_PYTHON" -m research_agent.application.executors --config "$CORAGENT_JOB_CONFIG" --executor chemical.xtb --version 1 --input geometry=art_1 --output prepared/xtb.json -- --task ohess-refine --charge 0 --multiplicity 1 --opt-level tight

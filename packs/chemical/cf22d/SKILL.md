@@ -23,7 +23,9 @@ Use this Skill when CF22D is the chosen electronic method. It translates an XYZ 
 - `ts`: transition-state optimization using the initial-Hessian TS setup;
 - `freq`: frequency analysis at the supplied geometry;
 - `thermo`: thermal quantities from a frequency result;
-- `opt_freq` and `ts_freq`: optimization or TS optimization followed by frequencies.
+- `opt_freq` and `ts_freq`: optimization or TS optimization followed by frequencies;
+- `opt_freq_refine`: closed-loop minimum refinement that displaces along the lowest imaginary mode (`--disp-step`, `--max-refine`) and re-runs `opt_freq` in one Job;
+- `ts_verify`: single-Job TS optimization + frequency + `±` imaginary-mode endpoint `opt_freq` verification reporting unified `ts_verification` barriers (`ΔE‡`, `ΔG‡`) and endpoint RMSD.
 
 Use `opt`/`opt_freq` for minima, `ts`/`ts_freq` for a TS candidate, `sp` for a fixed-geometry comparison, and `freq`/`thermo` after the geometry and state are the intended ones.
 

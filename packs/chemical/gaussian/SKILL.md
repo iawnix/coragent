@@ -15,7 +15,7 @@ Use this Skill when Gaussian is the chosen backend for optimization, single poin
 
 ## Registered adapters
 
-- `chemical.gaussian@1`: XYZ shortcut for `sp`, `opt`, and `opt-sp`.
+- `chemical.gaussian@1`: XYZ shortcut for `sp`, `opt`, `opt-sp`, `opt-freq`, closed-loop `opt-freq-refine` (automatic imaginary-mode displacement & re-opt), and single-Job `ts-irc-verify` (`Opt=(TS,CalcFC) Freq` → forward/reverse IRC → endpoint `Opt Freq` → unified barriers, with optional `--solvent` SMD).
 - `chemical.gaussian-input@1`: complete `.gjf`/`.com` input for QST, TS, frequency, IRC, scans, and Link1 jobs.
 - `chemical.electronic-gaussian@1`: bound-state `sp`/`opt` and electronic evidence.
 - `chemical.state-tracking@1`: state-character tracking from declared electronic inputs.

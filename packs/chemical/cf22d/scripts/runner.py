@@ -202,6 +202,28 @@ def run_pyscf(config: PyscfRunConfig) -> dict[str, Any]:
             )
             import numpy as np
 
+            raw_modes = frequency_analysis.get("norm_mode")
+            if raw_modes is not None:
+                mode_arr = np.asarray(raw_modes)
+                if mode_arr.ndim == 3 and mode_arr.shape[0] == len(frequencies):
+                    modes_payload = {
+                        "schema_version": "pyscf-modes/1",
+                        "modes": [
+                            {
+                                "frequency_cm-1": float(freq),
+                                "displacements": [
+                                    [float(np.real(c)) for c in atom_vec]
+                                    for atom_vec in mode_arr[idx]
+                                ],
+                            }
+                            for idx, freq in enumerate(frequencies)
+                        ],
+                    }
+                    (config.output_dir / "pyscf_modes.json").write_text(
+                        json.dumps(modes_payload, indent=2, sort_keys=True) + "\n",
+                        encoding="utf-8",
+                    )
+
             np.save(config.output_dir / "pyscf_hessian.npy", hessian)
             summary.update(
                 {
@@ -442,11 +464,7 @@ def _run_optimization(
     with _tee_stdout() as captured:
         if transition:
             params["transition"] = True
-            raw_result = mf.Gradients().optimizer(solver="geomeTRIC").kernel(
-                {**params, "maxsteps": config.max_steps}
-            )
-        else:
-            raw_result = optimize(mf, maxsteps=config.max_steps, **params)
+        raw_result = optimize(mf, maxsteps=config.max_steps, **params)
     result_mol, result_evidence = _unwrap_optimization_result(raw_result)
     text_evidence = _parse_optimization_evidence(captured.getvalue())
     if result_evidence["optimization_convergence_evidence_present"] is not True:

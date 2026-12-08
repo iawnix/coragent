@@ -1,13 +1,21 @@
-"""Explicit Gaussian optimization/SP with method and convergence validation."""
-import argparse
+"""Explicit Gaussian opt/SP/opt-freq/refinement/TS-IRC-verify with convergence validation."""
 from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / '_shared'))
 from science import prepare, read_xyz, digest, finish, write_json
-from gaussian_io import write_gjf, parse_log, write_xyz, require_supported_energy
+from workflow_ops import build_ts_verification, displace_geometry
+from gaussian_io import (
+    parse_irc_path,
+    parse_log,
+    parse_normal_modes,
+    require_supported_energy,
+    write_gjf,
+    write_xyz,
+)
 from cli import parse_arguments
 from geometry_safety import assess, require_safe
 
@@ -20,57 +28,257 @@ def validate(summary, task, method, basis):
         raise ValueError('Gaussian output route does not match requested method/basis')
     if not summary['normal_termination'] or summary['error_termination']:
         raise ValueError('Gaussian did not terminate normally')
-    if task == 'opt' and not summary['optimization_completed']:
+    if task in {'opt', 'opt-freq', 'ts-opt-freq'} and not summary['optimization_completed']:
         raise ValueError('Gaussian optimization lacks converged stationary point evidence')
+    if task in {'opt-freq', 'ts-opt-freq'} and not summary.get('frequency_count'):
+        raise ValueError('Gaussian frequency calculation produced no harmonic modes')
     return require_supported_energy(summary)
 
 
-def main():
-    a = parse_arguments(); out = None
+def _route_for(task, args):
+    scrf = f' SCRF=(SMD,Solvent={args.solvent})' if args.solvent else ''
+    if task == 'opt':
+        kw = 'Opt=Tight'
+    elif task == 'sp':
+        kw = 'SP'
+    elif task == 'opt-freq':
+        kw = 'Opt=Tight Freq'
+    elif task == 'ts-opt-freq':
+        kw = 'Opt=(TS,CalcFC,NoEigenTest,Tight) Freq'
+    elif task == 'irc-forward':
+        kw = f'IRC=(CalcFC,Forward,MaxPoints={args.irc_maxpoints})'
+    elif task == 'irc-reverse':
+        kw = f'IRC=(CalcFC,Reverse,MaxPoints={args.irc_maxpoints})'
+    else:
+        raise ValueError(f'unsupported Gaussian step task: {task}')
+    return f'#p {args.method}/{args.basis} {kw} SCF=Tight Int=UltraFine{scrf}'
+
+
+def _run_gaussian_step(step_dir: Path, geometry: Path, task: str, args, executable: str, expected_elements: list[str], result: dict):
+    step_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(geometry, step_dir / 'input.xyz')
+    current_atoms = read_xyz(geometry)
+    safety = assess([atom[0] for atom in current_atoms], [atom[1:] for atom in current_atoms], profile='general')
+    require_safe(safety)
+    result['geometry_safety'] = {'status': 'passed', 'input': safety}
+    route = _route_for(task, args)
+    write_gjf(
+        step_dir / 'input.gjf',
+        f'Skill calculation ({task})',
+        current_atoms,
+        route,
+        args.charge,
+        args.multiplicity,
+        args.threads,
+        f'{args.memory_mb}MB',
+        'wavefunction.chk',
+        [],
+    )
+    with (step_dir / 'input.gjf').open('rb') as source, (step_dir / 'gaussian.out').open('wb') as log:
+        run = subprocess.run([executable], cwd=step_dir, stdin=source, stdout=log, stderr=subprocess.STDOUT)
+    parsed = parse_log(step_dir / 'gaussian.out', expected_route=route)
+    write_json(step_dir / 'parsed.json', parsed)
+    result['last_attempt'] = {
+        'task': task,
+        'step_dir': step_dir.name,
+        'program_returncode': run.returncode,
+        'summary': parsed['summary'],
+        'geometry': None,
+    }
+    if parsed['atoms']:
+        write_xyz(step_dir / 'last_geometry.xyz', parsed['atoms'], 'Last Gaussian geometry; see parsed.json for completion')
+        result['last_attempt']['geometry'] = f'{step_dir.name}/last_geometry.xyz'
+    if run.returncode:
+        raise RuntimeError(f'Gaussian {task} exited {run.returncode}')
+    energy = validate(parsed['summary'], task, args.method, args.basis)
+    out_geom = geometry
+    if task in {'opt', 'opt-freq', 'ts-opt-freq'}:
+        if [x[0] for x in parsed['atoms']] != expected_elements:
+            raise ValueError('optimized geometry missing or atom order changed')
+        out_geom = step_dir / 'geometry.xyz'
+        write_xyz(out_geom, parsed['atoms'], f'Optimized Gaussian geometry ({task}); angstrom')
+    step_rec = {
+        'task': task,
+        'step_dir': step_dir.name,
+        'input_sha256': digest(step_dir / 'input.xyz'),
+        'energy_hartree': energy,
+        'free_energy_hartree': parsed['summary'].get('electronic_plus_thermal_free_energy_hartree'),
+        'geometry_sha256': digest(out_geom),
+        'geometry_safety': safety,
+        'summary': parsed['summary'],
+    }
+    return step_rec, out_geom, parsed
+
+
+def _lowest_imag_mode(log_path: Path, atom_count: int):
+    lines = log_path.read_text(encoding='utf-8', errors='replace').splitlines()
+    modes = parse_normal_modes(lines, atom_count)
+    imag_modes = [m for m in modes if float(m['frequency_cm-1']) < 0.0]
+    if not imag_modes:
+        return None
+    lowest = min(imag_modes, key=lambda m: float(m['frequency_cm-1']))
+    vec = [(float(dx), float(dy), float(dz)) for dx, dy, dz in lowest['displacements']]
+    return float(lowest['frequency_cm-1']), vec
+
+
+def _try_irc_endpoint(step_dir: Path, ts_geom: Path, task: str, args, executable: str, expected_elements: list[str]):
+    step_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(ts_geom, step_dir / 'input.xyz')
+    route = _route_for(task, args)
+    write_gjf(
+        step_dir / 'input.gjf',
+        f'Skill IRC ({task})',
+        read_xyz(ts_geom),
+        route,
+        args.charge,
+        args.multiplicity,
+        args.threads,
+        f'{args.memory_mb}MB',
+        'wavefunction.chk',
+        [],
+    )
+    with (step_dir / 'input.gjf').open('rb') as source, (step_dir / 'gaussian.out').open('wb') as log:
+        run = subprocess.run([executable], cwd=step_dir, stdin=source, stdout=log, stderr=subprocess.STDOUT)
+    lines = (step_dir / 'gaussian.out').read_text(encoding='utf-8', errors='replace').splitlines()
     try:
-        if a.multiplicity < 1 or a.threads < 1 or a.memory_mb < 1: raise ValueError('invalid multiplicity/resources')
-        if not all(re.fullmatch(r'[A-Za-z0-9+*(),._-]+', v) for v in [a.method,a.basis]):
+        irc = parse_irc_path(lines, route)
+        write_json(step_dir / 'irc_path.json', irc)
+    except Exception as exc:
+        return None, {'task': task, 'returncode': run.returncode, 'error': f'{type(exc).__name__}: {exc}', 'point_count': 0}
+    atoms = irc.get('endpoint_atoms') or []
+    if atoms and [a[0] for a in atoms] == expected_elements and irc.get('point_count', 0) >= 1:
+        ep_seed = step_dir / 'irc_endpoint.xyz'
+        write_xyz(ep_seed, atoms, f'Gaussian {task} endpoint (points={irc["point_count"]})')
+        return ep_seed, {
+            'task': task,
+            'returncode': run.returncode,
+            'point_count': irc['point_count'],
+            'stop_reason': irc.get('stop_reason'),
+            'path_complete_marker': irc.get('path_complete_marker'),
+        }
+    return None, {'task': task, 'returncode': run.returncode, 'point_count': irc.get('point_count', 0), 'stop_reason': irc.get('stop_reason')}
+
+
+def main():
+    a = parse_arguments()
+    out = None
+    result = None
+    try:
+        if a.multiplicity < 1 or a.threads < 1 or a.memory_mb < 1:
+            raise ValueError('invalid multiplicity/resources')
+        if not all(re.fullmatch(r'[A-Za-z0-9+*(),._-]+', v) for v in [a.method, a.basis]):
             raise ValueError('method/basis must be single Gaussian route tokens')
         if a.input_gjf:
             from input_job import run_input
             return run_input(a)
-        out, atoms, result=prepare(a,a.method,a.basis)
-        executable=shutil.which(a.executable)
-        if not executable: raise ValueError('configured Gaussian executable unavailable after activation')
-        geometry=out/'input.xyz'
-        for task in (['opt','sp'] if a.task=='opt-sp' else [a.task]):
-            step=out/task; step.mkdir()
-            shutil.copyfile(geometry,step/'input.xyz')
-            current_atoms = read_xyz(geometry)
-            safety = assess([atom[0] for atom in current_atoms],
-                            [atom[1:] for atom in current_atoms], profile='general')
-            require_safe(safety)
-            result['geometry_safety'] = {'status': 'passed', 'input': safety}
-            route=f'#p {a.method}/{a.basis} '+('Opt=Tight' if task=='opt' else 'SP')+' SCF=Tight Int=UltraFine'
-            write_gjf(step/'input.gjf','Skill calculation',read_xyz(geometry),route,a.charge,a.multiplicity,a.threads,f'{a.memory_mb}MB','wavefunction.chk',[])
-            with (step/'input.gjf').open('rb') as source, (step/'gaussian.out').open('wb') as log:
-                run=subprocess.run([executable],cwd=step,stdin=source,stdout=log,stderr=subprocess.STDOUT)
-            parsed=parse_log(step/'gaussian.out',expected_route=route)
-            write_json(step/'parsed.json',parsed)
-            result['last_attempt'] = {'task': task, 'program_returncode': run.returncode,
-                                      'summary': parsed['summary'], 'geometry': None}
-            if parsed['atoms']:
-                write_xyz(step/'last_geometry.xyz', parsed['atoms'], 'Last Gaussian geometry; see parsed.json for completion')
-                result['last_attempt']['geometry'] = f'{task}/last_geometry.xyz'
-            if run.returncode: raise RuntimeError(f'Gaussian {task} exited {run.returncode}')
-            energy=validate(parsed['summary'],task,a.method,a.basis)
-            if task=='opt':
-                if [x[0] for x in parsed['atoms']] != [x[0] for x in atoms]:
-                    raise ValueError('optimized geometry missing or atom order changed')
-                geometry=step/'geometry.xyz'; write_xyz(geometry,parsed['atoms'],'Optimized geometry; angstrom')
-            result['steps'].append({'task':task,'input_sha256':digest(step/'input.xyz'),
-                'energy_hartree':energy,'geometry_sha256':digest(geometry),
-                'geometry_safety': safety, 'summary':parsed['summary']})
-        shutil.copyfile(geometry,out/'geometry.xyz'); finish(out,result,__file__)
+        out, atoms, result = prepare(a, a.method, a.basis)
+        expected_elements = [x[0] for x in atoms]
+        executable = shutil.which(a.executable)
+        if not executable:
+            raise ValueError('configured Gaussian executable unavailable after activation')
+        geometry = out / 'input.xyz'
+
+        if a.task in {'opt', 'sp', 'opt-sp', 'opt-freq'}:
+            seq = ['opt', 'sp'] if a.task == 'opt-sp' else [a.task]
+            for task in seq:
+                rec, geometry, _parsed = _run_gaussian_step(out / task, geometry, task, a, executable, expected_elements, result)
+                result['steps'].append(rec)
+
+        elif a.task == 'opt-freq-refine':
+            cur_dir = out / 'opt_freq_0'
+            rec, geometry, _parsed = _run_gaussian_step(cur_dir, geometry, 'opt-freq', a, executable, expected_elements, result)
+            result['steps'].append(rec)
+            initial_imag = list(rec['summary'].get('imaginary_frequencies_cm-1') or [])
+            attempts = 0
+            while (rec['summary'].get('imaginary_frequency_count') or 0) > 0 and attempts < a.max_refine:
+                mode_info = _lowest_imag_mode(cur_dir / 'gaussian.out', len(expected_elements))
+                if mode_info is None:
+                    break
+                attempts += 1
+                lowest_freq, vec = mode_info
+                sign = 1.0 if attempts % 2 == 1 else -1.0
+                disp_path = out / f'displaced_{attempts}.xyz'
+                write_xyz(disp_path, displace_geometry(read_xyz(geometry), vec, a.disp_step, sign=sign), f'displaced {lowest_freq:.2f} cm-1 sign={sign:+.0f}')
+                cur_dir = out / f'opt_freq_refine_{attempts}'
+                rec, geometry, _parsed = _run_gaussian_step(cur_dir, disp_path, 'opt-freq', a, executable, expected_elements, result)
+                result['steps'].append(rec)
+            final_imag = list(rec['summary'].get('imaginary_frequencies_cm-1') or [])
+            result['refinement'] = {
+                'attempts': attempts,
+                'eliminated': len(final_imag) == 0,
+                'initial_imaginary_cm-1': initial_imag,
+                'final_imaginary_cm-1': final_imag,
+            }
+
+        elif a.task == 'ts-irc-verify':
+            ts_dir = out / 'ts_opt_freq'
+            ts_rec, ts_geom, _ts_parsed = _run_gaussian_step(ts_dir, geometry, 'ts-opt-freq', a, executable, expected_elements, result)
+            result['steps'].append(ts_rec)
+            shutil.copyfile(ts_geom, out / 'ts_opt.xyz')
+            geometry = ts_geom
+            imag = list(ts_rec['summary'].get('imaginary_frequencies_cm-1') or [])
+            if len(imag) != 1:
+                result['ts_verification'] = build_ts_verification(
+                    ts_energy=ts_rec['energy_hartree'],
+                    ts_free_energy=ts_rec['free_energy_hartree'],
+                    imag_freqs=imag,
+                    endpoint_source='none',
+                )
+            else:
+                fwd_seed, fwd_info = _try_irc_endpoint(out / 'irc_forward', ts_geom, 'irc-forward', a, executable, expected_elements)
+                rev_seed, rev_info = _try_irc_endpoint(out / 'irc_reverse', ts_geom, 'irc-reverse', a, executable, expected_elements)
+                endpoint_source = 'irc'
+                if fwd_seed is None or rev_seed is None:
+                    mode_info = _lowest_imag_mode(ts_dir / 'gaussian.out', len(expected_elements))
+                    if mode_info is not None:
+                        ts_freq, vec = mode_info
+                        ts_atoms = read_xyz(ts_geom)
+                        if fwd_seed is None:
+                            fwd_seed = out / 'ts_plus_seed.xyz'
+                            write_xyz(fwd_seed, displace_geometry(ts_atoms, vec, a.disp_step, sign=+1.0), f'TS +disp ({ts_freq:.2f} cm-1)')
+                        if rev_seed is None:
+                            rev_seed = out / 'ts_minus_seed.xyz'
+                            write_xyz(rev_seed, displace_geometry(ts_atoms, vec, a.disp_step, sign=-1.0), f'TS -disp ({ts_freq:.2f} cm-1)')
+                        endpoint_source = 'mode_displacement_fallback'
+                if fwd_seed is not None and rev_seed is not None:
+                    plus_rec, plus_geom, _ = _run_gaussian_step(out / 'endpoint_plus', fwd_seed, 'opt-freq', a, executable, expected_elements, result)
+                    minus_rec, minus_geom, _ = _run_gaussian_step(out / 'endpoint_minus', rev_seed, 'opt-freq', a, executable, expected_elements, result)
+                    result['steps'].extend([plus_rec, minus_rec])
+                    shutil.copyfile(plus_geom, out / 'endpoint_plus.xyz')
+                    shutil.copyfile(minus_geom, out / 'endpoint_minus.xyz')
+                    result['ts_verification'] = build_ts_verification(
+                        ts_energy=ts_rec['energy_hartree'],
+                        ts_free_energy=ts_rec['free_energy_hartree'],
+                        imag_freqs=imag,
+                        plus_energy=plus_rec['energy_hartree'],
+                        plus_free_energy=plus_rec['free_energy_hartree'],
+                        plus_imag_count=plus_rec['summary'].get('imaginary_frequency_count'),
+                        minus_energy=minus_rec['energy_hartree'],
+                        minus_free_energy=minus_rec['free_energy_hartree'],
+                        minus_imag_count=minus_rec['summary'].get('imaginary_frequency_count'),
+                        plus_atoms=read_xyz(plus_geom),
+                        minus_atoms=read_xyz(minus_geom),
+                        endpoint_source=endpoint_source,
+                        extra={'irc_forward': fwd_info, 'irc_reverse': rev_info},
+                    )
+                else:
+                    result['ts_verification'] = build_ts_verification(
+                        ts_energy=ts_rec['energy_hartree'],
+                        ts_free_energy=ts_rec['free_energy_hartree'],
+                        imag_freqs=imag,
+                        endpoint_source='unavailable',
+                        extra={'irc_forward': fwd_info, 'irc_reverse': rev_info},
+                    )
+
+        shutil.copyfile(geometry, out / 'geometry.xyz')
+        finish(out, result, __file__)
         return 0
     except Exception as exc:
-        if out is not None: finish(out,result,__file__,exc)
-        print(f'{type(exc).__name__}: {exc}',file=sys.stderr); return 1
+        if out is not None and result is not None:
+            finish(out, result, __file__, exc)
+        print(f'{type(exc).__name__}: {exc}', file=sys.stderr)
+        return 1
 
 
-if __name__=='__main__': raise SystemExit(main())
+if __name__ == '__main__':
+    raise SystemExit(main())
