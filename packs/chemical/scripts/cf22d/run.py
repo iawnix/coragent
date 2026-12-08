@@ -11,13 +11,17 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_shared"))
 from science import prepare, digest, finite_energy, finish, read_xyz
+from geometry_safety import assess, require_safe
 from workflow_ops import build_ts_verification, displace_geometry, write_xyz
 
 from runner import build_config, run_pyscf
 from cli import build_parser, parse_arguments
 
 
-def _run_pyscf_step(args, step_dir: Path, geometry: Path, task: str, expected_elements: list[str]):
+def _run_pyscf_step(args, step_dir: Path, geometry: Path, task: str, expected_elements: list[str], *, safety_profile: str = "general"):
+    current_atoms = read_xyz(geometry)
+    safety = assess([atom[0] for atom in current_atoms], [atom[1:] for atom in current_atoms], profile=safety_profile)
+    require_safe(safety)
     args.task = task
     config = replace(build_config(args), xyz=geometry, output_dir=step_dir, keep_scratch=False)
     config.output_dir.mkdir(parents=True, exist_ok=True)
@@ -43,19 +47,20 @@ def _run_pyscf_step(args, step_dir: Path, geometry: Path, task: str, expected_el
         "energy_hartree": finite_energy(summary["electronic_energy_hartree"]),
         "free_energy_hartree": summary.get("gibbs_hartree"),
         "geometry_sha256": digest(next_geometry),
+        "geometry_safety": safety,
         "summary": summary,
         "program_version": value["pyscf_version"],
     }
     return step_record, next_geometry
 
 
-def _lowest_imag_mode(step_dir: Path, threshold: float):
+def _lowest_imag_mode(step_dir: Path):
     modes_path = step_dir / "pyscf_modes.json"
     if not modes_path.is_file():
         return None
     payload = json.loads(modes_path.read_text(encoding="utf-8"))
     modes = payload.get("modes") or []
-    imag = [m for m in modes if float(m["frequency_cm-1"]) < threshold]
+    imag = [m for m in modes if float(m["frequency_cm-1"]) < 0.0]
     if not imag:
         return None
     lowest = min(imag, key=lambda m: float(m["frequency_cm-1"]))
@@ -85,9 +90,9 @@ def main(argv: list[str] | None = None) -> int:
             initial_imag = list(rec["summary"].get("imaginary_frequencies_cm-1") or [])
             attempts = 0
             while (rec["summary"].get("imaginary_frequency_count") or 0) > 0 and attempts < args.max_refine:
-                mode_info = _lowest_imag_mode(cur_dir, args.imaginary_threshold_cm)
+                mode_info = _lowest_imag_mode(cur_dir)
                 if mode_info is None:
-                    break
+                    raise RuntimeError("CF22D reported imaginary frequencies but pyscf_modes.json normal modes could not be parsed")
                 attempts += 1
                 lowest_freq, vec = mode_info
                 sign = 1.0 if attempts % 2 == 1 else -1.0
@@ -104,13 +109,14 @@ def main(argv: list[str] | None = None) -> int:
             result["refinement"] = {
                 "attempts": attempts,
                 "eliminated": len(final_imag) == 0,
+                "outcome_status": "verified_minimum" if len(final_imag) == 0 else "uneliminated_imaginary_mode",
                 "initial_imaginary_cm-1": initial_imag,
                 "final_imaginary_cm-1": final_imag,
             }
 
         elif original_task == "ts_verify":
             ts_dir = out / "ts_freq"
-            ts_rec, ts_geom = _run_pyscf_step(args, ts_dir, geometry, "ts_freq", expected_elements)
+            ts_rec, ts_geom = _run_pyscf_step(args, ts_dir, geometry, "ts_freq", expected_elements, safety_profile="ts_candidate")
             result["steps"].append(ts_rec)
             shutil.copyfile(ts_geom, out / "ts_opt.xyz")
             geometry = ts_geom
@@ -121,42 +127,37 @@ def main(argv: list[str] | None = None) -> int:
                     ts_free_energy=ts_rec["free_energy_hartree"],
                     imag_freqs=imag,
                     endpoint_source="mode_displacement",
+                    extra={"outcome_status": "not_first_order_saddle"},
                 )
             else:
-                mode_info = _lowest_imag_mode(ts_dir, args.imaginary_threshold_cm)
+                mode_info = _lowest_imag_mode(ts_dir)
                 if mode_info is None:
-                    result["ts_verification"] = build_ts_verification(
-                        ts_energy=ts_rec["energy_hartree"],
-                        ts_free_energy=ts_rec["free_energy_hartree"],
-                        imag_freqs=imag,
-                        endpoint_source="mode_displacement",
-                    )
-                else:
-                    ts_freq, vec = mode_info
-                    ts_atoms = read_xyz(ts_geom)
-                    plus_seed = out / "ts_plus_seed.xyz"
-                    minus_seed = out / "ts_minus_seed.xyz"
-                    write_xyz(plus_seed, displace_geometry(ts_atoms, vec, args.disp_step, sign=+1.0), f"TS +disp ({ts_freq:.2f} cm-1)")
-                    write_xyz(minus_seed, displace_geometry(ts_atoms, vec, args.disp_step, sign=-1.0), f"TS -disp ({ts_freq:.2f} cm-1)")
-                    plus_rec, plus_geom = _run_pyscf_step(args, out / "endpoint_plus", plus_seed, "opt_freq", expected_elements)
-                    minus_rec, minus_geom = _run_pyscf_step(args, out / "endpoint_minus", minus_seed, "opt_freq", expected_elements)
-                    result["steps"].extend([plus_rec, minus_rec])
-                    shutil.copyfile(plus_geom, out / "endpoint_plus.xyz")
-                    shutil.copyfile(minus_geom, out / "endpoint_minus.xyz")
-                    result["ts_verification"] = build_ts_verification(
-                        ts_energy=ts_rec["energy_hartree"],
-                        ts_free_energy=ts_rec["free_energy_hartree"],
-                        imag_freqs=imag,
-                        plus_energy=plus_rec["energy_hartree"],
-                        plus_free_energy=plus_rec["free_energy_hartree"],
-                        plus_imag_count=plus_rec["summary"].get("imaginary_frequency_count"),
-                        minus_energy=minus_rec["energy_hartree"],
-                        minus_free_energy=minus_rec["free_energy_hartree"],
-                        minus_imag_count=minus_rec["summary"].get("imaginary_frequency_count"),
-                        plus_atoms=read_xyz(plus_geom),
-                        minus_atoms=read_xyz(minus_geom),
-                        endpoint_source="mode_displacement",
-                    )
+                    raise RuntimeError("CF22D reported a single TS imaginary mode but pyscf_modes.json normal modes could not be parsed")
+                ts_freq, vec = mode_info
+                ts_atoms = read_xyz(ts_geom)
+                plus_seed = out / "ts_plus_seed.xyz"
+                minus_seed = out / "ts_minus_seed.xyz"
+                write_xyz(plus_seed, displace_geometry(ts_atoms, vec, args.disp_step, sign=+1.0), f"TS +disp ({ts_freq:.2f} cm-1)")
+                write_xyz(minus_seed, displace_geometry(ts_atoms, vec, args.disp_step, sign=-1.0), f"TS -disp ({ts_freq:.2f} cm-1)")
+                plus_rec, plus_geom = _run_pyscf_step(args, out / "endpoint_plus", plus_seed, "opt_freq", expected_elements)
+                minus_rec, minus_geom = _run_pyscf_step(args, out / "endpoint_minus", minus_seed, "opt_freq", expected_elements)
+                result["steps"].extend([plus_rec, minus_rec])
+                shutil.copyfile(plus_geom, out / "endpoint_plus.xyz")
+                shutil.copyfile(minus_geom, out / "endpoint_minus.xyz")
+                result["ts_verification"] = build_ts_verification(
+                    ts_energy=ts_rec["energy_hartree"],
+                    ts_free_energy=ts_rec["free_energy_hartree"],
+                    imag_freqs=imag,
+                    plus_energy=plus_rec["energy_hartree"],
+                    plus_free_energy=plus_rec["free_energy_hartree"],
+                    plus_imag_count=plus_rec["summary"].get("imaginary_frequency_count"),
+                    minus_energy=minus_rec["energy_hartree"],
+                    minus_free_energy=minus_rec["free_energy_hartree"],
+                    minus_imag_count=minus_rec["summary"].get("imaginary_frequency_count"),
+                    plus_atoms=read_xyz(plus_geom),
+                    minus_atoms=read_xyz(minus_geom),
+                    endpoint_source="mode_displacement",
+                )
 
         shutil.copyfile(geometry, out / "geometry.xyz")
         finish(out, result, __file__)

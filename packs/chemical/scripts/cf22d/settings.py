@@ -442,9 +442,7 @@ __all__ = [
     "PYSCF_ARTIFACTS",
     "PYSCF_REQUIRED_ARTIFACTS",
     "PYSCF_TASK_TYPES",
-    "PyscfBackend",
     "normalize_pyscf_settings",
     "parse_pyscf_artifacts",
-    "prepare_pyscf",
     "write_pyscf_parse_artifacts",
 ]

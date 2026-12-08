@@ -1,5 +1,7 @@
 """Pure argument contract shared by request preparation and execution."""
 import argparse
+import math
+import re
 
 
 def parse_arguments(argv=None):
@@ -30,13 +32,15 @@ def parse_arguments(argv=None):
     p.add_argument('--temperature', type=float, default=298.15, help='temperature in K for Boltzmann ensemble weighting')
     a = p.parse_args(argv)
     if a.multiplicity < 1: p.error("multiplicity must be positive")
+    if a.solvent is not None and not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9,._-]*', a.solvent):
+        p.error("solvent must be a simple alphanumeric ALPB name without leading '-'")
     if a.max_refine < 0 or a.max_refine > 5: p.error("max-refine must be between 0 and 5")
-    if a.disp_step < 0.02 or a.disp_step > 0.5: p.error("disp-step must be between 0.02 and 0.5")
+    if not math.isfinite(a.disp_step) or a.disp_step < 0.02 or a.disp_step > 0.5: p.error("disp-step must be between 0.02 and 0.5")
     if a.max_ts_steps < 1 or a.max_ts_steps > 100: p.error("max-ts-steps must be between 1 and 100")
     if a.hess_recalc < 1 or a.hess_recalc > 20: p.error("hess-recalc must be between 1 and 20")
-    if a.grad_tol <= 0 or a.grad_tol > 0.1: p.error("grad-tol must be in (0, 0.1]")
-    if a.max_step_bohr < 0.02 or a.max_step_bohr > 0.5: p.error("max-step-bohr must be between 0.02 and 0.5")
-    if a.rmsd_threshold < 0: p.error("rmsd-threshold must be non-negative")
+    if not math.isfinite(a.grad_tol) or a.grad_tol <= 0 or a.grad_tol > 0.1: p.error("grad-tol must be in (0, 0.1]")
+    if not math.isfinite(a.max_step_bohr) or a.max_step_bohr < 0.02 or a.max_step_bohr > 0.5: p.error("max-step-bohr must be between 0.02 and 0.5")
+    if not math.isfinite(a.rmsd_threshold) or a.rmsd_threshold < 0: p.error("rmsd-threshold must be non-negative")
     if a.max_conformers < 1 or a.max_conformers > 64: p.error("max-conformers must be between 1 and 64")
-    if a.temperature <= 0: p.error("temperature must be positive")
+    if not math.isfinite(a.temperature) or a.temperature <= 0: p.error("temperature must be a positive finite number")
     return a

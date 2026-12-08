@@ -50,6 +50,14 @@ def parse_xtb_artifacts(
     method = _last_group(text, r"Hamiltonian\s+([A-Za-z0-9-]+)")
     scc_applicable = not _is_gfnff(method)
     presence = {name: name in artifacts and artifacts[name].is_file() for name in sorted(required)}
+    scc_failed = bool(
+        re.search(
+            r"SCC did not converge|FAILED TO CONVERGE|abnormal termination of xtb|Runtime exception",
+            text,
+            re.IGNORECASE,
+        )
+    )
+    scc_ok = ("convergence criteria satisfied after" in text) and not scc_failed
     summary: dict[str, Any] = {
         "backend": "xtb",
         "task_type": task_type,
@@ -58,11 +66,10 @@ def parse_xtb_artifacts(
         "method": method,
         "charge": _last_int(text, r"net charge\s+(-?\d+)"),
         "unpaired_electrons": _last_int(text, r"unpaired electrons\s+(\d+)"),
-        "execution_completed": "* finished run on" in text,
+        "solvent": _last_group(text, r"(?:solvent|ALPB|GBSA)\s*[:=]\s*([A-Za-z0-9,._-]+)"),
+        "execution_completed": ("* finished run on" in text) and not scc_failed,
         "scc_convergence_applicable": scc_applicable,
-        "scc_converged": (
-            "convergence criteria satisfied after" in text if scc_applicable else None
-        ),
+        "scc_converged": scc_ok if scc_applicable else None,
         "scc_iterations": (
             _last_int(text, r"convergence criteria satisfied after\s+(\d+)\s+iterations")
             if scc_applicable

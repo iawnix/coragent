@@ -3,8 +3,10 @@ from pathlib import Path
 import hashlib
 import json
 import math
+import os
 import shutil
 import sys
+import tempfile
 from xyz import read_xyz, validate_electronic_state
 
 
@@ -15,9 +17,18 @@ def digest(path):
 def write_json(path, value):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(path.suffix + '.tmp')
-    temporary.write_text(json.dumps(value, indent=2, ensure_ascii=False, allow_nan=False) + '\n')
-    temporary.replace(path)
+    fd, tmp_name = tempfile.mkstemp(prefix='.coragent-', suffix='.tmp', dir=str(path.parent))
+    try:
+        os.chmod(fd, 0o600)
+        with os.fdopen(fd, 'w', encoding='utf-8') as handle:
+            handle.write(json.dumps(value, indent=2, ensure_ascii=False, allow_nan=False) + '\n')
+        os.replace(tmp_name, path)
+    except BaseException:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
 
 
 def finite_energy(value):
@@ -27,7 +38,10 @@ def finite_energy(value):
 
 
 def prepare(args, method, basis=None):
-    source = Path(args.xyz).resolve()
+    raw_source = Path(args.xyz)
+    if raw_source.is_symlink() or not raw_source.is_file():
+        raise ValueError(f'XYZ input must be a regular file (not a symbolic link): {args.xyz}')
+    source = raw_source.resolve()
     atoms = read_xyz(source)
     validate_electronic_state(atoms, args.charge, args.multiplicity)
     out = Path(args.output_dir).resolve()
@@ -40,8 +54,11 @@ def prepare(args, method, basis=None):
 
 
 def new_result(args, method, basis, source):
+    solvent = getattr(args, 'solvent', None)
     return {'schema_version': 'science-result/2', 'method': method, 'basis': basis,
-            'charge': args.charge, 'multiplicity': args.multiplicity, 'input_sha256': digest(source),
+            'charge': args.charge, 'multiplicity': args.multiplicity,
+            **({'solvent': solvent} if solvent else {}),
+            'input_sha256': digest(source),
             'geometry_unit': 'angstrom', 'energy_unit': 'hartree', 'steps': [],
             'checks_passed': False, 'scientific_validation': 'not_assessed'}
 

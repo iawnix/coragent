@@ -157,7 +157,7 @@ elif "--hess" in args:
     )
     print(f"* xtb version 6.7.1\\nHamiltonian GFN2-xTB\\nconvergence criteria satisfied after 3 iterations\\n:: total energy {e_val:.12f} Eh\\n:: total free energy {e_val + 0.01:.12f} Eh\\nimaginary freq.: -500.00 cm^-1\\n* finished run on 2026\\nnormal termination of xtb\\n")
 elif "--ohess" in args:
-    cwd = Path.cwd().name
+    cwd = str(Path.cwd())
     if "endpoint_plus" in cwd or "conf_000" in cwd:
         e_opt, g_opt, z2 = -1.03, -1.02, 1.35
     else:
@@ -254,11 +254,18 @@ def freq_block(f1):
 
 if "IRC=(" in route:
     direction = "FORWARD" if "Forward" in route else "REVERSE"
+    z_mid = 1.25 if direction == "FORWARD" else 0.88
     z_end = 1.45 if direction == "FORWARD" else 0.72
     print(f" --------------------------------------------------\\n {route}\\n --------------------------------------------------")
     print(geom_block(1.05))
-    print(f" SCF Done:  E(RHF) =  -1.120000000     A.U.")
+    print(f" SCF Done:  E(RHF) =  -1.095000000     A.U.")
     print(f" Point Number:   1          Path Number:   1")
+    print(" CURRENT STRUCTURE (Angstroms)\\n"
+          "     1     1   0.000000   0.000000   0.000000\\n"
+          f"     2     1   0.000000   0.000000   {z_mid:.6f}")
+    print(f" NET REACTION COORDINATE UP TO THIS POINT =    0.12000")
+    print(f" SCF Done:  E(RHF) =  -1.120000000     A.U.")
+    print(f" Point Number:   2          Path Number:   1")
     print(" CURRENT STRUCTURE (Angstroms)\\n"
           "     1     1   0.000000   0.000000   0.000000\\n"
           f"     2     1   0.000000   0.000000   {z_end:.6f}")

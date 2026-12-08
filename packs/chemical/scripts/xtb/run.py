@@ -10,6 +10,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / '_shared'))
 from science import prepare, new_result, read_xyz, digest, finite_energy, finish, write_json
 from xyz import validate_electronic_state
+from geometry_safety import assess, require_safe
 from workflow_ops import (
     BOHR_TO_ANGSTROM,
     bofill_update,
@@ -19,6 +20,7 @@ from workflow_ops import (
     displace_geometry,
     prfo_step,
     read_xyz_ensemble,
+    rmsd_atoms,
     write_xyz,
     write_xyz_ensemble,
 )
@@ -26,11 +28,15 @@ from parser import parse_xtb_artifacts
 from cli import parse_arguments
 
 
-def validate(summary, parser_task):
+def validate(summary, parser_task, *, expected_charge=None, expected_uhf=None):
     if str(summary.get('method', '')).upper().replace('-', '') != 'GFN2XTB':
         raise ValueError('output does not identify GFN2-xTB')
     if not summary['execution_completed'] or not summary['scc_converged'] or summary['missing_artifacts']:
         raise ValueError('xTB did not terminate with converged SCC and required outputs')
+    if expected_charge is not None and summary.get('charge') is not None and summary['charge'] != expected_charge:
+        raise ValueError(f"xTB net charge mismatch: expected {expected_charge}, got {summary['charge']}")
+    if expected_uhf is not None and summary.get('unpaired_electrons') is not None and summary['unpaired_electrons'] != expected_uhf:
+        raise ValueError(f"xTB unpaired electrons mismatch: expected {expected_uhf}, got {summary['unpaired_electrons']}")
     if parser_task in {'opt', 'opt_freq'} and not summary['optimization_converged']:
         raise ValueError('xTB optimization did not converge')
     return finite_energy(summary['total_energy_hartree'])
@@ -114,12 +120,21 @@ def run_xtb_step(
     executable: str,
     expected_elements: list[str],
     parallel_cpus: int | None = None,
+    *,
+    safety_profile: str = 'general',
 ) -> tuple[dict, Path]:
     step_dir.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(geometry, step_dir / 'input.xyz')
+    current_atoms = read_xyz(step_dir / 'input.xyz')
+    safety = assess([atom[0] for atom in current_atoms], [atom[1:] for atom in current_atoms], profile=safety_profile)
+    require_safe(safety)
     command = [executable, 'input.xyz', '--gfn', '2', '--chrg', str(args.charge), '--uhf', str(args.multiplicity - 1)]
     if args.solvent:
         command += ['--alpb', args.solvent]
+    if abs(getattr(args, 'temperature', 298.15) - 298.15) > 1e-6 and mode in {'hess', 'ohess'}:
+        xcontrol = step_dir / 'xcontrol'
+        xcontrol.write_text(f"$thermo\n   temp={args.temperature:.4f}\n$end\n", encoding='utf-8')
+        command += ['--input', 'xcontrol']
     cpus = parallel_cpus if parallel_cpus is not None else (int(os.environ['CORAGENT_JOB_CPUS']) if os.environ.get('CORAGENT_JOB_CPUS') else None)
     if cpus and cpus > 0:
         command += ['--parallel', str(cpus)]
@@ -148,7 +163,12 @@ def run_xtb_step(
         raise RuntimeError(f'xTB {mode} exited {run.returncode}')
     parsed = parse_xtb_artifacts(parser_task, {p.name: p for p in step_dir.iterdir() if p.is_file()})
     write_json(step_dir / 'parsed.json', parsed)
-    energy = validate(parsed['summary'], parser_task)
+    energy = validate(
+        parsed['summary'],
+        parser_task,
+        expected_charge=args.charge,
+        expected_uhf=args.multiplicity - 1,
+    )
     out_geom = step_dir / 'xtbopt.xyz' if parser_task in {'opt', 'opt_freq'} else step_dir / 'input.xyz'
     if parser_task in {'opt', 'opt_freq'}:
         if [x[0] for x in read_xyz(out_geom)] != expected_elements:
@@ -160,6 +180,7 @@ def run_xtb_step(
         'energy_hartree': energy,
         'free_energy_hartree': parsed['summary'].get('total_free_energy_hartree'),
         'geometry_sha256': digest(out_geom),
+        'geometry_safety': safety,
         'summary': parsed['summary'],
     }
     return step_record, out_geom
@@ -176,7 +197,7 @@ def _run_ohess_refine(base_dir: Path, seed_geom: Path, args, executable: str, ex
         modes = parse_g98_modes(cur_step_dir / 'g98.out', len(expected_elements))
         imag_modes = [m for m in modes if m[0] < 0.0]
         if not imag_modes:
-            break
+            raise RuntimeError('xTB reported imaginary frequencies but g98.out normal modes could not be parsed')
         attempts += 1
         lowest_freq, vec = min(imag_modes, key=lambda item: item[0])
         cur_atoms = read_xyz(geometry)
@@ -191,6 +212,7 @@ def _run_ohess_refine(base_dir: Path, seed_geom: Path, args, executable: str, ex
     refinement = {
         'attempts': attempts,
         'eliminated': len(final_imag) == 0,
+        'outcome_status': 'verified_minimum' if len(final_imag) == 0 else 'uneliminated_imaginary_mode',
         'initial_imaginary_cm-1': initial_imag,
         'final_imaginary_cm-1': final_imag,
     }
@@ -200,7 +222,7 @@ def _run_ohess_refine(base_dir: Path, seed_geom: Path, args, executable: str, ex
 def _run_ts_verify_from_geometry(out: Path, geometry: Path, args, executable: str, expected_elements: list[str], *, ts_dir_name: str = 'ts_hess'):
     steps = []
     ts_dir = out / ts_dir_name
-    ts_rec, geometry = run_xtb_step(ts_dir, geometry, 'hess', args, executable, expected_elements)
+    ts_rec, geometry = run_xtb_step(ts_dir, geometry, 'hess', args, executable, expected_elements, safety_profile='ts_candidate')
     steps.append(ts_rec)
     imag = list(ts_rec['summary'].get('imaginary_frequencies_cm-1') or [])
     extra = {
@@ -212,21 +234,14 @@ def _run_ts_verify_from_geometry(out: Path, geometry: Path, args, executable: st
             ts_free_energy=ts_rec['free_energy_hartree'],
             imag_freqs=imag,
             endpoint_source='mode_displacement',
-            extra=extra,
+            extra={**extra, 'outcome_status': 'not_first_order_saddle'},
         )
         return steps, geometry, verification
 
     modes = parse_g98_modes(ts_dir / 'g98.out', len(expected_elements))
     imag_modes = [m for m in modes if m[0] < 0.0]
     if not imag_modes:
-        verification = build_ts_verification(
-            ts_energy=ts_rec['energy_hartree'],
-            ts_free_energy=ts_rec['free_energy_hartree'],
-            imag_freqs=imag,
-            endpoint_source='mode_displacement',
-            extra=extra,
-        )
-        return steps, geometry, verification
+        raise RuntimeError('xTB reported a single TS imaginary mode but g98.out normal modes could not be parsed')
 
     ts_freq, vec = min(imag_modes, key=lambda item: item[0])
     ts_atoms = read_xyz(geometry)
@@ -280,6 +295,7 @@ def _run_ts_opt_verify(out: Path, seed_geom: Path, args, executable: str, expect
     hess = None
     prev_coords = None
     prev_grad = None
+    follow_vec = None
     converged = False
     cur_geom = seed_geom
     last_grad_max = None
@@ -295,19 +311,26 @@ def _run_ts_opt_verify(out: Path, seed_geom: Path, args, executable: str, expect
             [(elem, float(c[0]), float(c[1]), float(c[2])) for elem, c in zip(expected_elements, coords_ang)],
             f'ts-opt-verify step {step_idx}',
         )
-        grad_rec, _ = run_xtb_step(iter_dir / 'grad', cur_geom, 'grad', args, executable, expected_elements)
+        grad_rec, _ = run_xtb_step(iter_dir / 'grad', cur_geom, 'grad', args, executable, expected_elements, safety_profile='ts_candidate')
         grad = parse_xtb_gradient(iter_dir / 'grad' / 'gradient', n_atoms)
         grad_max = float(np.max(np.abs(grad)))
         grad_norm = float(np.linalg.norm(grad))
         last_grad_max, last_grad_norm = grad_max, grad_norm
 
         if hess is None or (step_idx % args.hess_recalc == 0):
-            run_xtb_step(iter_dir / 'hess', cur_geom, 'hess', args, executable, expected_elements)
+            run_xtb_step(iter_dir / 'hess', cur_geom, 'hess', args, executable, expected_elements, safety_profile='ts_candidate')
             hess = parse_xtb_hessian(iter_dir / 'hess' / 'hessian', n_atoms)
             hess_source = 'exact'
         else:
             hess = bofill_update(hess, coords_bohr - prev_coords, grad - prev_grad)
             hess_source = 'bofill'
+
+        dx_bohr, diag = prfo_step(coords_bohr, grad, hess, max_step_bohr=args.max_step_bohr, follow_vec=follow_vec)
+        if grad_max <= args.grad_tol and hess_source != 'exact':
+            run_xtb_step(iter_dir / 'hess_verify', cur_geom, 'hess', args, executable, expected_elements, safety_profile='ts_candidate')
+            hess = parse_xtb_hessian(iter_dir / 'hess_verify' / 'hessian', n_atoms)
+            hess_source = 'exact_verified'
+            dx_bohr, diag = prfo_step(coords_bohr, grad, hess, max_step_bohr=args.max_step_bohr, follow_vec=follow_vec)
 
         history.append({
             'step': step_idx,
@@ -315,18 +338,20 @@ def _run_ts_opt_verify(out: Path, seed_geom: Path, args, executable: str, expect
             'grad_max_au': grad_max,
             'grad_norm_au': grad_norm,
             'hessian_source': hess_source,
+            'lowest_eigenvalue_au': diag['lowest_eigenvalue_au'],
+            'negative_eigenvalue_count': diag['negative_eigenvalue_count'],
         })
 
-        if grad_max <= args.grad_tol:
+        if grad_max <= args.grad_tol and diag['negative_eigenvalue_count'] == 1:
             converged = True
             break
 
-        dx_bohr, diag = prfo_step(coords_bohr, grad, hess, max_step_bohr=args.max_step_bohr)
+        follow_vec = diag['followed_mode_vector']
         history[-1]['step_norm_bohr'] = diag['step_norm_bohr']
-        history[-1]['lowest_eigenvalue_au'] = diag['lowest_eigenvalue_au']
-        prev_coords = coords_bohr.copy()
-        prev_grad = grad.copy()
-        coords_bohr = coords_bohr + dx_bohr
+        if step_idx + 1 < args.max_ts_steps:
+            prev_coords = coords_bohr.copy()
+            prev_grad = grad.copy()
+            coords_bohr = coords_bohr + dx_bohr
 
     ts_opt_geom = out / 'ts_opt.xyz'
     coords_ang = coords_bohr * BOHR_TO_ANGSTROM
@@ -414,18 +439,39 @@ def _run_conformer_screen(out: Path, source: Path, args, executable: str):
             geom_by_id[row['conformer_id']] = gpath
         public_rows.append(row)
 
+    # Post-optimization deduplication of converged minima to avoid double-counting identical basins.
+    minima_rows = [
+        r for r in public_rows
+        if r.get('converged') is True and type(r.get('imaginary_frequency_count')) is int and r['imaginary_frequency_count'] == 0
+    ]
+    minima_rows.sort(key=lambda r: (r['free_energy_hartree'] if r.get('free_energy_hartree') is not None else r['energy_hartree']))
+    kept_minima: list[tuple[dict, list]] = []
+    n_post_opt_duplicates = 0
+    for row in minima_rows:
+        atoms = read_xyz(geom_by_id[row['conformer_id']])
+        matched_id = None
+        for kept_row, kept_atoms in kept_minima:
+            if rmsd_atoms(atoms, kept_atoms, align=True) < args.rmsd_threshold and abs(row['energy_hartree'] - kept_row['energy_hartree']) < 1e-3:
+                matched_id = kept_row['conformer_id']
+                break
+        if matched_id is not None:
+            row['duplicate_of'] = matched_id
+            n_post_opt_duplicates += 1
+        else:
+            kept_minima.append((row, atoms))
+
     ensemble = compute_boltzmann_ensemble(public_rows, temperature_k=args.temperature)
     ensemble['n_input_frames'] = len(frames)
     ensemble['n_after_dedup'] = len(unique)
+    ensemble['n_post_opt_duplicates'] = n_post_opt_duplicates
     ensemble['rmsd_threshold_angstrom'] = args.rmsd_threshold
 
     ranked_frames = []
     for item in ensemble['conformers']:
         cid = item['conformer_id']
-        if cid in geom_by_id and item.get('converged'):
-            w = item.get('boltzmann_weight')
-            w_str = f' w={w:.4f}' if isinstance(w, float) else ''
-            ranked_frames.append((f"{cid} E={item['energy_hartree']:.8f}{w_str}", read_xyz(geom_by_id[cid])))
+        w = item.get('boltzmann_weight')
+        if cid in geom_by_id and isinstance(w, float):
+            ranked_frames.append((f"{cid} E={item['energy_hartree']:.8f} w={w:.4f}", read_xyz(geom_by_id[cid])))
     if ranked_frames:
         write_xyz_ensemble(out / 'conformers.xyz', ranked_frames)
     best_id = ensemble.get('lowest_conformer_id')
@@ -449,7 +495,10 @@ def main():
             raise ValueError('configured xTB executable unavailable after activation')
 
         if a.task == 'conformer-screen':
-            source = Path(a.xyz).resolve()
+            raw_source = Path(a.xyz)
+            if raw_source.is_symlink() or not raw_source.is_file():
+                raise ValueError(f'XYZ input must be a regular file (not a symbolic link): {a.xyz}')
+            source = raw_source.resolve()
             out = Path(a.output_dir).resolve()
             out.mkdir(parents=True, exist_ok=True)
             if any(out.iterdir()):
@@ -487,6 +536,11 @@ def main():
                 result['steps'].extend(steps)
                 result['ts_optimization'] = ts_opt_summary
                 result['ts_verification'] = verification
+                if not ts_opt_summary['converged']:
+                    raise RuntimeError(
+                        f"P-RFO TS optimization did not converge to a first-order saddle within {a.max_ts_steps} steps "
+                        f"(grad_max={ts_opt_summary['final_grad_max_au']:.6e} Eh/bohr)"
+                    )
 
         shutil.copyfile(geometry, out / 'geometry.xyz')
         finish(out, result, __file__)

@@ -88,11 +88,21 @@ def _write_cache(config_path: Path, backend: str, settings: dict[str, Any], key:
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         directory.chmod(0o700)
         path = directory / f"{key}.json"
-        temporary = path.with_suffix(".tmp")
-        temporary.write_text(json.dumps(value, sort_keys=True) + "\n", encoding="utf-8")
-        temporary.chmod(stat.S_IRUSR | stat.S_IWUSR)
-        os.replace(temporary, path)
-        path.chmod(stat.S_IRUSR | stat.S_IWUSR)
+        import tempfile
+
+        fd, tmp_name = tempfile.mkstemp(prefix=".cache-", suffix=".tmp", dir=str(directory))
+        try:
+            os.chmod(fd, stat.S_IRUSR | stat.S_IWUSR)
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(json.dumps(value, sort_keys=True) + "\n")
+            os.replace(tmp_name, path)
+            path.chmod(stat.S_IRUSR | stat.S_IWUSR)
+        except BaseException:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+            raise
     except OSError:
         # A read-only cache must not turn an otherwise usable resolver into a failure.
         return

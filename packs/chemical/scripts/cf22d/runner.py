@@ -187,17 +187,21 @@ def run_pyscf(config: PyscfRunConfig) -> dict[str, Any]:
                 imaginary_freq=False,
             )
             frequencies = _real_floats(frequency_analysis.get("freq_wavenumber", []))
-            imaginary = [value for value in frequencies if value < config.imaginary_threshold_cm]
+            imaginary = [value for value in frequencies if value < 0.0]
+            significant_imaginary = [value for value in imaginary if value < config.imaginary_threshold_cm]
+            small_imaginary = [value for value in imaginary if value >= config.imaginary_threshold_cm]
             frequency_data = {
                 "schema_version": "pyscf-frequencies/1",
                 "frequencies_cm-1": frequencies,
                 "imaginary_frequencies_cm-1": imaginary,
+                "significant_imaginary_cm-1": significant_imaginary,
+                "small_imaginary_cm-1": small_imaginary,
                 "imaginary_threshold_cm": config.imaginary_threshold_cm,
                 "n_modes": len(frequencies),
                 "n_imaginary": len(imaginary),
             }
             (config.output_dir / "pyscf_frequencies.json").write_text(
-                json.dumps(frequency_data, indent=2, sort_keys=True) + "\n",
+                json.dumps(frequency_data, indent=2, sort_keys=True, allow_nan=False) + "\n",
                 encoding="utf-8",
             )
             import numpy as np
@@ -220,7 +224,7 @@ def run_pyscf(config: PyscfRunConfig) -> dict[str, Any]:
                         ],
                     }
                     (config.output_dir / "pyscf_modes.json").write_text(
-                        json.dumps(modes_payload, indent=2, sort_keys=True) + "\n",
+                        json.dumps(modes_payload, indent=2, sort_keys=True, allow_nan=False) + "\n",
                         encoding="utf-8",
                     )
 
@@ -230,6 +234,8 @@ def run_pyscf(config: PyscfRunConfig) -> dict[str, Any]:
                     "frequency_count": len(frequencies),
                     "imaginary_frequency_count": len(imaginary),
                     "imaginary_frequencies_cm-1": imaginary,
+                    "significant_imaginary_cm-1": significant_imaginary,
+                    "small_imaginary_cm-1": small_imaginary,
                 }
             )
             if geometry_kind == "ts":
@@ -240,9 +246,16 @@ def run_pyscf(config: PyscfRunConfig) -> dict[str, Any]:
         if "thermo" in sequence:
             if mf is None or frequency_data is None:
                 raise RuntimeError("thermochemistry requires a converged frequency calculation")
+            import numpy as np
+
+            freq_au = np.asarray(frequency_analysis["freq_au"])
+            real_positive_freq_au = np.array(
+                [float(np.real(v)) for v in freq_au if abs(np.imag(v)) < 1e-8 and float(np.real(v)) > 0.0],
+                dtype=float,
+            )
             raw_thermo = hessian_thermo.thermo(
                 mf,
-                frequency_analysis["freq_au"],
+                real_positive_freq_au,
                 temperature=config.temperature,
                 pressure=config.pressure,
             )
@@ -252,7 +265,7 @@ def run_pyscf(config: PyscfRunConfig) -> dict[str, Any]:
                 electronic_energy=summary.get("electronic_energy_hartree"),
             )
             (config.output_dir / "pyscf_thermo.json").write_text(
-                json.dumps(thermo_data, indent=2, sort_keys=True) + "\n",
+                json.dumps(thermo_data, indent=2, sort_keys=True, allow_nan=False) + "\n",
                 encoding="utf-8",
             )
             summary.update(
@@ -593,9 +606,9 @@ def _parse_optimization_evidence(text: str) -> dict[str, bool | None]:
 
 def _task_sequence(task_type: str) -> tuple[str, ...]:
     if task_type == "opt_freq":
-        return ("opt", "sp", "freq")
+        return ("opt", "sp", "freq", "thermo")
     if task_type == "ts_freq":
-        return ("ts", "sp", "freq")
+        return ("ts", "sp", "freq", "thermo")
     if task_type == "freq":
         return ("sp", "freq")
     if task_type == "thermo":
@@ -632,6 +645,7 @@ def _thermo_payload(
         "thermal_energy_hartree": thermal,
         "enthalpy_hartree": enthalpy,
         "entropy": value("S_tot"),
+        "entropy_hartree_per_k": value("S_tot"),
         "gibbs_hartree": gibbs,
         "thermal_energy_correction_hartree": _difference(thermal, electronic),
         "enthalpy_correction_hartree": _difference(enthalpy, electronic),
@@ -699,7 +713,7 @@ def _reject_existing_outputs(config: PyscfRunConfig) -> None:
 
 def _write_result(path: Path, value: dict[str, Any]) -> None:
     path.write_text(
-        json.dumps(value, indent=2, sort_keys=True, ensure_ascii=True, default=_json_default) + "\n",
+        json.dumps(value, indent=2, sort_keys=True, ensure_ascii=True, allow_nan=False, default=_json_default) + "\n",
         encoding="utf-8",
     )
 
@@ -715,12 +729,20 @@ def _json_default(value: Any) -> Any:
 def _real_floats(values: Iterable[Any]) -> list[float]:
     result: list[float] = []
     for value in values:
-        try:
-            number = float(getattr(value, "real", value))
-        except (TypeError, ValueError):
-            continue
-        if number == number and abs(number) != float("inf"):
-            result.append(number)
+        if isinstance(value, complex) or hasattr(value, "imag"):
+            imag_part = float(getattr(value, "imag", 0.0))
+            real_part = float(getattr(value, "real", value))
+            if not (math.isfinite(real_part) and math.isfinite(imag_part)):
+                raise ValueError(f"non-finite vibrational frequency: {value!r}")
+            if abs(imag_part) > 1e-8:
+                number = -abs(imag_part)
+            else:
+                number = real_part
+        else:
+            number = float(value)
+            if not math.isfinite(number):
+                raise ValueError(f"non-finite vibrational frequency: {value!r}")
+        result.append(number)
     return result
 
 
