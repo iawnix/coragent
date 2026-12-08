@@ -9,7 +9,7 @@ assertions and detailed failures remain in each run's local report and log files
 
 `prepare` also caches the public `chemical.structure`, `chemical.wrapper` and `chemical.path` Conda locks for the complete public
 installer acceptance. `--job-profiles` selects these preparation profiles; it
-defaults to `chemical.structure,chemical.wrapper,chemical.path`. The suite manifest declares the additional Host runtime and `chemical.wrapper` cache required by integration/source installation tests; CI prepares these explicitly. The installation tests use those caches offline and
+defaults to `chemical.structure,chemical.wrapper,chemical.path`. The suite manifest declares the Host runtime and `chemical.wrapper` cache for integration/source installation tests, and `chemical.path` for fast/source real ASE checks; CI prepares these explicitly. The installation tests use those caches offline and
 cover package activation, ordinary structure Jobs, repeat installation, and purge.
 
 ```bash

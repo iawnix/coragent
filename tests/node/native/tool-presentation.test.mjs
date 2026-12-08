@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { stripVTControlCharacters } from "node:util";
 import test from "node:test";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -232,11 +233,11 @@ test("monitor wake messages use the compact collapsible monitor card", async () 
   ].join("\n");
   try {
     view.update({ docs: {}, entries: [{ id: 4, kind: "pi.user", model: [{ role: "user", content: text }] }] });
-    const collapsed = view.render(100).join("\n");
+    const collapsed = stripVTControlCharacters(view.render(100).join("\n"));
     assert.match(collapsed, /× monitor\s+job_15\s+▾/);
     assert.doesNotMatch(collapsed, /event_id=event_15/);
     view.toggleTools();
-    const expanded = view.render(100).join("\n");
+    const expanded = stripVTControlCharacters(view.render(100).join("\n"));
     assert.match(expanded, /event_id=event_15/);
     assert.match(expanded, /reason=state_changed/);
   } finally {

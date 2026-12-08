@@ -5,6 +5,7 @@ import copy
 import hashlib
 import json
 import os
+from pathlib import Path
 
 import pytest
 
@@ -86,7 +87,7 @@ def test_gaussian_recipes_check_wrapper_and_program_on_selected_local_target():
             pytest.skip('fixture Python environment does not include Gaussian recipe dependencies')
         assert report['status'] == 'verified' and report['backend'] == 'gaussian'
         observation = report['environment_evidence']['observation']['python']
-        assert observation['files']['executable']['path'].endswith('/true')
+        assert Path(observation['files']['executable']['path']) == Path('/bin/true').resolve()
 
 
 def test_help_only_imports_pinned_cli_and_preserves_resource_checks(tmp_path, monkeypatch, capsys):

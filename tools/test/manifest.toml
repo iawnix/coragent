@@ -15,6 +15,7 @@ description = "Deterministic unit and public contract tests."
 globs = ["tests/unit/test_*.py", "tests/contract/test_*.py"]
 requires = ["python", "node"]
 timeout = 900
+job_profiles = ["chemical.path"]
 
 [suites.integration]
 kind = "pytest"
@@ -57,7 +58,7 @@ globs = ["tests/unit/test_*.py", "tests/contract/test_*.py", "tests/integration/
 aggregate = true
 requires = ["node", "python", "host", "pi"]
 timeout = 2400
-job_profiles = ["chemical.wrapper"]
+job_profiles = ["chemical.wrapper", "chemical.path"]
 
 [suites.release]
 kind = "release"

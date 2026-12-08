@@ -134,7 +134,7 @@ test('Monitor connection color is independent of a paused Task and fits the norm
 test('document pages resize without overflowing or losing their logical anchor',()=>{
  let rows=24;
  const doc=createDocumentView({title:'System prompt',body:Array.from({length:70},(_,i)=>`line-${i} 内容 `.repeat(3)).join('\n'),
- theme,command:'sys-prompt',wrapText:tui.wrapTextWithAnsi,truncateToWidth:tui.truncateToWidth,visibleWidth:tui.visibleWidth,rows:()=>rows});
+ theme,monochrome:true,command:'sys-prompt',wrapText:tui.wrapTextWithAnsi,truncateToWidth:tui.truncateToWidth,visibleWidth:tui.visibleWidth,rows:()=>rows});
  const first=doc.render(80).join('\n');assert.match(first,/line-0/);
  doc.handleInput('\x1b[C');const second=doc.render(80).join('\n');assert.doesNotMatch(second,/line-0 /);
  const anchor=/line-\d+/.exec(second)[0];rows=30;

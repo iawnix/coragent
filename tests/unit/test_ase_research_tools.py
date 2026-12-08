@@ -350,7 +350,7 @@ def test_registered_tools_through_real_jobs(tmp_path,monkeypatch,operation):
 def test_prepared_path_lock_is_dependency_complete_and_runs_real_ase(tmp_path):
     lock=SKILLS/'environments/path.lock'
     identity=hashlib.sha256(lock.read_bytes()).hexdigest()[:20]
-    prefix=Path(os.environ['CORAGENT_TEST_ENV_ROOT'])/'deps/scientific/path'/identity
+    prefix=Path(os.environ['CORAGENT_TEST_ENV_ROOT'])/'deps/scientific/chemical.path'/identity
     assert (prefix/'.prepared.json').is_file(), 'Prepare the public path profile before tests'
     python=prefix/'bin/python'
     result=subprocess.run([str(python),'-I','-B','-c',
