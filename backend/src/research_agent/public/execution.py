@@ -14,8 +14,10 @@ import tomllib
 
 from research_agent.foundation.path_safety import path_has_symlink
 
+__all__ = ("settings_from_config", "resolve_target", "accept", "verify_nodes")
 
-def write_private(path, content):
+
+def _write_private(path, content):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     fd, temporary = tempfile.mkstemp(dir=path.parent, prefix='.' + path.name)
@@ -41,7 +43,7 @@ def _toml_scalar(value):
     raise ValueError(f'unsupported TOML value type: {type(value).__name__}')
 
 
-def toml_bytes(document):
+def _toml_bytes(document):
     lines = []
 
     def table(path, values):
@@ -127,7 +129,20 @@ def settings_from_config(config):
     return validate_job_config(document)
 
 
-def verify(config, package, directory, target, nodes, timeout, *, workers=4):
+def verify_nodes(
+    config,
+    package,
+    directory,
+    target,
+    nodes,
+    timeout,
+    *,
+    node_env_var,
+    schema_version="coragent-node-readiness/1",
+    expected_executor=None,
+    workers=4,
+):
+    """Verify explicitly named compute nodes for a target using isolated ephemeral configs."""
     from research_agent.jobs.config_contract import configuration_document, binding_digest
 
     config = Path(config)
@@ -135,8 +150,12 @@ def verify(config, package, directory, target, nodes, timeout, *, workers=4):
     directory = Path(directory)
     settings = settings_from_config(config)
     selected = settings['targets'].get(target)
-    if not selected or selected.get('executor') != 'tri':
-        raise ValueError('TRI acceptance requires executor=tri')
+    if not selected:
+        raise ValueError(f'unknown execution target: {target}')
+    if expected_executor and selected.get('executor') != expected_executor:
+        raise ValueError(f'node acceptance requires executor={expected_executor}')
+    if not isinstance(node_env_var, str) or not re.fullmatch(r'[A-Z][A-Z0-9_]*', node_env_var):
+        raise ValueError('node_env_var must be a valid uppercase environment variable name')
     if (not isinstance(nodes, list) or not nodes
             or any(not isinstance(node, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', node) for node in nodes)
             or len(set(nodes)) != len(nodes)):
@@ -145,25 +164,25 @@ def verify(config, package, directory, target, nodes, timeout, *, workers=4):
         raise ValueError('timeout must be positive')
     # Never edit the active installation or mix acceptance with a research run.
     directory.mkdir(parents=True, mode=0o700, exist_ok=False)
-    report = {'schema_version': 'coragent-tri-node-readiness/1', 'target': target,
+    report = {'schema_version': schema_version, 'target': target,
               'configuration_sha256': binding_digest(settings), 'coverage': 'selected_nodes_only',
               'unselected_nodes': 'not_verified', 'nodes': {}}
 
-    # Stage resolved TRI credentials in an ephemeral private directory outside
+    # Stage resolved credentials in an ephemeral private directory outside
     # the retained acceptance tree so even SIGKILL leaves no secrets in directory.
-    with tempfile.TemporaryDirectory(prefix='coragent-tri-cfg-') as ephemeral_root:
+    with tempfile.TemporaryDirectory(prefix='coragent-node-cfg-') as ephemeral_root:
         os.chmod(ephemeral_root, 0o700)
         ephemeral = Path(ephemeral_root)
 
         def verify_one(node):
             node_dir = directory / node
             pinned = copy.deepcopy(selected)
-            pinned['handler_environment'] = {**pinned.get('handler_environment', {}), 'CORAGENT_TRI_NODE': node}
+            pinned['handler_environment'] = {**pinned.get('handler_environment', {}), node_env_var: node}
             candidate_settings = copy.deepcopy(settings)
             candidate_settings['targets'][target] = pinned
             document = configuration_document(candidate_settings)
             candidate = ephemeral / f'{node}.config.toml'
-            write_private(candidate, toml_bytes(document))
+            _write_private(candidate, _toml_bytes(document))
             try:
                 result = accept(candidate, package, node_dir / 'jobs', [target], timeout, expected_node=node)
             finally:
@@ -180,7 +199,7 @@ def verify(config, package, directory, target, nodes, timeout, *, workers=4):
                 results = list(pool.map(verify_one, nodes))
     for node, row in results:
         report['nodes'][node] = row
-    write_private(directory / 'report.json', (json.dumps(report, indent=2) + '\n').encode('utf-8'))
+    _write_private(directory / 'report.json', (json.dumps(report, indent=2) + '\n').encode('utf-8'))
     return report
 
 

@@ -83,10 +83,10 @@ print(json.dumps({
 
 def test_public_execution_toml_bytes_and_acceptance_source_import():
     import subprocess, sys, tomllib
-    from research_agent.public.execution import toml_bytes
+    from research_agent.public.execution import _toml_bytes
     with pytest.raises(ValueError, match='null'):
-        toml_bytes({'a': [None]})
-    rendered = toml_bytes({'items': [{'name': 'a'}, {'name': 'b'}]}).decode('utf-8')
+        _toml_bytes({'a': [None]})
+    rendered = _toml_bytes({'items': [{'name': 'a'}, {'name': 'b'}]}).decode('utf-8')
     assert tomllib.loads(rendered) == {'items': [{'name': 'a'}, {'name': 'b'}]}
     repo_root = Path(__file__).resolve().parents[2]
     script = repo_root / 'packaging/coragent_packaging/installer/acceptance.py'
@@ -99,3 +99,36 @@ def test_public_execution_toml_bytes_and_acceptance_source_import():
     )
     assert proc.returncode == 0, proc.stderr
     assert script.is_file()
+
+
+def test_public_api_exports_and_domain_neutrality(tmp_path):
+    import inspect
+    import research_agent.public as public_root
+    import research_agent.public.execution as public_execution
+    import research_agent.public.plugins as public_plugins
+
+    assert public_root.API_VERSION == 1
+    assert tuple(public_root.__all__) == ('API_VERSION', 'record_delivery_evidence')
+    assert tuple(public_plugins.__all__) == ('PluginCommandError', 'resolve_command', 'invoke_plugin_command')
+    assert tuple(public_execution.__all__) == ('settings_from_config', 'resolve_target', 'accept', 'verify_nodes')
+    assert inspect.signature(public_root.record_delivery_evidence).parameters['title'].default == 'External delivery'
+
+    cfg = tmp_path / 'job.toml'
+    cfg.write_text(
+        "[execution]\nschema_version = 2\ndefault_platform = 'local'\n"
+        "[execution.platforms.local]\ndefault_scheduler = 'main'\ntransport = 'local'\n"
+        f"storage.work_root = {json.dumps(str(tmp_path))}\n"
+        "schedulers.main.executor = 'custom_sched'\nschedulers.main.handler = ['custom', 'handler']\n"
+        "submission = {resources = {cpus = 1, memory_mb = 512}}\n",
+        encoding='utf-8',
+    )
+    with pytest.raises(ValueError, match='executor=other_sched'):
+        public_execution.verify_nodes(
+            cfg, tmp_path, tmp_path / 'out', 'local/main', ['n1'], 10,
+            node_env_var='CORAGENT_NODE_TARGET', expected_executor='other_sched',
+        )
+    with pytest.raises(ValueError, match='node_env_var'):
+        public_execution.verify_nodes(
+            cfg, tmp_path, tmp_path / 'out', 'local/main', ['n1'], 10,
+            node_env_var='bad-env', expected_executor='custom_sched',
+        )

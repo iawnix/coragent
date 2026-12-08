@@ -149,6 +149,41 @@ def check_ownership() -> list[str]:
     for node in ast.walk(ast.parse(scheduler_contract.read_text())):
         if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value in {'qrun', 'tri', 'slurm', 'pbs', 'torque'}:
             errors.append('core scheduler contract names a concrete adapter: ' + str(node.lineno))
+    # Controller-side public Python API must stay strictly domain/plugin-agnostic with explicit __all__.
+    public_exports: dict[str, set[str]] = {}
+    public_dir = ROOT / 'backend/src/research_agent/public'
+    forbidden_public_markers = ('Email delivery', 'email_v1', 'CORAGENT_TRI_NODE', 'coragent-tri-', 'executor=tri', 'chemical', 'xtb', 'qrun')
+    for path in _python_files(public_dir):
+        text = path.read_text(encoding='utf-8')
+        tree = ast.parse(text)
+        mod_name = 'research_agent.public' if path.name == '__init__.py' else f'research_agent.public.{path.stem}'
+        all_node = next(
+            (n.value for n in tree.body if isinstance(n, ast.Assign)
+             and any(isinstance(t, ast.Name) and t.id == '__all__' for t in n.targets)),
+            None,
+        )
+        if all_node is None:
+            errors.append(f'public API module missing explicit __all__: {path.relative_to(ROOT)}')
+        else:
+            try:
+                exported = ast.literal_eval(all_node)
+                if not isinstance(exported, (list, tuple)) or any(not isinstance(x, str) or x.startswith('_') for x in exported):
+                    raise ValueError()
+                public_exports[mod_name] = set(exported)
+            except Exception:
+                errors.append(f'public API module has invalid __all__: {path.relative_to(ROOT)}')
+        for marker in forbidden_public_markers:
+            if marker in text:
+                errors.append(f'public API module leaks plugin-specific marker {marker!r}: {path.relative_to(ROOT)}')
+    if packs_root.is_dir():
+        for path in _python_files(packs_root):
+            tree = ast.parse(path.read_text(encoding='utf-8'))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ImportFrom) and node.module and node.module in public_exports:
+                    allowed_names = public_exports[node.module]
+                    for alias in node.names:
+                        if alias.name == '*' or (alias.name not in allowed_names and f'{node.module}.{alias.name}' not in public_exports):
+                            errors.append(f'plugin script imports non-public symbol {alias.name!r} from {node.module}: {path.relative_to(ROOT)}:{node.lineno}')
     # Validate every package declaration through the same resolver, including
     # arbitrary provider and adapter names, rather than a fixed integration list.
     sys.path.insert(0, str(ROOT / 'backend/src'))

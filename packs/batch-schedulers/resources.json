@@ -24,6 +24,6 @@
     "batch-schedulers/scripts/batch.py": "sha256:1b60789e4360822a5f2dc70142c95462d6160b009d239998ee8739053739d624",
     "batch-schedulers/scripts/tri.py": "sha256:dcc1390c3f27236c26600ce86fb17bcd834a8409ba344dbbb30d19265900b697",
     "plugin.json": "sha256:5dba23d5486714c1c40484a81b7cc434db0bed8292af2cab723a25b2a6bcbf3e",
-    "scripts/verify_tri_nodes.py": "sha256:7389205b4c5a937f6cf41c11d6c0db1c6a7bb26ee4fab23b37091f0ad65e2845"
+    "scripts/verify_tri_nodes.py": "sha256:bae91dfb8dfcd603ef35b62d97a679df03dc3790bb834b18a61639b34f35ac18"
   }
 }

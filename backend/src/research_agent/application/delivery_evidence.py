@@ -8,7 +8,7 @@ from research_agent.foundation.transactions import TransactionCoordinator
 from research_agent.application.job_state import persist_event, project_events
 
 
-def record_delivery_evidence(root: Path, receipt: dict, *, title: str = "Email delivery",
+def record_delivery_evidence(root: Path, receipt: dict, *, title: str = "External delivery",
                              receipt_ref: str | None = None, identity=None) -> str | None:
     """Persist one delivery fact and return any pending research projection error."""
     root = Path(root)

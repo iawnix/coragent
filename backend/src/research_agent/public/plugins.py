@@ -14,6 +14,8 @@ from research_agent.foundation.path_safety import path_has_symlink
 from research_agent.foundation.plugin_snapshot import _CONFIG_ENV_VAR_PATTERN, _is_restricted_config_env
 from research_agent.foundation.plugins import _is_restricted_pass_env
 
+__all__ = ("PluginCommandError", "resolve_command", "invoke_plugin_command")
+
 _MAX_RESULT_BYTES = 1024 * 1024
 _SAFE_BASE_ENV = frozenset({
     'PATH', 'HOME', 'USER', 'LOGNAME', 'LANG', 'TMPDIR', 'TEMP', 'TMP',
@@ -94,7 +96,7 @@ def invoke_plugin_command(plugin_id, command, request, *, workspace):
     """Invoke a declared v1 JSON command once. Never automatically retry side effects.
 
     The command accepts one JSON stdin request and emits one JSON stdout response.
-    Its version is part of the declared command name (for example email_v1).
+    Its version is part of the declared command name (for example service_v1).
     """
     plugin, declaration = resolve_command(plugin_id, command)
     argv = [sys.executable if arg == '{python}' else str(plugin['root'] / arg[9:])

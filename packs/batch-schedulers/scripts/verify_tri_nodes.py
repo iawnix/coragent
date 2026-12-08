@@ -15,8 +15,19 @@ def settings_from_config(config):
 
 
 def verify(config, package, directory, target, nodes, timeout, *, workers=4):
-    from research_agent.public.execution import verify as accept_nodes
-    return accept_nodes(config, package, directory, target, nodes, timeout, workers=workers)
+    from research_agent.public.execution import verify_nodes
+    return verify_nodes(
+        config,
+        package,
+        directory,
+        target,
+        nodes,
+        timeout,
+        node_env_var="CORAGENT_TRI_NODE",
+        schema_version="coragent-tri-node-readiness/1",
+        expected_executor="tri",
+        workers=workers,
+    )
 
 
 def main(argv: list[str] | None = None):
