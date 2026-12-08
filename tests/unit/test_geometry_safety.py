@@ -7,7 +7,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'packs/chemical/_shared'))
-sys.path.insert(0, str(ROOT / 'packs/chemical/gaussian/scripts'))
+sys.path.insert(0, str(ROOT / 'packs/chemical/scripts/gaussian'))
 
 from geometry_safety import assess, assess_gaussian_input  # noqa: E402
 from gaussian_input import inspect_input  # noqa: E402

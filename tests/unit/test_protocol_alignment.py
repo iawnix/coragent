@@ -129,7 +129,7 @@ def test_h2_job_state_canonical_submitted_and_created_collected(tmp_path: Path) 
 
 
 def test_h3_tri_and_qrun_reject_top_level_gres(tmp_path: Path) -> None:
-    tri = _load_module("test_tri_mod", ROOT / "packs/batch-schedulers/batch-schedulers/scripts/tri.py")
+    tri = _load_module("test_tri_mod", ROOT / "packs/batch-schedulers/scripts/tri.py")
     with pytest.raises(tri.QueueError) as tri_err:
         tri.handle(
             {
@@ -407,7 +407,7 @@ def test_m4_job_config_schema_and_runtime_alignment() -> None:
 def test_m6_email_password_env_restrictions_and_optional_config_dir(tmp_path: Path) -> None:
     cfg = _load_module(
         "test_email_cfg_mod",
-        ROOT / "packs/email/email/scripts/notify_lib/configuration.py",
+        ROOT / "packs/email/scripts/notify_lib/configuration.py",
     )
     valid_base = {
         "provider": "smtp",
@@ -424,7 +424,7 @@ def test_m6_email_password_env_restrictions_and_optional_config_dir(tmp_path: Pa
 
     # Running email tool without config_dir in context returns structured JSON error (not KeyError crash)
     proc = subprocess.run(
-        [sys.executable, str(ROOT / "packs/email/email/scripts/tool.py")],
+        [sys.executable, str(ROOT / "packs/email/scripts/tool.py")],
         input=json.dumps(
             {
                 "schema_version": "coragent-plugin-tool-request/1",

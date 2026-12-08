@@ -8,7 +8,7 @@ import time
 import pytest
 np = pytest.importorskip('numpy')
 
-SCRIPTS = Path(__file__).resolve().parents[2] / 'packs/chemical/material-preparation/scripts/materials'
+SCRIPTS = Path(__file__).resolve().parents[2] / 'packs/chemical/scripts/material-preparation/materials'
 from tests.unit.chemical_paths import configure
 configure()
 from material import build_material, graph_material

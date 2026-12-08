@@ -10,11 +10,11 @@ import pytest
 pytest.importorskip('numpy')
 
 SKILLS = Path(__file__).resolve().parents[2] / 'packs/chemical'
-sys.path[:0] = [str(SKILLS / 'gaussian/scripts'), str(SKILLS / '_shared')]
+sys.path[:0] = [str(SKILLS / 'scripts/gaussian'), str(SKILLS / '_shared')]
 from gaussian_io import parse_log
 
 spec = importlib.util.spec_from_file_location('frequency_regression_validator',
-    SKILLS / 'validation/scripts/gaussian_frequency.py')
+    SKILLS / 'scripts/validation/gaussian_frequency.py')
 frequency_validator = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(frequency_validator)
 
@@ -73,7 +73,7 @@ def test_runners_preserve_last_geometry_and_use_solver_completion(tmp_path, mode
         source = tmp_path / 'input.xyz'; source.write_text('3\nfixture\nO 0 0 0\nH 0 0 1\nH 0 1 0\n')
         inputs = ['--xyz', str(source), '--task', 'opt']
     out = tmp_path / 'out'
-    completed = subprocess.run([sys.executable, str(SKILLS / 'gaussian/scripts/run.py'), *inputs,
+    completed = subprocess.run([sys.executable, str(SKILLS / 'scripts/gaussian/run.py'), *inputs,
         '--executable', str(program), '--output-dir', str(out), '--threads', '12', '--memory-mb', '4000'],
         capture_output=True, text=True, timeout=30)
     assert completed.returncode == (0 if status == 'negligible' else 1), completed.stderr
@@ -194,7 +194,7 @@ def test_actual_runner_keeps_program_success_separate_from_final_evidence(tmp_pa
     program.write_text('#!/bin/sh\ncat >/dev/null\ncat ' + shlex.quote(str(log)) + '\n')
     program.chmod(0o755)
     out = tmp_path / 'out'
-    run = subprocess.run([sys.executable, str(SKILLS / 'gaussian/scripts/run.py'),
+    run = subprocess.run([sys.executable, str(SKILLS / 'scripts/gaussian/run.py'),
         '--input-gjf', str(source), '--executable', str(program), '--output-dir', str(out),
         '--threads', '12', '--memory-mb', '4000', '--validation', 'saddle'],
         capture_output=True, text=True, timeout=30)
@@ -293,7 +293,7 @@ def test_runners_retain_output_but_reject_mp2_reference_energy(tmp_path, mode):
         source.write_text('3\nsynthetic\nO 0 0 0\nH 0 0 1\nH 0 1 0\n')
         inputs = ['--xyz', str(source), '--task', 'sp']
     out = tmp_path / 'out'
-    run = subprocess.run([sys.executable, str(SKILLS / 'gaussian/scripts/run.py'), *inputs,
+    run = subprocess.run([sys.executable, str(SKILLS / 'scripts/gaussian/run.py'), *inputs,
         '--method', 'MP2', '--executable', str(program), '--output-dir', str(out),
         '--threads', '12', '--memory-mb', '4000'], capture_output=True, text=True, timeout=30)
     assert run.returncode == 1

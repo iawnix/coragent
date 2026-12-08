@@ -246,7 +246,7 @@ def test_uninstall_honors_xdg_config_home(tmp_path: Path, monkeypatch: pytest.Mo
 # ---------------------------------------------------------------------------
 
 def test_gaussian_relaxed_scan_distinguishes_scan_points_from_opt_cycles(tmp_path: Path):
-    gaussian_io = _load_module("test_gaussian_io_scan", "packs/chemical/gaussian/scripts/gaussian_io.py")
+    gaussian_io = _load_module("test_gaussian_io_scan", "packs/chemical/scripts/gaussian/gaussian_io.py")
     log = tmp_path / "relaxed_scan.log"
     lines = ["#p HF/STO-3G Opt=ModRedundant\n ----\n"]
     # 3 scan points, 2 optimization cycles each, MaxCycles = 50
@@ -264,7 +264,7 @@ def test_gaussian_relaxed_scan_distinguishes_scan_points_from_opt_cycles(tmp_pat
 
 
 def test_gaussian_bidirectional_irc_parses_both_paths():
-    gaussian_io = _load_module("test_gaussian_io_bi_irc", "packs/chemical/gaussian/scripts/gaussian_io.py")
+    gaussian_io = _load_module("test_gaussian_io_bi_irc", "packs/chemical/scripts/gaussian/gaussian_io.py")
     lines = [
         " #p HF/STO-3G IRC=(CalcFC,MaxPoints=2)",
         " Beginning calculation of the FORWARD path.",
@@ -290,7 +290,7 @@ def test_gaussian_bidirectional_irc_parses_both_paths():
 
 
 def test_xtb_vibrational_spectrum_omits_translational_rotational_zero_modes(tmp_path: Path):
-    xtb_parser = _load_module("test_xtb_parser_vib", "packs/chemical/xtb/scripts/parser.py")
+    xtb_parser = _load_module("test_xtb_parser_vib", "packs/chemical/scripts/xtb/parser.py")
     vib = tmp_path / "vibspectrum"
     vib.write_text(
         "$vibrational spectrum\n"
@@ -308,7 +308,7 @@ def test_xtb_vibrational_spectrum_omits_translational_rotational_zero_modes(tmp_
 
 
 def test_email_rejects_crlf_in_subject_and_attachment_path(tmp_path: Path):
-    sys.path.insert(0, str(ROOT / "packs/email/email/scripts"))
+    sys.path.insert(0, str(ROOT / "packs/email/scripts"))
     try:
         from notify_lib.artifacts import workspace_path
         from notify_lib.delivery import _validate_message
@@ -323,15 +323,15 @@ def test_email_rejects_crlf_in_subject_and_attachment_path(tmp_path: Path):
                 "body": "ok",
             })
     finally:
-        sys.path.remove(str(ROOT / "packs/email/email/scripts"))
+        sys.path.remove(str(ROOT / "packs/email/scripts"))
 
 
 def test_cf22d_rejects_zero_temperature_and_batch_rejects_zero_timeout():
-    cf22d_settings = _load_module("test_cf22d_settings", "packs/chemical/cf22d/scripts/settings.py")
+    cf22d_settings = _load_module("test_cf22d_settings", "packs/chemical/scripts/cf22d/settings.py")
     with pytest.raises(ValueError, match="temperature"):
         cf22d_settings.normalize_pyscf_settings({"temperature": "0.0"}, "thermo")
 
-    batch = _load_module("test_batch_timeout", "packs/batch-schedulers/batch-schedulers/scripts/batch.py")
+    batch = _load_module("test_batch_timeout", "packs/batch-schedulers/scripts/batch.py")
     base_req = {"request_id": "coragent-" + "a" * 64, "job_id": "job_1", "cwd": "/tmp", "script": "run.sh"}
     with pytest.raises(ValueError, match="positive"):
         batch.submit_arguments("slurm", {**base_req, "timeout_seconds": 0})

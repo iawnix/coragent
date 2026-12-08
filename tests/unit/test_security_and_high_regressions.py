@@ -145,7 +145,7 @@ def test_reactive_pose_nonzero_twist_preserves_alignment():
 # ---------------------------------------------------------------------------
 
 def test_gaussian_irc_parses_over_250_atoms_without_truncation():
-    gaussian_io = _load_module("test_gaussian_io_irc", "packs/chemical/gaussian/scripts/gaussian_io.py")
+    gaussian_io = _load_module("test_gaussian_io_irc", "packs/chemical/scripts/gaussian/gaussian_io.py")
     atom_count = 270
     lines = [
         " #p HF/STO-3G IRC=(Forward,MaxPoints=1)",
@@ -181,7 +181,7 @@ def test_gaussian_irc_parses_over_250_atoms_without_truncation():
 # ---------------------------------------------------------------------------
 
 def test_batch_pbs_empty_and_unknown_job_handling(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    batch = _load_module("test_batch_pbs", "packs/batch-schedulers/batch-schedulers/scripts/batch.py")
+    batch = _load_module("test_batch_pbs", "packs/batch-schedulers/scripts/batch.py")
     monkeypatch.setattr(batch, "command", lambda *a, **k: SimpleNamespace(returncode=0, stdout="{}", stderr=""))
     assert batch.pbs_records("pbs") == []
     monkeypatch.setattr(batch, "command", lambda *a, **k: SimpleNamespace(returncode=0, stdout="", stderr=""))
@@ -195,7 +195,7 @@ def test_batch_pbs_empty_and_unknown_job_handling(tmp_path: Path, monkeypatch: p
 
 
 def test_batch_slurm_uses_me_omits_starttime_on_status_and_persists_recovery(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    batch = _load_module("test_batch_slurm", "packs/batch-schedulers/batch-schedulers/scripts/batch.py")
+    batch = _load_module("test_batch_slurm", "packs/batch-schedulers/scripts/batch.py")
     calls: list[tuple[str, tuple]] = []
     req_id = "coragent-" + "a" * 64
 

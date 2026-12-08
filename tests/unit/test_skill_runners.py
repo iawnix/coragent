@@ -16,7 +16,7 @@ def test_xtb_failure_does_not_start_single_point(tmp_path):
     fake.write_text('#!/bin/sh\nprintf "Hamiltonian GFN2-xTB\\nconvergence criteria satisfied after 3 iterations\\n| TOTAL ENERGY -5.0 Eh\\n* finished run on today\\n"\ncp input.xyz xtbopt.xyz\n')
     fake.chmod(0o755)
     out=tmp_path/'out'
-    run=subprocess.run([sys.executable,str(SKILLS/'xtb/scripts/run.py'),'--xyz',str(xyz),'--executable',str(fake),'--task','opt-sp','--output-dir',str(out)],capture_output=True,text=True)
+    run=subprocess.run([sys.executable,str(SKILLS/'scripts/xtb/run.py'),'--xyz',str(xyz),'--executable',str(fake),'--task','opt-sp','--output-dir',str(out)],capture_output=True,text=True)
     assert run.returncode==1
     assert 'optimization did not converge' in run.stderr
     assert not (out/'sp').exists()
@@ -29,16 +29,16 @@ def test_installed_skill_entrypoint_does_not_import_host_or_provider(skill,tmp_p
         pytest.skip('fixture environment lacks NumPy for Gaussian parser')
     import shutil
     installed=tmp_path/'skills'
-    shutil.copytree(SKILLS/skill,installed/skill)
+    shutil.copytree(SKILLS/'scripts'/skill,installed/'scripts'/skill)
     shutil.copytree(SKILLS/'_shared',installed/'_shared')
-    run=subprocess.run([sys.executable,str(installed/skill/'scripts/run.py'),'--help'],cwd=tmp_path,env={**os.environ,'PYTHONPATH':''},capture_output=True,text=True)
+    run=subprocess.run([sys.executable,str(installed/'scripts'/skill/'run.py'),'--help'],cwd=tmp_path,env={**os.environ,'PYTHONPATH':''},capture_output=True,text=True)
     assert run.returncode==0,run.stderr
     assert '--task' in run.stdout
 
 
 def test_cf22d_rejects_method_substitution_before_calculation(tmp_path):
     xyz=tmp_path/'water.xyz';xyz.write_text('1\natom\nH 0 0 0\n')
-    run=subprocess.run([sys.executable,str(SKILLS/'cf22d/scripts/run.py'),'--xyz',str(xyz),'--xc','RHF','--task','sp','--output-dir',str(tmp_path/'out')],capture_output=True,text=True)
+    run=subprocess.run([sys.executable,str(SKILLS/'scripts/cf22d/run.py'),'--xyz',str(xyz),'--xc','RHF','--task','sp','--output-dir',str(tmp_path/'out')],capture_output=True,text=True)
     assert run.returncode==2
     assert 'only permits xc=CF22D' in run.stderr
     assert not (tmp_path/'out').exists()
@@ -50,7 +50,7 @@ def test_report_bash_preserves_source_digests_and_accepts_empty_output(tmp_path)
     source.write_text(json.dumps({'method':'fixture','validated':True,'steps':[{'task':'sp','energy_hartree':-1}]}))
     out = tmp_path/'results'; out.mkdir()
     run = subprocess.run(['bash', '-c', 'exec "$@"', 'report', sys.executable,
-                          str(SKILLS/'chemical-report/scripts/build.py'), '--result', f'local={source}',
+                          str(SKILLS/'scripts/chemical-report/build.py'), '--result', f'local={source}',
                           '--output-dir', str(out)], capture_output=True, text=True, timeout=30)
     assert run.returncode == 0, run.stderr
     report = json.loads((out/'report.json').read_text())
@@ -64,7 +64,7 @@ def test_report_refuses_to_overwrite_existing_output(tmp_path):
     source = tmp_path/'input.json'; source.write_text('{"validated":false}')
     out = tmp_path/'out'; out.mkdir()
     previous = out/'report.md'; previous.write_text('keep me')
-    run = subprocess.run([sys.executable, str(SKILLS/'chemical-report/scripts/build.py'), '--result', f'local={source}',
+    run = subprocess.run([sys.executable, str(SKILLS/'scripts/chemical-report/build.py'), '--result', f'local={source}',
                           '--output-dir', str(out)], capture_output=True, text=True)
     assert run.returncode != 0
     assert 'refusing to overwrite' in run.stderr
@@ -79,7 +79,7 @@ def test_report_reads_environment_from_job_identity_instead_of_method_label(tmp_
     (job/'receipt.json').write_text(json.dumps({'job_id': 'job_test', 'cwd': str(job)}))
     (job/'results/result.json').write_text(json.dumps({'method': 'GFN2-xTB', 'validated': True, 'steps': [{'task': 'sp', 'energy_hartree': -5}]}))
     out = tmp_path/'report'
-    run = subprocess.run([sys.executable, str(SKILLS/'chemical-report/scripts/build.py'), '--job', str(job), '--output-dir', str(out)], capture_output=True, text=True)
+    run = subprocess.run([sys.executable, str(SKILLS/'scripts/chemical-report/build.py'), '--job', str(job), '--output-dir', str(out)], capture_output=True, text=True)
     assert run.returncode == 0, run.stderr
     result = json.loads((out/'report.json').read_text())['results'][0]
     assert result['environment'] == 'local' and result['method'] == 'GFN2-xTB'
@@ -96,7 +96,7 @@ def test_runners_reject_bad_geometry_or_electronic_state_before_execution(tmp_pa
     marker = tmp_path/'executed'
     executable = tmp_path/'solver'
     executable.write_text(f'#!/bin/sh\ntouch "{marker}"\n'); executable.chmod(0o755)
-    command = [sys.executable, str(SKILLS/skill/'scripts/run.py'), '--xyz', str(source),
+    command = [sys.executable, str(SKILLS/'scripts'/skill/'run.py'), '--xyz', str(source),
                '--task', 'sp', '--multiplicity', multiplicity, '--output-dir', str(tmp_path/'out')]
     if skill != 'cf22d': command += ['--executable', str(executable)]
     result = subprocess.run(command, capture_output=True, text=True)
@@ -119,7 +119,7 @@ def test_doublet_runner_and_report_separate_numeric_checks_from_scientific_accep
         output = ' #p M062X/6-31G** SP SCF=Tight Int=UltraFine\n ----------------\n SCF Done: E(UM062X) = -0.4 A.U.\n Normal termination of Gaussian\n'
     program.write_text('#!/bin/sh\n'+body+"cat <<'RESULT'\n"+output+'RESULT\n'); program.chmod(0o755)
     out = tmp_path/'out'
-    run = subprocess.run([sys.executable, str(SKILLS/skill/'scripts/run.py'), '--xyz', str(source),
+    run = subprocess.run([sys.executable, str(SKILLS/'scripts'/skill/'run.py'), '--xyz', str(source),
                           '--task', 'sp', '--multiplicity', '2', '--executable', str(program),
                           '--output-dir', str(out)], capture_output=True, text=True)
     assert run.returncode == 0, run.stderr
@@ -133,7 +133,7 @@ def test_doublet_runner_and_report_separate_numeric_checks_from_scientific_accep
     assert record['checks_passed'] is True and record['scientific_validation'] == 'not_assessed'
     assert 'validated' not in record and 'spin' not in record
     report = tmp_path/'report'
-    made = subprocess.run([sys.executable, str(SKILLS/'chemical-report/scripts/build.py'), '--result',
+    made = subprocess.run([sys.executable, str(SKILLS/'scripts/chemical-report/build.py'), '--result',
                            'local='+str(out/'result.json'), '--output-dir', str(report)], capture_output=True, text=True)
     assert made.returncode == 0, made.stderr
     rows = json.loads((report/'report.json').read_text())['results']

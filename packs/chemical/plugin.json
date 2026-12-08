@@ -8,7 +8,7 @@
       "api": 1,
       "display_name": "CoRAgent Chemical Research Pack",
       "skills": [
-        "."
+        "skills"
       ],
       "execution": [
         "execution.json"
@@ -18,7 +18,7 @@
       ],
       "config_sections": {
         "name_resolver": {
-          "validator": "material-preparation/scripts/materials/name_resolver_config.py",
+          "validator": "scripts/material-preparation/materials/name_resolver_config.py",
           "validator_function": "parse_name_resolver_config",
           "generated_filename": "name-resolver.toml",
           "env_var": "CORAGENT_NAME_RESOLVER_CONFIG",

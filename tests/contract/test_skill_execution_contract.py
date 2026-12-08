@@ -2,7 +2,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
-CHEMICAL_SKILLS = ROOT / "packs" / "chemical"
+CHEMICAL_SKILLS = ROOT / "packs" / "chemical" / "skills"
 
 
 def test_chemical_execution_skills_use_generic_job_runtime() -> None:

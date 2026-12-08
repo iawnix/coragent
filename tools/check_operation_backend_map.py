@@ -7,7 +7,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 CATALOG = ROOT / 'packs/chemical/execution.json'
-REGISTRY = ROOT / 'packs/chemical/method-selection/references/operation_backend_registry.md'
+REGISTRY = ROOT / 'packs/chemical/skills/validation-energetics/references/operation_backend_registry.md'
 
 def main() -> None:
     catalog = json.loads(CATALOG.read_text())

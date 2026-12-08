@@ -199,7 +199,7 @@ def load(path):
     return module
 search_path = list(sys.path)
 contract = load(Path(sys.argv[1]))
-descriptor = {'id': 'chemical.gaussian-input', 'backend': 'gaussian', 'cli': 'gaussian/scripts/cli.py'}
+descriptor = {'id': 'chemical.gaussian-input', 'backend': 'gaussian', 'cli': 'scripts/gaussian/cli.py'}
 arguments, report = contract.prepare(descriptor, [], {'input': Path(sys.argv[2])}, {'cpus': 12, 'memory_mb': 4445})
 checked = load(Path(sys.argv[1]).with_name('gaussian_input.py'))
 assert report['input_validation'] == checked.inspect_input(sys.argv[2], 'M062X', '6-31G**', 0, 1, 12, 4000)

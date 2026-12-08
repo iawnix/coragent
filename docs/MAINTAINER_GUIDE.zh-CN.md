@@ -80,7 +80,7 @@ Job Manager 拥有执行回执，Artifact Store 拥有文件和来源。Job Mana
 生成的 Python 与 Node 目录在构建时核验。计算平台配置支持 `execution.d` drop-in 目录免重启热加载，
 并提供独立的 `coragent compute`（`attach`/`detach`/`list`/`verify`）与 `qrun`
 （`sub`/`wait`/GPU 探测/CPU 绑定）CLI；TriQueue v4（含 `tri node --json` 节点资源查询）与
-Slurm/PBS 等调度器脚本集中在 `packs/batch-schedulers/batch-schedulers/` 维护。每个 Artifact 必须有
+Slurm/PBS 等调度器脚本集中在 `packs/batch-schedulers/` 维护。每个 Artifact 必须有
 内容摘要和经过核实的位置。记录 scheduler、Job 身份、命令及收集结果时必须保留先前证据。
 
 独立分析由 Skill 脚本通过通用 Job 执行。注册验证器和验收 profile 在 `packs/chemical/execution.json`
@@ -119,7 +119,7 @@ session owner。
 | CoRAgent Host 协议或服务 | `apps/agent/`、启动器测试、CoRHub 客户端、架构文档 |
 | Pi 源码版本或补丁 | `packaging/coragent_packaging/pi/`、`apps/agent/runtime/source.mjs`、`PI_RUNTIME_PATCHES.md`、`PI_1_4_MIGRATION.zh-CN.md`、`native-pi` 套件 |
 | 工作区 schema | Research Memory 合同、bootstrap、验证测试、工作区参考 |
-| 计算平台 / 调度器 / `execution.d` / Qrun | `packs/batch-schedulers/batch-schedulers/`、`backend/src/research_agent/jobs/`、`EXECUTION_PLATFORMS*.md`、`QRUN*.md`、`TRI_OPERATIONS*.md` |
+| 计算平台 / 调度器 / `execution.d` / Qrun | `packs/batch-schedulers/`、`backend/src/research_agent/jobs/`、`EXECUTION_PLATFORMS*.md`、`QRUN*.md`、`TRI_OPERATIONS*.md` |
 | Plugin 与 Core 边界 | `packs/<name>/`、`tools/update_resources.py`、`tools/lint_architecture.py`、`EXTENSIONS*.md` |
 | 科学软件 | Skill 脚本/解析器、环境配置、对应 Skill 参考、测试 |
 | 科学分析 | 脚本、适用时的验证器/profile manifest、输入输出验证、科学反例、扩展资源摘要 |

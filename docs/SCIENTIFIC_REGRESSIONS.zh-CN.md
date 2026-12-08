@@ -63,7 +63,7 @@
 
 ## 通用化学模块回归
 
-当前模块的执行合同见[能力清单](../packs/chemical/method-selection/references/capabilities.zh-CN.md)，
+当前模块的执行合同见[能力清单](../packs/chemical/skills/validation-energetics/references/capabilities.zh-CN.md)，
 执行与环境配置见[科学执行与运维](SCIENTIFIC_CAPABILITIES_OPERATIONS.zh-CN.md)。
 通过数量以对应源码的运行报告为准，不在操作文档中保存一次性验收计数。
 

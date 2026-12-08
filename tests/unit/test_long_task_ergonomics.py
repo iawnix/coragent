@@ -190,7 +190,7 @@ def test_collect_outputs_auto_expands_declared_directory_without_recursive_flag(
 def test_xtb_ohess_refine_and_ts_verify_workflows(tmp_path: Path) -> None:
     import importlib.util
 
-    xtb_dir = Path(__file__).resolve().parents[2] / "packs/chemical/xtb/scripts"
+    xtb_dir = Path(__file__).resolve().parents[2] / "packs/chemical/scripts/xtb"
     sys.path.insert(0, str(xtb_dir))
     spec = importlib.util.spec_from_file_location("xtb_run_mod", xtb_dir / "run.py")
     xtb_run = importlib.util.module_from_spec(spec)

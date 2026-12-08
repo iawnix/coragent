@@ -87,7 +87,11 @@ def check_ownership() -> list[str]:
                 errors.append(f"{owner} imports an upper layer: {path.relative_to(ROOT)}:{line}")
     # Science payloads and scheduler handlers execute without the controller.
     # Control-side skills may compose research and delivery through application.
-    independent = [*_execution_resources(), *_python_files(ROOT / 'packs/batch-schedulers/batch-schedulers/scripts')]
+    independent = [
+        *_execution_resources(),
+        ROOT / 'packs/batch-schedulers/scripts/batch.py',
+        ROOT / 'packs/batch-schedulers/scripts/tri.py',
+    ]
     independent_set = {p.resolve() for p in independent}
     for path in independent:
         for module, line in _imports(path):
@@ -97,6 +101,14 @@ def check_ownership() -> list[str]:
     # internals, packaging internals, or another plugin's private libraries.
     packs_root = ROOT / "packs"
     if packs_root.is_dir():
+        for pack_dir in sorted(p for p in packs_root.iterdir() if p.is_dir() and (p / "plugin.json").is_file()):
+            manifest = json.loads((pack_dir / "plugin.json").read_text())
+            ext = manifest.get("extensions", {}).get("org.coragent", {})
+            pack_skills = ext.get("skills", [])
+            if pack_skills and pack_skills != ["skills"]:
+                errors.append(f"bundled pack must place Skills under skills/: {pack_dir.relative_to(ROOT)}/plugin.json ({pack_skills!r})")
+            if (pack_dir / pack_dir.name).is_dir():
+                errors.append(f"bundled pack has redundant nested directory {pack_dir.name}/{pack_dir.name}: {pack_dir.relative_to(ROOT)}")
         for path in _python_files(packs_root):
             if path.resolve() in independent_set or path == ROOT / "packs/qrun/scripts/qrun.py":
                 continue

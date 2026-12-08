@@ -71,7 +71,7 @@ Other agents can submit work, track progress and retrieve results through
 - [Documentation index](docs/README.md)
 - [Skill catalog and loading language](skills/README.md)
 - [Scientific and remote execution](docs/SCIENTIFIC_CAPABILITIES_OPERATIONS.md)
-- [Implemented chemistry capabilities and limits](packs/chemical/method-selection/references/capabilities.md)
+- [Implemented chemistry capabilities and limits](packs/chemical/skills/validation-energetics/references/capabilities.md)
 - [Model compatibility](docs/MODEL_COMPATIBILITY.md)
 - [Architecture](docs/ARCHITECTURE.md) ([简体中文](docs/ARCHITECTURE.zh-CN.md)) and [Maintainer guide](docs/MAINTAINER_GUIDE.md)
 

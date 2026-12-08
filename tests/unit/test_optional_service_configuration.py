@@ -107,7 +107,7 @@ def test_inline_email_credential_is_not_exposed_by_runtime_repr(tmp_path):
 
 def test_name_resolver_contract_loads_without_scientific_runtime():
     root = Path(__file__).resolve().parents[2]
-    path = root / "packs/chemical/material-preparation/scripts/materials/name_resolver_config.py"
+    path = root / "packs/chemical/scripts/material-preparation/materials/name_resolver_config.py"
     spec = importlib.util.spec_from_file_location("standalone_name_resolver_config", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

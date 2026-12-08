@@ -129,7 +129,7 @@ Qrun 有未结束作业时拒绝移除，除非明确要求取消。多个入口
 再同步切换配置和运行时；新版本记录原路由不代表转换旧回执。
 
 新增 [execution-platforms skill](../skills/core/execution-platforms/SKILL.zh-CN.md) 负责选择、环境、
-存储与交接；[batch-schedulers](../packs/batch-schedulers/batch-schedulers/SKILL.zh-CN.md) 负责调度器操作；
+存储与交接；[batch-schedulers](../packs/batch-schedulers/skills/batch-schedulers/SKILL.zh-CN.md) 负责调度器操作；
 TRI 部署维护放在 [普通文档](TRI_OPERATIONS.zh-CN.md)。
 CentOS 7 的 Qrun portable 仍使用 CPU affinity 与 RSS 采样，不是 cgroup 内核硬限制，
 生命周期也不跟随 PBS。本次源码重构不会自动登记或重新部署生产集群。

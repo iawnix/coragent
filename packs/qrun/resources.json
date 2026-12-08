@@ -1,10 +1,10 @@
 {
   "schema_version": "coragent-resources/1",
   "files": {
-    "plugin.json": "sha256:94ac4d6679e87a0ba616dc8370dc97f3303b42fb2211e669f41d809d32ae41b4",
-    "qrun/SKILL.md": "sha256:38b69c9427e7ffdd4d9d4f2785161bbb0a7f39d58a6615d8bf25e64d8d2f81bf",
-    "qrun/SKILL.zh-CN.md": "sha256:e9c952a5c3248534f3e8a7d9330be373d97ce4bf99781ea4214117296c40a570",
+    "plugin.json": "sha256:d247d4fad860a8baccdf1523390f48638911d70a97a780c4105be9a8a471d0e8",
     "scripts/provider.py": "sha256:751e1f9c8c6b9b9040a1abc682bb6748e5aafd1f9eb0af767928932912b3d498",
-    "scripts/qrun.py": "sha256:2867061ba0d29ebdea0d6d44a3e69780b9919973fb67b20d634bbc7d71621b23"
+    "scripts/qrun.py": "sha256:2867061ba0d29ebdea0d6d44a3e69780b9919973fb67b20d634bbc7d71621b23",
+    "skills/qrun/SKILL.md": "sha256:38b69c9427e7ffdd4d9d4f2785161bbb0a7f39d58a6615d8bf25e64d8d2f81bf",
+    "skills/qrun/SKILL.zh-CN.md": "sha256:e9c952a5c3248534f3e8a7d9330be373d97ce4bf99781ea4214117296c40a570"
   }
 }

@@ -19,7 +19,7 @@ from research_agent.jobs.external import ExternalJobPlatform
 
 
 ROOT = Path(__file__).resolve().parents[2]
-HANDLER = ROOT / "packs/batch-schedulers/batch-schedulers/scripts/tri.py"
+HANDLER = ROOT / "packs/batch-schedulers/scripts/tri.py"
 
 
 @pytest.fixture

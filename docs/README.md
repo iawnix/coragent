@@ -16,7 +16,7 @@ reports are retained in Git history rather than used as operating instructions.
 | Observation capacity, timeout semantics and recovery | [Runtime policies](RUNTIME_POLICIES.md) |
 | Phone connection and client contract | [CoRAgent Link](CORAGENT_LINK.md), [Phone protocol (Chinese)](PHONE_PROTOCOL.zh-CN.md) |
 | Models, credentials and context capacity | [Model configuration](MODEL_COMPATIBILITY.md) |
-| Scientific methods and supported scope | [Scientific operations](SCIENTIFIC_CAPABILITIES_OPERATIONS.md), [Capability inventory](../packs/chemical/method-selection/references/capabilities.md) |
+| Scientific methods and supported scope | [Scientific operations](SCIENTIFIC_CAPABILITIES_OPERATIONS.md), [Capability inventory](../packs/chemical/skills/validation-energetics/references/capabilities.md) |
 | Scheduler handlers and Job resources | [External Jobs](EXTERNAL_JOBS.md), [Qrun local/SSH queues](QRUN.md), [TRI deployment and maintenance](TRI_OPERATIONS.md) |
 | Skills and their operation entrypoints | [Skill catalog](../skills/README.md), [Script index](skill-script-routing.md) |
 

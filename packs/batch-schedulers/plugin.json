@@ -8,7 +8,7 @@
       "api": 1,
       "display_name": "CoRAgent batch-schedulers plugin",
       "skills": [
-        "batch-schedulers"
+        "skills"
       ],
       "commands": {
         "verify_nodes": {
@@ -24,27 +24,27 @@
         "tri": {
           "command": [
             "{python}",
-            "{plugin}/batch-schedulers/scripts/tri.py"
+            "{plugin}/scripts/tri.py"
           ]
         },
         "pbs": {
           "command": [
             "{python}",
-            "{plugin}/batch-schedulers/scripts/batch.py",
+            "{plugin}/scripts/batch.py",
             "pbs"
           ]
         },
         "torque": {
           "command": [
             "{python}",
-            "{plugin}/batch-schedulers/scripts/batch.py",
+            "{plugin}/scripts/batch.py",
             "torque"
           ]
         },
         "slurm": {
           "command": [
             "{python}",
-            "{plugin}/batch-schedulers/scripts/batch.py",
+            "{plugin}/scripts/batch.py",
             "slurm"
           ]
         }

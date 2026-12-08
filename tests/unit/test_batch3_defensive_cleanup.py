@@ -263,7 +263,7 @@ def test_chemical_helpers_reject_silent_defaults(tmp_path):
         geom.set_dihedral(coords, 0, 1, 2, -1, 60.0, [3])
 
     # 2. attempt_diagnostics: unknown element raises instead of 1.50 default.
-    sys.path.insert(0, str(REPO_ROOT / "packs/chemical/candidate-generation/scripts/search"))
+    sys.path.insert(0, str(REPO_ROOT / "packs/chemical/scripts/candidate-generation/search"))
     import attempt_diagnostics as diag
     with pytest.raises(ValueError, match="unknown element symbol"):
         diag._radius("Xx")
@@ -271,7 +271,7 @@ def test_chemical_helpers_reject_silent_defaults(tmp_path):
     # 3. email_delivery requires package_manifest.json (and build.py produces it).
     spec = importlib.util.spec_from_file_location(
         "batch3_email_delivery",
-        REPO_ROOT / "packs/chemical/chemical-report/scripts/email_delivery.py",
+        REPO_ROOT / "packs/chemical/scripts/chemical-report/email_delivery.py",
     )
     email_mod = importlib.util.module_from_spec(spec)
     assert spec.loader is not None

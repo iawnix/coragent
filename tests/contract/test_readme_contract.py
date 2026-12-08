@@ -23,11 +23,11 @@ REFERENCES = SKILL_ROOT / "references"
 ORCHESTRATION_ROOT = ROOT / "skills" / "core" / "research-workflow"
 FOCUSED_SKILLS = {
     "research-workflow": ORCHESTRATION_ROOT,
-    **{name: ROOT / "packs" / "chemical" / name for name in (
-        "candidate-generation", "validation", "energetics", "method-selection",
-        "cf22d", "xtb", "crest", "qbics", "gaussian", "reaction-investigation", "material-preparation",
+    **{name: ROOT / "packs" / "chemical" / "skills" / name for name in (
+        "structure-prep", "reaction-mechanism", "validation-energetics",
+        "chemical-report", "cf22d", "xtb", "crest", "gaussian",
     )},
-    "email": ROOT / "packs" / "email" / "email",
+    "email": ROOT / "packs" / "email" / "skills" / "email",
 }
 
 

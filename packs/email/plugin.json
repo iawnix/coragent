@@ -8,11 +8,11 @@
       "api": 1,
       "display_name": "CoRAgent email plugin",
       "skills": [
-        "email"
+        "skills"
       ],
       "config_sections": {
         "smtp": {
-          "validator": "email/scripts/notify_lib/configuration.py",
+          "validator": "scripts/notify_lib/configuration.py",
           "validator_function": "parse_email_config",
           "generated_filename": "smtp.toml"
         }
@@ -29,7 +29,7 @@
           "effect": "read",
           "command": [
             "{python}",
-            "{plugin}/email/scripts/tool.py"
+            "{plugin}/scripts/tool.py"
           ],
           "timeout_seconds": 180,
           "config_environment": [
@@ -54,7 +54,7 @@
           "effect": "external_write",
           "command": [
             "{python}",
-            "{plugin}/email/scripts/tool.py"
+            "{plugin}/scripts/tool.py"
           ],
           "timeout_seconds": 180,
           "config_environment": [
@@ -79,7 +79,7 @@
           "effect": "external_write",
           "command": [
             "{python}",
-            "{plugin}/email/scripts/tool.py"
+            "{plugin}/scripts/tool.py"
           ],
           "timeout_seconds": 180,
           "config_environment": [
@@ -91,7 +91,7 @@
         "email_v1": {
           "command": [
             "{python}",
-            "{plugin}/email/scripts/public_command.py"
+            "{plugin}/scripts/public_command.py"
           ],
           "timeout_seconds": 180,
           "config_environment": [

@@ -418,7 +418,7 @@ def test_execution_runtime_invalidates_manager_cache_on_adapter_upgrade(tmp_path
 
 
 def test_email_delivery_honors_plugin_config_root_for_split_state_root(tmp_path: Path, monkeypatch):
-    sys.path.insert(0, str(ROOT / "packs/email/email/scripts"))
+    sys.path.insert(0, str(ROOT / "packs/email/scripts"))
     try:
         from notify_lib import delivery
         split_cfg = tmp_path / "custom_state/generated/plugins"

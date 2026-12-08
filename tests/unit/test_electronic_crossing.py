@@ -14,12 +14,12 @@ from tests.unit.test_energetics import molecule
 from tests.unit.test_path_search import molecule as h2
 
 SKILLS=Path(__file__).resolve().parents[2]/'packs/chemical'
-sys.path.insert(0,str(SKILLS/'gaussian/scripts'))
+sys.path.insert(0,str(SKILLS/'scripts/gaussian'))
 import electronic
 from electronic_contract import BOHR_ANGSTROM,electronic_material,settings,route
 from electronic_parse import parse_electronic
 from state_tracking import track_states
-sys.path.insert(0,str(SKILLS/'surface-crossing/scripts'))
+sys.path.insert(0,str(SKILLS/'scripts/surface-crossing'))
 from crossing_check import check_crossing,projected,seam_basis
 from mecp_engine import mecp
 

@@ -13,7 +13,7 @@ np = pytest.importorskip("numpy")
 
 ROOT = Path(__file__).resolve().parents[2]
 PACK = ROOT / "packs" / "chemical"
-for _part in (PACK / "_shared", PACK / "candidate-generation" / "scripts" / "search"):
+for _part in (PACK / "_shared", PACK / "scripts" / "candidate-generation" / "search"):
     if str(_part) not in sys.path:
         sys.path.insert(0, str(_part))
 
@@ -243,7 +243,7 @@ def test_attempt_diagnostics_flags_unexpected_spectator_shift_and_cli_runs(tmp_p
     parsed = parse_arguments(["--input", str(in_file), "--output-dir", str(out_dir)])
     assert parsed.input == in_file
     proc = subprocess.run(
-        [sys.executable, str(PACK / "candidate-generation/scripts/search/attempt_diagnostics.py"),
+        [sys.executable, str(PACK / "scripts/candidate-generation/search/attempt_diagnostics.py"),
          "--input", str(in_file), "--output-dir", str(out_dir)],
         capture_output=True, text=True, check=False,
     )

@@ -28,8 +28,8 @@ def test_jobs_contract_allows_custom_plugin_executor_names():
 
 
 def test_chemical_report_email_orchestration_lives_in_chemical_pack_and_resolves_installed_email_plugin(tmp_path: Path, monkeypatch):
-    assert not (ROOT / "packs/email/email/scripts/email_delivery.py").exists()
-    script = ROOT / "packs/chemical/chemical-report/scripts/email_delivery.py"
+    assert not (ROOT / "packs/email/scripts/email_delivery.py").exists()
+    script = ROOT / "packs/chemical/scripts/chemical-report/email_delivery.py"
     assert script.is_file()
 
     # packs/email must contain no chemical.report domain coupling
@@ -50,7 +50,7 @@ def test_chemical_report_email_orchestration_lives_in_chemical_pack_and_resolves
     from research_agent.public.plugins import resolve_command
     plugin, command = resolve_command('email', 'email_v1')
     assert plugin['root'] == Path(installed['path'])
-    assert command['command'][-1] == '{plugin}/email/scripts/public_command.py'
+    assert command['command'][-1] == '{plugin}/scripts/public_command.py'
     assert 'notify_lib' not in script.read_text()
     assert 'research_agent.application' not in script.read_text()
 

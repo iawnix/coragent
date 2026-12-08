@@ -229,7 +229,7 @@ def test_138_native_members_survive_parsing_import_and_bounded_selection(tmp_pat
 def test_native_read_limit_can_be_reparsed_without_reexecution(tmp_path):
     source = tmp_path / 'material.json'; source.write_text(json.dumps(water()['value']))
     out = tmp_path / 'native'; native = fake_crest(tmp_path / 'crest', members=138)
-    completed = subprocess.run([sys.executable, str(SKILLS / 'crest/scripts/crest_run.py'),
+    completed = subprocess.run([sys.executable, str(SKILLS / 'scripts/crest/crest_run.py'),
         '--material', str(source), '--output-dir', str(out), '--executable', str(native),
         '--max-members', '64'], capture_output=True, text=True)
     assert completed.returncode == 0, completed.stderr

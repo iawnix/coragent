@@ -111,7 +111,7 @@ def test_workflow_ops_prfo_converges_analytic_saddle_and_boltzmann_ensemble(tmp_
 
 
 def test_xtb_ts_opt_verify_and_conformer_screen_closed_loop(tmp_path: Path):
-    xtb_dir = ROOT / "packs/chemical/xtb/scripts"
+    xtb_dir = ROOT / "packs/chemical/scripts/xtb"
     fake_xtb = tmp_path / "fake_xtb.py"
     fake_xtb.write_text(
         """#!/usr/bin/env python3
@@ -217,7 +217,7 @@ elif "--ohess" in args:
 
 
 def test_gaussian_opt_freq_refine_and_ts_irc_verify_closed_loop(tmp_path: Path):
-    g_dir = ROOT / "packs/chemical/gaussian/scripts"
+    g_dir = ROOT / "packs/chemical/scripts/gaussian"
     fake_g16 = tmp_path / "fake_g16.py"
     fake_g16.write_text(
         """#!/usr/bin/env python3
@@ -326,7 +326,7 @@ else:
 
 
 def test_cf22d_opt_freq_refine_and_ts_verify_closed_loop(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    cf_dir = ROOT / "packs/chemical/cf22d/scripts"
+    cf_dir = ROOT / "packs/chemical/scripts/cf22d"
     sys.path.insert(0, str(cf_dir))
     sys.path.insert(0, str(SHARED_DIR))
     run_mod = _load_module("cf22d_run_test", cf_dir / "run.py")

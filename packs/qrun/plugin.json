@@ -8,7 +8,7 @@
       "api": 1,
       "display_name": "CoRAgent Qrun",
       "skills": [
-        "qrun"
+        "skills"
       ],
       "providers": {
         "pool": {

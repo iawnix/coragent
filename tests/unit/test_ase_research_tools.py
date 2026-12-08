@@ -21,7 +21,7 @@ from tests.unit.test_electronic_crossing import config as gaussian_settings, fak
 from tests.unit.test_energetics import profile_input
 
 SKILLS = Path(__file__).resolve().parents[2] / 'packs/chemical'
-sys.path.insert(0, str(SKILLS/'chemical-report/scripts'))
+sys.path.insert(0, str(SKILLS/'scripts/chemical-report'))
 from ase_neb import EvidenceCalculator, neb
 from ensemble_material import canonical, checked, xyz_text
 from local_diagnostics import local_diagnostics

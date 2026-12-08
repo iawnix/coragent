@@ -179,14 +179,14 @@ Describe resource selection, job-script conventions and native CLI usage in the
 Skill. Use a small helper only where persistent observation requires conversion
 to this protocol. A helper can be written in any executable language.
 
-The bundled [TRI helper](../packs/batch-schedulers/batch-schedulers/scripts/tri.py) calls
+The bundled [TRI helper](../packs/batch-schedulers/scripts/tri.py) calls
 the unified `tri` CLI (`tri sub`, `tri ls`, `tri show` and `tri cancel`) and uses
 TRI's external identity for recovery.
-Its [usage reference](../packs/batch-schedulers/batch-schedulers/references/tri.md)
+Its [usage reference](../packs/batch-schedulers/skills/batch-schedulers/references/tri.md)
 documents command overrides and node selection.
 
-The [batch scheduler Skill](../packs/batch-schedulers/batch-schedulers/SKILL.md) owns both the TRI
-handler and the PBS/Torque/Slurm handler. Its [target reference](../packs/batch-schedulers/batch-schedulers/references/targets.md)
+The [batch scheduler Skill](../packs/batch-schedulers/skills/batch-schedulers/SKILL.md) owns both the TRI
+handler and the PBS/Torque/Slurm handler. Its [target reference](../packs/batch-schedulers/skills/batch-schedulers/references/targets.md)
 covers native commands, retained accounting and durable submission recovery.
 Scheduler-specific changes belong in these scripts and their documentation.
 

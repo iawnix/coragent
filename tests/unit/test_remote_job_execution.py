@@ -45,7 +45,7 @@ def cluster(tmp_path, monkeypatch):
         del local[index:index+2]
         local = [value.removeprefix('fixture:') for value in local]
         return original_capture(local, timeout=timeout)
-    config = {'executor': 'external', 'transport': 'ssh', 'ssh_host': 'fixture', 'work_root': str(target), 'handler': [sys.executable, str(Path(__file__).resolve().parents[2] / 'packs/batch-schedulers/batch-schedulers/scripts/batch.py'), 'torque'], 'allowed_queues': ['batch'], 'transfer_timeout_seconds': 900}
+    config = {'executor': 'external', 'transport': 'ssh', 'ssh_host': 'fixture', 'work_root': str(target), 'handler': [sys.executable, str(Path(__file__).resolve().parents[2] / 'packs/batch-schedulers/scripts/batch.py'), 'torque'], 'allowed_queues': ['batch'], 'transfer_timeout_seconds': 900}
     # All runtime-created transports (including installation acceptance) use the simulation.
     original_init = SSHTransport.__init__
     def init(self, config, **kwargs):

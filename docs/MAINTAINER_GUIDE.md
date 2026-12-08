@@ -86,7 +86,7 @@ Compute platform definitions support zero-restart hot reload via `execution.d` d
 and standalone `coragent compute` (`attach`/`detach`/`list`/`verify`) and `qrun`
 (`sub`/`wait`, GPU probing, CPU pinning) CLIs. Scheduler adapters—including TriQueue v4
 (`tri node --json` per-node resource reporting), Slurm, and PBS—are maintained under
-`packs/batch-schedulers/batch-schedulers/`. Every Artifact needs
+`packs/batch-schedulers/`. Every Artifact needs
 a content digest and a verified location. Preserve earlier evidence when
 recording scheduler state, Job identity, commands, and collection results.
 
@@ -136,7 +136,7 @@ broker, or alternate session owner.
 | CoRAgent Host protocol or service | `apps/agent/`, launcher tests, CoRHub client, architecture docs |
 | Pinned Pi source or patches | `packaging/coragent_packaging/pi/`, `apps/agent/runtime/source.mjs`, `PI_RUNTIME_PATCHES.md`, `PI_1_4_MIGRATION.zh-CN.md`, `native-pi` suite |
 | Workspace schema | Research Memory runtime contract, bootstrap, validation tests, workspace references |
-| Compute platforms / schedulers / `execution.d` / Qrun | `packs/batch-schedulers/batch-schedulers/`, `backend/src/research_agent/jobs/`, `EXECUTION_PLATFORMS*.md`, `QRUN*.md`, `TRI_OPERATIONS*.md` |
+| Compute platforms / schedulers / `execution.d` / Qrun | `packs/batch-schedulers/`, `backend/src/research_agent/jobs/`, `EXECUTION_PLATFORMS*.md`, `QRUN*.md`, `TRI_OPERATIONS*.md` |
 | Plugin and Core boundary | `packs/<name>/`, `tools/update_resources.py`, `tools/lint_architecture.py`, `EXTENSIONS*.md` |
 | Scientific software | Skill scripts/parsers, environment configuration, focused Skill references, tests |
 | Scientific analysis | script, validator/profile manifest when applicable, input and output validation, scientific counterexamples, execution and Skill resource digests |
