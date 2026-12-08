@@ -205,25 +205,30 @@ def test_raw_retries_require_settled_work_even_without_task_concurrency_limit(tm
     assert len(list((tmp_path / 'operations/jobs').glob('*.json'))) == 1
 
 
-def test_zero_retry_allowance_permits_first_attempt_and_legacy_digests_still_replay(tmp_path):
-    from research_agent.application.execution import _request_digest
+def test_zero_retry_allowance_permits_first_attempt_and_replays_canonical_digest(tmp_path):
     workspace(tmp_path)
     params = request(tmp_path)
     params['execution_context']['policy'] = {'max_in_flight': None, 'max_attempts': None, 'max_retries_per_work': 0}
     params['command'] = ['/bin/sh', '-c', 'exit 3']
     first = dispatch('start', params)
     assert finish(tmp_path, first['job_id'])['state'] == 'failed'
-    # Reproduce the pre-upgrade digest using this fixture's recorded target.
-    path = tmp_path / 'operations/jobs' / (first['job_id'] + '.json')
-    intent = json.loads(path.read_text())
-    intent.pop('request_digest_version')
-    intent['request_digest'] = _request_digest({**params, 'job_id': first['job_id'],
-        'execution_target': params['execution_context']['selection']['target']}, include_policy=True)
-    path.write_text(json.dumps(intent))
+    # Canonical idempotent replay succeeds even when retry allowance is 0.
     assert dispatch('start', params)['job_id'] == first['job_id']
+    # A new retry attempt is blocked cleanly under max_retries_per_work == 0.
     blocked = dispatch('start', {**params, 'request_id': 'no-retries', 'command': ['/bin/sh', '-c', 'exit 4']})
     assert blocked['code'] == 'execution_work_retry_limit_reached'
     assert blocked['used'] == blocked['limit'] == 0
+    # Legacy digest version or mismatched digest is rejected fail-closed.
+    path = tmp_path / 'operations/jobs' / (first['job_id'] + '.json')
+    intent = json.loads(path.read_text())
+    legacy = {k: v for k, v in intent.items() if k != 'request_digest_version'}
+    path.write_text(json.dumps(legacy))
+    with pytest.raises(ValueError, match='job_intent_digest_version_unsupported'):
+        dispatch('start', params)
+    intent['request_digest'] = '0' * 64
+    path.write_text(json.dumps(intent))
+    with pytest.raises(ValueError, match='job ID reused with different parameters'):
+        dispatch('start', params)
 
 
 @pytest.mark.parametrize('form', ['file', 'reference'])

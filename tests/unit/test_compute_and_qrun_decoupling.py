@@ -199,18 +199,20 @@ def test_pluggable_compute_attach_detach_list_and_zero_restart_hot_reload(tmp_pa
     assert listed_empty["targets"] == []
     assert listed_empty["job_config_active"] is False
 
-    # Plugin 1: concise [platforms.*] syntax (explicit default_platform for multi-platform clarity).
+    # Plugin 1: canonical [execution] syntax (explicit default_platform for multi-platform clarity).
     node_a = tmp_path / "node_a.toml"
     node_a.write_text(
+        '[execution]\n'
+        'schema_version = 2\n'
         'default_platform = "node_a"\n'
-        '[platforms.node_a]\n'
+        '[execution.platforms.node_a]\n'
         'default_scheduler = "main"\n'
         'transport = "local"\n'
         'storage.work_root = "/fixture/node_a_jobs"\n'
         'schedulers.main.executor = "external"\n'
         'schedulers.main.handler = ["/bin/true"]\n'
         'submission = {resources = {cpus = 2, memory_mb = 1024}}\n'
-        '[platforms.node_a.bindings.xtb]\n'
+        '[execution.platforms.node_a.bindings.xtb]\n'
         'command = "/usr/bin/true"\n',
         encoding="utf-8",
     )
@@ -346,7 +348,9 @@ def test_compute_attach_verify_failure_rolls_back_and_symlinks_rejected(tmp_path
 
     plugin = tmp_path / "bad_verify.toml"
     plugin.write_text(
-        '[platforms.bad_node]\n'
+        '[execution]\n'
+        'schema_version = 2\n'
+        '[execution.platforms.bad_node]\n'
         'default_scheduler = "main"\n'
         'transport = "local"\n'
         'storage.work_root = "/fixture/bad_jobs"\n'
@@ -389,14 +393,16 @@ def test_effective_execution_unifies_dropins_for_qrun_verify_tri_and_job_install
     # Attach two drop-ins without any default_platform -> must fail cleanly rather than silently guessing.
     p1 = tmp_path / "p1.toml"
     p1.write_text(
-        '[platforms.p1]\ndefault_scheduler = "qrun"\ntransport = "local"\n'
+        '[execution]\nschema_version = 2\n'
+        '[execution.platforms.p1]\ndefault_scheduler = "qrun"\ntransport = "local"\n'
         'storage.work_root = "/fixture/p1"\nschedulers.qrun.executor = "qrun"\nschedulers.qrun.handler = ["qrun", "handler"]\n'
         'submission = {resources = {cpus = 2, memory_mb = 1024}}\n',
         encoding="utf-8",
     )
     p2 = tmp_path / "p2.toml"
     p2.write_text(
-        '[platforms.p2]\ndefault_scheduler = "tri"\ntransport = "ssh"\nssh_host = "tri.example.test"\n'
+        '[execution]\nschema_version = 2\n'
+        '[execution.platforms.p2]\ndefault_scheduler = "tri"\ntransport = "ssh"\nssh_host = "tri.example.test"\n'
         'storage.work_root = "/fixture/p2"\nschedulers.tri.executor = "tri"\n'
         'schedulers.tri.handler = ["/usr/bin/python3", "/opt/tri.py"]\n'
         'submission = {resources = {cpus = 2, memory_mb = 1024}}\n',
@@ -407,7 +413,10 @@ def test_effective_execution_unifies_dropins_for_qrun_verify_tri_and_job_install
         install_compute.main(["attach", str(p2), "--install-root", str(inst_root), "--json"])
 
     # Setting default_platform explicitly allows attaching p2.
-    p2.write_text('default_platform = "p1"\n' + p2.read_text(encoding="utf-8"), encoding="utf-8")
+    p2.write_text(
+        p2.read_text(encoding="utf-8").replace('schema_version = 2\n', 'schema_version = 2\ndefault_platform = "p1"\n', 1),
+        encoding="utf-8",
+    )
     assert install_compute.main(["attach", str(p2), "--install-root", str(inst_root), "--json"]) == 0
 
     # verify_tri_nodes reads config.toml + execution.d/ cleanly without KeyError.

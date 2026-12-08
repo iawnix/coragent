@@ -22,7 +22,10 @@ _RESERVED_LONG_EXTRA_FLAGS = frozenset({
     "--prolog", "--epilog", "--task-prolog", "--task-epilog", "--get-user-env", "--input",
 })
 _RESERVED_SHORT_EXTRA_FLAGS = frozenset({
-    "-J", "-D", "-o", "-e", "-N", "-v", "-V", "-r", "-m", "-S", "-W", "-d", "-i",
+    "-J", "-D", "-o", "-e", "-N", "-v", "-V", "-r", "-m", "-S", "-d", "-i",
+})
+_RESERVED_PBS_W_ATTRS = frozenset({
+    "stagein", "stageout", "depend", "umask", "sandbox", "prolog", "epilog",
 })
 _SCOPED_JOB_CONFIG = threading.local()
 TIMEOUT_LIMITS = {"connect_timeout_seconds": 300, "command_timeout_seconds": 3600,
@@ -572,7 +575,7 @@ SUBMISSION_FIELDS = {"queue", "resources", "queue_wait_seconds", *SITE_SUBMISSIO
 def _validate_extra_args(value):
     if not isinstance(value, list) or len(value) > 32:
         raise ValueError("submission.extra_args must be an array of at most 32 arguments")
-    for item in value:
+    for idx, item in enumerate(value):
         if not isinstance(item, str) or not item or len(item) > 256 or any(ch in item for ch in "\n\r\0"):
             raise ValueError("submission.extra_args contains an invalid argument")
         head = item.split("=", 1)[0]
@@ -583,6 +586,14 @@ def _validate_extra_args(value):
             raise ValueError(f"submission.extra_args cannot override reserved scheduler flag: {head}")
         if any(item == flag or item.startswith(flag) for flag in _RESERVED_SHORT_EXTRA_FLAGS):
             raise ValueError(f"submission.extra_args cannot override reserved scheduler flag: {item[:2]}")
+        if item == "-W" or item.startswith("-W"):
+            spec = item[2:] if len(item) > 2 else (value[idx + 1] if idx + 1 < len(value) else "")
+            if not isinstance(spec, str):
+                continue
+            for part in spec.split(","):
+                attr = part.split("=", 1)[0].strip().lower()
+                if attr in _RESERVED_PBS_W_ATTRS:
+                    raise ValueError(f"submission.extra_args cannot override reserved PBS -W attribute: {attr}")
 
 
 def resolve_submission(config, environment, backend=None, *, requested=None):
