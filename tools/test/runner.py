@@ -205,7 +205,7 @@ def command_for(name: str, run: Path, dependencies: dict[str,Path], extra: list[
         return [python,str(source/'tools/test/pytest_lane.py'),'--name',name,'--workers',str(workers),'--files',*paths,'--',*extra]
     if kind in ('node','node-native'):
         imports=['--import',str(dependencies['pi']/'packages/coding-agent/src/experimental/source-resolver.ts')] if kind=='node-native' else []
-        return [node,*imports,'--test',f'--test-concurrency={min(workers,2) if kind=="node-native" else workers}','--test-reporter=tap',*extra,*paths]
+        return [node,*imports,'--test',f'--test-concurrency={workers}','--test-reporter=tap',*extra,*paths]
     if kind=='pytest-managed':
         return [python,str(source/'tools/test/installed.py'),'--workers',str(workers),'--files',*paths,'--',*extra]
     if kind=='package-check': return [python,str(source/'packaging/coragent_packaging/build/check_package.py'),*extra]
