@@ -4,6 +4,7 @@ import json
 import importlib.util
 import os
 import subprocess
+import shutil
 import sys
 import tomllib
 import zipfile
@@ -67,18 +68,25 @@ def test_python_payload_digest_covers_code_and_runtime_data() -> None:
 @pytest.mark.skipif(importlib.util.find_spec('setuptools') is None or importlib.util.find_spec('setuptools.build_meta') is None,
                     reason='local test environment lacks setuptools build backend')
 def test_wheel_build_uses_a_temporary_source_copy(tmp_path: Path) -> None:
-    before = sorted(path.relative_to(ROOT).as_posix() for path in ROOT.rglob("*.egg-info"))
+    # Other shards may create/remove temporary directories in the shared
+    # snapshot. Observe only this build's own source tree, so a recursive scan
+    # cannot race with another test's cleanup (or attribute its files to us).
+    source = tmp_path / "source"
+    shutil.copytree(ROOT / "backend", source / "backend",
+                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.egg-info"))
+    shutil.copy2(ROOT / "package.json", source / "package.json")
+    before = sorted(path.relative_to(source).as_posix() for path in source.rglob("*.egg-info"))
 
-    descriptor = build_wheel(ROOT, tmp_path / "wheel")
-    repeated = build_wheel(ROOT, tmp_path / "wheel-repeated")
+    descriptor = build_wheel(source, tmp_path / "wheel")
+    repeated = build_wheel(source, tmp_path / "wheel-repeated")
 
     wheel = tmp_path / "wheel" / descriptor["filename"]
     assert descriptor == inspect_wheel(wheel)
     assert descriptor["name"] == "coragent"
     assert descriptor["version"] == PACKAGE_VERSION
-    assert descriptor["payload_sha256"] == python_payload_sha256(ROOT)
+    assert descriptor["payload_sha256"] == python_payload_sha256(source) == python_payload_sha256(ROOT)
     assert repeated == descriptor
-    assert sorted(path.relative_to(ROOT).as_posix() for path in ROOT.rglob("*.egg-info")) == before
+    assert sorted(path.relative_to(source).as_posix() for path in source.rglob("*.egg-info")) == before
     with zipfile.ZipFile(wheel) as archive:
         names = set(archive.namelist())
     assert not any(name.startswith(("research_compute/", "research_agent_provider_runtime/")) for name in names)

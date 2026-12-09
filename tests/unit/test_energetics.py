@@ -161,7 +161,7 @@ def test_existing_thermal_adapters_and_inconsistent_totals(fmt):
               'electronic_plus_thermal_free_energy_hartree':-75.99,'temperature_k':298.15,'pressure_atm':1.}
         total='electronic_plus_thermal_free_energy_hartree'
     else:
-        data={'schema_version':'pyscf-thermo/1','electronic_energy_hartree':-76.,'zpe_hartree':.02,
+        data={'schema_version':'pyscf-thermo/1','status':'applicable','electronic_energy_hartree':-76.,'zpe_hartree':.02,
               'enthalpy_correction_hartree':.025,'gibbs_correction_hartree':.01,'gibbs_hartree':-75.99,
               'temperature_K':298.15,'pressure_Pa':101325.,'entropy':123.} # ambiguous legacy entropy is never consumed
         total='gibbs_hartree'
@@ -172,6 +172,10 @@ def test_existing_thermal_adapters_and_inconsistent_totals(fmt):
     if fmt=='gaussian':
         data['energy_evidence']['status']='unsupported'
         with pytest.raises(ValueError,match='not supported'):thermochemistry(s)
+    else:
+        data[total]= -75.99
+        data['status']='not_applicable'
+        with pytest.raises(ValueError,match='not applicable'):thermochemistry(s)
 
 
 def test_ensemble_partition_degeneracy_and_extreme_energy_stability():

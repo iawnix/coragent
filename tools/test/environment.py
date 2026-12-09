@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -58,6 +59,17 @@ def configure_paths(env_root: Path) -> None:
 
 def lock_path(package_root: Path) -> Path:
     return package_root / 'tools/test/environment.lock.txt'
+
+
+def validate_test_lock(path: Path) -> str:
+    lines = path.read_text().splitlines()
+    entries = [line for line in lines if line and not line.startswith('#') and line != '@EXPLICIT']
+    if '@EXPLICIT' not in lines or not entries or any(
+        not re.fullmatch(r'https://conda\.anaconda\.org/conda-forge/(linux-64|noarch)/[^/#]+#[0-9a-f]{64}', line)
+        for line in entries
+    ):
+        raise ValueError('test dependency lock requires explicit SHA-256-pinned package URLs')
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def key(package_root: Path, paths: list[str], extra: str = '') -> str:
@@ -148,14 +160,40 @@ def dependency_paths(package_root: Path, root: Path) -> dict[str, Path]:
     }
 
 
+def _component_lock_digest(package_root: Path, component: str) -> str | None:
+    if component == 'python':
+        return validate_test_lock(lock_path(package_root))
+    if component == 'host':
+        return validate_test_lock(package_root / 'environment.lock.txt')
+    return None
+
+
+def verify_receipt(package_root: Path, component: str, target: Path) -> None:
+    """Verify a prepared dependency receipt matches its key and lock digest."""
+    receipt = target / '.prepared.json'
+    if not receipt.is_file():
+        raise RuntimeError(f'Prepared dependency receipt missing for {component}')
+    try:
+        recorded = json.loads(receipt.read_text())
+    except (OSError, json.JSONDecodeError) as exc:
+        raise RuntimeError(f'Prepared dependency receipt is unreadable for {component}') from exc
+    if not isinstance(recorded, dict) or recorded.get('key') != target.name:
+        raise RuntimeError(f'Prepared dependency receipt key mismatch for {component}')
+    lock_digest = _component_lock_digest(package_root, component)
+    if lock_digest is not None and recorded.get('lock_sha256') != lock_digest:
+        raise RuntimeError(f'Prepared dependency receipt lock digest mismatch for {component}')
+
+
 def prepare(package_root: Path, root: Path, components: list[str] | None = None) -> dict[str, Path]:
     configure_paths(root)
     dependencies = dependency_paths(package_root, root)
     for component in components or list(dependencies):
         target = dependencies[component]
+        lock_digest = _component_lock_digest(package_root, component)
         with locked(root, component + '-' + target.name):
             receipt = target / '.prepared.json'
             if receipt.is_file():
+                verify_receipt(package_root, component, target)
                 if component in ('python','host') and not probe(target / 'bin/python',TEST_IMPORTS if component=='python' else 'import jsonschema,packaging'):
                     raise RuntimeError('Prepared Python dependency probe failed; use gc to remove the invalid environment')
                 continue
@@ -198,6 +236,6 @@ def prepare(package_root: Path, root: Path, components: list[str] | None = None)
                             'p.hydrate_model_data(s);p.prepare_build(s);p.verify(s)')
                     run([sys.executable,'-c',code,str(package_root / 'packaging'),str(target)])
                 pending=receipt.with_suffix('.pending')
-                pending.write_text(json.dumps({'component':component,'key':target.name}) + '\n')
+                pending.write_text(json.dumps({'component':component,'key':target.name,**({'lock_sha256':lock_digest} if lock_digest else {})}) + '\n')
                 pending.replace(receipt)
     return dependencies

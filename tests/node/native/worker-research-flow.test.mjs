@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, writeFile, rm, readdir, symlink } from "node:fs/promises";
 import { createServer } from "node:http";
-import { join, resolve, relative } from "node:path";
+import { dirname, join, resolve, relative } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -54,12 +54,27 @@ test("Worker reads installed Skills, runs a Job, publishes a Node result after a
     const pluginCommand = async (...args) => JSON.parse((await execute(python,
       ["-B", installer, "install", "plugin", ...args, "--install-root", pluginInstallRoot, "--json"])).stdout);
     const installed = {};
-    for (const id of ["chemical", "email", "qrun"]) {
-      const result = await pluginCommand("install", join(pluginSource, id));
+    const manifestPath = process.env.CORAGENT_TEST_PLUGINS_MANIFEST;
+    if (process.env.CORAGENT_TEST_INSTALLED_ROOT) assert.ok(manifestPath, "installed acceptance requires exact plugin archives");
+    const release = manifestPath ? JSON.parse(await readFile(manifestPath, 'utf8')) : null;
+    for (const id of ["chemical", "email", "qrun", "batch-schedulers"]) {
+      const entry = release?.plugins[id];
+      const args = release
+        ? [join(dirname(resolve(manifestPath)), entry.filename), '--expected-sha256', entry.sha256]
+        : [join(pluginSource, id)];
+      const result = await pluginCommand("install", ...args);
+      if (release) {
+        assert.equal(result.id, id); assert.equal(result.version, entry.version); assert.equal(result.digest, entry.digest);
+      }
       assert.equal(result.ok, true);
       assert.ok(!relative(pluginInstallRoot, result.path).startsWith(".."));
       installed[id] = result.path;
     }
+    // Exercise the archived scheduler protocol without contacting a cluster.
+    const probe = await execute(python, ['-c',
+      'import json,subprocess,sys; p=subprocess.run([sys.executable,sys.argv[1],"slurm"],input=json.dumps({"schema_version":"coragent-external-job/1","action":"probe"}),text=True,capture_output=True,check=True); print(p.stdout)',
+      join(installed['batch-schedulers'], 'scripts/batch.py')]);
+    assert.equal(JSON.parse(probe.stdout).schema_version, 'coragent-external-job/1');
     await pluginCommand("disable", "email");
     assert.equal((await pluginCommand("list")).plugins.find(plugin => plugin.id === "email").state, "disabled");
     await pluginCommand("enable", "email");

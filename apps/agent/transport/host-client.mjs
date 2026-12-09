@@ -25,7 +25,8 @@ export function createRpcPeer(socket, { requestTimeoutMs = 45_000, onRequest } =
   let chunks = [];
   let bufferedBytes = 0;
   let inFlight = 0;
-  let paused = false;
+  const requests = [];
+  let requestBytes = 0;
   let closed = false;
   let fragment = null;
   const outgoing = [];
@@ -39,6 +40,7 @@ export function createRpcPeer(socket, { requestTimeoutMs = 45_000, onRequest } =
     }
     pending.clear();
     fragment = null; outgoing.length = 0; queuedBytes = 0;
+    requests.length = 0; requestBytes = 0; chunks = []; bufferedBytes = 0;
     peer.emit("close", error);
   };
   const readable = socket.readable && typeof socket.readable.on === "function" ? socket.readable : socket;
@@ -114,8 +116,24 @@ export function createRpcPeer(socket, { requestTimeoutMs = 45_000, onRequest } =
     else if (Object.hasOwn(message, "result")) waiting.resolve(message.result);
     else waiting.reject(protocolError("invalid_response", "RPC response has no result or error"));
   };
+  const drainRequests = () => {
+    while (!closed && requests.length && inFlight < MAX_IN_FLIGHT_RPC) {
+      const next = requests.shift();
+      requestBytes -= next.bytes;
+      inFlight++;
+      void receive(next.message).catch((error) => {
+        fail(error instanceof Error ? error : protocolError("invalid_message", "Invalid RPC request"));
+        closeTransport();
+      }).finally(() => {
+        inFlight--;
+        drainRequests();
+      });
+    }
+  };
   const dispatchFrame = (frame) => {
+    if (closed) return false;
     let parsed;
+    let messageBytes = frame.length;
     try {
       parsed = JSON.parse(frame.toString("utf8"));
       if (parsed?.chunk) {
@@ -134,33 +152,43 @@ export function createRpcPeer(socket, { requestTimeoutMs = 45_000, onRequest } =
         fragment.chunks.push(data);
         if (!part.final) return true;
         if (fragment.size !== fragment.bytes) throw new Error("Incomplete RPC message");
+        messageBytes = fragment.size;
         parsed = JSON.parse(Buffer.concat(fragment.chunks, fragment.size).toString("utf8")); fragment = null;
       } else if (fragment) throw new Error("Interrupted RPC message");
     } catch {
+      fail(protocolError("connection_closed", "Invalid RPC frame", false));
       closeTransport();
       return false;
     }
-    inFlight += 1;
-    if (inFlight >= MAX_IN_FLIGHT_RPC && !paused) {
-      paused = true;
-      readable.pause?.();
-    }
-    void receive(parsed).catch(() => closeTransport()).finally(() => {
-      inFlight -= 1;
-      if (paused && inFlight < MAX_IN_FLIGHT_RPC && !closed) {
-        paused = false;
-        readable.resume?.();
+    if (typeof parsed?.method === "string" && parsed.id !== undefined) {
+      // Keep reading replies: an active bidirectional handler may await one.
+      // Only requests consume handler slots; the waiting queue has independent
+      // byte and entry budgets, including batches delivered in one data chunk.
+      if (requests.length >= 4096 || requestBytes + messageBytes > MAX_FRAME_BYTES * 2) {
+        fail(protocolError("too_many_requests", "Host request queue is full", true));
+        closeTransport();
+        return false;
       }
-    });
+      requests.push({ message: parsed, bytes: messageBytes });
+      requestBytes += messageBytes;
+      drainRequests();
+    } else {
+      void receive(parsed).catch((error) => {
+        fail(error instanceof Error ? error : protocolError("invalid_message", "Invalid RPC message"));
+        closeTransport();
+      });
+    }
     return true;
   };
   readable.on("data", (chunk) => {
+    if (closed) return;
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     if (!buf.includes(10)) {
       bufferedBytes += buf.length;
       if (bufferedBytes > MAX_FRAME_BYTES) {
         chunks = [];
         bufferedBytes = 0;
+        fail(protocolError("frame_too_large", "RPC frame exceeds size limit", false));
         closeTransport();
         return;
       }
@@ -178,6 +206,7 @@ export function createRpcPeer(socket, { requestTimeoutMs = 45_000, onRequest } =
       start = end + 1;
       if (frame.length === 0) continue;
       if (frame.length > MAX_FRAME_BYTES) {
+        fail(protocolError("frame_too_large", "RPC frame exceeds size limit", false));
         closeTransport();
         return;
       }
@@ -186,6 +215,7 @@ export function createRpcPeer(socket, { requestTimeoutMs = 45_000, onRequest } =
     if (start < buffer.length) {
       const remainder = buffer.subarray(start);
       if (remainder.length > MAX_FRAME_BYTES) {
+        fail(protocolError("frame_too_large", "RPC frame exceeds size limit", false));
         closeTransport();
         return;
       }
@@ -223,7 +253,7 @@ export function createRpcPeer(socket, { requestTimeoutMs = 45_000, onRequest } =
 export async function connectHostStream({ readable, writable, close, timeoutMs = 30_000, initialize = true, onRequest, expectedReleaseId } = {}) {
   if (!readable || typeof readable.on !== "function") throw new TypeError("Host readable stream is required");
   if (!writable || typeof writable.write !== "function") throw new TypeError("Host writable stream is required");
-  const transport = { readable, writable, close: close || (() => writable.destroy?.()) };
+  const transport = { readable, writable, close: close || (() => { readable.destroy?.(); writable.destroy?.(); }) };
   const peer = createRpcPeer(transport, { requestTimeoutMs: timeoutMs, onRequest });
   try {
     if (initialize) await initializeHostPeer(peer, { timeoutMs, expectedReleaseId });

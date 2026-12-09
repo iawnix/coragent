@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+from research_agent.foundation.io import file_sha256
 import os
 import stat
 from .outputs import collect_outputs
@@ -124,15 +125,17 @@ class StagedJobPlatform(ExecutionPlatform):
         for path in (*spec.inputs, *((spec.stdin,) if spec.stdin else ())):
             source = path.resolve()
             relative = source.relative_to(cwd) if source.is_relative_to(cwd) else Path(path.name)
-            directory = path.is_dir()
+            directory = source.is_dir()
             members = []
-            for item in sorted(path.rglob('*')) if directory else (path,):
+            for item in sorted(source.rglob('*')) if directory else (source,):
+                if directory and item.is_symlink():
+                    raise ValueError('staged input directory contains a symlink')
                 if item.is_file():
-                    member = item.relative_to(path) if directory else None
+                    member = item.relative_to(source) if directory else None
                     if directory and ('__pycache__' in member.parts or member.suffix == '.pyc'):
                         continue
                     destination = relative / member if directory else relative
-                    files[str(destination)] = hashlib.sha256(item.read_bytes()).hexdigest()
+                    files[str(destination)] = file_sha256(item)
                     if directory:
                         members.append(os.fsencode(member))
             if directory:

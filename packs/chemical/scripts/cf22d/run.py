@@ -45,7 +45,7 @@ def _run_pyscf_step(args, step_dir: Path, geometry: Path, task: str, expected_el
         "step_dir": step_dir.name,
         "input_sha256": digest(geometry),
         "energy_hartree": finite_energy(summary["electronic_energy_hartree"]),
-        "free_energy_hartree": summary.get("gibbs_hartree"),
+        "free_energy_hartree": summary.get("gibbs_hartree") if summary.get("thermochemistry_complete") is True else None,
         "geometry_sha256": digest(next_geometry),
         "geometry_safety": safety,
         "summary": summary,

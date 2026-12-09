@@ -124,13 +124,14 @@ jobs:
             echo "plugins_manifest=$dist_dir/coragent-plugins-manifest.json"
             echo "checksums=$dist_dir/SHA256SUMS.txt"
           } >> "$GITHUB_OUTPUT"
-      - name: Accept the exact release archive
+      - name: Accept the exact core and plugin archives
         shell: bash -el {0}
         env:
           ARCHIVE_PATH: ${{ steps.build.outputs.archive }}
+          PLUGINS_MANIFEST_PATH: ${{ steps.build.outputs.plugins_manifest }}
         run: |
           export CORAGENT_TEST_CONDA="$(command -v conda)"
-          python3 -B tools/test/runner.py release --artifact "$ARCHIVE_PATH"
+          python3 -B tools/test/runner.py release --artifact "$ARCHIVE_PATH" --plugins-manifest "$PLUGINS_MANIFEST_PATH"
       - name: Audit owned acceptance resources
         if: always()
         shell: bash -el {0}
@@ -152,8 +153,18 @@ jobs:
             echo "GitHub Release '$TAG' already exists; refusing to overwrite an immutable release." >&2
             exit 1
           fi
-          shopt -s nullglob
-          plugin_archives=("$DIST_DIR"/coragent-plugin-*.tar.gz)
+          (cd "$DIST_DIR" && sha256sum -c "$(basename "$CHECKSUMS_PATH")")
+          mapfile -t plugin_archives < <(python3 -B - "$PLUGINS_MANIFEST_PATH" "$DIST_DIR" <<'PY'
+import json, pathlib, sys
+manifest = json.loads(pathlib.Path(sys.argv[1]).read_text())
+dist = pathlib.Path(sys.argv[2])
+for plugin_id in sorted(manifest["plugins"]):
+    name = manifest["plugins"][plugin_id]["filename"]
+    path = dist / name
+    assert path.is_file() and not path.is_symlink(), f"missing plugin archive: {path}"
+    print(path)
+PY
+)
           if [ "${#plugin_archives[@]}" -eq 0 ]; then
             echo "No official plugin archives were produced." >&2
             exit 1

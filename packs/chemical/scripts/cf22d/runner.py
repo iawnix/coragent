@@ -55,6 +55,91 @@ class PyscfRunConfig:
     keep_scratch: bool = False
 
 
+_HARTREE_TO_CM1 = 219474.63136320
+
+
+def _is_linear_geometry(mol, coordinates, hessian_thermo=None) -> bool:
+    """Classify linearity consistently with PySCF's rotational inertia criterion."""
+    import numpy as np
+
+    n = int(mol.natm)
+    if n <= 1:
+        return False
+    if n == 2:
+        return True
+    if (
+        hessian_thermo is not None
+        and callable(getattr(hessian_thermo, "rotation_const", None))
+        and callable(getattr(hessian_thermo, "_get_rotor_type", None))
+        and callable(getattr(mol, "atom_mass_list", None))
+    ):
+        rot_const = hessian_thermo.rotation_const(mol.atom_mass_list(), coordinates)
+        return str(hessian_thermo._get_rotor_type(rot_const)).upper() == "LINEAR"
+    masses = (
+        np.asarray(mol.atom_mass_list(), dtype=float)
+        if callable(getattr(mol, "atom_mass_list", None))
+        else np.ones(n, dtype=float)
+    )
+    center = np.sum(masses[:, None] * coordinates, axis=0) / np.sum(masses)
+    rel = coordinates - center
+    r2 = np.sum(rel * rel, axis=1)
+    inertia = np.einsum("i,i,ab->ab", masses, r2, np.eye(3)) - np.einsum("i,ia,ib->ab", masses, rel, rel)
+    eig = np.linalg.eigvalsh(inertia)
+    return bool(eig[0] <= max(float(eig[2]), 1.0) * 1e-6)
+
+
+def _rrho_eligibility(
+    mol,
+    frequencies,
+    freq_au,
+    geometry_kind,
+    *,
+    optimization_converged: bool | None = None,
+    hessian_thermo=None,
+):
+    """Check the complete Hessian spectrum before removing a TS reaction mode."""
+    import numpy as np
+
+    coordinates = np.asarray(mol.atom_coords(), dtype=float)
+    n = int(mol.natm)
+    linear = _is_linear_geometry(mol, coordinates, hessian_thermo=hessian_thermo)
+    expected = 0 if n == 1 else 3 * n - (5 if linear else 6)
+    negative = [i for i, value in enumerate(frequencies) if value < 0]
+    reasons = []
+    if geometry_kind in {"opt", "ts"} and optimization_converged is False:
+        reasons.append("optimization_not_converged")
+    if len(frequencies) != expected or freq_au.ndim != 1 or freq_au.shape != (expected,):
+        reasons.append("incomplete_vibrational_modes")
+    if any(not math.isfinite(value) or value == 0 for value in frequencies):
+        reasons.append("nonfinite_or_zero_mode")
+    if len(negative) != (1 if geometry_kind == "ts" else 0):
+        reasons.append("stationary_type_mismatch")
+    au_imag_tol = 1e-8 / _HARTREE_TO_CM1
+    if freq_au.ndim == 1 and len(freq_au) == len(frequencies):
+        for cm, value in zip(frequencies, freq_au):
+            re_part = float(np.real(value))
+            im_part = float(np.imag(value))
+            if not (math.isfinite(re_part) and math.isfinite(im_part)) or (re_part == 0.0 and im_part == 0.0):
+                reasons.append("invalid_atomic_frequency")
+                break
+            if cm > 0 and (abs(im_part) >= au_imag_tol or re_part <= 0.0):
+                reasons.append("invalid_atomic_frequency")
+                break
+            if cm < 0:
+                neg_real = abs(im_part) < au_imag_tol and re_part < 0.0
+                pure_imag = abs(re_part) < au_imag_tol and abs(im_part) > 0.0
+                if not (neg_real or pure_imag):
+                    reasons.append("invalid_atomic_frequency")
+                    break
+    return {
+        "status": "not_applicable" if reasons else "applicable", "reasons": reasons,
+        "stationary_type": "transition_state" if geometry_kind == "ts" else "minimum",
+        "geometry_class": "atom" if n == 1 else "linear" if linear else "nonlinear",
+        "expected_modes": expected, "observed_modes": len(frequencies),
+        "excluded_reaction_modes": negative if not reasons else [],
+    }
+
+
 def run_pyscf(config: PyscfRunConfig) -> dict[str, Any]:
     """Execute one workflow and write the fixed Attempt artifacts."""
 
@@ -249,31 +334,64 @@ def run_pyscf(config: PyscfRunConfig) -> dict[str, Any]:
             import numpy as np
 
             freq_au = np.asarray(frequency_analysis["freq_au"])
-            real_positive_freq_au = np.array(
-                [float(np.real(v)) for v in freq_au if abs(np.imag(v)) < 1e-8 and float(np.real(v)) > 0.0],
-                dtype=float,
+            opt_conv = summary.get("optimization_converged")
+            if geometry_kind in {"opt", "ts"} and opt_conv is not True:
+                opt_conv = False
+            eligibility = _rrho_eligibility(
+                mol,
+                frequencies,
+                freq_au,
+                geometry_kind,
+                optimization_converged=opt_conv,
+                hessian_thermo=hessian_thermo,
             )
-            raw_thermo = hessian_thermo.thermo(
-                mf,
-                real_positive_freq_au,
-                temperature=config.temperature,
-                pressure=config.pressure,
-            )
-            thermo_data = _thermo_payload(
-                raw_thermo,
-                config,
-                electronic_energy=summary.get("electronic_energy_hartree"),
-            )
-            (config.output_dir / "pyscf_thermo.json").write_text(
-                json.dumps(thermo_data, indent=2, sort_keys=True, allow_nan=False) + "\n",
-                encoding="utf-8",
-            )
-            summary.update(
-                {
-                    "thermochemistry_complete": True,
-                    "gibbs_hartree": thermo_data.get("gibbs_hartree"),
+            if eligibility["status"] == "applicable":
+                positive = np.asarray([float(np.real(v)) for v, cm in zip(freq_au, frequencies) if cm > 0], dtype=float)
+                raw_thermo = hessian_thermo.thermo(
+                    mf, positive, temperature=config.temperature, pressure=config.pressure,
+                )
+                thermo_data = _thermo_payload(
+                    raw_thermo, config, electronic_energy=summary.get("electronic_energy_hartree"),
+                )
+                required_finite = (
+                    "electronic_energy_hartree", "zpe_hartree", "energy_0k_hartree",
+                    "thermal_energy_hartree", "enthalpy_hartree", "entropy", "gibbs_hartree",
+                    "thermal_energy_correction_hartree", "enthalpy_correction_hartree",
+                    "gibbs_correction_hartree",
+                )
+                if any(
+                    thermo_data.get(k) is None or not math.isfinite(float(thermo_data[k]))
+                    for k in required_finite
+                ):
+                    eligibility = {
+                        **eligibility,
+                        "status": "not_applicable",
+                        "reasons": [*eligibility["reasons"], "incomplete_thermochemistry_output"],
+                        "excluded_reaction_modes": [],
+                    }
+                    thermo_data = {
+                        "schema_version": "pyscf-thermo/1",
+                        "temperature_K": config.temperature, "pressure_Pa": config.pressure,
+                        "electronic_energy_hartree": summary["electronic_energy_hartree"],
+                        "gibbs_hartree": None,
+                    }
+            else:
+                thermo_data = {
+                    "schema_version": "pyscf-thermo/1",
+                    "temperature_K": config.temperature, "pressure_Pa": config.pressure,
+                    "electronic_energy_hartree": summary["electronic_energy_hartree"],
+                    "gibbs_hartree": None,
                 }
+            thermo_data["rrho"] = eligibility
+            thermo_data["status"] = eligibility["status"]
+            (config.output_dir / "pyscf_thermo.json").write_text(
+                json.dumps(thermo_data, indent=2, sort_keys=True, allow_nan=False) + "\n", encoding="utf-8",
             )
+            summary.update({
+                "thermochemistry_complete": eligibility["status"] == "applicable",
+                "thermochemistry_status": eligibility["status"],
+                "gibbs_hartree": thermo_data.get("gibbs_hartree"),
+            })
 
         result = {
             "schema_version": "pyscf-run/2",

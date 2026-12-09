@@ -23,7 +23,7 @@ python3 tools/test/runner.py native-pi --files tests/node/native/coding-tools.te
 python3 tools/test/runner.py source -- -q
 python3 tools/test/runner.py verify
 python3 tools/test/runner.py replay --run RUN_ID --failed
-python3 tools/test/runner.py release --artifact /absolute/path/to/package.tar.gz
+python3 tools/test/runner.py release --artifact /absolute/path/to/package.tar.gz --plugins-manifest /absolute/path/to/coragent-plugins-manifest.json
 python3 tools/test/runner.py phone --phone-source /absolute/path/to/corhub --flutter-root /absolute/path/to/local_debug/deps/flutter/3.44.0 --pub-cache /absolute/path/to/local_debug/deps/flutter-pub
 python3 tools/test/runner.py gc --dry-run
 python3 tools/test/runner.py gc --apply
@@ -72,8 +72,7 @@ keys, seed and selection reasons. Source changes during a passing run make its
 result stale. Replay uses the old snapshot and dependency keys; checking a fix
 requires a new run.
 
-Python files are sharded across at most eight subprocesses; native Node files
-use at most two. `--workers` sets the shared file-level budget. Scientific
+Python files are sharded across up to eight subprocesses by default (adjustable via `--workers`); native Node files honor the same worker budget. Scientific
 thread pools are limited to one thread per worker. Each suite runs inside a
 Linux user/network namespace with loopback enabled and no external route.
 Provider credentials and user configuration are not inherited. Environments
@@ -130,3 +129,11 @@ same network isolation and process cleanup as other suites. Prepare the SDK and
 package cache under `local_debug/` before invoking it; it does not download them
 or write Flutter caches into either source repository. This is automated local
 interop, not an installed Android/iOS device test.
+
+Use `--seed <0..4294967295>` to reproduce Python hash seeds and file shuffling.
+The runner prints the numeric seed, effective worker count and tool versions.
+Private run metadata stores file filters, extra arguments and timeout; `replay`
+restores these together with the original source and dependency snapshot and
+rejects overrides. Runs created before this metadata was added cannot be replayed.
+Release acceptance requires `--plugins-manifest` alongside `--artifact` and
+installs every official plugin from the manifest's exact archives.

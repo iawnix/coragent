@@ -62,6 +62,11 @@ def test_qrun_real_systemd_queue_recovers_and_enforces_limits(tmp_path):
         queue.tick()
         wait_file(work / '0/started')
         first = queue.rows()[0]
+        assert manager('show', '-p', 'PrivateNetwork', '--value', first['unit'], check=True).stdout.strip() == 'yes'
+        record = Path(os.environ['CORAGENT_TEST_UNIT_ROOT']) / (first['unit'] + '.json')
+        ownership = json.loads(record.read_text())
+        assert ownership['status'] == 'started'
+        assert ownership['invocation'] == manager('show', '-p', 'InvocationID', '--value', first['unit'], check=True).stdout.strip()
         wait_file(queue.directory(first) / 'usage.json')
         usage = queue.view().usage(first)
         assert usage['source'] == 'cgroup-v2' and not usage['stale']

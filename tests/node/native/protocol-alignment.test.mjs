@@ -16,7 +16,7 @@ const ROOT = resolve(import.meta.dirname, '../../..');
 
 test('H6: browser gateway filters SSE notifications to its own workspace and session', async (t) => {
   const peer = new EventEmitter();
-  peer.request = async () => ({ workspace_id: 'ws_a', session_id: 'sess_1', messages: [] });
+  peer.request = async () => ({ workspace_id: 'ws_a', session_id: 'sess_1', messages: [], cursor: { epoch: 'e1', sequence: 0 } });
   peer.isClosed = () => false;
   const identity = { workspace_id: 'ws_a', session_id: 'sess_1' };
   const server = createBrowserGateway({ peer, identity, authToken: 'secret-token' });
@@ -67,7 +67,7 @@ test('H6: browser gateway filters SSE notifications to its own workspace and ses
   peer.emit('notification', { method: 'session/event', params: { workspace_id: 'ws_a', session_id: 'sess_other' } });
   peer.emit('notification', { method: 'session/event', params: { workspace_id: 'ws_a', session_id: 'sess_other', frame: {} } });
   peer.emit('notification', { method: 'monitor/event', params: { workspace_id: 'ws_a', event: { session_id: 'sess_1', id: 'e_match' } } });
-  peer.emit('notification', { method: 'session/event', params: { workspace_id: 'ws_a', session_id: 'sess_1', seq: 1 } });
+  peer.emit('notification', { method: 'session/event', params: { workspace_id: 'ws_a', session_id: 'sess_1', cursor: { epoch: 'e1', sequence: 1 } } });
   await got;
   req.destroy();
 

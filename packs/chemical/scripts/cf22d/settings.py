@@ -42,6 +42,7 @@ PYSCF_ARTIFACTS: dict[str, tuple[str, ...]] = {
         "pyscf_geometry.xyz",
         "pyscf_frequencies.json",
         "pyscf_hessian.npy",
+        "pyscf_thermo.json",
     ),
     "ts_freq": (
         "pyscf.out",
@@ -49,6 +50,7 @@ PYSCF_ARTIFACTS: dict[str, tuple[str, ...]] = {
         "pyscf_geometry.xyz",
         "pyscf_frequencies.json",
         "pyscf_hessian.npy",
+        "pyscf_thermo.json",
     ),
 }
 PYSCF_REQUIRED_ARTIFACTS = {
@@ -285,12 +287,12 @@ def _validate_frequency_payload(value: Any) -> None:
         raise ValueError("PySCF frequency artifact has an invalid imaginary threshold")
     if any(float(item) >= 0.0 for item in imaginary):
         raise ValueError("PySCF imaginary frequency artifact contains a non-negative mode")
-    expected_imaginary = [item for item in frequencies if float(item) < float(threshold)]
+    expected_imaginary = [item for item in frequencies if float(item) < 0.0]
     if len(expected_imaginary) != len(imaginary) or any(
         not math.isclose(float(actual), float(expected), rel_tol=1e-12, abs_tol=1e-12)
         for actual, expected in zip(imaginary, expected_imaginary)
     ):
-        raise ValueError("PySCF frequency artifact imaginary modes do not match its threshold")
+        raise ValueError("PySCF frequency artifact imaginary modes do not match its negative frequencies")
     if value.get("n_modes") != len(frequencies) or value.get("n_imaginary") != len(imaginary):
         raise ValueError("PySCF frequency artifact counts are inconsistent")
 
@@ -325,24 +327,40 @@ def _enforce_optimization_evidence(summary: dict[str, Any], task_type: str) -> N
     summary["optimization_converged"] = satisfied
 
 
+_THERMO_NUMERIC_KEYS = (
+    "zpe_hartree",
+    "energy_0k_hartree",
+    "thermal_energy_hartree",
+    "enthalpy_hartree",
+    "entropy",
+    "gibbs_hartree",
+    "thermal_energy_correction_hartree",
+    "enthalpy_correction_hartree",
+    "gibbs_correction_hartree",
+)
+
+
 def _validate_thermo_payload(value: Any) -> None:
     if not isinstance(value, dict) or value.get("schema_version") != "pyscf-thermo/1":
         raise ValueError("PySCF thermochemistry artifact has an invalid schema")
-    for key in ("temperature_K", "pressure_Pa"):
+    for key in ("temperature_K", "pressure_Pa", "electronic_energy_hartree"):
         if not _finite_number(value.get(key)):
             raise ValueError(f"PySCF thermochemistry artifact is missing {key}")
-    for key in (
-        "electronic_energy_hartree",
-        "zpe_hartree",
-        "energy_0k_hartree",
-        "thermal_energy_hartree",
-        "enthalpy_hartree",
-        "entropy",
-        "gibbs_hartree",
-        "thermal_energy_correction_hartree",
-        "enthalpy_correction_hartree",
-        "gibbs_correction_hartree",
-    ):
+    status = value.get("status")
+    if status not in {"applicable", "not_applicable"}:
+        raise ValueError("PySCF thermochemistry artifact has an invalid status")
+    rrho = value.get("rrho")
+    if not isinstance(rrho, dict) or rrho.get("status") != status:
+        raise ValueError("PySCF thermochemistry artifact has inconsistent RRHO metadata")
+    if status == "not_applicable":
+        reasons = rrho.get("reasons")
+        if not isinstance(reasons, list) or not reasons:
+            raise ValueError("Invalid inapplicable RRHO evidence")
+        for key in _THERMO_NUMERIC_KEYS:
+            if value.get(key) is not None:
+                raise ValueError(f"Inapplicable RRHO artifact cannot populate {key}")
+        return
+    for key in _THERMO_NUMERIC_KEYS:
         if not _finite_number(value.get(key)):
             raise ValueError(f"PySCF thermochemistry artifact is missing {key}")
     electronic = float(value["electronic_energy_hartree"])
@@ -361,12 +379,22 @@ def _validate_thermo_payload(value: Any) -> None:
 
 
 def _check_thermo_summary(summary: dict[str, Any], thermo: dict[str, Any]) -> None:
+    thermo_status = thermo.get("status")
+    summary_status = summary.get("thermochemistry_status")
+    if summary_status is not None and summary_status != thermo_status:
+        raise ValueError("PySCF thermochemistry status disagrees with the artifact")
+    summary_complete = summary.get("thermochemistry_complete")
+    if summary_complete is not None and summary_complete is not (thermo_status == "applicable"):
+        raise ValueError("PySCF thermochemistry completion disagrees with the artifact")
     summary_gibbs = summary.get("gibbs_hartree")
     thermo_gibbs = thermo.get("gibbs_hartree")
-    if summary_gibbs is not None and not math.isclose(
-        float(summary_gibbs), float(thermo_gibbs), rel_tol=1e-12, abs_tol=1e-12
-    ):
+    if (summary_gibbs is None) != (thermo_gibbs is None):
         raise ValueError("PySCF thermochemistry summary disagrees with the artifact")
+    if summary_gibbs is not None:
+        if not (_finite_number(summary_gibbs) and _finite_number(thermo_gibbs)):
+            raise ValueError("PySCF thermochemistry summary contains a non-finite Gibbs energy")
+        if not math.isclose(float(summary_gibbs), float(thermo_gibbs), rel_tol=1e-12, abs_tol=1e-12):
+            raise ValueError("PySCF thermochemistry summary disagrees with the artifact")
 
 
 def _finite_number(value: Any) -> bool:

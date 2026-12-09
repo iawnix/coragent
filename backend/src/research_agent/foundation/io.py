@@ -31,6 +31,29 @@ def read_json(path: Path) -> Any:
             os.close(descriptor)
 
 
+def file_sha256_and_size(path: Path) -> tuple[str, int]:
+    """Hash a regular file with bounded memory, refusing symbolic links."""
+    path = _safe_io_path(path)
+    descriptor = _open_regular(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+    try:
+        with os.fdopen(descriptor, "rb") as handle:
+            descriptor = -1
+            digest = hashlib.sha256()
+            size = 0
+            for block in iter(lambda: handle.read(1024 * 1024), b""):
+                digest.update(block)
+                size += len(block)
+            return digest.hexdigest(), size
+    finally:
+        if descriptor >= 0:
+            os.close(descriptor)
+
+
+def file_sha256(path: Path) -> str:
+    """Hash a regular file with bounded memory, refusing symbolic links."""
+    return file_sha256_and_size(path)[0]
+
+
 def write_json(path: Path, data: Any) -> None:
     payload = (json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode("utf-8")
     _write_atomic(path, payload)

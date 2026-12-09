@@ -157,3 +157,45 @@ def test_shared_dependency_mounts_are_read_only():
         else:
             destination.unlink()
             raise AssertionError('Shared dependency environment was writable')
+
+
+def test_replay_restores_file_selection_workers_seed_and_extra_arguments():
+    from argparse import Namespace
+    from tools.test.runner import execution_config
+    original = Namespace(seed=42, workers=3, files=['tests/unit/test_cf22d_thermochemistry.py'], extra=['-q'], timeout=60)
+    saved = {'seed': original.seed, 'execution': execution_config(original)}
+    replay = Namespace(seed=None, workers=None, files=[], extra=[], timeout=None)
+    assert execution_config(replay, saved) == saved['execution']
+    assert vars(replay) == vars(original)
+    replay.workers = 4
+    with pytest.raises(ValueError, match='overrides'):
+        execution_config(replay, saved)
+
+
+@pytest.mark.parametrize('seed,workers,timeout', [(-1, 1, None), (2**32, 1, None), (42, 0, None), (42, 1, 0), (42, 1, -5)])
+def test_execution_config_rejects_invalid_seed_and_workers(seed, workers, timeout):
+    from argparse import Namespace
+    from tools.test.runner import execution_config
+    with pytest.raises(ValueError):
+        execution_config(Namespace(seed=seed, workers=workers, files=[], extra=[], timeout=timeout))
+
+
+def test_test_environment_lock_requires_sha256_and_binds_input_bytes(tmp_path):
+    import hashlib
+    from tools.test.environment import validate_test_lock, verify_receipt
+    lock = tmp_path / 'lock.txt'
+    url = 'https://conda.anaconda.org/conda-forge/linux-64/python-fixture.conda'
+    for suffix in ('', '#' + 'a' * 32, '#' + 'g' * 64):
+        lock.write_text('@EXPLICIT\n' + url + suffix + '\n')
+        with pytest.raises(ValueError, match='SHA-256'):
+            validate_test_lock(lock)
+    lock.write_text('@EXPLICIT\n' + url + '#' + 'a' * 64 + '\n')
+    assert validate_test_lock(lock) == hashlib.sha256(lock.read_bytes()).hexdigest()
+    assert validate_test_lock(REPO_ROOT / 'tools/test/environment.lock.txt')
+    assert validate_test_lock(REPO_ROOT / 'environment.lock.txt')
+    # Tampered receipt lock digest is rejected for both python and host components.
+    fake_dep = tmp_path / 'depkey'
+    fake_dep.mkdir()
+    (fake_dep / '.prepared.json').write_text(json.dumps({'component': 'host', 'key': 'depkey', 'lock_sha256': '0' * 64}))
+    with pytest.raises(RuntimeError, match='lock digest mismatch'):
+        verify_receipt(REPO_ROOT, 'host', fake_dep)

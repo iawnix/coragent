@@ -100,3 +100,123 @@ def test_plugin_install_fetches_and_verifies_from_release_url(tmp_path: Path, mo
     finally:
         server.shutdown()
         server.server_close()
+
+
+@pytest.mark.parametrize('entries,limit,value,pattern', [
+    ([('plugin.json', b'a'), ('plugin.json', b'b')], None, None, 'duplicate'),
+    ([('a', b'file'), ('a/b', b'nested')], None, None, 'conflicting'),
+    ([('a/b', b'nested'), ('a', b'file')], None, None, 'conflicting'),
+    ([('plugin.json', b'abcd')], 'MAX_PLUGIN_MEMBER_BYTES', 3, 'budget'),
+    ([('plugin.json', b'ab'), ('data', b'cd')], 'MAX_PLUGIN_TOTAL_BYTES', 3, 'budget'),
+    ([('plugin.json', b'a'), ('data', b'b')], 'MAX_PLUGIN_MEMBERS', 1, 'budget'),
+    ([('x' * 20, b'a')], 'MAX_PLUGIN_PATH_BYTES', 10, 'unsafe'),
+])
+def test_plugin_archive_rejects_duplicate_or_over_budget_inventory_before_writing(tmp_path, monkeypatch, entries, limit, value, pattern):
+    import io
+    import tarfile
+    archive = tmp_path / 'bad.tar.gz'
+    with tarfile.open(archive, 'w:gz') as tar:
+        for name, data in entries:
+            member = tarfile.TarInfo(name); member.size = len(data)
+            tar.addfile(member, io.BytesIO(data))
+    destination = tmp_path / 'extracted'; destination.mkdir()
+    if limit: monkeypatch.setattr(_plugins, limit, value)
+    with pytest.raises(ValueError, match=pattern):
+        _plugins._safe_extract_archive(archive, destination)
+    assert not list(destination.iterdir())
+
+
+def test_plugin_archive_accepts_dot_root_and_rejects_chained_extensions_and_longlink(tmp_path):
+    import io
+    import tarfile
+    # Standard `tar -C dir .` tarball with leading './' directory entry succeeds.
+    good = tmp_path / 'dotroot.tar.gz'
+    with tarfile.open(good, 'w:gz') as tar:
+        root_dir = tarfile.TarInfo('./'); root_dir.type = tarfile.DIRTYPE
+        tar.addfile(root_dir)
+        manifest = tarfile.TarInfo('./plugin.json'); payload = b'{"id":"demo"}'
+        manifest.size = len(payload)
+        tar.addfile(manifest, io.BytesIO(payload))
+    dest = tmp_path / 'ok'; dest.mkdir()
+    assert _plugins._safe_extract_archive(good, dest) == dest
+    assert (dest / 'plugin.json').read_bytes() == payload
+
+    # Chained PAX headers exceeding MAX_PLUGIN_EXT_CHAIN_DEPTH are rejected cleanly.
+    chained = tmp_path / 'chained.tar'
+    with chained.open('wb') as raw:
+        pax_body = b'13 comment=a\n'
+        for _ in range(_plugins.MAX_PLUGIN_EXT_CHAIN_DEPTH + 1):
+            hdr = tarfile.TarInfo('PaxHeaders.0/x')
+            hdr.type = tarfile.XHDTYPE
+            hdr.size = len(pax_body)
+            raw.write(hdr.tobuf(tarfile.PAX_FORMAT))
+            raw.write(pax_body.ljust(512, b'\x00'))
+        f = tarfile.TarInfo('plugin.json'); f.size = 1
+        raw.write(f.tobuf(tarfile.PAX_FORMAT))
+        raw.write(b'x'.ljust(512, b'\x00'))
+        raw.write(b'\x00' * 1024)
+    bad_dest = tmp_path / 'chained_out'; bad_dest.mkdir()
+    with pytest.raises(ValueError, match='extension header depth'):
+        _plugins._safe_extract_archive(chained, bad_dest)
+    assert not list(bad_dest.iterdir())
+
+    # GNUTYPE_LONGLINK is forbidden because links are disallowed.
+    longlink = tmp_path / 'longlink.tar'
+    with longlink.open('wb') as raw:
+        hdr = tarfile.TarInfo('././@LongLink')
+        hdr.type = tarfile.GNUTYPE_LONGLINK
+        hdr.size = 4
+        raw.write(hdr.tobuf(tarfile.GNU_FORMAT))
+        raw.write(b'abc\x00'.ljust(512, b'\x00'))
+        raw.write(b'\x00' * 1024)
+    ll_dest = tmp_path / 'll_out'; ll_dest.mkdir()
+    with pytest.raises(ValueError, match='unsafe entry'):
+        _plugins._safe_extract_archive(longlink, ll_dest)
+    assert not list(ll_dest.iterdir())
+
+
+def test_release_acceptance_requires_all_exact_plugin_archives(tmp_path):
+    from tools.test.release_inputs import plugin_archives
+    built = build_official_plugins(output_dir=tmp_path)
+    manifest = tmp_path / 'coragent-plugins-manifest.json'
+    entries = plugin_archives(manifest, built['version'])
+    assert set(entries) == {'batch-schedulers', 'chemical', 'email', 'qrun'}
+    archive = Path(entries['chemical']['path'])
+    archive.write_bytes(archive.read_bytes() + b'changed')
+    with pytest.raises(ValueError, match='bytes'):
+        plugin_archives(manifest, built['version'])
+    value = json.loads(manifest.read_text()); del value['plugins']['qrun']
+    manifest.write_text(json.dumps(value))
+    with pytest.raises(ValueError, match='all official'):
+        plugin_archives(manifest, built['version'])
+
+
+def test_plugin_archive_bounds_extension_headers_before_tarfile_expands_them(tmp_path, monkeypatch):
+    import io
+    import tarfile
+    archive = tmp_path / 'pax.tar.gz'
+    with tarfile.open(archive, 'w:gz', format=tarfile.PAX_FORMAT) as tar:
+        member = tarfile.TarInfo('plugin.json')
+        member.pax_headers = {'comment': 'x' * 1024}
+        member.size = 1
+        tar.addfile(member, io.BytesIO(b'x'))
+    destination = tmp_path / 'extracted'; destination.mkdir()
+    monkeypatch.setattr(_plugins, 'MAX_PLUGIN_MEMBER_BYTES', 128)
+    with pytest.raises(ValueError, match='extraction budget'):
+        _plugins._safe_extract_archive(archive, destination)
+    assert not list(destination.iterdir())
+
+
+def test_plugin_archive_rejects_sparse_extension_before_parsing_its_map(tmp_path):
+    import io
+    import tarfile
+    archive = tmp_path / 'sparse.tar.gz'
+    with tarfile.open(archive, 'w:gz', format=tarfile.PAX_FORMAT) as tar:
+        member = tarfile.TarInfo('plugin.json')
+        member.pax_headers = {'GNU.sparse.major': '1', 'GNU.sparse.minor': '0'}
+        member.size = 1
+        tar.addfile(member, io.BytesIO(b'x'))
+    destination = tmp_path / 'extracted'; destination.mkdir()
+    with pytest.raises(ValueError, match='unsafe sparse extension'):
+        _plugins._safe_extract_archive(archive, destination)
+    assert not list(destination.iterdir())

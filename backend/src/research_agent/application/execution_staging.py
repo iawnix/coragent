@@ -1,7 +1,7 @@
 """Input staging, path confinement, selector resolution, and recorded receipt lookup."""
 from __future__ import annotations
 
-import hashlib
+from research_agent.foundation.io import file_sha256
 import json
 import re
 import shutil
@@ -184,7 +184,7 @@ def _spec(root: Path, params: dict[str, Any]) -> JobSpec:
                 staged_sources[str(original.resolve())] = content_digest(original)
         inputs.append(target)
     input_files = {
-        str(f.relative_to(cwd)): hashlib.sha256(f.read_bytes()).hexdigest()
+        str(f.relative_to(cwd)): file_sha256(f)
         for path in inputs
         for f in (sorted(path.rglob("*")) if path.is_dir() else [path])
         if f.is_file()

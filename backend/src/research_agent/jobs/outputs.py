@@ -1,6 +1,6 @@
 """Collect file facts without interpreting domain results."""
 from pathlib import Path
-import hashlib
+from research_agent.foundation.io import file_sha256_and_size
 import os
 import stat
 
@@ -70,7 +70,9 @@ def collect_outputs(root, declarations):
             raise ValueError('output path is not a regular file')
         row = {'path': item['path'], 'required': item.get('required', False), 'exists': is_regular}
         if is_regular:
-            row.update(size=st.st_size, sha256=hashlib.sha256(candidate.read_bytes()).hexdigest())
+            resolved_candidate = root.resolve() / candidate.relative_to(root)
+            digest, size = file_sha256_and_size(resolved_candidate)
+            row.update(size=size, sha256=digest)
             if row['size'] < item.get('min_bytes', 0):
                 errors.append({'path': item['path'], 'error': 'too_small'})
         elif row['required']:

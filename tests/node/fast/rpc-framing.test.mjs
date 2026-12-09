@@ -81,3 +81,66 @@ test('Host attach and reconnect preserve a history exceeding one frame', async t
   assert.deepEqual(recovered.view_frame.view,{...view,failure:null});
   assert.equal(recovered.cursor.sequence,update.params.cursor.sequence);
 });
+
+
+test('one data chunk cannot exceed handler capacity and queued requests drain without loss', async t => {
+  let release;
+  const blocked = new Promise(resolve => { release = resolve; });
+  const started = [], replies = [];
+  let active = 0, peak = 0;
+  const { upstream, downstream } = pair(t, async (_method, { index }) => {
+    started.push(index); peak = Math.max(peak, ++active);
+    await blocked; active--; return index;
+  });
+  let lineBuf = '', finishBatch;
+  const allReplies = new Promise(resolve => { finishBatch = resolve; });
+  downstream.on('data', chunk => {
+    lineBuf += chunk.toString('utf8');
+    let nl;
+    while ((nl = lineBuf.indexOf('\n')) >= 0) {
+      const line = lineBuf.slice(0, nl).trim();
+      lineBuf = lineBuf.slice(nl + 1);
+      if (line) replies.push(JSON.parse(line));
+    }
+    if (replies.length >= 1000) finishBatch();
+  });
+  upstream.write(Array.from({ length: 1000 }, (_, index) => JSON.stringify({ id: index, method: 'batch', params: { index } })).join('\n') + '\n');
+  assert.equal(started.length, 64);
+  release();
+  await allReplies;
+  assert.equal(peak, 64);
+  assert.deepEqual(started, Array.from({ length: 1000 }, (_, i) => i));
+  assert.deepEqual(replies.map(row => row.result), started);
+});
+
+test('saturated bidirectional handlers can still receive their nested replies', async t => {
+  const up = new PassThrough(), down = new PassThrough();
+  const close = () => { up.destroy(); down.destroy(); }; t.after(close);
+  const server = createRpcPeer({ readable: up, writable: down, close }, {
+    onRequest: async (_method, params, peer) => peer.request('nested', params),
+  });
+  const client = createRpcPeer({ readable: down, writable: up, close }, { onRequest: async (_method, params) => params });
+  const values = Array.from({ length: 100 }, (_, i) => i);
+  assert.deepEqual(await Promise.all(values.map(i => client.request('outer', i))), values);
+  server.close();
+});
+
+test('request backlog has entry and byte budgets and ignores post-close frames', async t => {
+  const { upstream, server } = pair(t, async () => new Promise(() => {}));
+  let notificationsAfterClose = 0;
+  server.on('notification', () => { notificationsAfterClose++; });
+  const closed = new Promise(resolve => server.once('close', resolve));
+  upstream.write(Array.from({ length: 4200 }, (_, id) => JSON.stringify({ id, method: 'blocked' })).join('\n') + '\n');
+  assert.equal((await closed).code, 'too_many_requests');
+  upstream.emit('data', Buffer.from(JSON.stringify({ method: 'late/notification', params: {} }) + '\n'));
+  assert.equal(notificationsAfterClose, 0);
+
+  const { upstream: up2, server: srv2 } = pair(t, async () => new Promise(() => {}));
+  const closed2 = new Promise(resolve => srv2.once('close', resolve));
+  const payload = 'x'.repeat(1024 * 1024);
+  for (let id = 0; id < 100; id++) {
+    if (srv2.isClosed()) break;
+    up2.write(JSON.stringify({ id, method: 'big', params: { payload } }) + '\n');
+  }
+  assert.equal((await closed2).code, 'too_many_requests');
+});

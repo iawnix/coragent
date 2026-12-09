@@ -12,7 +12,9 @@ ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT))
 from coragent_packaging.installer.install_package import install_package
 from coragent_packaging.manifests._wheel import release_wheel
+from research_agent.foundation.io import file_sha256
 from tools.test.supervisor import write_json
+from tools.test.release_inputs import plugin_archives
 
 
 def main():
@@ -20,7 +22,7 @@ def main():
     manifest=artifact.parent/'coragent-package-release.json'
     run=Path(os.environ['CORAGENT_TEST_RUN_ROOT'])
     install=run/'install/release'
-    before=hashlib.sha256(artifact.read_bytes()).hexdigest()
+    before=file_sha256(artifact)
     environment=dict(os.environ,CONDA_OFFLINE='true')
     # This is the real installer, with its real locked Python environment and
     # bundled wheel. No fixture installer or source-PYTHONPATH substitution.
@@ -63,7 +65,12 @@ def main():
     subprocess.run([str(python),'-c',binding],cwd=external,env=clean,check=True)
     fixture_credentials=run/'config/native-credentials.json'
     write_json(fixture_credentials,{'models':{},'secrets':{}})
+    plugins_manifest = artifact.parent/'coragent-plugins-manifest.json'
+    pkg_version = json.loads((package/'package.json').read_text())['version']
+    manifest_before = file_sha256(plugins_manifest)
+    plugins = plugin_archives(plugins_manifest, pkg_version)
     clean.update({'CORAGENT_TEST_INSTALLED_ROOT':str(install),
+                  'CORAGENT_TEST_PLUGINS_MANIFEST':str(plugins_manifest),
                   'CORAGENT_CREDENTIALS_FILE':str(fixture_credentials),
                   'CORAGENT_TEST_PACKAGE_ROOT':str(package),'CORAGENT_PACKAGE_ROOT':str(package),
                   'CORAGENT_TEST_PI_RUNTIME_ROOT':str(pi_root),'CORAGENT_PI_RUNTIME_ROOT':str(pi_root),
@@ -84,8 +91,10 @@ def main():
     write_json(run/'report/installed-native.json',{'returncode':native.returncode,'counts':counts})
     if native.returncode or counts.get('tests',0)<3 or counts.get('skipped',0):
         raise RuntimeError('Installed native Worker acceptance failed; see private installed-native report')
-    if hashlib.sha256(artifact.read_bytes()).hexdigest()!=before: raise RuntimeError('Release bytes changed during acceptance')
-    report={'artifact_sha256':before,'wheel':descriptor,'installer':'passed','external_cwd':'passed',
+    if file_sha256(artifact)!=before: raise RuntimeError('Release bytes changed during acceptance')
+    if file_sha256(plugins_manifest)!=manifest_before or plugin_archives(plugins_manifest, pkg_version)!=plugins:
+        raise RuntimeError('Release plugin bytes or manifest changed during acceptance')
+    report={'plugins':{key:entry['sha256'] for key,entry in plugins.items()},'artifact_sha256':before,'wheel':descriptor,'installer':'passed','external_cwd':'passed',
             'native_worker':'passed','seven_tools':'passed','task_continuation':'passed','plugin_recovery':'passed','native_counts':counts,'phone':'not-run','live_model':'not-authorized','remote_platform':'not-authorized'}
     # Always use the installed uninstaller; the source checkout must not repair
     # omissions in the installation under test.

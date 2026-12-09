@@ -16,11 +16,11 @@ const authority = (host, port) => `${host.includes(":") && !host.startsWith("[")
 export function createBrowserGateway({ peer, identity, authToken, host = "127.0.0.1" }) {
   if (typeof authToken !== "string" || !authToken) throw new Error("Browser gateway requires an auth token, including on loopback");
   require_workspace_id(identity.workspace_id);
-  const streams = new Set();
+  const streams = new Map();
   const expected = Buffer.from(`Bearer ${authToken}`);
   const server = createServer(async (request, response) => {
     const send = (status, value) => {
-      if (response.headersSent || response.writableEnded) {
+      if (response.destroyed || response.headersSent || response.writableEnded) {
         response.destroy();
         return;
       }
@@ -40,14 +40,46 @@ export function createBrowserGateway({ peer, identity, authToken, host = "127.0.
       const prefix = `/v1/session/${encodeURIComponent(identity.session_id)}`;
       if (request.method === "GET" && url.pathname === `${prefix}/snapshot`) return send(200, await peer.request("session/read", identity));
       if (request.method === "GET" && url.pathname === `${prefix}/events`) {
-        let clientClosed = false;
-        request.once("close", () => { clientClosed = true; });
-        const snapshot = await peer.request("session/read", identity);
-        if (clientClosed || request.destroyed || response.destroyed || response.writableEnded) return;
-        response.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store", Connection: "keep-alive" });
-        streams.add(response);
-        response.once("close", () => streams.delete(response));
-        response.write(`data: ${JSON.stringify({ method: "session/snapshot", params: snapshot })}\n\n`);
+        const subscription = { pending: [], bytes: 0, cursor: null };
+        streams.set(response, subscription);
+        response.once("close", () => { streams.delete(response); subscription.pending = null; subscription.bytes = 0; });
+        try {
+          const snapshot = await peer.request("session/read", identity);
+          if (!streams.has(response) || !subscription.pending || response.destroyed || response.writableEnded) return;
+          if (!object(snapshot?.cursor) || typeof snapshot.cursor.epoch !== "string" || !Number.isSafeInteger(snapshot.cursor.sequence)) {
+            throw new Error("Session snapshot is missing a valid cursor");
+          }
+          subscription.cursor = snapshot.cursor;
+          response.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store", Connection: "keep-alive" });
+          const initialFrame = `data: ${JSON.stringify({ method: "session/snapshot", params: snapshot })}\n\n`;
+          if (!response.write(initialFrame)) {
+            await new Promise((resolveDrain, rejectDrain) => {
+              const timer = setTimeout(() => { cleanup(); rejectDrain(new Error("Slow SSE client timed out draining snapshot")); }, 30_000);
+              timer.unref?.();
+              const finish = () => { cleanup(); resolveDrain(); };
+              const cleanup = () => {
+                clearTimeout(timer);
+                response.off("drain", finish);
+                response.off("close", finish);
+                response.off("error", finish);
+              };
+              response.once("drain", finish);
+              response.once("close", finish);
+              response.once("error", finish);
+            });
+            if (!streams.has(response) || !subscription.pending || response.destroyed || response.writableEnded) return;
+          }
+          const pending = subscription.pending;
+          subscription.pending = null;
+          subscription.bytes = 0;
+          for (const event of pending) deliver(response, subscription, event);
+        } catch (error) {
+          streams.delete(response);
+          subscription.pending = null;
+          subscription.bytes = 0;
+          if (response.headersSent) { response.destroy(); return; }
+          throw error;
+        }
         return;
       }
       if (request.method !== "POST" || url.pathname !== "/rpc") return send(404, { error: "Unknown route" });
@@ -93,15 +125,39 @@ export function createBrowserGateway({ peer, identity, authToken, host = "127.0.
     }
     return false;
   };
+  const deliver = (stream, subscription, event) => {
+    if (!streams.has(stream) || stream.destroyed || stream.writableEnded) return;
+    if (event.method === "session/event") {
+      const cursor = event.params.cursor;
+      if (!object(cursor) || cursor.epoch !== subscription.cursor.epoch || !Number.isSafeInteger(cursor.sequence)) {
+        streams.delete(stream);
+        stream.destroy();
+        return;
+      }
+      if (cursor.sequence <= subscription.cursor.sequence) return;
+      subscription.cursor = cursor;
+    }
+    if (stream.writableLength > 1024 * 1024) {
+      streams.delete(stream);
+      stream.destroy();
+      return;
+    }
+    stream.write(`data: ${JSON.stringify(event)}\n\n`);
+  };
   const notify = event => {
     if (!matchesSession(event)) return;
-    for (const stream of streams) {
-      if (stream.writableLength > 1024 * 1024) { stream.destroy(); continue; }
-      stream.write(`data: ${JSON.stringify(event)}\n\n`);
+    for (const [stream, subscription] of streams) {
+      if (subscription.pending) {
+        subscription.bytes += Buffer.byteLength(JSON.stringify(event));
+        if (subscription.bytes > 1024 * 1024 || subscription.pending.length >= 1024) {
+          streams.delete(stream); stream.destroy(); continue;
+        }
+        subscription.pending.push(event);
+      } else deliver(stream, subscription, event);
     }
   };
   peer.on("notification", notify);
-  const disconnected = () => { for (const stream of streams) stream.end(); server.close(); server.closeAllConnections(); };
+  const disconnected = () => { for (const stream of streams.keys()) stream.end(); server.close(); server.closeAllConnections(); };
   peer.on("close", disconnected);
   server.once("close", () => { peer.off("notification", notify); peer.off("close", disconnected); });
   return server;

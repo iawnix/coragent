@@ -30,6 +30,8 @@ def thermal_data(thermal):
     elif fmt == 'cf22d':
         if data.get('schema_version') != 'pyscf-thermo/1':
             raise ValueError('pyscf-thermo/1 required')
+        if data.get('status') != 'applicable':
+            raise ValueError('CF22D thermochemistry is not applicable')
         mapping = {'E': 'electronic_energy_hartree', 'ZPE': 'zpe_hartree', 'H': 'enthalpy_correction_hartree', 'G': 'gibbs_correction_hartree'}
         totals = {'ZPE': 'energy_0k_hartree', 'H': 'enthalpy_hartree', 'G': 'gibbs_hartree'}
         if data.get('temperature_K') != thermal['temperature_k'] or thermal['standard_state'] != {'kind': 'pressure_pa', 'value': data.get('pressure_Pa')}:

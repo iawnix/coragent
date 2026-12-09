@@ -108,7 +108,7 @@ def select(args) -> tuple[list[str],list[dict]]:
     return [name for name in DETERMINISTIC if name in selected],reasons
 
 
-def create_run(root: Path, plan: list[str], reasons: list[dict], replay: Path | None = None) -> tuple[Path,dict]:
+def create_run(root: Path, plan: list[str], reasons: list[dict], replay: Path | None = None, *, seed: int | None = None) -> tuple[Path,dict]:
     capture_started=time.monotonic()
     run_id=time.strftime('%m%d%H%M%S')+'-'+uuid.uuid4().hex[:6]
     run=root / 'runs' / run_id
@@ -147,7 +147,7 @@ def create_run(root: Path, plan: list[str], reasons: list[dict], replay: Path | 
     commit=subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip()
     dirty=bool(subprocess.check_output(['git','status','--porcelain'],cwd=ROOT))
     record={'dirty':dirty,'schema_version':'coragent-test-run/1','run_id':run_id,'socket_root':str(socket_root),'temporary_root':str(temporary_root),'source_sha256':digest,'commit':commit,
-            'plan':plan,'selection':reasons,'seed':args_seed(),'created':time.time(),'capture_seconds':round(time.monotonic()-capture_started,3),'status':'running',
+            'plan':plan,'selection':reasons,'seed':args_seed() if seed is None else seed,'created':time.time(),'capture_seconds':round(time.monotonic()-capture_started,3),'status':'running',
             'replay_of':replay.name if replay else None,'external':'not-authorized','results':[]}
     write_json(run/'run.json',record)
     return run,record
@@ -280,30 +280,77 @@ def inspect_case_results(run: Path, result: dict) -> None:
         result['failure_locations'] = sorted(failure_locations)
 
 
+def execution_config(args, previous=None):
+    """Persist private invocation details; replay exactly the original shards."""
+    if previous is not None:
+        if any((
+            args.workers is not None, args.seed is not None, args.files, args.extra, args.timeout is not None,
+            getattr(args, 'artifact', None) is not None, getattr(args, 'plugins_manifest', None) is not None,
+            getattr(args, 'allow_dirty', False), getattr(args, 'scope', None) is not None,
+            getattr(args, 'changed', False),
+        )):
+            raise ValueError('replay does not accept workers, seed, files, extra, timeout, scope, changed or release overrides')
+        if 'execution' not in previous:
+            raise ValueError('run predates reproducible execution metadata; start a new run with --seed')
+        config = previous['execution']
+        for name in ('workers', 'files', 'extra', 'timeout'):
+            setattr(args, name, config[name])
+        args.seed = previous['seed']
+    else:
+        args.workers = args.workers if args.workers is not None else max(1, min(8, (os.cpu_count() or 2) // 2))
+        args.seed = args.seed if args.seed is not None else args_seed()
+    if args.workers < 1 or not 0 <= args.seed <= 2**32 - 1:
+        raise ValueError('workers must be positive and seed must be an unsigned 32-bit integer')
+    if args.timeout is not None and args.timeout < 1:
+        raise ValueError('timeout must be a positive integer')
+    return {name: getattr(args, name) for name in ('workers', 'files', 'extra', 'timeout')}
+
+
 def execute(args, root: Path, replay: Path | None = None) -> int:
-    plan,reasons=select(args)
+    previous = None
     if replay:
         previous=json.loads((replay/'run.json').read_text())
+        config = execution_config(args, previous)
         plan=[result['suite'] for result in previous['results'] if not args.failed or result['status']!='passed']
         if not plan: raise ValueError('Replay selection is empty')
         reasons=[{'reason':'replay original snapshot and dependencies'}]
+    else:
+        config = execution_config(args)
+        plan,reasons=select(args)
     audit()
-    run,record=create_run(root,plan,reasons,replay)
+    run,record=create_run(root,plan,reasons,replay,seed=args.seed)
+    record.update(seed=args.seed, execution=config)
+    write_json(run/'run.json',record)
     audit(run/'source')
     if 'phone' in plan:
         from tools.test.phone import capture_phone
         capture_phone(args, root, run, record, replay)
-    if args.command=='release':
-        if not args.artifact or not args.artifact.is_file(): raise ValueError('release requires --artifact pointing at the complete package archive')
-        artifact=args.artifact.resolve()
+    if 'release' in plan:
+        from research_agent.foundation.io import file_sha256
+        from tools.test.release_inputs import plugin_archives
+        artifact = replay/'install/artifact'/previous['artifact']['filename'] if replay else args.artifact
+        plugins_manifest = replay/'install/artifact/coragent-plugins-manifest.json' if replay else args.plugins_manifest
+        if (artifact is None or artifact.is_symlink() or not artifact.is_file()
+                or plugins_manifest is None or plugins_manifest.is_symlink() or not plugins_manifest.is_file()):
+            raise ValueError('release requires regular --artifact and --plugins-manifest files')
+        artifact = artifact.resolve()
+        plugins_manifest = plugins_manifest.resolve()
+        package_manifest = artifact.parent/'coragent-package-release.json'
+        if package_manifest.is_symlink() or not package_manifest.is_file():
+            raise ValueError('release requires a regular coragent-package-release.json alongside --artifact')
+        version = json.loads(package_manifest.read_text())['package']['version']
+        plugins = plugin_archives(plugins_manifest, version)
         directory=run/'install/artifact'
         directory.mkdir()
-        for item in (artifact,artifact.parent/'coragent-package-release.json'): shutil.copy2(item,directory/item.name)
-        record['artifact']={'filename':artifact.name,'sha256':hashlib.sha256(artifact.read_bytes()).hexdigest(),'allow_dirty':args.allow_dirty}
+        for item in (artifact, package_manifest, *[Path(entry['path']) for entry in plugins.values()]):
+            shutil.copy2(item,directory/item.name)
+        shutil.copy2(plugins_manifest,directory/'coragent-plugins-manifest.json')
+        plugin_archives(directory/'coragent-plugins-manifest.json', version)
+        record['artifact']={'filename':artifact.name,'sha256':file_sha256(artifact),
+                            'allow_dirty':previous['artifact']['allow_dirty'] if replay else args.allow_dirty}
         write_json(run/'run.json',record)
     dependencies={name:Path(value) for name,value in previous['dependencies'].items()} if replay else environment.dependency_paths(run/'source',root)
     record['dependencies']={name:str(path) for name,path in dependencies.items()}
-    if replay: record['seed']=previous['seed']
     required={dependency for name in plan for dependency in load_manifest(run/'source')['suites'][name].get('requires',[])}
     missing=[name for name in required if not (dependencies[name]/'.prepared.json').is_file()]
     if missing:
@@ -311,6 +358,8 @@ def execute(args, root: Path, replay: Path | None = None) -> int:
         write_json(run/'run.json',record)
         print(json.dumps({'run':run.name,'status':'blocked','missing_dependencies':missing}))
         return 2
+    for name in sorted(required):
+        environment.verify_receipt(run/'source', name, dependencies[name])
     if 'python' in required and not environment.probe(dependencies['python']/'bin/python'):
         raise RuntimeError('The selected managed Python failed its dependency probe')
     if 'pi' in required:
@@ -318,6 +367,13 @@ def execute(args, root: Path, replay: Path | None = None) -> int:
         if verification.returncode: raise RuntimeError('The selected Pi source failed pin and patch verification')
     record['toolchain']={'node':subprocess.check_output(['node','--version'],text=True).strip(),'python':subprocess.check_output([str(dependencies['python']/'bin/python'),'--version'],text=True).strip() if 'python' in required else None,'platform':sys.platform}
     write_json(run/'run.json',record)
+    public = {'run':run.name,'seed':record['seed'],'workers':args.workers,'suites':plan,'toolchain':record['toolchain']}
+    if args.files:
+        # Only manifest-owned public source identifiers may enter CI output.
+        public['files'] = sorted({str(Path(path).relative_to(run/'source')) for name in plan
+            for path in suite_paths(name, run/'source')
+            if any(str(Path(path).relative_to(run/'source')) == value or str(Path(path).relative_to(run/'source')).startswith(value.rstrip('/')+'/') for value in args.files)})
+    print(json.dumps(public),flush=True)
     os.symlink(dependencies['node']/'node_modules',run/'source/node_modules',target_is_directory=True)
     env=child_environment(root,run,dependencies)
     if 'phone' in plan:
@@ -339,7 +395,7 @@ def execute(args, root: Path, replay: Path | None = None) -> int:
             # Linux namespaces cover every descendant, including bash commands.
             if name=='system-services':
                 from tools.test.units import prepare_units
-                prepare_units(run,env)
+                prepare_units(run,suite_env)
                 command=['unshare','--user','--map-current-user','--keep-caps','--net','--mount',sys.executable,str(run/'source/tools/test/offline.py'),*command]
             else:
                 command=['unshare','--user','--map-root-user','--net','--pid','--fork','--kill-child=KILL','--mount-proc',sys.executable,str(run/'source/tools/test/offline.py'),*command]
@@ -554,7 +610,8 @@ def main(argv=None):
     parser.add_argument('--base')
     parser.add_argument('--scope')
     parser.add_argument('--files',nargs='+',default=[])
-    parser.add_argument('--workers',type=int,default=max(1,min(8,(os.cpu_count() or 2)//2)))
+    parser.add_argument('--workers',type=int)
+    parser.add_argument('--seed',type=int)
     parser.add_argument('--timeout',type=int)
     parser.add_argument('--run')
     parser.add_argument('--phone-source',type=Path)
@@ -562,6 +619,7 @@ def main(argv=None):
     parser.add_argument('--pub-cache',type=Path)
     parser.add_argument('--failed',action='store_true')
     parser.add_argument('--artifact',type=Path)
+    parser.add_argument('--plugins-manifest',type=Path)
     parser.add_argument('--allow-dirty',action='store_true')
     parser.add_argument('--dry-run',action='store_true')
     parser.add_argument('--apply',action='store_true')

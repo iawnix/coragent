@@ -30,19 +30,114 @@ from coragent_packaging.installer import _configuration
 ROOT = Path(__file__).resolve().parents[3]
 
 
+MAX_PLUGIN_MEMBERS = 10000
+MAX_PLUGIN_MEMBER_BYTES = 64 * 1024 * 1024
+MAX_PLUGIN_TOTAL_BYTES = 256 * 1024 * 1024
+MAX_PLUGIN_PATH_BYTES = 1024
+MAX_PLUGIN_EXT_HEADER_BYTES = 64 * 1024
+MAX_PLUGIN_EXT_CHAIN_DEPTH = 4
+
+_EXTENSION_HEADER_TYPES = frozenset({
+    tarfile.XHDTYPE,
+    tarfile.XGLTYPE,
+    tarfile.GNUTYPE_LONGNAME,
+})
+_ALLOWED_TAR_TYPES = frozenset({
+    tarfile.REGTYPE,
+    tarfile.AREGTYPE,
+    tarfile.DIRTYPE,
+}) | _EXTENSION_HEADER_TYPES
+
+
+class _BudgetedPluginTarInfo(tarfile.TarInfo):
+    def _proc_member(self, archive):
+        # tarfile consumes PAX/GNU extension payloads before yielding a member.
+        # Charge every raw header here, before that payload can be allocated.
+        count, total = getattr(archive, '_plugin_budget', (0, 0))
+        count += 1
+        total += self.size
+        if (count > MAX_PLUGIN_MEMBERS or self.size < 0 or self.size > MAX_PLUGIN_MEMBER_BYTES
+                or total > MAX_PLUGIN_TOTAL_BYTES):
+            raise ValueError('plugin archive exceeds extraction budget')
+        archive._plugin_budget = count, total
+        if self.type not in _ALLOWED_TAR_TYPES:
+            raise ValueError('plugin archive contains unsafe entry')
+        if self.type in _EXTENSION_HEADER_TYPES:
+            depth = getattr(archive, '_plugin_ext_depth', 0) + 1
+            if depth > MAX_PLUGIN_EXT_CHAIN_DEPTH:
+                raise ValueError('plugin archive exceeds extension header depth')
+            if self.size > min(MAX_PLUGIN_EXT_HEADER_BYTES, MAX_PLUGIN_MEMBER_BYTES):
+                raise ValueError('plugin archive exceeds extraction budget')
+            archive._plugin_ext_depth = depth
+        else:
+            archive._plugin_ext_depth = 0
+        return super()._proc_member(archive)
+
+    def _proc_gnusparse_00(self, next, raw_headers):
+        raise ValueError('plugin archive contains unsafe sparse extension')
+
+    def _proc_gnusparse_01(self, next, pax_headers):
+        raise ValueError('plugin archive contains unsafe sparse extension')
+
+    def _proc_gnusparse_10(self, next, pax_headers, tarfile):
+        raise ValueError('plugin archive contains unsafe sparse extension')
+
+    def _apply_pax_info(self, pax_headers, encoding, errors):
+        if any(key.startswith('GNU.sparse.') for key in pax_headers):
+            raise ValueError('plugin archive contains unsafe sparse extension')
+        return super()._apply_pax_info(pax_headers, encoding, errors)
+
+
 def _safe_extract_archive(archive: Path, destination: Path) -> Path:
-    with tarfile.open(archive, 'r:*') as tar:
+    with tarfile.open(archive, 'r:*', tarinfo=_BudgetedPluginTarInfo) as tar:
+        members, seen, file_paths, dir_paths, total = [], set(), set(), set(), 0
+        # Validate the whole bounded inventory before writing any payload.
         for member in tar:
+            if any(key.startswith('GNU.sparse.') for key in (member.pax_headers or {})):
+                raise ValueError('plugin archive contains unsafe sparse extension')
+            if member.isdir() and member.name in {'.', './'}:
+                continue
             rel = PurePosixPath(member.name)
-            if member.issym() or member.islnk() or member.isdev() or rel.is_absolute() or '..' in rel.parts:
+            if (not (member.isdir() or member.isfile()) or rel.is_absolute() or '..' in rel.parts
+                    or not rel.parts or '\\' in member.name or '\x00' in member.name
+                    or len(member.name.encode()) > MAX_PLUGIN_PATH_BYTES):
                 raise ValueError('plugin archive contains unsafe entry')
+            if rel in seen:
+                raise ValueError('plugin archive contains duplicate entry')
+            ancestors = [parent for parent in rel.parents if parent != PurePosixPath('.')]
+            if member.isdir():
+                if rel in file_paths or any(parent in file_paths for parent in ancestors):
+                    raise ValueError('plugin archive contains conflicting entry')
+                dir_paths.add(rel)
+                dir_paths.update(ancestors)
+            else:
+                if rel in dir_paths or any(parent in file_paths for parent in ancestors):
+                    raise ValueError('plugin archive contains conflicting entry')
+                file_paths.add(rel)
+                dir_paths.update(ancestors)
+            seen.add(rel)
+            total += member.size
+            if (len(seen) > MAX_PLUGIN_MEMBERS or member.size < 0 or member.size > MAX_PLUGIN_MEMBER_BYTES
+                    or total > MAX_PLUGIN_TOTAL_BYTES):
+                raise ValueError('plugin archive exceeds extraction budget')
+            members.append((member, rel))
+        copied = 0
+        for member, rel in members:
             target = destination / rel
             if member.isdir():
-                target.mkdir(parents=True, exist_ok=True)
-            elif member.isfile():
+                target.mkdir(parents=True, exist_ok=True, mode=0o700)
+            else:
                 target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-                with tar.extractfile(member) as source, target.open('wb') as out:
-                    shutil.copyfileobj(source, out)
+                size = 0
+                with tar.extractfile(member) as source, target.open('xb') as out:
+                    while block := source.read(min(1024 * 1024, member.size - size + 1)):
+                        size += len(block)
+                        copied += len(block)
+                        if size > member.size or copied > MAX_PLUGIN_TOTAL_BYTES:
+                            raise ValueError('plugin archive exceeds extraction budget')
+                        out.write(block)
+                if size != member.size:
+                    raise ValueError('plugin archive has truncated entry')
                 target.chmod(0o700 if member.mode & 0o111 else 0o600)
     if any((destination / name).is_file() for name in ('plugin.json', 'SKILL.md')):
         return destination
