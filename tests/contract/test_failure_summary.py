@@ -1,5 +1,6 @@
 """Public failure summaries must not disclose private diagnostic content."""
 import json
+import subprocess
 
 from tools.test.runner import inspect_case_results
 
@@ -16,6 +17,8 @@ globs = ["tests/*.test.mjs"]
     (source / 'tests').mkdir()
     (source / 'tests/test_public.py').write_text('# public fixture\n' * 20)
     (source / 'tests/public.test.mjs').write_text('// public fixture\n' * 20)
+    subprocess.run(['git', 'init', '--quiet', str(source)], check=True)
+    subprocess.run(['git', 'add', '.'], cwd=source, check=True)
     (tmp_path / 'report').mkdir()
     (tmp_path / 'logs').mkdir()
     return tmp_path

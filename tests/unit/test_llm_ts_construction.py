@@ -315,6 +315,7 @@ def _artifact_path(collected: dict, suffix: str) -> Path:
     return Path(item["location"])
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_e2e_code_as_geometry_preflight_qst3_and_attempt_diagnostics(tmp_path):
     """End-to-end 4-Job CoRAgent closed loop: Code-as-Geometry -> preflight -> QST3 -> attempt-diagnostics -> memory."""
     import os

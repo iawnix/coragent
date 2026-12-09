@@ -87,6 +87,7 @@ def test_artifact_ids_are_scoped_to_the_workspace(tmp_path):
         evidence("read", {"root": str(other), "artifact_id": "art_1"})
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 @pytest.mark.skipif(importlib.util.find_spec('numpy') is None, reason='fixture environment lacks NumPy for xTB binding probe')
 def test_preparation_cli_emits_only_a_file_and_digest_in_workspace(tmp_path):
     workspace(tmp_path)
@@ -126,6 +127,7 @@ def test_tampered_prepared_snapshot_is_rejected(tmp_path):
         resolve_prepared_job(tmp_path, {"prepared_ref": "prepared_1"})
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_repeated_reference_submissions_reuse_the_same_real_job(tmp_path):
     workspace(tmp_path)
     (tmp_path / "input.xyz").write_text("geometry")
@@ -196,6 +198,7 @@ def test_file_submission_rejection_does_not_register_or_stage(tmp_path, change, 
     assert not list((tmp_path / "runs/jobs").glob("*"))
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_file_submission_freezes_one_read_and_replays_without_execution(tmp_path, monkeypatch):
     from research_agent.application import references
     import time
@@ -240,6 +243,7 @@ def test_file_submission_freezes_one_read_and_replays_without_execution(tmp_path
     assert len(list((tmp_path / "operations/references/records").glob("p*.json"))) == 1
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_file_reference_and_attempt_recover_in_the_same_dispatch_transaction(tmp_path, monkeypatch):
     from research_agent.foundation import transactions
 

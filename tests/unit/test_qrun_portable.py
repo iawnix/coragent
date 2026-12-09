@@ -264,3 +264,11 @@ def test_portable_manager_failure_does_not_adopt_pool(tmp_path, monkeypatch):
         qrun.maintain(root, {'owner': _plugin_resources.owner(tmp_path / 'app'), 'operation': 'install',
             'cpus': 1, 'memory_mb': 128, 'work_roots': [str(tmp_path / 'work')], 'runtime': 'portable', 'start': True})
     assert not (root / 'installation.json').exists()
+
+
+def test_query_transport_limit_is_not_replaced_by_a_sqlite_read(tmp_path, monkeypatch):
+    from tests.support.qrun_module import qrun
+    def fail(*_a, **_kw): raise ValueError('Qrun response too large')
+    monkeypatch.setattr(qrun, 'client', fail)
+    with pytest.raises(ValueError, match='Qrun response too large'):
+        qrun.query(tmp_path, {'action': 'jobs'})

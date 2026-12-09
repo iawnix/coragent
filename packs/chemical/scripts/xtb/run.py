@@ -14,7 +14,7 @@ from geometry_safety import assess, require_safe
 from workflow_ops import (
     BOHR_TO_ANGSTROM,
     bofill_update,
-    build_ts_verification,
+    build_ts_diagnostics,
     compute_boltzmann_ensemble,
     deduplicate_conformers,
     displace_geometry,
@@ -212,7 +212,7 @@ def _run_ohess_refine(base_dir: Path, seed_geom: Path, args, executable: str, ex
     refinement = {
         'attempts': attempts,
         'eliminated': len(final_imag) == 0,
-        'outcome_status': 'verified_minimum' if len(final_imag) == 0 else 'uneliminated_imaginary_mode',
+        'outcome_status': 'no_imaginary_modes' if len(final_imag) == 0 else 'uneliminated_imaginary_mode',
         'initial_imaginary_cm-1': initial_imag,
         'final_imaginary_cm-1': final_imag,
     }
@@ -229,12 +229,12 @@ def _run_ts_verify_from_geometry(out: Path, geometry: Path, args, executable: st
         'ts_gradient_norm_hartree_per_bohr': ts_rec['summary'].get('gradient_norm_hartree_per_bohr'),
     }
     if len(imag) != 1:
-        verification = build_ts_verification(
+        verification = build_ts_diagnostics(
             ts_energy=ts_rec['energy_hartree'],
             ts_free_energy=ts_rec['free_energy_hartree'],
             imag_freqs=imag,
             endpoint_source='mode_displacement',
-            extra={**extra, 'outcome_status': 'not_first_order_saddle'},
+            extra={**extra, 'outcome_status': 'not_single_imaginary_mode'},
         )
         return steps, geometry, verification
 
@@ -263,7 +263,7 @@ def _run_ts_verify_from_geometry(out: Path, geometry: Path, args, executable: st
     steps.extend([plus_rec, minus_rec])
     shutil.copyfile(plus_geom, out / 'endpoint_plus.xyz')
     shutil.copyfile(minus_geom, out / 'endpoint_minus.xyz')
-    verification = build_ts_verification(
+    verification = build_ts_diagnostics(
         ts_energy=ts_rec['energy_hartree'],
         ts_free_energy=ts_rec['free_energy_hartree'],
         imag_freqs=imag,
@@ -382,10 +382,12 @@ def _run_conformer_screen(out: Path, source: Path, args, executable: str):
     expected_elements = [a[0] for a in frames[0][1]]
     validate_electronic_state(frames[0][1], args.charge, args.multiplicity)
     unique = deduplicate_conformers(
-        frames, rmsd_threshold=args.rmsd_threshold, max_conformers=args.max_conformers,
+        frames, rmsd_threshold=args.rmsd_threshold,
     )
+    all_unique = unique
+    unique = all_unique[:args.max_conformers] if args.max_conformers is not None else all_unique
     total_cpus = int(os.environ.get('CORAGENT_JOB_CPUS') or '1')
-    workers = max(1, min(total_cpus, len(unique), 4))
+    workers = max(1, min(total_cpus, len(unique)))
     per_worker_cpus = max(1, total_cpus // workers)
 
     def eval_one(entry):
@@ -462,7 +464,12 @@ def _run_conformer_screen(out: Path, source: Path, args, executable: str):
 
     ensemble = compute_boltzmann_ensemble(public_rows, temperature_k=args.temperature)
     ensemble['n_input_frames'] = len(frames)
-    ensemble['n_after_dedup'] = len(unique)
+    ensemble['n_after_dedup'] = len(all_unique)
+    ensemble['coverage'] = {'scope': 'provided input ensemble, not exhaustive chemical sampling',
+        'evaluation_budget': args.max_conformers, 'evaluated': len(unique),
+        'deferred_input_indices': [row[0] for row in all_unique[len(unique):]],
+        'complete_for_input': len(unique) == len(all_unique),
+        'termination_reason': 'input_exhausted' if len(unique) == len(all_unique) else 'evaluation_budget'}
     ensemble['n_post_opt_duplicates'] = n_post_opt_duplicates
     ensemble['rmsd_threshold_angstrom'] = args.rmsd_threshold
 
@@ -529,13 +536,13 @@ def main():
             elif a.task == 'ts-verify':
                 steps, geometry, verification = _run_ts_verify_from_geometry(out, geometry, a, executable, expected_elements)
                 result['steps'].extend(steps)
-                result['ts_verification'] = verification
+                result['ts_diagnostics'] = verification
 
             elif a.task == 'ts-opt-verify':
                 steps, geometry, ts_opt_summary, verification = _run_ts_opt_verify(out, geometry, a, executable, expected_elements)
                 result['steps'].extend(steps)
                 result['ts_optimization'] = ts_opt_summary
-                result['ts_verification'] = verification
+                result['ts_diagnostics'] = verification
                 if not ts_opt_summary['converged']:
                     raise RuntimeError(
                         f"P-RFO TS optimization did not converge to a first-order saddle within {a.max_ts_steps} steps "

@@ -188,7 +188,7 @@ def child_environment(root: Path, run: Path, dependencies: dict[str,Path]) -> di
         'PI_CODING_AGENT_DIR':str(run/'config/pi'),'PI_AGENT_DIR':str(run/'config/pi'),
         'npm_config_cache':str(root/'cache/npm'),'npm_config_offline':'true','PIP_CACHE_DIR':str(root/'cache/pip'),
         'CONDA_PKGS_DIRS':str(root/'cache/conda'),'OPENBLAS_NUM_THREADS':'1','OMP_NUM_THREADS':'1','MKL_NUM_THREADS':'1'})
-    env['PATH']=str(dependencies['python']/'bin')+os.pathsep+str(dependencies['node']/'node_modules/.bin')+os.pathsep+env.get('PATH','/usr/bin:/bin')
+    env['PATH']=str(root/'deps/toolchains/bin')+os.pathsep+str(dependencies['python']/'bin')+os.pathsep+str(dependencies['node']/'node_modules/.bin')+os.pathsep+env.get('PATH','/usr/bin:/bin')
     return env
 
 
@@ -332,6 +332,10 @@ def execute(args, root: Path, replay: Path | None = None) -> int:
     try:
         for name in plan:
             command=command_for(name,run,dependencies,args.extra,args.files,args.workers)
+            suite_env = dict(env)
+            if 'pi' not in load_manifest(run/'source')['suites'][name].get('requires', []):
+                suite_env.pop('CORAGENT_PI_RUNTIME_ROOT', None)
+                suite_env.pop('CORAGENT_TEST_PI_RUNTIME_ROOT', None)
             # Linux namespaces cover every descendant, including bash commands.
             if name=='system-services':
                 from tools.test.units import prepare_units
@@ -339,7 +343,7 @@ def execute(args, root: Path, replay: Path | None = None) -> int:
                 command=['unshare','--user','--map-current-user','--keep-caps','--net','--mount',sys.executable,str(run/'source/tools/test/offline.py'),*command]
             else:
                 command=['unshare','--user','--map-root-user','--net','--pid','--fork','--kill-child=KILL','--mount-proc',sys.executable,str(run/'source/tools/test/offline.py'),*command]
-            result=supervisor.execute(command,cwd=run/'source',env=env,name=name,timeout=args.timeout or load_manifest(run/'source')['suites'][name].get('timeout',600))
+            result=supervisor.execute(command,cwd=run/'source',env=suite_env,name=name,timeout=args.timeout or load_manifest(run/'source')['suites'][name].get('timeout',600))
             inspect_case_results(run,result)
             record['results'].append(result)
             write_json(run/'run.json',record)
@@ -372,11 +376,29 @@ def execute(args, root: Path, replay: Path | None = None) -> int:
     return 0 if record['status']=='passed' else 1
 
 
-def doctor(root: Path) -> int:
+def prepare_toolchain(root: Path) -> None:
+    """Own distro-specific executable aliases inside the managed dependency tree."""
+    if shutil.which('fd') is not None:
+        return
+    executable = shutil.which('fdfind')
+    if executable is None:
+        raise RuntimeError('Install fd or fdfind before preparing test dependencies')
+    directory = root / 'deps/toolchains/bin'
+    directory.mkdir(parents=True, exist_ok=True)
+    link = directory / 'fd'
+    if link.is_symlink() and link.resolve() == Path(executable).resolve():
+        return
+    if link.exists() or link.is_symlink():
+        raise RuntimeError('Managed fd alias points at an unexpected executable')
+    link.symlink_to(executable)
+
+
+def doctor(root: Path, components: list[str] | None = None) -> int:
     dependencies=environment.dependency_paths(ROOT,root)
-    report={'inventory':audit(),'dependencies':{name:(path/'.prepared.json').is_file() for name,path in dependencies.items()},
+    report={'inventory':audit(),'dependencies':{name:(path/'.prepared.json').is_file() for name,path in dependencies.items() if components is None or name in components},
             'network_isolation':subprocess.run(['unshare','--user','--map-root-user','--net','--pid','--fork','--kill-child=KILL','--mount-proc','true'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode==0}
     report['interrupted_runs']=[]
+    cleanup_ok = True
     for run in (root/'runs').iterdir():
         if (run/'services.json').is_file():
             ledger=json.loads((run/'services.json').read_text())
@@ -385,6 +407,8 @@ def doctor(root: Path) -> int:
                 from tools.test.units import cleanup_units
                 units=cleanup_units(run)
                 if units['status']!='passed': status['status']='failed'
+                cleanup_ok = cleanup_ok and status['status'] == 'passed'
+                report['interrupted_runs'].append({'run':run.name,**status})
                 record_path=run/'run.json'
                 if record_path.is_file():
                     record=json.loads(record_path.read_text())
@@ -393,11 +417,11 @@ def doctor(root: Path) -> int:
                         sockets=Path(record['socket_root'])
                         if status['status']=='passed' and sockets.exists(): shutil.rmtree(sockets)
                         write_json(record_path,record)
-                        report['interrupted_runs'].append({'run':run.name,**status})
                 lease=root/'registry'/f'lease-{run.name}.json'
                 if status['status']=='passed' and lease.exists(): lease.unlink()
+    report['cleanup'] = 'passed' if cleanup_ok else 'failed'
     print(json.dumps(report,sort_keys=True))
-    return 0 if all(report['dependencies'].values()) and report['network_isolation'] else 2
+    return 0 if cleanup_ok and all(report['dependencies'].values()) and report['network_isolation'] else 2
 
 
 def _rmtree_writable(root: Path, target: Path) -> None:
@@ -456,11 +480,13 @@ def gc(root: Path, apply: bool) -> int:
     now=time.time()
     retained=[]
     retained_names=set()
+    live_runs = False
     runs_dir=root/'runs'
     for run in (runs_dir.iterdir() if runs_dir.exists() else ()):
         ledger=json.loads((run/'services.json').read_text()) if _safe_is_file(run/'services.json') else {}
         record=json.loads((run/'run.json').read_text()) if _safe_is_file(run/'run.json') else {}
         active=(ledger.get('owner') and alive(ledger['owner'])) or any(alive(item) for item in ledger.get('processes',[]))
+        live_runs = live_runs or bool(active)
         retention=14 if record.get('status')=='passed' else 30
         protected=active or _safe_exists(run/'KEEP') or 'artifact' in record or now-run.lstat().st_mtime < retention*86400
         if protected:
@@ -492,6 +518,15 @@ def gc(root: Path, apply: bool) -> int:
     for item in (evidence_dir.iterdir() if evidence_dir.exists() else ()):
         if item.name not in retained_names and not _safe_exists(item/'KEEP') and now-item.lstat().st_mtime > 14*86400:
             candidates.append(item)
+    # Old runner versions created these two top-level directories. Retire only
+    # quiescent, aged trees through the same reviewed GC plan as other state.
+    if not live_runs:
+        for name in ('tmp', 'toolchains'):
+            legacy = root / name
+            if legacy.is_dir() and not legacy.is_symlink() and not any(legacy.rglob('KEEP')):
+                newest = max([legacy.stat().st_mtime] + [p.lstat().st_mtime for p in legacy.rglob('*')])
+                if now - newest > 30 * 86400:
+                    candidates.append(legacy)
     plan={'created':now,'paths':[str(path.relative_to(root)) for path in candidates]}
     write_json(root/'registry/gc-plan.json',plan)
     if apply:
@@ -548,6 +583,7 @@ def main(argv=None):
             expected=environment.dependency_paths(ROOT,root)
             hits={name:(expected[name]/'.prepared.json').is_file() for name in components}
             started=time.monotonic()
+            prepare_toolchain(root)
             environment.prepare(ROOT,root,components)
             from tools.test.scientific import prepare as prepare_scientific
             prepare_scientific(ROOT,root,[name for name in args.job_profiles.split(',') if name])
@@ -555,7 +591,7 @@ def main(argv=None):
             write_json(root/'registry'/('prepare-'+uuid.uuid4().hex[:10]+'.json'),metric)
             print(json.dumps(metric))
             return 0
-        if args.command=='doctor': return doctor(root)
+        if args.command=='doctor': return doctor(root, args.components.split(','))
         if args.command=='plan':
             plan,reasons=select(args)
             print(json.dumps({'suites':plan,'reasons':reasons},indent=2))
@@ -574,19 +610,6 @@ def main(argv=None):
             payload['returncode']=error.returncode
             command=error.cmd if isinstance(error.cmd,list) else [str(error.cmd)]
             payload['command']=Path(str(command[0])).name if command else None
-        candidates=sorted((root/'registry').glob('prepare-*.log'), key=lambda path: path.stat().st_mtime, reverse=True) if args.command=='prepare' else []
-        if candidates:
-            log_path=candidates[0]
-            try:
-                lines=[line.strip() for line in log_path.read_text(errors='replace').splitlines() if line.strip()]
-                import re
-                signals=[line for line in lines if re.search(r'(?:error TS\d+|npm ERR!|Error:|fatal:)', line, re.I)]
-                detail='; '.join((signals[-5:] or lines[-3:]))
-                detail=detail.replace(str(root), '<private-test-root>')
-                detail=re.sub(r'https?://\S+', '<url>', detail)
-                payload.update({'component':log_path.name.split('-',2)[1], 'detail':detail[-600:]})
-            except OSError:
-                pass
         print(json.dumps(payload))
         with (root/'registry/last-error.log').open('w') as log:
             import traceback

@@ -118,8 +118,8 @@ test("Worker reads installed Skills, runs a Job, publishes a Node result after a
       if (createdResult) nodeId = createdResult.node.id;
       const collected = request.messages.filter(message => message.role === "tool").map(message => {
         try { return JSON.parse(message.content); } catch { return null; }
-      }).find(result => result?.artifacts?.some(artifact => artifact.path?.endsWith("result.txt")));
-      if (collected) outputArtifact = collected.artifacts.find(artifact => artifact.path?.endsWith("result.txt")).artifact_id;
+      }).find(result => result?.artifacts?.some(artifact => artifact.path === "result.txt"));
+      if (collected) outputArtifact = collected.artifacts.find(artifact => artifact.path === "result.txt").artifact_id;
       const pendingStep = steps[requests.length - 1] || "Unexpected continuation.";
       const step = typeof pendingStep === "function" ? pendingStep() : pendingStep;
       if (step?.name === "job_status") {
@@ -201,6 +201,11 @@ test("Worker reads installed Skills, runs a Job, publishes a Node result after a
     const toolResults = requests.at(-1).messages.filter(message => message.role === "tool");
     assert.ok(toolResults.some(result => String(result.content).includes(evidenceGuide.trim())), "evidence guidance reaches the model after an explicit read");
     assert.equal(toolResults.length, steps.filter(step => typeof step !== "string").length);
+    for (const result of toolResults) {
+      let parsed;
+      try { parsed = JSON.parse(result.content); } catch { continue; }
+      assert.notEqual(parsed.ok, false, `Scripted tool failed: ${result.content}`);
+    }
     for (const result of toolResults) assert.doesNotMatch(String(result.content), /Tool call blocked|^research_decision_required|^operation references unknown/);
     assert.equal(await readFile(join(workspace, "工具 verification.txt"), "utf8"), "verified native tools\n");
     const nativeNames = ["read", "write", "edit", "bash", "grep", "find", "ls"];
@@ -213,6 +218,8 @@ test("Worker reads installed Skills, runs a Job, publishes a Node result after a
       const result = requests[index + 1].messages.filter(message => message.role === "tool").at(-1);
       assert.match(String(result.content), /verification\.txt/, `${name} output must reach the model`);
     }
+    const publication = toolResults.at(-1);
+    assert.ok(JSON.parse(publication.content).assessment_selected, publication.content);
     const journal = JSON.parse(await readFile(join(workspace, "research/journal.json")));
     const originals = journal.records.filter(r => r.origin === "user");
     assert.equal(originals.length, 1);

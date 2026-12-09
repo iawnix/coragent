@@ -1,3 +1,4 @@
+import { commandInput } from "./input.mjs";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { loadPi } from "../runtime/source.mjs";
@@ -12,7 +13,7 @@ import { createWorkingStatus } from "./status/working.mjs";
 /** Own presentation lifetime independently of the durable session lifetime. */
 export async function createClientTui({ session, request, connect, sourceRoot, terminal }) {
   const [components, themes] = await Promise.all([loadPi("tui", sourceRoot), loadPi("theme", sourceRoot)]);
-  const { TuiAltScreen, ProcessTerminal, Editor, HStack, VStack, ScrollView, Text, CombinedAutocompleteProvider, matchesKey } = components;
+  const { TuiAltScreen, ProcessTerminal, Editor, HStack, VStack, ScrollView, Text, CombinedAutocompleteProvider, matchesKey, isKeyRelease, isKeyRepeat } = components;
   themes.initTheme("dark");
   terminal ??= new ProcessTerminal();
   const tui = new TuiAltScreen(terminal);
@@ -20,7 +21,7 @@ export async function createClientTui({ session, request, connect, sourceRoot, t
   const commands = new Map(), listeners = new Set(), uncertain = new Map();
   const history = new Set();
   let view = { entries: [], docs: {} }, footer, activity, presentation, feedback, feedbackTimer;
-  let panel, closePanel, stopped = false, started = false, currentCommand, sidebarMode = "auto";
+  let panel, panelFocus, closePanel, stopped = false, started = false, currentCommand, sidebarMode = "auto";
   const scope = { workspace_id: session.workspaceId, session_id: session.sessionId };
   const redraw = () => { if (!stopped) tui.requestRender(); };
   const active = context => !stopped && !session.signal.aborted && (!context || context === currentCommand);
@@ -30,6 +31,7 @@ export async function createClientTui({ session, request, connect, sourceRoot, t
   const dynamic = read => ({ invalidate() { read()?.invalidate?.(); }, render: width => read()?.render(width) || [] });
   function dismiss(value) {
     const finish = closePanel; closePanel = undefined; panel = undefined;
+    panelFocus?.hide(); panelFocus = undefined;
     working.setActive(started && !stopped); tui.setFocus(editor); finish?.(value); redraw();
   }
   function clearFeedback() { clearTimeout(feedbackTimer); feedback = undefined; redraw(); }
@@ -37,11 +39,14 @@ export async function createClientTui({ session, request, connect, sourceRoot, t
   async function display(component, context) {
     if (!active(context)) return;
     dismiss(); panel = component; working.setActive(false);
-    const focused = { handleInput(data) {
+    // The layout renders the panel; a capturing overlay owns modal input so
+    // Pi does not route page keys into the primary conversation ScrollView.
+    const focused = { render: () => [], handleInput(data) {
+      if (isKeyRelease(data)) return;
       if (matchesKey(data, "escape")) dismiss();
       else { component.handleInput?.(data); redraw(); }
     } };
-    tui.setFocus(focused); redraw();
+    panelFocus = tui.showOverlay(focused); redraw();
     return new Promise(resolve => { closePanel = resolve; });
   }
   const ui = {
@@ -136,9 +141,9 @@ export async function createClientTui({ session, request, connect, sourceRoot, t
   async function submit(text) {
     if (!text.trim() || stopped) return;
     editor.addToHistory(text); editor.setText("");
-    if (text.startsWith("/")) {
-      const [, name, args = ""] = /^\/([^\s]+)\s*([\s\S]*)$/u.exec(text) || [];
-      await runCommand(name || "", args, text); return;
+    const invocation = commandInput(text);
+    if (invocation) {
+      await runCommand(invocation.name, invocation.args, text); return;
     }
     cancelCommand();
     // A retry of an unconfirmed draft must reuse its business identity.
@@ -174,9 +179,12 @@ export async function createClientTui({ session, request, connect, sourceRoot, t
     { component: new ScrollView(insights.sidebar, { scrollbar: "auto" }), basis: 36, shrink: 0,
       visible: viewport => sidebarMode !== "off" && viewport.width >= 110 && terminal.rows >= 18 },
   ], { gap: 1 });
+  const availablePanelHeight = width => Math.max(4, terminal.rows - editor.render(width).length - 4);
+  const fullPage = width => panel?.mode === 'page' || (panel?.mode === 'auto'
+    && panel.preferredHeight(width) > Math.min(12, availablePanelHeight(width)));
   let panelHeight = 4;
   const panelSlot = { invalidate() { panel?.invalidate?.(); }, render(width) {
-    panel?.setViewport?.(panelHeight, true);
+    panel?.setViewport?.(panelHeight, fullPage(width));
     return panel?.render(width) || [];
   }, handleMouse(event) { const result = panel?.handleMouse?.(event); redraw(); return result ? { ...result, focus: false } : result; } };
   const editorSlot = { invalidate() { editor.invalidate(); }, render(width) {
@@ -188,9 +196,9 @@ export async function createClientTui({ session, request, connect, sourceRoot, t
     tui.setFocus(editor); return result ? { ...result, focus: false } : result;
   } };
   const layoutRoot = new VStack([
-    { component: conversationLayout, grow: 1, basis: 0, minSize: 0, visible: () => !panel },
-    { component: panelSlot, grow: 1, basis: 0, minSize: 4, visible: viewport => {
-      panelHeight = Math.max(4, Math.min(viewport.height, terminal.rows) - editor.render(viewport.width).length - 4);
+    { component: conversationLayout, grow: 1, basis: 0, minSize: 0, visible: viewport => !panel || !fullPage(viewport.width) },
+    { component: panelSlot, shrink: 0, minSize: 4, visible: viewport => {
+      panelHeight = Math.min(availablePanelHeight(viewport.width), fullPage(viewport.width) ? terminal.rows : 12);
       return Boolean(panel);
     } },
     { component: dynamic(() => feedback), shrink: 0, visible: () => !panel },
@@ -200,6 +208,8 @@ export async function createClientTui({ session, request, connect, sourceRoot, t
   ]);
   tui.setLayoutRoot(layoutRoot); tui.setFocus(editor);
   const removeInput = tui.addInputListener(data => {
+    if (isKeyRelease(data)) return { consume: true };
+    if (isKeyRepeat(data) && ['ctrl+c', 'ctrl+o', 'ctrl+l', 'f2', 'escape'].some(key => matchesKey(data, key))) return { consume: true };
     if (matchesKey(data, "ctrl+c")) {
       if (panel) cancelCommand(); else if (editor.getText()) editor.setText(""); else session.quit();
       redraw(); return { consume: true };
@@ -210,7 +220,7 @@ export async function createClientTui({ session, request, connect, sourceRoot, t
     if (matchesKey(data, "escape")) {
       if (panel) { cancelCommand(); return { consume: true }; }
       if (editor.isShowingAutocomplete()) return;
-      if (currentCommand) { cancelCommand(); return { consume: true }; }
+      if (currentCommand) cancelCommand();
       clearFeedback();
       ui.showStatus("Pausing…");
       void request("session/pause", { ...scope, request_id: randomUUID() })

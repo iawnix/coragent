@@ -5,6 +5,13 @@ This file records user-visible changes. Current architecture is documented in
 
 ## Unreleased
 
+- Unify session snapshots and events under Host/4 with bounded transport fragments for large histories;
+  restore TUI input, Escape, paging and panel behavior. Host/3 clients must update.
+- Separate TS diagnostics from scientific validation, require explicit Gaussian endpoint policy,
+  and report conformer evaluation budgets and deferred inputs. Remove arbitrary scientific budget ceilings.
+- Enforce plugin deadlines across pipe I/O, share installation maintenance state during uninstall,
+  and require deterministic CI plus acceptance of the exact release archive before publication.
+
 - Harden cross-layer plugin boundaries, fault isolation, and scale policies:
   - Isolate per-MCP-server startup/call failures from sibling capabilities and decouple
     immutable session interface contracts (`coragent-session-capabilities/2`) from
@@ -64,7 +71,7 @@ This file records user-visible changes. Current architecture is documented in
 - Replace the research Review lifecycle with research-brief/1. Refresh context when
   scoped facts change, independently of input producer. Track projection completeness
   and optional model synthesis separately; remove review_pending.
-- Breaking contracts: coragent-host/3, coragent-user-task/3 and
+- Breaking contracts: coragent-host/4, coragent-user-task/3 and
   chemical-research-report-input/2, with execution-observation/2 for Job observations. Retired input producers and Review interfaces are
   rejected without compatibility aliases. Upgrade clients and explicitly bind retained
   research records in a new session for older Tasks.

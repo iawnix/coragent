@@ -242,6 +242,7 @@ def test_scan_failed_energy_never_becomes_reference_or_plotted_row():
     with pytest.raises(ValueError,match='digest'):scan_slice(s)
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 @pytest.mark.parametrize('operation,spec_factory',[
     ('thermochemistry',thermo),('ensemble-free-energy',ensemble_input),('energy-profile',profile_input),('scan-slice',scan_input)])
 def test_energy_executors_through_jobs(tmp_path,operation,spec_factory):

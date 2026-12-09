@@ -190,6 +190,7 @@ def test_conflicting_observations_and_disconnected_steps_are_retained():
     assert any(g['reason']=='shared_intermediate_or_spectator_mismatch' for g in r['routes'][0]['gaps'])
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 @pytest.mark.parametrize('operation,factory', [('tst',tst_input),('branching',branch_input),('kinetic-network',network_input),('pathway-check',pathway_input)])
 def test_kinetics_and_pathway_jobs(tmp_path,operation,factory):
     from research_agent.application.api import execute

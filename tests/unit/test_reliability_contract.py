@@ -27,6 +27,7 @@ def finished(root, *, code=0, session_id='session', job_id='job_one'):
     return receipt
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_monitor_records_failure_without_note_and_cannot_cross_sessions(tmp_path):
     workspace(tmp_path)
     receipt=finished(tmp_path,code=23)
@@ -43,6 +44,7 @@ def test_monitor_records_failure_without_note_and_cannot_cross_sessions(tmp_path
     assert read(tmp_path)['uncollected_jobs'][0]['state']=='failed'
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_collection_versions_and_material_provenance(tmp_path):
     workspace(tmp_path)
     job=finished(tmp_path)
@@ -58,6 +60,7 @@ def test_collection_versions_and_material_provenance(tmp_path):
         execute('artifact_create',tmp_path,{'content':'fake','name':'result','job_id':job['job_id']})
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_terminal_conflict_is_preserved_until_reconciled(tmp_path):
     workspace(tmp_path)
     job=finished(tmp_path)
@@ -71,6 +74,7 @@ def test_terminal_conflict_is_preserved_until_reconciled(tmp_path):
     assert execution(tmp_path,job['job_id'])['execution_conflict'] is None
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_lost_submission_receipt_never_resubmits(tmp_path, monkeypatch):
     from research_agent.jobs import ExternalJobPlatform
     workspace(tmp_path)
@@ -85,6 +89,7 @@ def test_lost_submission_receipt_never_resubmits(tmp_path, monkeypatch):
     assert read(tmp_path)['running_jobs'][0]['state']=='unknown'
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_collection_commit_recovers_as_one_transaction(tmp_path,monkeypatch):
     from research_agent.foundation import transactions
     workspace(tmp_path); job=finished(tmp_path)

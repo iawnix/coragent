@@ -8,7 +8,7 @@ Pi 1.2 removed the unpublished experimental server/client/plugin stack. CoRAgent
 now owns session discovery, one supervised Worker per SQLite session, Host RPC,
 reconnection and the terminal presentation. Pi Durable supplies the Harness,
 transactions, execution and recovery. Public pi-tui components supply the editor,
-layout, scrolling and rendering. The Host wire protocol remains `coragent-host/3`;
+layout, scrolling and rendering. The Host wire protocol remains `coragent-host/4`;
 there is no separate Pi server protocol or second SSH socket.
 
 `prepare.py` verifies the exact commit and package versions, applies patches in

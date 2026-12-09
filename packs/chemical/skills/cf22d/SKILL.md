@@ -25,7 +25,7 @@ Use this Skill when CF22D is the chosen electronic method. It translates an XYZ 
 - `thermo`: thermal quantities from a frequency result;
 - `opt_freq` and `ts_freq`: optimization or TS optimization followed by frequencies;
 - `opt_freq_refine`: closed-loop minimum refinement that displaces along the lowest imaginary mode (`--disp-step`, `--max-refine`) and re-runs `opt_freq` in one Job;
-- `ts_verify`: single-Job TS optimization + frequency + `±` imaginary-mode endpoint `opt_freq` verification reporting unified `ts_verification` barriers (`ΔE‡`, `ΔG‡`) and endpoint RMSD.
+- `ts_verify`: single-Job TS optimization + frequency + `±` imaginary-mode endpoint `opt_freq` diagnostics reporting unified `ts_diagnostics` barriers (`ΔE‡`, `ΔG‡`) and endpoint RMSD.
 
 Use `opt`/`opt_freq` for minima, `ts`/`ts_freq` for a TS candidate, `sp` for a fixed-geometry comparison, and `freq`/`thermo` after the geometry and state are the intended ones.
 
@@ -46,3 +46,22 @@ Start the prepared request with `job_start`, then submit and collect the Job. Th
 Use CF22D for consistent screening and geometry refinement when its basis, state, and convergence settings are controlled. For TS work, provide a chemically constructed candidate from `reaction-mechanism`, run the TS task, and send the output to `validation-energetics`. For barriers or free energies, pair compatible CF22D energies with frequencies and pass the collected results to `validation-energetics`.
 
 The detailed task schema and artifact names are in [CF22D workflow](references/cf22d_workflow.md), [environment diagnosis](references/environment_doctor.md), and the shared [runner result contract](../validation-energetics/references/runner_results.md).
+
+## Scientific interpretation
+
+The shortcut tasks produce `ts_diagnostics` with `scientific_validation: not_assessed`.
+One imaginary frequency does not establish stationarity. RMSD differences do not
+establish reaction connectivity or mapped endpoint identity; differing energies
+do not make identical geometries different products. Use the stationary, mode,
+and IRC evidence checks in `validation-energetics` with declared reactant/product
+materials, electronic state and atom mapping. Compare E and G separately, and
+require compatible temperature and standard state before interpreting barriers.
+
+`opt_freq` and `ts_freq` include thermochemistry. TS thermo excludes the unstable
+mode from the partition function; the imaginary mode remains in the frequency
+evidence. Thermochemistry alone does not qualify a geometry as a minimum.
+
+Set program memory (`--memory-mb` or GJF `%mem`) and total Job memory explicitly
+to choose the overhead budget. Program memory must not exceed the total; the
+default reserve applies only when program memory is omitted. The preparation
+receipt records `memory_policy` and `overhead_budget_mb`, not a peak RSS guarantee.

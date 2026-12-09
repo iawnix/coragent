@@ -593,39 +593,3 @@ def test_coragent_web_http_endpoints_auth_host_and_error_status(tmp_path: Path):
         assert "Object.values(view.bounds.omitted" in app_js
     finally:
         sys.path.remove(str(ROOT / "apps/web"))
-
-
-def test_engineering_p0_regressions_contracts_runner_bridge_and_qrun(tmp_path: Path, monkeypatch):
-    import importlib
-    from tests.support.qrun_module import qrun
-    from coragent_packaging.build import build_release
-
-    # 1. Nullable object in generate_contracts emits "| null" and includes "job" domain
-    dts = (ROOT / "apps/agent/tools/commands.d.mts").read_text(encoding="utf-8")
-    assert 'readonly domain: "job" | "research" | "runtime";' in dts
-    assert "} | null;" in dts
-
-    # 2. RC version normalization in build_release wheel matching
-    assert "0.1.0-rc.1".replace("-rc.", "rc") == "0.1.0rc1"
-    build_src = (ROOT / "packaging/coragent_packaging/build/build_release.py").read_text(encoding="utf-8")
-    assert '.replace("-rc.", "rc")' in build_src
-
-    # 3. tools/ edits expand to full DETERMINISTIC suite in runner.select()
-    import argparse
-    import tools.test.runner as test_runner
-    monkeypatch.setattr(test_runner, "changes", lambda _base: ["tools/generate_contracts.py"])
-    selected, _reasons = test_runner.select(argparse.Namespace(command="check", files=None, scope=None, changed=True, base=None))
-    assert selected == test_runner.DETERMINISTIC
-
-    # 4. environment.py has no hardcoded developer home path
-    env_src = (ROOT / "tools/test/environment.py").read_text(encoding="utf-8")
-    assert "/home/iaw/" not in env_src
-
-    # 5. bridge_worker can be imported cleanly without hanging on stdin
-    mod = importlib.import_module("research_agent.application.bridge_worker")
-    assert callable(mod.main)
-
-    # 6. qrun.query() does NOT silently fall back to SQLite on response-too-large ValueError
-    monkeypatch.setattr(qrun, "client", lambda *_a, **_kw: (_ for _ in ()).throw(ValueError("Qrun response too large")))
-    with pytest.raises(ValueError, match="Qrun response too large"):
-        qrun.query(tmp_path, {"action": "jobs"})

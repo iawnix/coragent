@@ -32,10 +32,9 @@ The runner creates immutable source snapshots, isolated workspaces and process l
 
 The Native Pi Harness path (currently pinned to Pi 1.4) does not require tmux and is the only supported
 runtime; the retired Pi 1.1 loader and legacy `.jsonl` session compatibility guard have been removed. Backend selection is not configurable. Do not
-substitute an unpinned or modified Pi checkout to make the lane pass. The manifest currently marks `remote-smoke`, `live-eval` and `live-recovery`
-as unavailable: remote smoke has no executable scenario, and the live scenarios
-use retired contracts. Configuration alone does not enable them. A future real-model
-or remote acceptance run needs a current scenario and explicit external-test authorization.
+substitute an unpinned or modified Pi checkout to make the lane pass. Retired live scenarios have been removed from the current inventory and remain in Git history.
+Remote smoke has no current executable scenario. Real-model or remote acceptance
+needs a current scenario and explicit external-test authorization.
 
 The authoritative lane and path definition is `tools/test/manifest.toml`,
 dispatched by `tools/test/runner.py`. Python tests are grouped under

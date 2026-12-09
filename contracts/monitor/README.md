@@ -3,7 +3,7 @@
 Monitor is the management interface; Job Manager owns background observation and event delivery.
 Task Controller owns automatic continuation policy. Input admission is an internal Pi integration boundary.
 
-Monitor uses the existing `coragent-host/3` RPC envelope and authentication.
+Monitor uses the existing `coragent-host/4` RPC envelope and authentication.
 `apps/agent/contracts/monitor.mjs` is the canonical method/capability list shared
 by Host and browser transports. All methods are scoped to `workspace_id` and
 `session_id`; there is no workspace-wide task mutation or alternate protocol.

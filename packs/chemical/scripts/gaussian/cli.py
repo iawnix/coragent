@@ -1,4 +1,5 @@
 """Pure argument contract shared by request preparation and execution."""
+import math
 import argparse
 import re
 import sys
@@ -37,9 +38,10 @@ def parse_arguments(argv=None):
     p.add_argument('--threads', type=int, default=1)
     p.add_argument('--memory-mb', type=int, default=2000)
     p.add_argument('--solvent', default=None, help='optional SMD solvent name for XYZ shortcut tasks (e.g. water)')
-    p.add_argument('--max-refine', type=int, default=2, help='max imaginary-mode refinement cycles for opt-freq-refine (0-5)')
-    p.add_argument('--disp-step', type=float, default=0.15, help='max atomic displacement in Angstrom along imaginary mode (0.02-0.5)')
-    p.add_argument('--irc-maxpoints', type=int, default=20, help='max IRC points per direction for ts-irc-verify (2-100)')
+    p.add_argument('--max-refine', type=int, default=2, help='max imaginary-mode refinement cycles for opt-freq-refine')
+    p.add_argument('--disp-step', type=float, default=0.15, help='max atomic displacement in Angstrom along imaginary mode')
+    p.add_argument('--endpoint-policy', choices=['strict', 'endpoint_relaxation', 'mode_displacement'], default='strict', help='Explicit endpoint evidence method; never switches methods on failure')
+    p.add_argument('--irc-maxpoints', type=int, default=20, help='max IRC points per direction for ts-irc-verify')
     argv = list(sys.argv[1:] if argv is None else argv)
     if any(arg.split('=', 1)[0] == '--task-validation' for arg in argv):
         p.error('--task-validation is not supported. For XYZ, remove it and keep --task opt/sp/opt-sp/opt-freq/opt-freq-refine/ts-irc-verify. '
@@ -59,10 +61,10 @@ def parse_arguments(argv=None):
         p.error("method/basis must be single Gaussian route tokens")
     if a.solvent is not None and not re.fullmatch(r"[A-Za-z0-9,._-]+", a.solvent):
         p.error("solvent must be a valid Gaussian SCRF solvent token")
-    if a.max_refine < 0 or a.max_refine > 5:
-        p.error("max-refine must be between 0 and 5")
-    if a.disp_step < 0.02 or a.disp_step > 0.5:
-        p.error("disp-step must be between 0.02 and 0.5")
-    if a.irc_maxpoints < 2 or a.irc_maxpoints > 100:
-        p.error("irc-maxpoints must be between 2 and 100")
+    if a.max_refine < 0:
+        p.error("max-refine must be non-negative")
+    if not math.isfinite(a.disp_step) or a.disp_step <= 0:
+        p.error("disp-step must be positive and finite")
+    if a.irc_maxpoints < 2:
+        p.error("irc-maxpoints must be at least 2")
     return a

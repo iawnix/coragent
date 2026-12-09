@@ -15,14 +15,16 @@ description = "Deterministic unit and public contract tests."
 globs = ["tests/unit/test_*.py", "tests/contract/test_*.py"]
 requires = ["python", "node"]
 timeout = 900
+job_profiles = ["chemical.path"]
 
 [suites.integration]
 kind = "pytest"
 environment = "locked Python source runtime"
 description = "Research, jobs, artifact and application integration."
 globs = ["tests/integration/test_*.py"]
-requires = ["python", "node", "pi"]
+requires = ["python", "host", "node", "pi"]
 timeout = 1200
+job_profiles = ["chemical.wrapper"]
 
 [suites.node-fast]
 kind = "node"
@@ -54,28 +56,9 @@ environment = "wheel overlay built from this snapshot"
 description = "All Python tests against the built wheel."
 globs = ["tests/unit/test_*.py", "tests/contract/test_*.py", "tests/integration/test_*.py"]
 aggregate = true
-requires = ["node", "python", "pi"]
+requires = ["node", "python", "host", "pi"]
 timeout = 2400
-
-[suites.live-eval]
-kind = "unavailable"
-environment = "authorized external provider"
-description = "Legacy research-decision-context/2 scenario; incompatible with current research-snapshot/3. Not current-version acceptance."
-paths = ["tests/scenarios/t003_live_eval.mjs"]
-external = true
-
-[suites.live-recovery]
-kind = "unavailable"
-environment = "authorized external provider"
-description = "Legacy interpretation/State tool scenario; retired APIs. Current recovery coverage uses deterministic real Worker tests."
-paths = ["tests/scenarios/t003_live_recovery.mjs"]
-external = true
-
-[suites.remote-smoke]
-kind = "unavailable"
-environment = "authorized remote platform"
-description = "No executable remote smoke scenario implemented."
-external = true
+job_profiles = ["chemical.wrapper", "chemical.path"]
 
 [suites.release]
 kind = "release"

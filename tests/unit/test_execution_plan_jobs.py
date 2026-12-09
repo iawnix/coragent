@@ -21,6 +21,7 @@ def request(root, identifier="a"):
                          'resources': {'cpus': 1, 'memory_mb': 512}, 'input_artifact_ids': []}}}
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_item_submission_replays_original_receipt_and_is_visible_in_job_list(tmp_path):
     workspace(tmp_path)
     params = request(tmp_path)
@@ -33,6 +34,7 @@ def test_item_submission_replays_original_receipt_and_is_visible_in_job_list(tmp
     dispatch('cancel', {'root': str(tmp_path), 'job_id': first['job_id']})
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_unknown_dispatch_holds_budget_and_prevents_other_item_submission(tmp_path):
     workspace(tmp_path)
     first = dispatch('start', request(tmp_path))
@@ -49,6 +51,7 @@ def test_unknown_dispatch_holds_budget_and_prevents_other_item_submission(tmp_pa
     dispatch('cancel', {'root': str(tmp_path), 'job_id': first['job_id']})
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_item_rejects_work_and_input_override_before_dispatch(tmp_path):
     workspace(tmp_path)
     params = request(tmp_path)
@@ -60,6 +63,7 @@ def test_item_rejects_work_and_input_override_before_dispatch(tmp_path):
     assert not list((tmp_path / 'operations/jobs').glob('*.json'))
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_submitted_job_uses_recorded_route_after_current_handler_changes(tmp_path):
     workspace(tmp_path)
     first = dispatch('start', request(tmp_path))
@@ -70,6 +74,7 @@ def test_submitted_job_uses_recorded_route_after_current_handler_changes(tmp_pat
     assert dispatch('cancel', {'root': str(tmp_path), 'job_id': first['job_id']})['state'] in {'cancelled', 'running', 'succeeded'}
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_preparation_stages_handoff_artifact_and_rejects_changed_bytes(tmp_path, monkeypatch):
     from research_agent.application.api import execute
     from research_agent.application.executors import prepare_script
@@ -110,6 +115,7 @@ def finish(root, job_id):
     raise AssertionError('test Job did not finish')
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_capacity_deferral_can_resume_same_request_without_consuming_total_budget(tmp_path):
     workspace(tmp_path)
     first = dispatch('start', request(tmp_path))
@@ -129,6 +135,7 @@ def test_capacity_deferral_can_resume_same_request_without_consuming_total_budge
     assert dispatch('start', second_request)['job_id'] == second['job_id']
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_no_implicit_task_total_or_concurrency_cap(tmp_path):
     workspace(tmp_path)
     params = request(tmp_path)
@@ -153,6 +160,7 @@ def test_no_implicit_task_total_or_concurrency_cap(tmp_path):
     finish(tmp_path, second['job_id'])
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_retry_limit_counts_only_the_same_work_and_preserves_failed_attempts(tmp_path):
     workspace(tmp_path)
     params = request(tmp_path)
@@ -175,6 +183,7 @@ def test_retry_limit_counts_only_the_same_work_and_preserves_failed_attempts(tmp
     assert len(list((tmp_path / 'operations/jobs').glob('*.json'))) == 3
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 @pytest.mark.parametrize('state,conflict', [('unknown', False), ('succeeded', True), ('succeeded', False)])
 def test_same_item_cannot_be_retried_while_uncertain_or_successful(tmp_path, state, conflict):
     workspace(tmp_path)
@@ -188,6 +197,7 @@ def test_same_item_cannot_be_retried_while_uncertain_or_successful(tmp_path, sta
         dispatch('start', {**params, 'request_id': 'unsafe-retry', 'command': ['/bin/sh', '-c', 'printf changed']})
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_raw_retries_require_settled_work_even_without_task_concurrency_limit(tmp_path):
     workspace(tmp_path)
     params = request(tmp_path)
@@ -205,6 +215,7 @@ def test_raw_retries_require_settled_work_even_without_task_concurrency_limit(tm
     assert len(list((tmp_path / 'operations/jobs').glob('*.json'))) == 1
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_zero_retry_allowance_permits_first_attempt_and_replays_canonical_digest(tmp_path):
     workspace(tmp_path)
     params = request(tmp_path)
@@ -231,6 +242,7 @@ def test_zero_retry_allowance_permits_first_attempt_and_replays_canonical_digest
         dispatch('start', params)
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 @pytest.mark.parametrize('form', ['file', 'reference'])
 def test_prepared_repeat_preserves_work_and_bytes_but_gets_an_idempotent_attempt(tmp_path, form):
     from research_agent.application.references import prepare_job

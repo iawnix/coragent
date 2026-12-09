@@ -41,7 +41,7 @@ def _execution_target_template(tmp_path_factory):
     return {'prefix': prefix, 'lock_text': lock_text, 'receipt': receipt}
 
 
-@pytest.fixture(autouse=True)
+@pytest.fixture
 def execution_target_fixture(tmp_path, monkeypatch, _execution_target_template):
     """Give unit tests an explicit local environment without production fallbacks."""
 

@@ -211,7 +211,7 @@ export function createTerminalCommands({ ui, queries, session, show, usage, moni
         checkQueryResponse(response, session);
         await show('System prompt', formatPrompt(response.result), context, 'sys-prompt', 'Session', 'page');
       } catch (error) {
-        if (!session.signal?.aborted) ui.showStatus(error instanceof Error ? error.message : String(error), context, 'error');
+        if (!session.signal?.aborted && !context?.abortSignal?.aborted) throw error;
       }
     },
   }));

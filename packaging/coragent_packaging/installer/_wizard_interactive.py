@@ -362,30 +362,6 @@ def interactive_menu_options(
                 ).strip()
                 or None
             )
-            args.verify_job_target = [
-                value.strip()
-                for value in ask_fn(
-                    "Remote targets to verify through the scheduler, comma separated (blank skips remote verification)",
-                    ",".join(args.verify_job_target or []),
-                ).split(",")
-                if value.strip()
-            ]
-            for attribute, prompt in (
-                ("job_software_root", "Environment stores, comma separated PLATFORM/ENTRY=/absolute/path"),
-                ("job_conda", "Conda executables, comma separated PLATFORM/ENTRY=/absolute/path"),
-            ):
-                setattr(
-                    args,
-                    attribute,
-                    [
-                        value.strip()
-                        for value in ask_fn(
-                            prompt,
-                            ",".join(getattr(args, attribute) or []),
-                        ).split(",")
-                        if value.strip()
-                    ],
-                )
         elif choice == "4":
             _configure_menu_phone(args, ask_fn=ask_fn, ask_yes_no_fn=ask_yes_no_fn)
         elif choice == "5":

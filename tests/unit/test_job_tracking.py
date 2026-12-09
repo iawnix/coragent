@@ -48,6 +48,7 @@ def write_deliveries(root, count):
     return folder
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_terminal_job_wakes_once_and_reclaims_failed_delivery(tmp_path):
     workspace(tmp_path)
     job=dispatch('start',{'root':str(tmp_path),'request_id':'job_wake',

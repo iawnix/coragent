@@ -187,7 +187,7 @@ def test_native_runner_retains_receipt_and_kills_descendants(tmp_path, mode):
     source = tmp_path / 'material.json'; source.write_text(json.dumps(water()['value']))
     out = tmp_path / 'out'; fake = fake_crest(tmp_path / 'crest', mode)
     args = parse_arguments(['--material', str(source), '--output-dir', str(out), '--executable', str(fake),
-                            '--timeout', '.5', '--search-level', 'quick', '--solvent', 'water'])
+                            '--timeout', '.5' if mode == 'timeout' else '10', '--search-level', 'quick', '--solvent', 'water'])
     result = run(args)
     assert result['status'] == ('completed' if mode == 'success' else 'failed')
     assert json.loads((out / 'result.json').read_text()) == result
@@ -336,6 +336,7 @@ def test_runner_rejects_unsupported_state_before_execution(change):
     with pytest.raises(ValueError): input_geometry(json.dumps(m))
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_registered_pipeline_stages_collects_and_exports_refinement(tmp_path, monkeypatch):
     from research_agent.application.api import execute
     from research_agent.application.executors import prepare

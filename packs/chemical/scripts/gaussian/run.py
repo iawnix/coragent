@@ -7,7 +7,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / '_shared'))
 from science import prepare, read_xyz, digest, finish, write_json
-from workflow_ops import build_ts_verification, displace_geometry, kabsch_align_to
+from workflow_ops import build_ts_diagnostics, displace_geometry
 from gaussian_io import (
     parse_irc_path,
     parse_log,
@@ -122,15 +122,6 @@ def _lowest_imag_mode_from_parsed(parsed: dict, atom_count: int):
     return float(lowest['frequency_cm-1']), vec
 
 
-def _opposite_mode_sign(ts_atoms, known_endpoint_atoms, mode_vec) -> float:
-    aligned = kabsch_align_to(known_endpoint_atoms, ts_atoms)
-    dot = sum(
-        (ex - tx) * vx + (ey - ty) * vy + (ez - tz) * vz
-        for (_, tx, ty, tz), (_, ex, ey, ez), (vx, vy, vz) in zip(ts_atoms, aligned, mode_vec)
-    )
-    return -1.0 if dot >= 0.0 else 1.0
-
-
 def _try_irc_endpoint(step_dir: Path, ts_geom: Path, task: str, args, executable: str, expected_elements: list[str]):
     step_dir.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(ts_geom, step_dir / 'input.xyz')
@@ -189,6 +180,7 @@ def _try_irc_endpoint(step_dir: Path, ts_geom: Path, task: str, args, executable
         and [a[0] for a in atoms] == expected_elements
         and irc.get('point_count', 0) >= 2
         and energy_descended
+        and (args.endpoint_policy == 'endpoint_relaxation' or irc.get('path_complete_marker') is True)
     ):
         ep_seed = step_dir / 'irc_endpoint.xyz'
         write_xyz(ep_seed, atoms, f'Gaussian {task} endpoint (points={irc["point_count"]})')
@@ -243,7 +235,7 @@ def main():
             result['refinement'] = {
                 'attempts': attempts,
                 'eliminated': len(final_imag) == 0,
-                'outcome_status': 'verified_minimum' if len(final_imag) == 0 else 'uneliminated_imaginary_mode',
+                'outcome_status': 'no_imaginary_modes' if len(final_imag) == 0 else 'uneliminated_imaginary_mode',
                 'initial_imaginary_cm-1': initial_imag,
                 'final_imaginary_cm-1': final_imag,
             }
@@ -256,43 +248,37 @@ def main():
             geometry = ts_geom
             imag = list(ts_rec['summary'].get('imaginary_frequencies_cm-1') or [])
             if len(imag) != 1:
-                result['ts_verification'] = build_ts_verification(
+                result['ts_diagnostics'] = build_ts_diagnostics(
                     ts_energy=ts_rec['energy_hartree'],
                     ts_free_energy=ts_rec['free_energy_hartree'],
                     imag_freqs=imag,
                     endpoint_source='none',
-                    extra={'outcome_status': 'not_first_order_saddle'},
+                    extra={'outcome_status': 'not_single_imaginary_mode'},
                 )
             else:
-                fwd_seed, fwd_info = _try_irc_endpoint(out / 'irc_forward', ts_geom, 'irc-forward', a, executable, expected_elements)
-                rev_seed, rev_info = _try_irc_endpoint(out / 'irc_reverse', ts_geom, 'irc-reverse', a, executable, expected_elements)
-                endpoint_source = 'irc'
-                if fwd_seed is None or rev_seed is None:
+                endpoint_source = a.endpoint_policy
+                if a.endpoint_policy == 'mode_displacement':
                     mode_info = _lowest_imag_mode_from_parsed(ts_parsed, len(expected_elements))
                     if mode_info is None:
-                        raise RuntimeError('Gaussian reported a single TS imaginary mode but frame-aligned normal modes could not be parsed for fallback')
+                        raise RuntimeError('Gaussian TS normal modes could not be parsed')
                     ts_freq, vec = mode_info
                     ts_atoms = read_xyz(ts_geom)
-                    if fwd_seed is None and rev_seed is None:
-                        fwd_seed = out / 'ts_plus_seed.xyz'
-                        rev_seed = out / 'ts_minus_seed.xyz'
-                        write_xyz(fwd_seed, displace_geometry(ts_atoms, vec, a.disp_step, sign=+1.0), f'TS +disp ({ts_freq:.2f} cm-1)')
-                        write_xyz(rev_seed, displace_geometry(ts_atoms, vec, a.disp_step, sign=-1.0), f'TS -disp ({ts_freq:.2f} cm-1)')
-                    elif fwd_seed is None:
-                        sign = _opposite_mode_sign(ts_atoms, read_xyz(rev_seed), vec)
-                        fwd_seed = out / 'ts_plus_seed.xyz'
-                        write_xyz(fwd_seed, displace_geometry(ts_atoms, vec, a.disp_step, sign=sign), f'TS opp-rev disp ({ts_freq:.2f} cm-1 sign={sign:+.0f})')
-                    else:
-                        sign = _opposite_mode_sign(ts_atoms, read_xyz(fwd_seed), vec)
-                        rev_seed = out / 'ts_minus_seed.xyz'
-                        write_xyz(rev_seed, displace_geometry(ts_atoms, vec, a.disp_step, sign=sign), f'TS opp-fwd disp ({ts_freq:.2f} cm-1 sign={sign:+.0f})')
-                    endpoint_source = 'mode_displacement_fallback'
+                    fwd_seed, rev_seed = out / 'ts_plus_seed.xyz', out / 'ts_minus_seed.xyz'
+                    write_xyz(fwd_seed, displace_geometry(ts_atoms, vec, a.disp_step, sign=+1.0), f'TS +disp ({ts_freq:.2f} cm-1)')
+                    write_xyz(rev_seed, displace_geometry(ts_atoms, vec, a.disp_step, sign=-1.0), f'TS -disp ({ts_freq:.2f} cm-1)')
+                    fwd_info = rev_info = {'method': 'mode_displacement', 'irc_performed': False}
+                else:
+                    fwd_seed, fwd_info = _try_irc_endpoint(out / 'irc_forward', ts_geom, 'irc-forward', a, executable, expected_elements)
+                    rev_seed, rev_info = _try_irc_endpoint(out / 'irc_reverse', ts_geom, 'irc-reverse', a, executable, expected_elements)
+                    result['irc_paths'] = {'policy': a.endpoint_policy, 'forward': fwd_info, 'reverse': rev_info}
+                    if fwd_seed is None or rev_seed is None:
+                        raise RuntimeError(f'IRC evidence does not satisfy {a.endpoint_policy}; inspect both paths and choose an explicit new calculation')
                 plus_rec, plus_geom, _ = _run_gaussian_step(out / 'endpoint_plus', fwd_seed, 'opt-freq', a, executable, expected_elements, result)
                 minus_rec, minus_geom, _ = _run_gaussian_step(out / 'endpoint_minus', rev_seed, 'opt-freq', a, executable, expected_elements, result)
                 result['steps'].extend([plus_rec, minus_rec])
                 shutil.copyfile(plus_geom, out / 'endpoint_plus.xyz')
                 shutil.copyfile(minus_geom, out / 'endpoint_minus.xyz')
-                result['ts_verification'] = build_ts_verification(
+                result['ts_diagnostics'] = build_ts_diagnostics(
                     ts_energy=ts_rec['energy_hartree'],
                     ts_free_energy=ts_rec['free_energy_hartree'],
                     imag_freqs=imag,

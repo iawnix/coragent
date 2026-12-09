@@ -9,7 +9,7 @@ assertions and detailed failures remain in each run's local report and log files
 
 `prepare` also caches the public `chemical.structure`, `chemical.wrapper` and `chemical.path` Conda locks for the complete public
 installer acceptance. `--job-profiles` selects these preparation profiles; it
-defaults to `chemical.structure,chemical.wrapper,chemical.path`. The installation tests use those caches offline and
+defaults to `chemical.structure,chemical.wrapper,chemical.path`. The suite manifest declares the Host runtime and `chemical.wrapper` cache for integration/source installation tests, and `chemical.path` for fast/source real ASE checks; CI prepares these explicitly. The installation tests use those caches offline and
 cover package activation, ordinary structure Jobs, repeat installation, and purge.
 
 ```bash
@@ -36,7 +36,7 @@ verification. Then run:
 
 ```bash
 python3 tools/test/pi_upgrade.py \
-  --legacy-source /absolute/private/path/to/local_debug/pi-1.4-migration/legacy-checkout \
+  --legacy-source /absolute/private/path/to/local_debug/scratch/YYYYMMDD-pi-1.4-migration/legacy-checkout \
   --legacy-pi /absolute/private/path/to/prepared/pi-1.1-runtime \
   --candidate-source /absolute/private/path/to/clean/pi-1.4-product-checkout
 ```
@@ -48,10 +48,9 @@ interrupted tasks in the new Worker. Rollback restores both the database and its
 matching workspace. A killed shell reports interruption; only a new explicit
 tool call retries the deliberately idempotent fixture command.
 
-`remote-smoke`, `live-eval` and `live-recovery` are currently marked unavailable
-in the manifest. Remote smoke has no executable scenario; the live scenarios use
-retired contracts. They are not runnable acceptance commands until current
-scenarios and explicit external-test authorization are in place.
+Retired live scenarios have been removed from the runnable inventory. Their
+historical versions remain in Git. Remote smoke has no current implementation;
+external acceptance requires a current scenario and explicit authorization.
 
 `prepare` is the only dependency installation stage. It uses repository locks,
 Pi pin and patches, per-key preparation locks, and completion receipts. Tests

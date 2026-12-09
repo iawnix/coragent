@@ -6,7 +6,6 @@ import { formatTerminalFailure } from "../terminal/errors.mjs";
 import { runTerminalSessions } from "../terminal/session.mjs";
 import { subscribeMonitor } from "../terminal/status/monitor.mjs";
 import { connectHost } from "../transport/host-client.mjs";
-import { messageText } from "../terminal/chat.mjs";
 import { runClientTui } from "../terminal/tui.mjs";
 
 function parse(values) {
@@ -50,15 +49,23 @@ async function printClient(command, request, workspaceId) {
   }
   if (!receipt.accepted) throw new Error(receipt.error?.message || `Input status unavailable (${receipt.state || "unknown"})`);
   if (!["completed", "failed"].includes(receipt.state)) throw new Error(receipt.error?.message || `Unexpected input state: ${receipt.state}`);
-  const view = await request("session/query", { ...scope, query: "view" });
   const startEntry = receipt.submission?.entry;
   const answerEntry = receipt.submission?.answer;
-  const text = Number.isSafeInteger(startEntry) && (receipt.state === "completed" || Number.isSafeInteger(answerEntry))
-    ? view.entries.filter(entry => entry.id > startEntry
-        && entry.id <= (answerEntry ?? Number.POSITIVE_INFINITY))
-      .flatMap(entry => entry.model || []).filter(message => message.role === "assistant")
-      .map(message => messageText(message.content)).filter(Boolean).join("\n")
-    : "";
+  const answers = new Map();
+  if (Number.isSafeInteger(startEntry) && (receipt.state === "completed" || Number.isSafeInteger(answerEntry))) {
+    let cursor;
+    do {
+      const page = await request("session/query", { ...scope, query: "messages", args: { after_entry: startEntry, ...(cursor ? { cursor } : {}) } });
+      for (const message of page.messages) {
+        if (message.entry_id <= (answerEntry ?? Number.POSITIVE_INFINITY)) {
+          answers.set(message.entry_id, (answers.get(message.entry_id) || "") + message.text);
+        }
+      }
+      cursor = page.next_cursor;
+      if (page.last_entry >= answerEntry) break;
+    } while (cursor);
+  }
+  const text = [...answers.values()].join("\n");
   console.log(command.json ? JSON.stringify({ ...receipt, text }) : text);
   if (receipt.state === "failed") throw new Error(receipt.error?.message || "Input failed");
 }

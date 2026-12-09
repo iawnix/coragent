@@ -59,7 +59,7 @@ def test_public_package_install_preserves_optional_execution(tmp_path, execution
     agent_config.mkdir()
     command = [sys.executable,'-S','-B',str(ROOT/'packaging/coragent_packaging/installer/installer.py'),'install','--source','package',
                '--package-manifest',built['manifest'],'--install-root',str(root),'--conda-root',str(Path(conda).parent.parent),
-               '--job-offline','--service-scope','none','--without-web',
+               '--service-scope','none','--without-web',
                '--agent-config-dir',str(agent_config),
                '--phone-access','disabled','--non-interactive','--yes','--allow-dirty','--json']
     subprocess.run([*command, *(['--job-config',str(config), '--plugin', str(ROOT / 'packs/chemical')]

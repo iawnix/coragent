@@ -7,7 +7,8 @@ import re
 import signal
 import subprocess
 import sys
-import threading
+import selectors
+import time
 import tomllib
 
 from research_agent.foundation.path_safety import path_has_symlink
@@ -104,64 +105,55 @@ def invoke_plugin_command(plugin_id, command, request, *, workspace):
     env = _command_environment(plugin, declaration, plugin_id)
     timeout = declaration.get('timeout_seconds', 180)
     payload_bytes = json.dumps(request).encode('utf-8')
+    deadline = time.monotonic() + timeout
     child = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                              cwd=workspace, env=env, start_new_session=True)
     chunks = []
-    exceeded = False
-    read_error = None
-
-    def _read_bounded():
-        nonlocal exceeded, read_error
-        total = 0
-        try:
-            assert child.stdout is not None
-            while True:
-                chunk = child.stdout.read(65536)
-                if not chunk:
-                    break
-                total += len(chunk)
-                if total > _MAX_RESULT_BYTES:
-                    exceeded = True
-                    _kill_group(child.pid)
-                    break
-                chunks.append(chunk)
-        except OSError as exc:
-            read_error = exc
-        finally:
-            if child.stdout is not None:
-                try:
-                    child.stdout.close()
-                except OSError:
-                    pass
-
-    reader = threading.Thread(target=_read_bounded, daemon=True)
-    reader.start()
+    total = 0
+    remaining_input = memoryview(payload_bytes)
+    selector = selectors.DefaultSelector()
     try:
-        assert child.stdin is not None
-        try:
-            child.stdin.write(payload_bytes)
-            child.stdin.close()
-        except BrokenPipeError:
-            pass
-        child.wait(timeout=timeout)
+        for pipe, event in ((child.stdin, selectors.EVENT_WRITE), (child.stdout, selectors.EVENT_READ)):
+            os.set_blocking(pipe.fileno(), False)
+            selector.register(pipe, event)
+        while selector.get_map():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(argv, timeout)
+            for key, event in selector.select(remaining):
+                pipe = key.fileobj
+                if event & selectors.EVENT_WRITE:
+                    try:
+                        written = os.write(pipe.fileno(), remaining_input)
+                        remaining_input = remaining_input[written:]
+                    except BrokenPipeError:
+                        remaining_input = memoryview(b'')
+                    if not remaining_input:
+                        selector.unregister(pipe)
+                        pipe.close()
+                else:
+                    chunk = os.read(pipe.fileno(), 65536)
+                    if not chunk:
+                        selector.unregister(pipe)
+                        pipe.close()
+                        continue
+                    total += len(chunk)
+                    if total > _MAX_RESULT_BYTES:
+                        raise PluginCommandError({'ok': False, 'state': 'unknown', 'retry_disposition': 'reconcile_only',
+                            'error': {'code': 'PLUGIN_COMMAND_RESULT_LIMIT', 'class': 'ValueError',
+                                      'message': 'Plugin command response too large; reconcile before retrying'}})
+                    chunks.append(chunk)
+        child.wait(timeout=max(0, deadline - time.monotonic()))
     except (subprocess.TimeoutExpired, OSError) as exc:
-        _kill_group(child.pid)
         raise PluginCommandError({'ok': False, 'state': 'unknown', 'retry_disposition': 'reconcile_only',
             'error': {'code': 'PLUGIN_COMMAND_OUTCOME_UNKNOWN', 'class': type(exc).__name__,
                       'message': 'Plugin command interrupted; reconcile before retrying'}}) from exc
     finally:
-        if child.poll() is None:
-            _kill_group(child.pid)
+        selector.close()
+        _kill_group(child.pid)
         child.wait()
-        reader.join(timeout=5)
-    if exceeded:
-        raise PluginCommandError({'ok': False, 'state': 'unknown', 'retry_disposition': 'reconcile_only',
-            'error': {'code': 'PLUGIN_COMMAND_RESULT_LIMIT', 'class': 'ValueError',
-                      'message': 'Plugin command response too large; reconcile before retrying'}})
-    if read_error is not None:
-        raise PluginCommandError({'ok': False, 'state': 'unknown', 'retry_disposition': 'reconcile_only',
-            'error': {'code': 'PLUGIN_COMMAND_OUTCOME_UNKNOWN', 'class': type(read_error).__name__,
-                      'message': 'Plugin command output read failed; reconcile before retrying'}})
+        child.stdin.close()
+        child.stdout.close()
     raw = b''.join(chunks)
     try:
         result = json.loads(raw)

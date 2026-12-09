@@ -159,6 +159,7 @@ def test_graph_state_and_atom_correspondence_conflicts_are_not_normalized_away(t
     assert not (tmp_path / 'output').exists()
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_material_executor_runs_staged_code_and_collects_reusable_geometry(tmp_path):
     from research_agent.application.api import execute
     from research_agent.application.executors import prepare

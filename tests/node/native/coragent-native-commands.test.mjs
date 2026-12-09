@@ -161,7 +161,7 @@ test("command registry, parsing, native selection, and worker reads agree", asyn
   choice = "two";
   await run("resume");
   assert.deepEqual(resumed, ["two"]);
-  await run("quit", "bad");
+  await assert.rejects(run("quit", "bad"), /Usage/);
   assert.equal(quit, 0);
   await run("quit");
   assert.equal(quit, 1);
@@ -236,11 +236,12 @@ test('research query errors expose bounded diagnostic facts for F2 details', asy
       details:{command:'research_read',request_id:'q17',elapsed_ms:30000,params:{secret:'PRIVATE'},raw_output:'PRIVATE'},
     }};}},
   });
-  await commands.find(command=>command.name==='research').run('',{});
-  assert.equal(shown[0][0], 'Python runtime request timed out: execute_command\nCode: kernel_request_timeout\n'
-    + 'Command: research_read\nRequest: q17\nElapsed: 30000 ms');
-  assert.equal(shown[0][2],'error');
-  assert.doesNotMatch(shown[0][0],/PRIVATE|params|raw_output/);
+  await assert.rejects(commands.find(command=>command.name==='research').run('',{}), error => {
+    assert.equal(error.message, 'Python runtime request timed out: execute_command\nCode: kernel_request_timeout\n'
+      + 'Command: research_read\nRequest: q17\nElapsed: 30000 ms');
+    assert.doesNotMatch(error.message,/PRIVATE|params|raw_output/); return true;
+  });
+  assert.deepEqual(shown, []);
 });
 
 test('saved research navigation pages by title and opens the selected canonical record', async () => {
@@ -311,10 +312,10 @@ test('research navigation checks worker identity before displaying each page', a
       } };
     } },
   });
-  await commands.find(command => command.name === 'research').run('read', {});
+  await assert.rejects(commands.find(command => command.name === 'research').run('read', {}), /different session/);
   assert.equal(reads, 2);
   assert.equal(selections, 1);
-  assert.match(errors[0], /different session/);
+  assert.deepEqual(errors, []);
 });
 
 test('health details keep empty values and nested fields on their own rows', async () => {

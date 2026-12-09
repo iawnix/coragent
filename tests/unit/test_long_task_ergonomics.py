@@ -285,12 +285,12 @@ pathlib.Path("xtb.out").write_text(f''' * xtb version 6.7.1
     )
     assert r2.returncode == 0, r2.stderr
     res_ts = json.loads((out_ts / "result.json").read_text())
-    ver = res_ts["ts_verification"]
-    assert ver["is_first_order_saddle"] is True
+    ver = res_ts["ts_diagnostics"]
+    assert ver["has_one_imaginary_mode"] is True
     assert ver["imaginary_frequencies_cm-1"] == [-450.0]
     assert ver["endpoint_plus"]["imaginary_frequency_count"] == 0
     assert ver["endpoint_minus"]["imaginary_frequency_count"] == 0
-    assert ver["distinct_endpoints"] is True
+    assert ver["geometrically_distinct_endpoints"] is True
     assert abs(ver["endpoint_plus"]["delta_e_barrier_kcal"] - 0.02 * 627.5094740631) < 1e-4
     assert abs(ver["endpoint_minus"]["delta_e_barrier_kcal"] - 0.035 * 627.5094740631) < 1e-4
 

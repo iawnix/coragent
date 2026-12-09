@@ -142,3 +142,15 @@ def test_built_wheel_installs_as_a_self_contained_kernel(tmp_path: Path) -> None
         "research_agent.research": True,
         "web": False,
     }
+
+
+def test_release_candidate_wheel_uses_normalized_distribution_version(tmp_path):
+    import shutil
+    source = tmp_path / 'source'; source.mkdir()
+    shutil.copytree(ROOT / 'backend', source / 'backend', ignore=shutil.ignore_patterns('__pycache__', '*.egg-info'))
+    package = json.loads((ROOT / 'package.json').read_text()); package['version'] = '0.19.0-rc.1'
+    (source / 'package.json').write_text(json.dumps(package))
+    (source / 'backend/src/research_agent/_version.py').write_text('__version__ = "0.19.0rc1"\n')
+    descriptor = build_wheel(source, tmp_path / 'rc-wheel')
+    assert descriptor['version'] == '0.19.0rc1'
+    assert inspect_wheel(tmp_path / 'rc-wheel' / descriptor['filename']) == descriptor

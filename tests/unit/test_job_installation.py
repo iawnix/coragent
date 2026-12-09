@@ -22,24 +22,10 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def options(tmp_path, *extra, packs=('chemical',)):
     # These tests exercise the independent environment maintenance helper.
-    profiles, software_roots, condas, verify_targets, remaining = [], [], [], [], []
-    timeout = 180
-    iterator = iter(extra)
-    for value in iterator:
-        if value == '--job-profile': profiles.append(next(iterator))
-        elif value == '--job-software-root': software_roots.append(next(iterator))
-        elif value == '--job-conda': condas.append(next(iterator))
-        elif value == '--verify-job-target': verify_targets.append(next(iterator))
-        elif value == '--job-check-timeout': timeout = int(next(iterator))
-        else: remaining.append(value)
+    from coragent_packaging.installer.install_compute import parse_args
     pack_args = [item for pack in packs for item in ('--plugin', pack)]
-    args = wizard.parse_args(['--install-root', str(tmp_path/'install'), '--conda-root', str(tmp_path/'conda'),
-                              *pack_args, *remaining], use_environment=False)
-    args.job_profile = profiles
-    args.job_software_root = software_roots
-    args.job_conda = condas
-    args.verify_job_target = verify_targets
-    args.job_check_timeout = timeout
+    args, _ = parse_args(['prepare', '--install-root', str(tmp_path/'install'),
+                         '--conda-root', str(tmp_path/'conda'), *pack_args, *extra])
     return args
 
 
@@ -119,12 +105,11 @@ def test_profile_completes_partial_native_binding_and_rejects_unknown_target(tmp
 
 
 def test_core_installer_rejects_cluster_provisioning_options(tmp_path, monkeypatch):
-    with pytest.raises(SystemExit) as exc:
+    with pytest.raises(SystemExit) as caught:
         wizard.parse_args(['--job-profile','local/main:chemical.structure'])
-    assert exc.value.code == 2
+    assert caught.value.code == 2
     monkeypatch.setenv('CORAGENT_JOB_PROFILE','local/main:chemical.render')
-    parsed = wizard.parse_args([])
-    assert not hasattr(parsed, 'job_profile')
+    assert not hasattr(wizard.parse_args([]), 'job_profile')
 
 
 def test_existing_bindings_are_preserved_and_remote_is_not_contacted(tmp_path, monkeypatch):
@@ -173,6 +158,7 @@ def test_bootstrap_validation_works_without_site_packages(tmp_path):
     assert not (tmp_path/'install').exists()
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 @pytest.mark.skipif(importlib.util.find_spec('numpy') is None, reason='fixture environment lacks NumPy for structure acceptance')
 def test_candidate_and_published_config_work_inside_real_jobs(tmp_path, monkeypatch):
     config = tomllib.loads(Path(os.environ['CORAGENT_JOB_CONFIG']).read_text())
@@ -223,8 +209,8 @@ def test_candidate_and_publication_acceptance_share_operator_timeout(tmp_path, m
         return subprocess.CompletedProcess(command, 0, '', '')
     monkeypatch.setattr(subprocess, 'run', run)
     args._prepared_job_plan = jobs.prepare(jobs.plan(args), args, ROOT, sys.executable)
-    backend_configs = jobs.publish(args._prepared_job_plan)
-    wizard.verify_job_bindings(args, {'runtime': {'python_executable': sys.executable}}, backend_configs)
+    jobs.publish(args._prepared_job_plan)
+    jobs.verify_publication(args._prepared_job_plan, sys.executable, timeout=args.job_check_timeout)
     assert len(calls) == 2
     assert '--bindings-only' not in calls[0]
     assert '--bindings-only' in calls[1]
@@ -277,6 +263,7 @@ def test_ssh_payload_contains_only_selected_target_resources(tmp_path, monkeypat
     assert jobs.invoke_target(target, request, ROOT)['status'] == 'environment_verified'
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 @pytest.mark.parametrize('scheduler', ['pbs', 'torque', 'slurm'])
 @pytest.mark.parametrize('file_mode', ['staged', 'shared'])
 @pytest.mark.skipif(importlib.util.find_spec('numpy') is None, reason='fixture environment lacks NumPy for structure acceptance')

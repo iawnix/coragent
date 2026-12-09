@@ -2,7 +2,7 @@
 
 Covers geometry displacement, Kabsch/raw RMSD, multi-frame XYZ ensemble I/O,
 conformer deduplication, Boltzmann ensemble thermochemistry, unified TS
-verification reporting, and P-RFO/Bofill saddle-point steps (NumPy-only).
+diagnostic reporting, and P-RFO/Bofill saddle-point steps (NumPy-only).
 """
 from __future__ import annotations
 
@@ -122,7 +122,7 @@ def deduplicate_conformers(
     frames: list[tuple[str, list[tuple[str, float, float, float]]]],
     *,
     rmsd_threshold: float = 0.25,
-    max_conformers: int = 16,
+    max_conformers: int | None = None,
 ) -> list[tuple[int, str, list[tuple[str, float, float, float]]]]:
     """Keep unique conformers (same element ordering) by Kabsch-aligned RMSD."""
     if not frames:
@@ -135,12 +135,12 @@ def deduplicate_conformers(
         if any(rmsd_atoms(atoms, kept_atoms, align=True) < rmsd_threshold for _, _, kept_atoms in unique):
             continue
         unique.append((idx, comment, atoms))
-        if len(unique) >= max_conformers:
+        if max_conformers is not None and len(unique) >= max_conformers:
             break
     return unique
 
 
-def build_ts_verification(
+def build_ts_diagnostics(
     *,
     ts_energy: float,
     ts_free_energy: float | None,
@@ -156,9 +156,14 @@ def build_ts_verification(
     endpoint_source: str = "mode_displacement",
     extra: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Build the unified ts_verification payload shared across xTB, Gaussian, and PySCF."""
+    """Build the unified ts_diagnostics payload shared across xTB, Gaussian, and PySCF."""
     verification: dict[str, Any] = {
-        "is_first_order_saddle": len(imag_freqs) == 1,
+        "schema_version": "chemical-ts-diagnostics/1",
+        "scientific_validation": "not_assessed",
+        "stationarity": "not_assessed",
+        "connectivity": "not_assessed",
+        "scope": "Frequency and energy observations only; use the canonical stationary and IRC validators with mapped target materials.",
+        "has_one_imaginary_mode": len(imag_freqs) == 1,
         "imaginary_frequency_count": len(imag_freqs),
         "imaginary_frequencies_cm-1": list(imag_freqs),
         "ts_energy_hartree": ts_energy,
@@ -166,7 +171,7 @@ def build_ts_verification(
         "endpoint_source": endpoint_source,
     }
     if plus_energy is not None and minus_energy is not None:
-        ep_rmsd = rmsd_atoms(plus_atoms, minus_atoms, align=True) if (plus_atoms and minus_atoms) else 0.0
+        ep_rmsd = rmsd_atoms(plus_atoms, minus_atoms, align=True) if (plus_atoms and minus_atoms) else None
         endpoints_are_minima = (
             type(plus_imag_count) is int
             and plus_imag_count == 0
@@ -204,10 +209,10 @@ def build_ts_verification(
                     if (plus_free_energy is not None and minus_free_energy is not None)
                     else None
                 ),
-                "endpoint_rmsd_angstrom": round(ep_rmsd, 6),
-                "endpoints_are_minima": endpoints_are_minima,
+                "endpoint_rmsd_angstrom": round(ep_rmsd, 6) if ep_rmsd is not None else None,
+                "endpoints_have_no_imaginary_modes": endpoints_are_minima,
                 "positive_barriers": positive_barriers,
-                "distinct_endpoints": ep_rmsd > 0.15 or abs(plus_energy - minus_energy) > 1e-4,
+                "geometrically_distinct_endpoints": ep_rmsd > 0.15 if plus_atoms and minus_atoms else None,
             }
         )
     if extra:

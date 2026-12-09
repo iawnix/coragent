@@ -29,7 +29,7 @@ The CoRAgent TUI, Phone, and Monitor all address that same lane; none starts
 another agent loop.
 
 The Host client's RPC transport can be a local Unix socket or an SSH-launched
-`coragent-host-proxy`, which forwards the same `coragent-host/3` NDJSON over SSH
+`coragent-host-proxy`, which forwards the same `coragent-host/4` NDJSON over SSH
 stdin/stdout to a private remote socket. SSH changes the connection path, not
 the owner of the workspace, session, or Agent lane.
 
@@ -258,7 +258,7 @@ retrying the same business ID does not create another input.
 
 ## Phone and browser
 
-Phone clients must implement the versioned `coragent-host/3` NDJSON methods through CoRAgent Link. The
+Phone clients must implement the versioned `coragent-host/4` NDJSON methods through CoRAgent Link. The
 Relay transports opaque frames and does not own sessions or research state.
 Phone and the terminal receive the same Pi snapshot and events. The optional
 browser gateway attaches to one existing session over loopback HTTP/SSE; it
@@ -266,7 +266,7 @@ does not start Pi or a worker. This transport gateway is separate from
 [CoRAgent Web](../apps/web/README.md), the read-only research browser
 that does not submit prompts.
 
-Host accepts only `initialize` with `protocol: "coragent-host/3"`. Clients using earlier Host protocols
+Host accepts only `initialize` with `protocol: "coragent-host/4"`. Clients using earlier Host protocols
 must be updated. Capability names are the callable slash-separated methods.
 Session reads and attachments accept only `after_cursor: {epoch, sequence}`;
 a different Host epoch returns a current snapshot without replaying old events.
@@ -391,13 +391,14 @@ service, package, and recovery details.
 
 ### Streaming and animation
 
-The terminal attaches with `session/attach` using `presentation: "terminal"` and
-`view_stream: true`. The reply contains a full view frame. Subsequent
-`session/view` notifications carry sequenced entry splices and changed documents;
-unchanged history is retained on the client. A sequence gap closes the connection
-and reattaches with a fresh snapshot. Normal streaming does not issue
-`session/query` reads. The same incremental transport is used between the Worker
-and Host; the phone snapshot/event protocol remains unchanged.
+All clients attach with `session/attach` and receive `cursor: {epoch, sequence}`
+and `view_frame`. Subsequent `session/event` notifications carry the same cursor,
+snapshot and view delta for every presentation. The frame sequence equals the
+Host cursor sequence; its base identifies the prior frame. A sequence gap or
+Host epoch change requires a fresh attach. Normal streaming does not query the
+Worker. Worker IPC retains its internal incremental view stream.
+Large logical responses use ordered NDJSON fragments (see the Host wire contract);
+no session history is silently truncated to fit a single frame.
 Document deltas are field-level: a new token does not repeat unchanged tool lists or
 run state. When fields disappear, the frame marks a replacement so the client removes
 old state instead of leaving a completed status visible.

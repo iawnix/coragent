@@ -101,6 +101,7 @@ def test_prepared_availability_evidence_cannot_authorize_a_stale_binding(tmp_pat
     assert not list((root / 'operations/executions').glob('*.json'))
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 @pytest.mark.parametrize('requirement', ['package', 'import', 'initialization'])
 def test_actual_python_probe_distinguishes_missing_dependency_from_executable_and_binding(tmp_path, monkeypatch, requirement):
     config = Path(os.environ['CORAGENT_JOB_CONFIG'])

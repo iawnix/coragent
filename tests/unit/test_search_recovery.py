@@ -111,6 +111,7 @@ def test_cli_writes_new_decision_directory(tmp_path):
     assert json.loads((output / "result.json").read_text(encoding="utf-8")) == result
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_registered_recovery_executor_prepares_a_pinned_job(tmp_path):
     from research_agent.application.executors import prepare
 

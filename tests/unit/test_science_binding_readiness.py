@@ -21,6 +21,7 @@ def extension():
         'requirements': {'python': '>=3.11', 'packages': {'numpy': '>=2,<3'}, 'imports': ['numpy']}}]}]
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_new_domain_uses_declared_backend_and_actual_target_probe():
     try:
         report = check_environments(config(), catalogs=extension())
@@ -33,6 +34,7 @@ def test_new_domain_uses_declared_backend_and_actual_target_probe():
     assert row['environment_evidence']['observation']['python']['packages']['numpy']
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_missing_configuration_is_reported_without_cancelling_capability():
     settings = config()
     settings['targets']['local/main']['backends'] = {}
@@ -40,6 +42,7 @@ def test_missing_configuration_is_reported_without_cancelling_capability():
     assert row == {'status': 'not_configured', 'backend': 'analysis'}
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_python_wrapper_cannot_silently_use_a_native_or_duplicate_interpreter():
     settings = config()
     settings['targets']['local/main']['backends']['analysis'] = {'command': '/bin/true'}
@@ -51,12 +54,14 @@ def test_python_wrapper_cannot_silently_use_a_native_or_duplicate_interpreter():
         check_environments(settings, catalogs=extension(), probe=False)
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_static_validation_does_not_claim_execution_readiness():
     report = check_environments(config(), catalogs=extension(), probe=False)
     row = report['local/main']['executors:external.biology@7']
     assert row['status'] == 'configuration_validated' and row['environment_evidence'] is None
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_bad_declared_dependency_prevents_readiness():
     entries = extension()
     entries[0]['executors'][0]['requirements']['packages']['numpy'] = '>=9999'
@@ -64,6 +69,7 @@ def test_bad_declared_dependency_prevents_readiness():
         check_environments(config(), catalogs=entries)
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_unregistered_native_binding_can_be_verified_without_claiming_a_method():
     settings = config()
     settings['targets']['local/main']['backends'] = {'native': {'command': '/bin/true'}}

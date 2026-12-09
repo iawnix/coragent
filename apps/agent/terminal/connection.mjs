@@ -16,26 +16,30 @@ export function subscribeSession({ connect, workspaceId, sessionId, onView, onEr
       if (stopped) { connection.close(); return; }
       peer = connection;
       const replica = createViewReplica();
-      let attached = false;
+      let attached = false, epoch;
       const buffered = [];
-      const receive = frame => { const view = replica.apply(frame); if (view) onView(view); };
+      const receive = event => {
+        if (event.cursor.epoch !== epoch || event.view_frame?.sequence !== event.cursor.sequence) throw new Error("Session cursor mismatch");
+        const view = replica.apply(event.view_frame); if (view) onView(view);
+      };
       const fail = error => {
         if (peer !== connection) return;
         peer = undefined; connection.close(); retry(error);
       };
       connection.on("notification", event => {
-        if (stopped || peer !== connection || event.method !== "session/view"
+        if (stopped || peer !== connection || event.method !== "session/event"
           || event.params.workspace_id !== workspaceId || event.params.session_id !== sessionId) return;
         try {
-          if (attached) receive(event.params.frame);
-          else if (buffered.length < 256) buffered.push(event.params.frame);
+          if (attached) receive(event.params);
+          else if (buffered.length < 256) buffered.push(event.params);
           else throw new Error("Session view attachment overflow");
         } catch (error) { fail(error); }
       });
       connection.on("close", error => fail(error));
-      const { frame } = await connection.request("session/attach", { ...scope, presentation: "terminal", view_stream: true });
+      const initial = await connection.request("session/attach", scope);
       if (stopped || peer !== connection) return;
-      receive(frame);
+      epoch = initial.cursor.epoch;
+      receive(initial);
       for (const pending of buffered) receive(pending);
       attached = true;
     } catch (error) {

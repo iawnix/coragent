@@ -12,6 +12,7 @@ if __name__ == "__main__":
 
 
 from research_agent.bootstrap.layout import paths as app_paths
+from research_agent.bootstrap.installation_maintenance import InstallationMaintenance
 
 import argparse
 import json
@@ -20,7 +21,6 @@ import shutil
 import stat
 import subprocess
 import sys
-import fcntl
 from contextlib import ExitStack
 from pathlib import Path
 
@@ -203,7 +203,7 @@ def service_belongs_to_root(name: str, root: Path, scope: str) -> bool:
 
 
 def stop_services(args: argparse.Namespace, root: Path) -> list[str]:
-    if args.service_scope == "none" or shutil.which("systemctl") is None:
+    if args.service_scope == "none":
         return []
     scopes = [args.service_scope] if args.service_scope in {"user", "system"} else ["user", "system"]
     stopped: list[str] = []
@@ -215,26 +215,30 @@ def stop_services(args: argparse.Namespace, root: Path) -> list[str]:
                 continue
             if not service_belongs_to_root(name, root, scope):
                 continue
+            if shutil.which("systemctl") is None:
+                raise RuntimeError("Cannot stop an owned service without systemctl")
             if name == "coragent@.service":
                 for instance in app_server_instances(command):
                     subprocess.run(
                         [*command, "disable", "--now", instance],
                         stdout=subprocess.DEVNULL,
                         stderr=subprocess.DEVNULL,
-                        check=False,
+                        check=True,
                     )
+                    active = subprocess.run([*command, "is-active", instance], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+                    if active.returncode != 3:
+                        raise RuntimeError(f"Service stop could not be confirmed: {scope}:{instance}")
                     stopped.append(f"{scope}:{instance}")
                     scope_stopped = True
                 continue
-            probe = subprocess.run([*command, "is-enabled", name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+            subprocess.run([*command, "disable", "--now", name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
             active = subprocess.run([*command, "is-active", name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
-            if probe.returncode != 0 and active.returncode != 0:
-                continue
-            subprocess.run([*command, "disable", "--now", name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+            if active.returncode != 3:
+                raise RuntimeError(f"Service stop could not be confirmed: {scope}:{name}")
             stopped.append(f"{scope}:{name}")
             scope_stopped = True
         if scope_stopped:
-            subprocess.run([*command, "daemon-reload"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+            subprocess.run([*command, "daemon-reload"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
     return stopped
 
 
@@ -291,10 +295,8 @@ def app_server_instances(command: list[str]) -> list[str]:
         text=True,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
-        check=False,
+        check=True,
     )
-    if completed.returncode != 0:
-        return []
     names = []
     for line in completed.stdout.splitlines():
         name = line.split(None, 1)[0] if line.strip() else ""
@@ -391,19 +393,11 @@ def uninstall(args: argparse.Namespace, *, show_progress: bool = False) -> dict[
         workspace_root = _validated_workspace_purge_target(root, workspace_root)
     activity = Spinner("Stopping CoRAgent services", stream=sys.stderr, enabled=show_progress)
     guards = ExitStack()
-    lock = app_paths(root).state / 'installation/maintenance.lock'
-    lock.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    if lock.is_symlink():
-        raise ValueError('maintenance lock cannot be a symlink')
+    maintenance = InstallationMaintenance(root).acquire()
+    guards.callback(maintenance.close)
     try:
-        operation = guards.enter_context(lock.open('a'))
-        os.chmod(lock, 0o600)
-        fcntl.flock(operation, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BaseException:
-        guards.close()
-        raise
-    activity.start()
-    try:
+        maintenance.transition('preparing', operation='uninstall', activation_started=True)
+        activity.start()
         stopped = stop_services(args, root)
         resource_result = _plugin_resources.retire(root, cancel=args.cancel_resource_jobs, purge=args.purge_resource_state)
         relay_result = remove_owned_relay(args, root)
@@ -477,9 +471,10 @@ def uninstall(args: argparse.Namespace, *, show_progress: bool = False) -> dict[
                 app_paths(root).state / 'installation/job-readiness.json',
                 app_paths(root).state / 'installation/resources.json',
                 app_paths(root).state / 'installation/job-environment-stores.json',
-                app_paths(root).state / 'installation/maintenance.json',
             ])
         removed.extend(remove_paths(managed))
+        if not args.remove_root:
+            maintenance.transition('completed', operation='uninstall')
         prune_empty_parents(root)
         if args.remove_root:
             activity.update("Removing the installation directory")
@@ -493,6 +488,8 @@ def uninstall(args: argparse.Namespace, *, show_progress: bool = False) -> dict[
                 "preserved_runtime": not args.purge_runtime, "preserved_backups": not getattr(args, "purge_backups", False), "link_relay": relay_result,
                 'retained_job_environments': retained_job_environments, 'resources': resource_result}
     except BaseException:
+        if root.exists() and maintenance.descriptor is not None:
+            maintenance.transition('failed', operation='uninstall')
         activity.fail("CoRAgent uninstall failed")
         raise
     finally:

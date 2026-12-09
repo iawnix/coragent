@@ -50,3 +50,23 @@ Preparation checks section structure, QST blocks, declared state and resources, 
 Read [L101 input guide](references/l101_input_guide.md), [electronic states](references/electronic_states.md), [relaxed scans](references/relaxed_scans.md), and [Gaussian validation](references/gaussian_validation.md) for route and parser details.
 
 Resource settings belong to the Job: preparer `--cpus 12 --job-memory-mb 16384` requests 12 CPUs and 16 GiB total. Omitted runner threads follow that allocation; Gaussian `%mem` leaves the greater of 256 MiB or 10% for overhead (14745 MiB here). Explicit GJF `%nprocshared`/`%mem` are read at preparation and are never rewritten. Without job overrides they supply requirements; with overrides, conflicting threads or insufficient total memory fail before submission. Re-prepare to change resources. Defaults are not hardware limits.
+
+## Scientific interpretation
+
+The shortcut tasks produce `ts_diagnostics` with `scientific_validation: not_assessed`.
+One imaginary frequency does not establish stationarity. RMSD differences do not
+establish reaction connectivity or mapped endpoint identity; differing energies
+do not make identical geometries different products. Use the stationary, mode,
+and IRC evidence checks in `validation-energetics` with declared reactant/product
+materials, electronic state and atom mapping. Compare E and G separately, and
+require compatible temperature and standard state before interpreting barriers.
+
+`--endpoint-policy strict` (default) requires completed forward/reverse IRC paths.
+`endpoint_relaxation` explicitly permits relaxation of incomplete path endpoints.
+`mode_displacement` explicitly selects ±mode seeds and performs no IRC. An IRC
+failure never switches methods automatically; the selected policy is recorded.
+
+Set program memory (`--memory-mb` or GJF `%mem`) and total Job memory explicitly
+to choose the overhead budget. Program memory must not exceed the total; the
+default reserve applies only when program memory is omitted. The preparation
+receipt records `memory_policy` and `overhead_budget_mb`, not a peak RSS guarantee.

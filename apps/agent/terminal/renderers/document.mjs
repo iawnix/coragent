@@ -51,6 +51,11 @@ export function createDocumentView({ title, command, scope = 'Session', body, mo
           return fitted + ' '.repeat(Math.max(0, width - visibleWidth(fitted)));
         }), paint(hint, width, false, 'muted')];
     },
+    handleMouse(event) {
+      if (event.type !== 'wheel' || !event.wheelDelta) return;
+      offset = Math.max(0, Math.min(offset + Math.sign(event.wheelDelta) * 3, maxOffset()));
+      return { handled: true, render: true };
+    },
     handleInput(data) {
       if (['\x1b[C', '\x1b[6~', ' '].includes(data) || matchesKey(data, 'right') || matchesKey(data, 'pageDown')) offset += pageSize;
       else if (['\x1b[D', '\x1b[5~'].includes(data) || matchesKey(data, 'left') || matchesKey(data, 'pageUp')) offset -= pageSize;

@@ -4,6 +4,10 @@
 
 ## 未发布
 
+- Host/4 统一会话快照、事件和游标；大历史使用有界传输分块。修复 TUI 输入分类、Escape、分页、面板和 Kitty 松键行为。Host/3 客户端需同步升级。
+- TS 执行器输出诊断而非科学验证结论；Gaussian 端点方法显式选择，构象预算记录未评估输入，移除无科学依据的预算上限。
+- 插件管道读写纳入整体超时；卸载共享安装维护状态并检查服务停止结果；发布前验收同一份 archive 字节并通过确定性 CI。
+
 - 将独立维护工具移至 `libexec/maintenance/`；升级时先写完整新代码和卸载入口，再清理旧的
   `runtimes/maintenance/`。卸载入口兼容旧位置，修复从维护工具位置识别自定义安装根的逻辑。
 
@@ -11,7 +15,7 @@
   Task Controller 统一执行推进策略，执行记录区分可信来源与实际执行原因。
 - 研究上下文改用 research-brief/1，按当前范围的事实指纹刷新；取消 review_pending，
   分开显示数据同步完整性与模型综合摘要结果。相关事实变化可在普通工具轮次生效。
-- 不兼容合同更新：Host 使用 coragent-host/3，Task 使用 coragent-user-task/3，报告输入使用
+- 不兼容合同更新：Host 使用 coragent-host/4，Task 使用 coragent-user-task/3，报告输入使用
   chemical-research-report-input/2，执行观察使用 execution-observation/2。旧输入来源和 Review 接口明确拒绝，不提供兼容别名；
   旧客户端需升级，旧 Task 需在新会话中显式重新绑定研究记录。
 

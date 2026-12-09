@@ -130,7 +130,7 @@ def test_interactive_menu_can_edit_multiple_sections_before_install(
     root = tmp_path / "install"
     workspace = tmp_path / "research"
     args = wizard.parse_args(["--install-root", str(root)])
-    choices = iter(("1", str(workspace), "2", "8777", "127.0.0.1", "6"))
+    choices = iter(("1", str(workspace), "2", "8777", "127.0.0.1", "3", str(tmp_path / "compute.toml"), "6"))
     monkeypatch.setattr(wizard.sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr(wizard.sys.stdout, "isatty", lambda: True)
     monkeypatch.setattr(wizard, "ask", lambda _prompt, default="": next(choices))
@@ -142,6 +142,7 @@ def test_interactive_menu_can_edit_multiple_sections_before_install(
     assert args.with_web is True
     assert args.web_port == 8777
     assert args.web_host == "127.0.0.1"
+    assert args.job_config == str(tmp_path / "compute.toml")
 
 
 def test_review_decline_returns_to_menu_instead_of_exiting(

@@ -32,10 +32,11 @@ function sameEntry(previous, value) {
 export function createViewStream() {
   let previous, sequence = 0;
   return {
-    next(view) {
+    next(view, nextSequence = sequence + 1, force = false) {
       if (!previous) {
         previous = view;
-        return { sequence: ++sequence, view };
+        sequence = nextSequence;
+        return { sequence, view };
       }
       const before = previous.entries, after = view.entries;
       let entries;
@@ -60,10 +61,11 @@ export function createViewStream() {
         .filter(([, value]) => value !== undefined));
       const removed = Object.keys(previous.docs).filter(key => !Object.hasOwn(view.docs, key));
       const failure = view.failure ?? null;
-      if (!entries && !Object.keys(docs).length && !removed.length && isDeepStrictEqual(previous.failure ?? null, failure)
+      if (!force && !entries && !Object.keys(docs).length && !removed.length && isDeepStrictEqual(previous.failure ?? null, failure)
         && isDeepStrictEqual(previous.conversation, view.conversation)) return null;
       previous = view;
-      return { base: sequence, sequence: ++sequence, ...(entries ? { entries } : {}), docs, removed,
+      const base = sequence; sequence = nextSequence;
+      return { base, sequence, ...(entries ? { entries } : {}), docs, removed,
         ...(replaced.length ? { replaced } : {}), failure, conversation: view.conversation };
     },
   };
@@ -71,10 +73,10 @@ export function createViewStream() {
 
 /** Retain unchanged entry identities so renderers can reuse history across frames. */
 export function createViewReplica() {
-  let view, sequence = 0;
+  let view, sequence = -1;
   return {
     apply(frame) {
-      if (!Number.isSafeInteger(frame?.sequence) || frame.sequence <= 0) throw new Error("Invalid view sequence");
+      if (!Number.isSafeInteger(frame?.sequence) || frame.sequence < 0) throw new Error("Invalid view sequence");
       if (frame.sequence <= sequence) return null;
       if (frame.view) {
         if (!Array.isArray(frame.view.entries) || !frame.view.docs) throw new Error("Invalid view snapshot");

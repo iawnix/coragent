@@ -89,7 +89,7 @@ test("host session/query enforces per-query args and updates view.failure on sna
     sessionBackend: {
       setEventHandler: fn => { emitBackend = fn; },
       query: async params => { queryCalls.push(params); return { ok: true }; },
-      readView: async () => ({ entries: [], docs: {}, failure: null }),
+      readSession: async () => ({ session: { workspace_id: "ws-1", session_id: "sess-1" }, snapshot: { messages: [] }, view: { entries: [], docs: {}, failure: null } }),
     },
   });
   const base = { workspace_id: "ws-1", session_id: "sess-1" };
@@ -106,7 +106,7 @@ test("host session/query enforces per-query args and updates view.failure on sna
 
   // Verify acceptBackendEvent refreshes record.view.failure even when value.view is omitted.
   const sent = [];
-  const client = { subscriptions: new Set(), viewSubscriptions: new Map(), peer: { notify: (m, p) => sent.push([m, p]), close() {} } };
+  const client = { subscriptions: new Set(), peer: { notify: (m, p) => sent.push([m, p]), close() {} } };
   const sessions2 = createHostSessions({
     workspace: async id => ({ workspace_id: id }),
     deduplicate: async (_m, _id, _req, fn) => fn(),
@@ -115,13 +115,13 @@ test("host session/query enforces per-query args and updates view.failure on sna
     jobToken: "0".repeat(64),
     sessionBackend: {
       setEventHandler: fn => { emitBackend = fn; },
-      readView: async () => ({ entries: [], docs: {}, failure: null }),
+      readSession: async () => ({ session: { workspace_id: "ws-1", session_id: "sess-1" }, snapshot: { messages: [] }, view: { entries: [], docs: {}, failure: null } }),
     },
   });
-  await sessions2.handle(client, "session/attach", { ...base, presentation: "terminal", view_stream: true });
+  await sessions2.handle(client, "session/attach", { ...base });
   emitBackend({ workspace_id: "ws-1", session_id: "sess-1", snapshot: { messages: [], runtime_error: null }, view: { entries: [], docs: {} }, event: null });
   emitBackend({ workspace_id: "ws-1", session_id: "sess-1", snapshot: { messages: [], runtime_error: { code: "err", summary: "Failed", detail: "boom" } }, event: null });
-  const lastViewFrame = sent.filter(([m]) => m === "session/view").at(-1)?.[1]?.frame;
+  const lastViewFrame = sent.filter(([m]) => m === "session/event").at(-1)?.[1]?.view_frame;
   assert.equal(lastViewFrame?.failure?.detail, "boom");
 });
 
