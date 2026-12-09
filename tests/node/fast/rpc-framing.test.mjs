@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { PassThrough } from 'node:stream';
 import test from 'node:test';
-import { createRpcPeer, MAX_FRAME_BYTES } from '../../../apps/agent/transport/host-client.mjs';
+import { createRpcPeer, MAX_CHUNKED_MESSAGE_BYTES, MAX_FRAME_BYTES } from '../../../apps/agent/transport/host-client.mjs';
 
 function pair(t, handler) {
   const upstream = new PassThrough({ highWaterMark: 4096 });
@@ -29,8 +29,13 @@ test('large history and a single large Unicode entry round-trip in bounded order
   assert.deepEqual(large, expected); assert.deepEqual(small, { small: true }); assert.ok(count > 2);
 });
 
-test('fragment ordering and declared length violations close the connection', async t => {
-  for (const change of [{ index: 1 }, { bytes: 100, final: true }]) {
+test('fragment ordering, declared length, and chunk count bounds close the connection', async t => {
+  for (const change of [
+    { index: 1 },
+    { bytes: 100, final: true },
+    { bytes: MAX_CHUNKED_MESSAGE_BYTES + 1, final: false },
+    { index: 2048, final: true },
+  ]) {
     const { client, downstream } = pair(t, async () => new Promise(() => {}));
     const waiting = client.request('pending');
     downstream.write(JSON.stringify({ chunk: { id: 'fixture', index: 0, bytes: 2, final: true, data: 'e30=', ...change } }) + '\n');

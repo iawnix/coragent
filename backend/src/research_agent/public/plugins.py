@@ -126,13 +126,18 @@ def invoke_plugin_command(plugin_id, command, request, *, workspace):
                     try:
                         written = os.write(pipe.fileno(), remaining_input)
                         remaining_input = remaining_input[written:]
+                    except BlockingIOError:
+                        continue
                     except BrokenPipeError:
                         remaining_input = memoryview(b'')
                     if not remaining_input:
                         selector.unregister(pipe)
                         pipe.close()
                 else:
-                    chunk = os.read(pipe.fileno(), 65536)
+                    try:
+                        chunk = os.read(pipe.fileno(), 65536)
+                    except BlockingIOError:
+                        continue
                     if not chunk:
                         selector.unregister(pipe)
                         pipe.close()
@@ -150,8 +155,9 @@ def invoke_plugin_command(plugin_id, command, request, *, workspace):
                       'message': 'Plugin command interrupted; reconcile before retrying'}}) from exc
     finally:
         selector.close()
-        _kill_group(child.pid)
-        child.wait()
+        if child.poll() is None:
+            _kill_group(child.pid)
+            child.wait()
         child.stdin.close()
         child.stdout.close()
     raw = b''.join(chunks)

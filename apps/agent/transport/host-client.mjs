@@ -9,6 +9,8 @@ import { tmpdir } from "node:os";
 import protocol from "../../../backend/src/research_agent/foundation/protocol.json" with { type: "json" };
 export const HOST_PROTOCOL = protocol.host_protocol;
 export const MAX_FRAME_BYTES = 16 * 1024 * 1024;
+export const MAX_CHUNKED_MESSAGE_BYTES = 256 * 1024 * 1024;
+const MAX_CHUNK_COUNT = 2048;
 
 export function protocolError(code, message, retryable = false) {
   return Object.assign(new Error(message), { code, retryable });
@@ -78,7 +80,8 @@ export function createRpcPeer(socket, { requestTimeoutMs = 45_000, onRequest } =
       throw protocolError("frame_too_large", "Host request exceeds the size limit");
     }
     // The active transfer is allowed to be large; waiting transfers are bounded.
-    if (queuedBytes - (outgoing[0]?.bytes || 0) > MAX_FRAME_BYTES * 2) throw protocolError("slow_consumer", "Host connection cannot keep up", true);
+    const waitingBytes = outgoing.length ? (queuedBytes - outgoing[0].bytes + payload.length) : 0;
+    if (waitingBytes > MAX_FRAME_BYTES * 2) throw protocolError("slow_consumer", "Host connection cannot keep up", true);
     outgoing.push({ bytes: payload.length, frames: frames(payload) }); queuedBytes += payload.length;
     pump();
   };
@@ -117,14 +120,16 @@ export function createRpcPeer(socket, { requestTimeoutMs = 45_000, onRequest } =
       parsed = JSON.parse(frame.toString("utf8"));
       if (parsed?.chunk) {
         const part = parsed.chunk;
+        const maxBytes = onRequest ? MAX_FRAME_BYTES : MAX_CHUNKED_MESSAGE_BYTES;
         if (Object.keys(parsed).length !== 1 || typeof part.id !== "string" || !part.id
-          || !Number.isSafeInteger(part.index) || part.index < 0 || !Number.isSafeInteger(part.bytes) || part.bytes < 1
-          || typeof part.final !== "boolean" || typeof part.data !== "string"
-          || Buffer.from(part.data, "base64").toString("base64") !== part.data
-          || (onRequest && part.bytes > MAX_FRAME_BYTES)) throw new Error("Invalid RPC fragment");
+          || !Number.isSafeInteger(part.index) || part.index < 0 || part.index >= MAX_CHUNK_COUNT
+          || !Number.isSafeInteger(part.bytes) || part.bytes < 1 || part.bytes > maxBytes
+          || typeof part.final !== "boolean" || typeof part.data !== "string") throw new Error("Invalid RPC fragment");
+        const data = Buffer.from(part.data, "base64");
+        if (data.toString("base64") !== part.data) throw new Error("Invalid RPC fragment");
         fragment ??= { id: part.id, bytes: part.bytes, index: 0, size: 0, chunks: [] };
         if (part.id !== fragment.id || part.bytes !== fragment.bytes || part.index !== fragment.index++) throw new Error("Out of order RPC fragment");
-        const data = Buffer.from(part.data, "base64"); fragment.size += data.length;
+        fragment.size += data.length;
         if (!data.length || fragment.size > fragment.bytes || (!part.final && fragment.size === fragment.bytes)) throw new Error("Invalid RPC fragment size");
         fragment.chunks.push(data);
         if (!part.final) return true;

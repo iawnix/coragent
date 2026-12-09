@@ -62,7 +62,7 @@ async function printClient(command, request, workspaceId) {
         }
       }
       cursor = page.next_cursor;
-      if (page.last_entry >= answerEntry) break;
+      if (Number.isSafeInteger(answerEntry) && page.last_entry >= answerEntry) break;
     } while (cursor);
   }
   const text = [...answers.values()].join("\n");

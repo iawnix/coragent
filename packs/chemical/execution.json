@@ -284,6 +284,7 @@
         "_shared/path_validation.py": "sha256:9da86b96640ebb969ebc675d09eb91a995b0ac9773af024a64ef0d6528758db2",
         "_shared/reaction_checks.py": "sha256:a8d4b1bd463521213d092a74222c9ff7c2f5802a3dc4d84fb7e14bf770a56191",
         "_shared/science.py": "sha256:55e3449ef636e92ad4aa30d13af4259ed7ea04f78bca0d87ea71e65e5371ca02",
+        "_shared/workflow_ops.py": "sha256:50d3fb2b0eedd80392990e736f4b2356ef24ecaa2a02355f86b05929a3a6a92e",
         "_shared/xyz.py": "sha256:40144fd8c30dac3b650a89064b49821f22a90e06f2063e5e27f1a49e3df7b1a9",
         "scripts/gaussian/cli.py": "sha256:9df049a86577bdd013c3648f83d000e422a39f9f7a1b09a0405a84cdf2d1af52",
         "scripts/gaussian/gaussian_binding.py": "sha256:e7b2d3dc7e91b8d62bb2647f0e680f4c726a7ea74a7019855b9cac5a7f2e9810",

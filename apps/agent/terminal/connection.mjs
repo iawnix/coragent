@@ -40,7 +40,11 @@ export function subscribeSession({ connect, workspaceId, sessionId, onView, onEr
       if (stopped || peer !== connection) return;
       epoch = initial.cursor.epoch;
       receive(initial);
-      for (const pending of buffered) receive(pending);
+      const pendingEvents = buffered.splice(0);
+      for (const pending of pendingEvents) {
+        if (stopped || peer !== connection) return;
+        receive(pending);
+      }
       attached = true;
     } catch (error) {
       if (connection && peer !== connection) return;

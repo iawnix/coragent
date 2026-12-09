@@ -226,14 +226,14 @@ def stop_services(args: argparse.Namespace, root: Path) -> list[str]:
                         check=True,
                     )
                     active = subprocess.run([*command, "is-active", instance], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
-                    if active.returncode != 3:
+                    if active.returncode not in {3, 4}:
                         raise RuntimeError(f"Service stop could not be confirmed: {scope}:{instance}")
                     stopped.append(f"{scope}:{instance}")
                     scope_stopped = True
                 continue
             subprocess.run([*command, "disable", "--now", name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
             active = subprocess.run([*command, "is-active", name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
-            if active.returncode != 3:
+            if active.returncode not in {3, 4}:
                 raise RuntimeError(f"Service stop could not be confirmed: {scope}:{name}")
             stopped.append(f"{scope}:{name}")
             scope_stopped = True
@@ -555,7 +555,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     except SystemExit as error:
         return int(error.code or 0)
-    except (OSError, RuntimeError, ValueError) as error:
+    except (OSError, RuntimeError, ValueError, subprocess.CalledProcessError) as error:
         failure(f"CoRAgent uninstall failed: {error}")
         return 1
 

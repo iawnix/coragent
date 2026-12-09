@@ -61,6 +61,7 @@ export function createImageView({ components, theme, block, filename = "Image", 
   } catch (cause) { error = cause.message; }
   const label = clean(filename);
   return {
+    mode: panel ? "page" : "inline",
     setViewport(value) { height = Math.max(4, value); },
     invalidate() { image?.invalidate(); },
     render(width) {
