@@ -63,3 +63,26 @@ def test_streaming_digest_handles_symlinked_ancestors_and_rejects_symlinks_and_f
     os.mkfifo(fifo)
     with pytest.raises(OSError):
         file_sha256(fifo)
+
+
+def test_file_sha256_retries_transient_eagain_during_nfs_delegation_recall(tmp_path, monkeypatch):
+    import errno
+    import hashlib
+    from research_agent.foundation import io as io_mod
+
+    payload = tmp_path / 'remote_written.json'
+    payload.write_bytes(b'{"ok":true}')
+    expected = hashlib.sha256(b'{"ok":true}').hexdigest()
+    real_open = io_mod._open_regular
+    attempts = 0
+
+    def flaky_open(path, flags, mode=0o600):
+        nonlocal attempts
+        attempts += 1
+        if attempts < 3:
+            raise BlockingIOError(errno.EAGAIN, 'Resource temporarily unavailable', str(path))
+        return real_open(path, flags, mode)
+
+    monkeypatch.setattr(io_mod, '_open_regular', flaky_open)
+    assert io_mod.file_sha256(payload) == expected
+    assert attempts == 3

@@ -8,6 +8,7 @@ import json
 import os
 import stat
 import tempfile
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -34,8 +35,25 @@ def read_json(path: Path) -> Any:
 def file_sha256_and_size(path: Path) -> tuple[str, int]:
     """Hash a regular file with bounded memory, refusing symbolic links."""
     path = _safe_io_path(path)
-    descriptor = _open_regular(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+    if not stat.S_ISREG(path.lstat().st_mode):
+        raise OSError(errno.EISDIR, "path must be a regular file", os.fspath(path))
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)
+    deadline = time.monotonic() + 5.0
+    delay = 0.02
+    while True:
+        try:
+            descriptor = _open_regular(path, flags)
+            break
+        except BlockingIOError:
+            # On an NFSv4 server, O_NONBLOCK open() against a file with an active
+            # remote write delegation triggers async lease recall and returns EAGAIN.
+            if not stat.S_ISREG(path.lstat().st_mode) or time.monotonic() >= deadline:
+                raise
+            time.sleep(delay)
+            delay = min(delay * 2, 0.25)
     try:
+        if hasattr(os, "set_blocking"):
+            os.set_blocking(descriptor, True)
         with os.fdopen(descriptor, "rb") as handle:
             descriptor = -1
             digest = hashlib.sha256()
