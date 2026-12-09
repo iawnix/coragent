@@ -166,6 +166,15 @@ def parse_args(argv: list[str] | None = None) -> tuple[argparse.Namespace, list[
     return parser.parse_args(argv), []
 
 
+def _failed_targets(report: dict, expected_targets: list[str]) -> list[str]:
+    rows = report.get("targets", {})
+    return [
+        name
+        for name in expected_targets
+        if rows.get(name, {}).get("status") != "execution_verified"
+    ]
+
+
 def _attach_compute(args: argparse.Namespace) -> int:
     layout = app_paths(args.install_root, config_file=args.config)
     source = Path(args.source)
@@ -217,10 +226,7 @@ def _attach_compute(args: argparse.Namespace) -> int:
                         locked.job_config, package_root, Path(tmpdir) / "jobs", attached_targets, args.timeout,
                         install_root=locked.root,
                     )
-                failed = [
-                    name for name, row in verification_report.get("targets", {}).items()
-                    if row.get("status") != "execution_verified"
-                ]
+                failed = _failed_targets(verification_report, attached_targets)
                 if failed:
                     raise ValueError(f"compute environment verification failed for targets: {', '.join(failed)}")
         except BaseException:
@@ -402,7 +408,17 @@ def main(argv: list[str] | None = None) -> int:
         if not config_path.is_file():
             raise ValueError(f"execution job configuration not found: {config_path}")
         settings = load_job_config(config_path)
-        targets = list(args.target or sorted(configured_targets(settings)))
+        configured = configured_targets(settings)
+        if args.target:
+            unknown = [name for name in args.target if name not in configured]
+            if unknown:
+                raise ValueError(
+                    f"unknown execution target(s): {', '.join(unknown)}; "
+                    f"configured: {', '.join(sorted(configured))}"
+                )
+            targets = list(dict.fromkeys(args.target))
+        else:
+            targets = sorted(configured)
         if not targets:
             raise ValueError("no execution targets configured to verify")
         package_root = _active_package_root(layout)
@@ -414,10 +430,10 @@ def main(argv: list[str] | None = None) -> int:
         if args.json:
             print(json.dumps(report, indent=2))
         else:
-            for name, row in report.get("targets", {}).items():
-                print(f"{name}: {row.get('status')}")
-        failed = any(row.get("status") != "execution_verified" for row in report.get("targets", {}).values())
-        return 1 if failed else 0
+            rows = report.get("targets", {})
+            for name in targets:
+                print(f"{name}: {rows.get(name, {}).get('status', 'missing')}")
+        return 1 if _failed_targets(report, targets) else 0
 
     return 1
 

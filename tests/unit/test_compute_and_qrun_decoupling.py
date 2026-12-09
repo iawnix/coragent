@@ -537,3 +537,75 @@ def test_wizard_rollback_removes_newly_installed_packs_and_generated_pack_config
     install_wizard.restore_install_configuration(inst_root, snapshot, activate_services=False)
     assert not new_pack.exists()
     assert not gen_pack.exists()
+
+
+def test_compute_verify_and_attach_check_only_requested_targets(tmp_path: Path, monkeypatch, capsys):
+    inst_root = tmp_path / "inst"
+    layout = app_paths(inst_root).initialize()
+
+    p1 = tmp_path / "p1.toml"
+    p1.write_text(
+        '[execution]\nschema_version = 2\n[execution.platforms.p1]\ndefault_scheduler = "qrun"\ntransport = "local"\n'
+        'storage.work_root = "/fixture/p1"\nschedulers.qrun.executor = "qrun"\nschedulers.qrun.handler = ["qrun", "handler"]\n'
+        'submission = {resources = {cpus = 2, memory_mb = 1024}}\n',
+        encoding="utf-8",
+    )
+    p2 = tmp_path / "p2.toml"
+    p2.write_text(
+        '[execution]\nschema_version = 2\ndefault_platform = "p1"\n'
+        '[execution.platforms.p2]\ndefault_scheduler = "tri"\ntransport = "local"\n'
+        'storage.work_root = "/fixture/p2"\nschedulers.tri.executor = "external"\n'
+        'schedulers.tri.handler = ["/bin/true"]\n'
+        'submission = {resources = {cpus = 2, memory_mb = 1024}}\n',
+        encoding="utf-8",
+    )
+
+    assert install_compute.main(["attach", str(p1), "--install-root", str(inst_root), "--json"]) == 0
+    capsys.readouterr()
+
+    # Attaching p2 with --verify succeeds when p2/tri is execution_verified even though p1/qrun is not_verified.
+    monkeypatch.setattr(
+        install_compute._job_acceptance,
+        "accept",
+        lambda _cfg, _pkg, _dir, targets, _timeout, **_kw: {
+            "targets": {
+                "p1/qrun": {"status": "execution_verified" if "p1/qrun" in targets else "not_verified"},
+                "p2/tri": {"status": "execution_verified" if "p2/tri" in targets else "not_verified"},
+            }
+        },
+    )
+    assert install_compute.main(["attach", str(p2), "--install-root", str(inst_root), "--verify", "--json"]) == 0
+    assert (layout.execution_dir / "p2.toml").is_file()
+    capsys.readouterr()
+
+    # Single-target `compute verify --target p2/tri` returns 0 even when p1/qrun is not_verified.
+    assert install_compute.main(["verify", "--install-root", str(inst_root), "--target", "p2/tri"]) == 0
+    out = capsys.readouterr().out
+    assert "p2/tri: execution_verified" in out
+    assert "p1/qrun" not in out
+
+    # Unknown target fails fast instead of silently passing.
+    with pytest.raises(ValueError, match="unknown execution target"):
+        install_compute.main(["verify", "--install-root", str(inst_root), "--target", "p2/missing"])
+
+    # Requested target failing or missing from report still returns 1.
+    monkeypatch.setattr(
+        install_compute._job_acceptance,
+        "accept",
+        lambda *_args, **_kw: {
+            "targets": {
+                "p1/qrun": {"status": "execution_verified"},
+                "p2/tri": {"status": "failed"},
+            }
+        },
+    )
+    assert install_compute.main(["verify", "--install-root", str(inst_root), "--target", "p2/tri"]) == 1
+    capsys.readouterr()
+
+    monkeypatch.setattr(
+        install_compute._job_acceptance,
+        "accept",
+        lambda *_args, **_kw: {"targets": {"p1/qrun": {"status": "execution_verified"}}},
+    )
+    assert install_compute.main(["verify", "--install-root", str(inst_root), "--target", "p2/tri"]) == 1
+    capsys.readouterr()
