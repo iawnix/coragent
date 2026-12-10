@@ -13,5 +13,7 @@ def parse_arguments(argv=None):
     command.add_argument("--spec", required=True, type=Path)
     command.add_argument("--checkpoint", required=True, type=Path)
     command.add_argument("--output-dir", required=True, type=Path)
-    command.add_argument("--max-points", type=int, default=80)
+    command.add_argument("--max-points", type=int, default=150)
+    command.add_argument("--step-size", type=int, default=10)
+    command.add_argument("--recalc", type=int, default=15)
     return parser.parse_args(argv)

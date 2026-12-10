@@ -131,22 +131,43 @@ def read_gjf_route(path: Path) -> str:
     return normalize_route_readback(" ".join(route_lines))
 
 
+GAUSSIAN_ROUTE_WRAP_WIDTH = 70
+
+
+def _strip_gaussian_margin(line: str) -> str:
+    raw = line.rstrip("\r\n")
+    return raw[1:] if raw.startswith(" ") else raw
+
+
+def _join_log_route_lines(raw_lines: list[str]) -> str:
+    """Reconstruct Gaussian route lines, unwrapping 70-column hard wraps."""
+    parts: list[str] = []
+    prev_wrapped = False
+    for index, raw in enumerate(raw_lines):
+        chunk = _strip_gaussian_margin(raw)
+        if index > 0:
+            parts.append("" if prev_wrapped else " ")
+        parts.append(chunk)
+        prev_wrapped = len(chunk) == GAUSSIAN_ROUTE_WRAP_WIDTH
+    return "".join(parts)
+
+
 def extract_log_route(lines: list[str]) -> str | None:
     route_lines: list[str] = []
     for index, line in enumerate(lines):
         stripped = line.strip()
         if not stripped.startswith("#"):
             continue
-        route_lines.append(stripped)
+        route_lines.append(line)
         for following in lines[index + 1 :]:
             next_line = following.strip()
             if not next_line or next_line.startswith("----"):
                 break
-            route_lines.append(next_line)
+            route_lines.append(following)
         break
     if not route_lines:
         return None
-    return normalize_route_readback(" ".join(route_lines))
+    return normalize_route_readback(_join_log_route_lines(route_lines))
 
 
 def route_settings(route: str | None) -> dict[str, object]:

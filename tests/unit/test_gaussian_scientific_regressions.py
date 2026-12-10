@@ -346,6 +346,37 @@ def test_wrapped_xqc_readback_does_not_hide_actual_method_mismatch(tmp_path):
     assert not parse_log(path, expected_route='#p B3LYP/STO-3G Opt SCF=(XQC,Tight)')['summary']['route_expectation']['matched']
 
 
+def test_fixed_70_column_gaussian_route_wraps_reconstruct_any_keyword(tmp_path):
+    cases = [
+        (
+            '#p wB97X/6-31G(d) Opt=(Tight,CalcFC,MaxCycle=150) Freq Int=UltraFine SCF=(Tight,XQC) NoSymm',
+            ' #p wB97X/6-31G(d) Opt=(Tight,CalcFC,MaxCycle=150) Freq Int=UltraFine S\n'
+            ' CF=(Tight,XQC) NoSymm\n',
+        ),
+        (
+            '#p wB97X/6-31G(d) IRC=(Restart,MaxPoints=240) Geom=AllCheck Guess=Read Int=UltraFine SCF=(Tight,XQC) NoSymm',
+            ' #p wB97X/6-31G(d) IRC=(Restart,MaxPoints=240) Geom=AllCheck Guess=Read\n'
+            '  Int=UltraFine SCF=(Tight,XQC) NoSymm\n',
+        ),
+        (
+            '#p wB97X/6-31G(d) Opt=(Tight,CalcFC,MaxCycles=150) Freq Int=UltraFine SCF=(Tight,XQC) NoSymm',
+            ' #p wB97X/6-31G(d) Opt=(Tight,CalcFC,MaxCycles=150) Freq Int=UltraFine \n'
+            ' SCF=(Tight,XQC) NoSymm\n',
+        ),
+    ]
+    for idx, (expected, wrapped_block) in enumerate(cases):
+        path = tmp_path / f'wrapped_{idx}.out'
+        path.write_text(
+            ' ----------------------------------------------------------------------\n'
+            + wrapped_block
+            + ' ----------------------------------------------------------------------\n'
+            + ' Normal termination of Gaussian\n'
+        )
+        summary = parse_log(path, expected_route=expected)['summary']
+        assert summary['route_expectation']['matched'], summary['route_expectation']
+        assert not parse_log(path, expected_route=expected.replace('wB97X', 'B3LYP'))['summary']['route_expectation']['matched']
+
+
 def test_cclib_energy_conversion_and_disagreement_do_not_override_solver_events(tmp_path, monkeypatch):
     from types import SimpleNamespace
     from cclib.parser import Gaussian

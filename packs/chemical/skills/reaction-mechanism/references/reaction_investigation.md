@@ -79,3 +79,12 @@ controls when resuming; this Skill does not override them.
 While Jobs run, work on independent questions. When only their results remain, record
 the explicit wait and end the turn so Monitor can resume it. At resume, read the pending
 decision, inspect newly collected evidence, and continue from that point.
+
+## Execution cadence and resource proportionality
+
+Treat the loop as a scientific decision graph, not a rigid checklist:
+
+- **Localize trivial checks**: Batch fast (~1–5 s) mapping, alignment, and identity checks on a local `structure` target when available; keep remote HPC queues for electronic-structure, path-search, and IRC jobs.
+- **Parallelize independent work**: Run independent endpoints, conformers, candidates, and forward/reverse IRC directions concurrently.
+- **Right-size resources**: Match memory/CPUs to basis size (≤10-heavy-atom split-valence DFT typically fits `4 CPUs / 2–4 GB`; over-allocating `8–16 GB` starves cluster concurrency).
+- **Adapt numerical rigor**: Start with standard settings (`IRC StepSize=10, MaxPoints=150, Recalc=15`) and tighten step size or Hessian updates only when diagnostics show truncation or divergence.

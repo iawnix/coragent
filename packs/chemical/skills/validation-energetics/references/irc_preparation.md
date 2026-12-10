@@ -7,8 +7,16 @@ use the same method/basis/state/resources and `--validation saddle`. Inspect the
 output and mode evidence before preparing IRC from the collected checkpoint:
 
 ```text
-"$CORAGENT_PYTHON" -m research_agent.application.executors --config "$CORAGENT_JOB_CONFIG" --executor chemical.path-irc --version 1 --input spec=<branch-spec.json> --input checkpoint=<collected-ts.chk> --input-artifact <branch-spec-ref> --input-artifact <checkpoint-ref> --output <work_dir>/irc-request.json -- --max-points 80
+"$CORAGENT_PYTHON" -m research_agent.application.executors --config "$CORAGENT_JOB_CONFIG" --executor chemical.path-irc --version 1 --input spec=<branch-spec.json> --input checkpoint=<collected-ts.chk> --input-artifact <branch-spec-ref> --input-artifact <checkpoint-ref> --output <work_dir>/irc-request.json -- --max-points 150 --step-size 10 --recalc 15
 ```
+
+Default IRC parameters (`MaxPoints=150, StepSize=10, Recalc=15`) balance reliability
+and compute cost for typical elementary steps. Keep standard `StepSize=10` initially;
+only tighten `--step-size` (e.g. `5`) or `--recalc` (e.g. `5–10`) when raw output
+shows corrector divergence, steep curvature, or premature oscillation, rather than
+defaulting to overly small steps up front. If a path reaches `MaxPoints` while still
+descending smoothly toward a basin, inspect the terminal geometry and either relax it
+or extend the path cleanly.
 
 IRC preparation supports the same explicit transformation contract regardless of
 endpoint geometry strategy. It retains checkpoint bytes and digest and writes

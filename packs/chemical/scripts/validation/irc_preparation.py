@@ -106,7 +106,14 @@ def _header(spec: dict, checkpoint: str, route: str, old: str | None = None) -> 
             + f"#p {spec['method']}/{spec['basis']} {route}\n\n")
 
 
-def prepare_irc(spec_file: Path, checkpoint: Path, output: Path, max_points: int = 80) -> dict:
+def prepare_irc(
+    spec_file: Path,
+    checkpoint: Path,
+    output: Path,
+    max_points: int = 150,
+    step_size: int = 10,
+    recalc: int | None = 15,
+) -> dict:
     spec_file = Path(spec_file).resolve()
     spec = json.loads(spec_file.read_text())
     validate_spec(spec)
@@ -115,12 +122,17 @@ def prepare_irc(spec_file: Path, checkpoint: Path, output: Path, max_points: int
         raise ValueError("nonempty collected TS checkpoint required")
     if type(max_points) is not int or not 2 <= max_points <= 500:
         raise ValueError("max_points must be between 2 and 500")
+    if type(step_size) is not int or step_size == 0 or abs(step_size) > 100:
+        raise ValueError("step_size must be a nonzero integer in -100..100")
+    if recalc is not None and (type(recalc) is not int or not 0 <= recalc <= 200):
+        raise ValueError("recalc must be an integer in 0..200")
     output = output_directory(output)
     shutil.copyfile(checkpoint, output / "ts.chk")
     rows = []
+    recalc_part = f",Recalc={recalc}" if recalc else ""
     for direction in ("forward", "reverse"):
         path = output / f"{direction}.gjf"
-        route = (f"IRC=({direction.capitalize()},CalcFC,MaxPoints={max_points},StepSize=5) "
+        route = (f"IRC=({direction.capitalize()},CalcFC,MaxPoints={max_points},StepSize={step_size}{recalc_part}) "
                  "Geom=AllCheck Guess=Read SCF=Tight Int=UltraFine NoSymm")
         path.write_text(_header(spec, f"{direction}.chk", route, old="ts.chk") + "\n")
         rows.append({"direction": direction, "path": str(path), "sha256": digest(path)})
@@ -141,7 +153,14 @@ def prepare_irc(spec_file: Path, checkpoint: Path, output: Path, max_points: int
 def main() -> int:
     from irc_preparation_cli import parse_arguments
     args = parse_arguments()
-    result = prepare_irc(args.spec, args.checkpoint, args.output_dir, args.max_points)
+    result = prepare_irc(
+        args.spec,
+        args.checkpoint,
+        args.output_dir,
+        args.max_points,
+        args.step_size,
+        args.recalc,
+    )
     print(json.dumps(result, allow_nan=False))
     return 0
 
