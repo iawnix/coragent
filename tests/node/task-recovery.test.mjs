@@ -35,7 +35,8 @@ test("daily quotas require attention while ordinary 429s remain retryable", () =
 });
 
 test("execution recovery classifies provider failures conservatively", () => {
-  for (const detail of ["503 Service Unavailable", "429 rate limit", "fetch failed", "ECONNRESET", "Request timed out",
+  for (const detail of ["503 Service Unavailable", "429 rate limit", "Concurrency limit exceeded for user, please retry later",
+    "Too many requests, please try again later", "fetch failed", "ECONNRESET", "Request timed out",
     "Upstream response stream was interrupted", "Compaction failed: Summarization failed: Upstream HTTP/2 stream failed"]) {
     assert.equal(retryableSubmission({ reason: "model_error", detail }), true);
   }
