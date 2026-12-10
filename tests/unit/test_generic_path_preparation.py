@@ -116,11 +116,11 @@ def test_supplied_multifragment_coordinates_preserve_mapping_and_produce_irc(tmp
     assert irc['spec_sha256'] == row['files']['spec.json']['sha256']
     for item in irc['inputs']:
         text = Path(item['path']).read_text()
-        assert item['direction'].capitalize() in text and 'MaxPoints=12' in text and 'StepSize=10' in text and 'Recalc=15' in text
+        assert item['direction'].capitalize() in text and 'MaxPoints=12' in text and 'StepSize=10' in text and 'Recalc=10' in text
         assert 'Geom=AllCheck' in text and '%oldchk=ts.chk' in text
-    custom = irc_helper.prepare_irc(branch, checkpoint, tmp_path / 'irc_custom', max_points=100, step_size=5, recalc=0)
+    custom = irc_helper.prepare_irc(branch, checkpoint, tmp_path / 'irc_custom', max_points=100, step_size=5, recalc=0, algorithm='lqa')
     custom_text = Path(custom['inputs'][0]['path']).read_text()
-    assert 'MaxPoints=100,StepSize=5)' in custom_text and 'Recalc=' not in custom_text
+    assert 'Forward,LQA,CalcFC,MaxPoints=100,StepSize=5)' in custom_text and 'Recalc=' not in custom_text
     # Generic preparation must not silently broaden the specialized DA contract.
 
 

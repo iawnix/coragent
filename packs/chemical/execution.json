@@ -1037,8 +1037,8 @@
       "resources": {
         "_shared/reaction_checks.py": "sha256:a8d4b1bd463521213d092a74222c9ff7c2f5802a3dc4d84fb7e14bf770a56191",
         "_shared/xyz.py": "sha256:40144fd8c30dac3b650a89064b49821f22a90e06f2063e5e27f1a49e3df7b1a9",
-        "scripts/validation/irc_preparation.py": "sha256:df34b7684f72eb69856a2ecf87fa5bf0d92ed1c6017e8c56356a43f309a617d3",
-        "scripts/validation/irc_preparation_cli.py": "sha256:494a2aa0a912145fa679897a32e77d135c20b49dcd8dbad6c974c0b52a85e275"
+        "scripts/validation/irc_preparation.py": "sha256:c6592c90010b9100058968dd6527c3e92b5819be4f60d30158e603ff23b36d6f",
+        "scripts/validation/irc_preparation_cli.py": "sha256:877c2c27c51f5ca17eb88d60e3ca43e8152d77c7da9255f1077b8ed8375a77ff"
       },
       "module_paths": [
         "_shared",

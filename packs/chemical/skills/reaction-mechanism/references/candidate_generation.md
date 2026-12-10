@@ -5,10 +5,14 @@ characterization.
 
 ## Root Choice
 
-Choose among chemically informed construction, constrained scans, QST2/QST3,
-direct TS optimization, NEB/path interpolation, conformer search, fragment
+Choose among chemically informed construction, xTB NEB / semi-empirical scans,
+QST2/QST3, direct TS optimization, constrained scans, conformer search, fragment
 approach sampling, or another justified method. Select their order from the
-current hypothesis and evidence.
+current hypothesis and evidence. When the target level is hybrid or range-separated
+DFT, prefer fast **xTB** path search (`path_xtb` NEB or xTB scan/opt) or direct
+geometric construction to generate initial TS seeds rather than running multi-step
+relaxed `Opt=(ModRedundant,CalcFC)` scans directly at DFT, then refine the top
+candidate directly at the target DFT level with standard convergence (`Opt=(TS,CalcFC,NoEigenTest)`).
 
 Before QST2/QST3, verify atom count/order or an explicit map, charge/spin,
 endpoint preparation/optimization status and conformational compatibility. Assess

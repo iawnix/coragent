@@ -92,7 +92,7 @@ def synthetic_logs(row):
     log+=' Thermochemistry\n Normal termination of Gaussian\n'
     result={'ts':log}
     for direction,endpoint in [('forward',product),('reverse',endpoint_reactants)]:
-        route=f'#p M062X/6-31G** IRC=({direction.capitalize()},CalcFC,MaxPoints=150,StepSize=10,Recalc=15) Geom=AllCheck Guess=Read SCF=Tight Int=UltraFine NoSymm'
+        route=f'#p M062X/6-31G** IRC=({direction.capitalize()},CalcFC,MaxPoints=50,StepSize=10,Recalc=10) Geom=AllCheck Guess=Read SCF=Tight Int=UltraFine NoSymm'
         text=title+route+'\n ----------------\n Charge = 0 Multiplicity = 1\n'+orientation(saddle)+'\n'
         text+=f' Point Number 1 in {direction.upper()} path direction\n SCF Done: E(RM062X) = -270.1 A.U.\n Point Number: 1 Path Number: 1\n CURRENT STRUCTURE\n'
         for i,(symbol,*coords) in enumerate(endpoint,1):text+=f' {i} {Chem.GetPeriodicTable().GetAtomicNumber(symbol)} '+' '.join(f'{x:.9f}' for x in coords)+'\n'
