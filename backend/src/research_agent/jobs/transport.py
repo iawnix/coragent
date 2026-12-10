@@ -7,7 +7,7 @@ import shlex
 import shutil
 import stat
 
-from .environment import _capture
+from .environment import _capture, ssh_config_args
 from .process_environment import supervisor_environment
 
 
@@ -124,8 +124,7 @@ class SSHTransport:
 
     def argv(self):
         command = ["ssh", "-o", f"ConnectTimeout={self.connect_timeout}", "-o", "BatchMode=yes"]
-        if self.ssh_config:
-            command.extend(["-F", str(self.ssh_config)])
+        command.extend(ssh_config_args(self.ssh_config))
         return [*command, self.host]
 
     def run(self, script, *, check=True):

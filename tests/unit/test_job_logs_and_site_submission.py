@@ -347,3 +347,27 @@ def test_audit_p0_regressions_resolver_path_and_catalog_rebind(tmp_path):
     assert report["changes"]["catalog"]
     updated_catalog = json.loads(catalog_file.read_text())
     assert updated_catalog["workspaces"]["ws_1"]["source_root"] == str(ws_dir.resolve())
+
+
+def test_ssh_config_args_bypasses_unmapped_system_ssh_config_in_user_namespace(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from research_agent.jobs import environment, transport
+
+    orig_stat = environment.os.stat
+    assert environment.ssh_config_args("/custom/ssh_config") == ["-F", "/custom/ssh_config"]
+
+    monkeypatch.setattr(environment.os, "stat", lambda p, *a, **kw: SimpleNamespace(st_uid=0) if str(p) == "/etc/ssh/ssh_config" else orig_stat(p, *a, **kw))
+    assert environment.ssh_config_args() == []
+
+    monkeypatch.setattr(environment.os, "stat", lambda p, *a, **kw: SimpleNamespace(st_uid=65534) if str(p) == "/etc/ssh/ssh_config" else orig_stat(p, *a, **kw))
+    monkeypatch.setattr(environment.os, "getuid", lambda: 1000)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert environment.ssh_config_args() == ["-F", "/dev/null"]
+
+    ssh_dir = tmp_path / ".ssh"
+    ssh_dir.mkdir(mode=0o700)
+    user_cfg = ssh_dir / "config"
+    user_cfg.write_text("Host iaw.hpc\n  HostName 127.0.0.1\n", encoding="utf-8")
+    assert environment.ssh_config_args() == ["-F", str(user_cfg)]
+    argv = transport.SSHTransport({"ssh_host": "iaw.hpc"}).argv()
+    assert argv == ["ssh", "-o", "ConnectTimeout=15", "-o", "BatchMode=yes", "-F", str(user_cfg), "iaw.hpc"]

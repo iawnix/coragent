@@ -13,6 +13,25 @@ import tempfile
 from .config_contract import binding_digest, configured_targets, python_command
 from .process_environment import supervisor_environment
 
+
+def ssh_config_args(explicit_config: str | None = None) -> list[str]:
+    """Return `-F <path>` when configured, or bypass unmapped `/etc/ssh/ssh_config` in user namespaces.
+
+    Under `systemd --user` sandboxing (`ProtectSystem=strict`), UID 0 is unmapped so
+    root-owned files under `/etc/ssh/ssh_config.d/` appear as `nobody` (65534) and
+    OpenSSH aborts unless `-F` suppresses reading `/etc/ssh/ssh_config`.
+    """
+    if explicit_config:
+        return ["-F", str(explicit_config)]
+    try:
+        system_uid = os.stat("/etc/ssh/ssh_config").st_uid
+    except OSError:
+        return []
+    if system_uid == 0 or system_uid == os.getuid():
+        return []
+    user_config = Path.home() / ".ssh" / "config"
+    return ["-F", str(user_config) if user_config.is_file() else "/dev/null"]
+
 PROBE_FILE = Path(__file__).with_name("environment_probe.py")
 PROBE_DESTINATION = ".coragent/environment_probe.py"
 
@@ -112,8 +131,7 @@ def _run_target(settings, selected, script):
                          **{key: value.replace("{scratch}", scratch) for key, value in env.items()}}
             return _capture(["bash", "-c", script], env=variables, timeout=timeout)
     command = ["ssh", "-o", "BatchMode=yes", "-o", f"ConnectTimeout={target.get('connect_timeout_seconds', 15)}"]
-    if target.get("ssh_config"):
-        command.extend(["-F", target["ssh_config"]])
+    command.extend(ssh_config_args(target.get("ssh_config")))
     command.append(target["ssh_host"])
     # The remote shell supplies its own HOME. No Host environment is forwarded.
     exports = "\n".join("export " + key + "=" + shlex.quote(value).replace("{scratch}", "'\"$research_agent_scratch\"'") for key, value in env.items())
