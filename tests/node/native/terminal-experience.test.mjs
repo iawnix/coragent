@@ -238,3 +238,43 @@ test('full-screen streaming accepts Chinese input and paste without clearing the
     p50_ms: durations[20], p95_ms: durations[38], max_ms: durations.at(-1),
   }));
 });
+
+test('user messages use prompt tint without You label, tools group tightly, and thinking collapses by default', () => {
+  const chat = chatView();
+  chat.update({
+    docs: {},
+    entries: [
+      { id: 1, kind: 'pi.user', model: [{ role: 'user', content: '计算阿司匹林构象' }] },
+      { id: 2, kind: 'pi.assistant', model: [{ role: 'assistant', content: [
+        { type: 'thinking', thinking: 'First check the molecular geometry and charge multiplicity carefully.\nThen run CREST on iaw.hpc' },
+        { type: 'toolCall', id: 't1', name: 'bash', arguments: { command: 'ls' } },
+        { type: 'toolCall', id: 't2', name: 'read', arguments: { path: 'aspirin.xyz' } },
+        { type: 'text', text: '构象搜索已启动。' },
+      ] }] },
+      { id: 3, kind: 'pi.tool', model: [
+        { role: 'toolResult', toolCallId: 't1', content: [{ type: 'text', text: 'file1\nfile2' }] },
+        { role: 'toolResult', toolCallId: 't2', content: [{ type: 'text', text: '21 atoms' }] },
+      ] },
+    ],
+  });
+  const lines = chat.render(80);
+  const plain = lines.map(l => stripVTControlCharacters(l));
+  const joined = plain.join('\n');
+  assert.doesNotMatch(joined, /\bYou\b/);
+  assert.match(joined, /❯ 计算阿司匹林构象/);
+  assert.match(joined, /▸ Thinking/);
+  assert.doesNotMatch(joined, /Then run CREST on iaw\.hpc/);
+  // Consecutive collapsed thinking + tool cards sit on adjacent lines without blank gaps.
+  const t1Index = plain.findIndex(l => l.includes('✓ bash'));
+  const t2Index = plain.findIndex(l => l.includes('✓ read'));
+  assert.equal(t2Index, t1Index + 1, `expected tight tool grouping, got:\n${joined}`);
+  // Width safety across narrow CJK widths.
+  for (const w of [24, 40, 80]) {
+    for (const l of chat.render(w)) assert.ok(components.visibleWidth(l) <= w);
+  }
+  // Toggling expands thinking and tool outputs.
+  chat.toggleTools();
+  const expandedText = chat.render(80).map(l => stripVTControlCharacters(l)).join('\n');
+  assert.match(expandedText, /Then run CREST on iaw\.hpc/);
+  assert.match(expandedText, /file1/);
+});

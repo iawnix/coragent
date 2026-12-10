@@ -100,17 +100,24 @@ test("image previews render terminal graphics, text fallbacks and malformed data
 
 test("sidebar reflects fresh task scope, hides stale data and fits narrow CJK text", () => {
   const insights = createSessionInsights({ ...components, theme });
+  const idleMonitor = { updated_at: new Date().toISOString(), task: null, jobs: { counts: { running: 0, queued: 0 }, active: [] } };
+  insights.update({ runtime: runtime(), monitor: idleMonitor });
+  assert.equal(insights.hasActiveContent(), false);
+  assert.deepEqual(insights.activity.render(80), []);
   const task = { user_task_id: "task1", title: "比较两个反应路径", state: "paused", next_action: "检查振动频率" };
   const monitor = { updated_at: new Date().toISOString(), task, jobs: { counts: { running: 2, queued: 1 }, active: [{ job_id: "job1", state: "running" }] } };
   insights.update({ runtime: runtime(), monitor, research: { task, result: { scope: { focus_node_ids: ["node1"] },
     findings: [{ kind: "node", ref: "node1", title: "势垒高度" }] } } });
+  assert.equal(insights.hasActiveContent(), true);
   const text = () => insights.sidebar.render(36).join("\n");
+  assert.match(text(), /^│ /);
   assert.match(text(), /势垒高度/);
   assert.match(text(), /task resume/);
   for (const width of [12, 24, 36]) for (const line of insights.sidebar.render(width)) assert.ok(components.visibleWidth(line) <= width);
   insights.update({ monitor: { ...monitor, task: { ...task, user_task_id: "task2" } } });
   assert.doesNotMatch(text(), /势垒高度/);
   insights.update({ monitorError: "offline" });
+  assert.equal(insights.hasActiveContent(), true);
   assert.match(text(), /Jobs unavailable/);
   assert.doesNotMatch(text(), /job1|2 running/);
 });

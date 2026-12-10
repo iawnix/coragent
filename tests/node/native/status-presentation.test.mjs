@@ -20,37 +20,45 @@ const telemetry={entryId:1,firstEntryId:1,model:agent.model,contextTokens:48000,
 test('usage ledger survives compacted entries and model switch invalidates context',()=>{
  const status=createStatusPresentation({session:{workspaceId:'工作区',sessionId:'bb7a1aa2-d9c2-454e-9907-bbf519a28faf'},theme,...tui});
  status.update({view,telemetry});
- assert.match(status.footer.render(150).join('\n'),/Context: 48.0k\/200.0k \(24%\).*Budget: 131.1k.*Total tokens: 60/);
+ const rendered=status.footer.render(150);
+ assert.equal(rendered.length,1);
+ assert.match(rendered[0],/工作区 · a \(medium\).*48\.0k\/200\.0k \(24%\)/);
+ assert.match(status.usageDetails(),/Total tokens: 60/);
+ assert.match(status.usageDetails(),/Input budget: 131,072/);
  for(const width of [12,30,60,100,180]) for(const line of status.footer.render(width)) assert.ok(tui.visibleWidth(line)<=width,line);
  assert.equal(usageTotals(view.docs['pi.usage']).reasoning,null);
  assert.equal(usageTotals({models:{a:{input:10},b:{}}}).input,null);
  const compacted={...view,entries:[{id:10,kind:'pi.compaction'},{id:1}]};
  assert.equal(contextMatches(compacted,telemetry),false);
  status.update({view:compacted});
- assert.match(status.footer.render(150).join('\n'),/Context: Updating\/200.0k.*Total tokens: 60/);
+ assert.match(status.footer.render(150).join('\n'),/Updating\/200\.0k/);
  assert.match(status.usageDetails(),/Context: Updating \/ 200,000/);
+ assert.match(status.usageDetails(),/Total tokens: 60/);
  const switched={...view,docs:{...view.docs,'pi.agent':{model:{provider:'fixture',modelId:'b'}}}};
  assert.equal(contextMatches(switched,telemetry),false);
  status.update({view:switched});
- assert.match(status.footer.render(150).join('\n'),/Context: Updating\/Unknown/);
- assert.doesNotMatch(status.footer.render(150).join('\n'),/200.0k|Budget/);
+ assert.match(status.footer.render(150).join('\n'),/Updating\/Unknown/);
+ assert.doesNotMatch(status.footer.render(150).join('\n'),/200\.0k|Budget/);
  assert.match(status.usageDetails(),/Context: Updating \/ —/);
 });
 
 test('context refresh errors retain only matching model capacity and recover independently of Monitor',()=>{
  const status=createStatusPresentation({session:{workspaceId:'w',sessionId:'s'},theme,...tui});
  status.update({view,telemetry,telemetryError:'Context request timed out'});
- assert.match(status.footer.render(150).join('\n'),/Context: Unavailable\/200.0k.*Total tokens: 60/);
- assert.doesNotMatch(status.footer.render(150).join('\n'),/48.0k|24%|Budget/);
+ assert.match(status.footer.render(150).join('\n'),/Unavailable\/200\.0k/);
+ assert.doesNotMatch(status.footer.render(150).join('\n'),/48\.0k|24%|Budget/);
  assert.match(status.usageDetails(),/Context: Unavailable \/ 200,000/);
  assert.match(status.usageDetails(),/Context refresh: Context request timed out/);
  status.update({telemetry,telemetryError:null,monitorError:'Monitor request timed out'});
- assert.match(status.footer.render(150).join('\n'),/Context: 48.0k\/200.0k \(24%\)/);
+ assert.match(status.footer.render(150).join('\n'),/48\.0k\/200\.0k \(24%\)/);
  assert.doesNotMatch(status.usageDetails(),/Context refresh:/);
  status.update({view:{...view,entries:[{id:2}]}});
- assert.match(status.footer.render(150).join('\n'),/Context: Updating\/200.0k/);
+ assert.match(status.footer.render(150).join('\n'),/Updating\/200\.0k/);
  status.update({telemetry:{...telemetry,entryId:2,firstEntryId:2,contextTokens:50000}});
- assert.match(status.footer.render(150).join('\n'),/Context: 50.0k\/200.0k \(25%\)/);
+ assert.match(status.footer.render(150).join('\n'),/50\.0k\/200\.0k \(25%\)/);
+ // Idle connected monitor with no task and 0 jobs stays hidden.
+ status.update({monitorError:null,monitor:snapshot({task:null,jobs:{scope:'session',active:[],counts:{running:0,queued:0},active_omitted:0},execution:{state:'idle'}})});
+ assert.deepEqual(status.activity.render(80),[]);
 });
 
 const task = {user_task_id:'t1',title:'Research',objective:'Compare paths',state:'active',reason:null,criteria:[{id:'c1',description:'Final report'}],wait:null,progress:null,continuation:{reservation:null},updated_at:new Date().toISOString()};

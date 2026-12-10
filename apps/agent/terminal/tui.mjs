@@ -1,5 +1,6 @@
 import { commandInput } from "./input.mjs";
 import { randomUUID } from "node:crypto";
+import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { loadPi } from "../runtime/source.mjs";
 import { createChatView, messageText, isRuntimeTaskContinuation } from "./chat.mjs";
@@ -14,7 +15,12 @@ import { createWorkingStatus } from "./status/working.mjs";
 export async function createClientTui({ session, request, connect, sourceRoot, terminal }) {
   const [components, themes] = await Promise.all([loadPi("tui", sourceRoot), loadPi("theme", sourceRoot)]);
   const { TuiAltScreen, ProcessTerminal, Editor, HStack, VStack, ScrollView, Text, CombinedAutocompleteProvider, matchesKey, isKeyRelease, isKeyRepeat } = components;
-  themes.initTheme("dark");
+  const themePath = fileURLToPath(new URL("./themes/coragent.json", import.meta.url));
+  if (typeof themes.loadThemeFromPath === "function" && typeof themes.setThemeInstance === "function") {
+    themes.setThemeInstance(themes.loadThemeFromPath(themePath));
+  } else {
+    themes.initTheme("dark");
+  }
   terminal ??= new ProcessTerminal();
   const tui = new TuiAltScreen(terminal);
   const editor = new Editor(tui, themes.getEditorTheme());
@@ -49,8 +55,12 @@ export async function createClientTui({ session, request, connect, sourceRoot, t
     panelFocus = tui.showOverlay(focused); redraw();
     return new Promise(resolve => { closePanel = resolve; });
   }
+  const sidebarVisible = (width = terminal.columns) => {
+    if (sidebarMode === "off" || width < 110 || terminal.rows < 18) return false;
+    return sidebarMode === "on" || insights.hasActiveContent();
+  };
   const ui = {
-    isSidebarVisible: () => sidebarMode !== "off" && terminal.columns >= 110 && terminal.rows >= 18,
+    isSidebarVisible: () => sidebarVisible(),
     updateInsights(value) { if (!stopped && insights.update(value)) redraw(); },
     setFooter(value) { footer = value; redraw(); },
     setActivity(value) { activity = value; redraw(); },
@@ -177,7 +187,7 @@ export async function createClientTui({ session, request, connect, sourceRoot, t
   const conversationLayout = new HStack([
     { component: scroll, grow: 1, basis: 0, minSize: 0 },
     { component: new ScrollView(insights.sidebar, { scrollbar: "auto" }), basis: 36, shrink: 0,
-      visible: viewport => sidebarMode !== "off" && viewport.width >= 110 && terminal.rows >= 18 },
+      visible: viewport => sidebarVisible(viewport.width) },
   ], { gap: 1 });
   const availablePanelHeight = width => Math.max(4, terminal.rows - editor.render(width).length - 4);
   const fullPage = width => panel?.mode === 'page' || (panel?.mode === 'auto'

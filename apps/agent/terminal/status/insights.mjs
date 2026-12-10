@@ -48,8 +48,24 @@ export function createSessionInsights({ theme, truncateToWidth, wrapTextWithAnsi
       if (changed) revision++;
       return changed;
     },
+    hasActiveContent() {
+      const { monitor, runtime } = state;
+      const monitorUnavailable = Boolean(state.monitorError) || stale(monitor);
+      if (state.monitorError || state.runtimeError) return true;
+      if (!monitorUnavailable) {
+        if (monitor?.task) return true;
+        if ((monitor?.jobs?.counts?.running ?? 0) > 0 || (monitor?.jobs?.counts?.queued ?? 0) > 0) return true;
+      }
+      if (!stale(runtime)) {
+        if (runtime?.counts?.blocked || runtime?.tasks?.some(task => task.retryable)) return true;
+      }
+      return Boolean(state.view?.failure && !state.view?.docs?.["pi.live"]?.run)
+        || Boolean(state.view?.docs?.["pi.live"]?.compactionFailure);
+    },
     activity: { invalidate() {}, render(width) {
-      return [fit(` ${color("muted", `Session: ${runtimeSummary(state.runtime, state.view, state.runtimeError)}`)}`, width)];
+      const summary = runtimeSummary(state.runtime, state.view, state.runtimeError);
+      if (summary === "Idle") return [];
+      return [fit(` ${color("muted", `Session: ${summary}`)}`, width)];
     } },
     sidebar: { invalidate() { sidebarCache = undefined; }, render(width) {
       const { monitor, research, runtime } = state;
@@ -62,24 +78,47 @@ export function createSessionInsights({ theme, truncateToWidth, wrapTextWithAnsi
       const sameTask = task && research?.task?.user_task_id === task.user_task_id;
       const focus = new Set(sameTask ? [...(brief?.scope?.focus_node_ids || []), ...(brief?.scope?.entry_node_ids || [])] : []);
       const questions = (brief?.findings || []).filter(item => item.kind === "node" && focus.has(item.ref));
-      const rows = ["Research & jobs", "", runtimeSummary(runtime, state.view, state.runtimeError), "",
-        monitorUnavailable ? "Monitor unavailable" : task ? `${clean(task.title)} · ${taskStateLabel(task.state)}` : "No current research task",
-        ...(task?.progress?.summary ? [clean(task.progress.summary).slice(0, 240)] : []),
-        ...(task?.reason ? [clean(task.reason).slice(0, 160)] : []),
-        ...(task?.next_action ? [`Next: ${clean(task.next_action).slice(0, 200)}`] : []), "",
-        ...questions.slice(0, 3).map(item => `Question: ${clean(item.title || item.ref)}`),
-        ...(state.researchError ? ["Research unavailable · /research"] : task && !sameTask ? ["Research updating · /research"]
-          : !questions.length ? ["No linked research questions"] : []), "",
-        monitorUnavailable ? "Jobs unavailable" : `Jobs: ${monitor.jobs?.counts?.running ?? 0} running · ${monitor.jobs?.counts?.queued ?? 0} queued`,
-        ...(!monitorUnavailable ? (monitor.jobs?.active || []).slice(0, 4).map(job => `${clean(job.job_id)} · ${clean(job.state)}`) : []),
-        ...(!monitorUnavailable && (monitor.jobs?.active_omitted || (monitor.jobs?.active || []).length > 4) ? ["More jobs: /monitor jobs"] : []), "",
-        ...(!state.runtimeError && !stale(runtime) ? runtime.tasks.filter(task => task.retryable).slice(0, 2).flatMap(taskLines) : []),
+      const summary = runtimeSummary(runtime, state.view, state.runtimeError);
+      const running = monitor?.jobs?.counts?.running ?? 0;
+      const queued = monitor?.jobs?.counts?.queued ?? 0;
+      const retryable = !state.runtimeError && !stale(runtime) ? runtime.tasks.filter(item => item.retryable).slice(0, 2) : [];
+      const rows = [
+        { text: "Research & Jobs", tone: "accent" },
+        ...(summary !== "Idle" ? [{ text: summary, tone: "muted" }] : []),
+        { text: "" },
+        ...(monitorUnavailable
+          ? [{ text: "Monitor unavailable", tone: "warning" }]
+          : task
+            ? [
+              { text: `${clean(task.title)} · ${taskStateLabel(task.state)}`, tone: "text" },
+              ...(task.progress?.summary ? [{ text: clean(task.progress.summary).slice(0, 240), tone: "muted" }] : []),
+              ...(task.reason ? [{ text: clean(task.reason).slice(0, 160), tone: "warning" }] : []),
+              ...(task.next_action ? [{ text: `Next: ${clean(task.next_action).slice(0, 200)}`, tone: "muted" }] : []),
+            ]
+            : [{ text: "No active task", tone: "muted" }]),
+        ...(questions.length ? [{ text: "" }, ...questions.slice(0, 3).map(item => ({ text: `· ${clean(item.title || item.ref)}`, tone: "text" }))] : []),
+        ...(state.researchError ? [{ text: "Research unavailable · /research", tone: "warning" }] : []),
+        { text: "" },
+        ...(monitorUnavailable
+          ? [{ text: "Jobs unavailable", tone: "warning" }]
+          : [
+            { text: `Jobs: ${running} running · ${queued} queued`, tone: running || queued ? "text" : "muted" },
+            ...(monitor.jobs?.active || []).slice(0, 4).map(job => ({ text: `  ${clean(job.job_id)} · ${clean(job.state)}`, tone: "muted" })),
+            ...((monitor.jobs?.active_omitted || (monitor.jobs?.active || []).length > 4) ? [{ text: "  More: /monitor jobs", tone: "muted" }] : []),
+          ]),
+        ...(retryable.length ? [{ text: "" }, ...retryable.flatMap(taskLines).map(text => ({ text, tone: "warning" }))] : []),
         ...(task && (["paused", "blocked", "partial"].includes(task.state) || task.execution_recovery?.state === "attention_required")
-          ? [`Resume: /monitor task resume ${task.user_task_id}`] : []),
-        "/research · /monitor · /tasks", "/sidebar off to hide",
+          ? [{ text: "" }, { text: `Resume: /monitor task resume ${task.user_task_id}`, tone: "accent" }] : []),
+        { text: "" },
+        { text: "/sidebar off to hide", tone: "dim" },
       ];
-      const lines = rows.flatMap((row, index) => wrapTextWithAnsi(clean(row), Math.max(1, width - 2))
-        .map(line => fit(` ${index === 0 ? color("accent", line) : line}`, width)));
+      const border = color("borderMuted", "│");
+      const contentWidth = Math.max(1, width - 3);
+      const lines = rows.flatMap(({ text, tone }) => {
+        if (!text) return [fit(`${border} `, width)];
+        return wrapTextWithAnsi(clean(text), contentWidth)
+          .map(line => fit(`${border} ${tone && tone !== "text" ? color(tone, line) : line}`, width));
+      });
       sidebarCache = { key, lines }; return lines;
     } },
     details() {

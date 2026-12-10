@@ -3,6 +3,7 @@ import { enhanceMarkdown } from "./renderers/markdown-enhance.mjs";
 import { createImageView } from "./images.mjs";
 
 const sanitizeLine = value => sanitizeToolText(value ?? "").replace(/\n/gu, " ");
+const isMonochrome = () => process.env.TERM === "dumb" || "NO_COLOR" in process.env;
 
 export const messageText = content => typeof content === "string" ? content
   : (content || []).filter(part => part.type === "text").map(part => part.text).join("\n");
@@ -14,9 +15,48 @@ export function isRuntimeTaskContinuation(text) {
     || value.startsWith("Recover only the final response for the existing completion proposal.");
 }
 
+function createUserMessage(text, { theme, wrapTextWithAnsi, visibleWidth, truncateToWidth }) {
+  const cleanText = sanitizeToolText(text ?? "");
+  return {
+    invalidate() {},
+    render(width) {
+      if (!cleanText.trim()) return [];
+      const mono = isMonochrome() || typeof theme?.bg !== "function";
+      const innerWidth = Math.max(1, width - 4);
+      const wrapped = cleanText.split("\n").flatMap(rawLine => {
+        if (!rawLine) return [""];
+        return wrapTextWithAnsi ? wrapTextWithAnsi(rawLine, innerWidth) : [rawLine];
+      });
+      return wrapped.map((segment, index) => {
+        const prefix = index === 0 ? "❯ " : "  ";
+        if (mono) {
+          const line = ` ${prefix}${segment}`;
+          return truncateToWidth ? truncateToWidth(line, width) : line;
+        }
+        const fitted = truncateToWidth ? truncateToWidth(segment, innerWidth) : segment;
+        const pad = Math.max(0, innerWidth - (visibleWidth ? visibleWidth(fitted) : fitted.length));
+        const styledPrefix = index === 0 ? theme.fg("accent", "❯ ") : "  ";
+        const body = `${styledPrefix}${theme.fg("userMessageText", fitted)}${" ".repeat(pad)}`;
+        return theme.bg("userMessageBg", ` ${body} `);
+      });
+    },
+  };
+}
+
+function thinkingSummary(rawText, isStreaming) {
+  const clean = sanitizeLine(rawText).replace(/\s+/gu, " ").trim();
+  const count = clean.length >= 1000 ? `${(clean.length / 1000).toFixed(1)}k chars` : `${clean.length} chars`;
+  if (isStreaming) {
+    const tail = clean.length > 56 ? `…${clean.slice(-55)}` : clean;
+    return tail ? `· Thinking  ${tail}` : "· Thinking…";
+  }
+  const preview = clean.length > 56 ? `${clean.slice(0, 55)}…` : clean;
+  return preview ? `▸ Thinking (${count})  ${preview}` : `▸ Thinking (${count})`;
+}
+
 /** Presentation of public Durable views using public pi-tui components. */
 export function createChatView({ components, theme, markdownTheme, requestRender }) {
-  const { Text, Markdown, Container } = components;
+  const { Text, Markdown, Container, wrapTextWithAnsi, visibleWidth, truncateToWidth } = components;
   let view = { entries: [], docs: {} }, expanded = false, rows = [];
   let results = new Map(), historyCache = new Map(), liveCache = new Map();
   let historyDirty = true, liveDirty = true, historyItems = [], liveItems = [];
@@ -36,7 +76,7 @@ export function createChatView({ components, theme, markdownTheme, requestRender
     const state = {};
     const container = new Container();
     let previous;
-    return { component: container, id, revision: 0, refresh() {
+    return { component: container, id, kind: "tool", revision: 0, refresh() {
       const current = read ? read() : { result, partial };
       const open = toggled.get(id) ?? expanded;
       if (previous && previous.result === current.result && previous.slot === current.slot
@@ -55,11 +95,24 @@ export function createChatView({ components, theme, markdownTheme, requestRender
       const context = { args, state, isPartial: current.partial, isError: output?.isError, durationMs: output?.durationMs };
       container.clear();
       container.addChild(renderer.renderCall(args, theme, context));
-      if (output) container.addChild(renderer.renderResult(output, { expanded: open }, theme, context));
+      if (output) {
+        const rendered = renderer.renderResult(output, { expanded: open }, theme, context);
+        if (open && rendered) container.addChild(rendered);
+      }
       for (const image of images(output?.content, args?.path || `${name} result`)) container.addChild(image);
       this.revision++;
       return true;
     } };
+  }
+  function thinkingCard(id, text, isStreaming) {
+    const open = toggled.get(id) ?? expanded;
+    const container = new Container();
+    const header = open
+      ? `${theme.fg("muted", "▾ Thinking")}  ${theme.fg("accent", "▴")}`
+      : `${theme.fg("muted", thinkingSummary(text, isStreaming))}  ${theme.fg("accent", "▾")}`;
+    container.addChild(line(header));
+    if (open) container.addChild(line(theme.fg("muted", sanitizeToolText(text))));
+    return { component: container, id, kind: "thinking" };
   }
   function content(history) {
     const cache = history ? historyCache : liveCache;
@@ -82,20 +135,21 @@ export function createChatView({ components, theme, markdownTheme, requestRender
             const result = results.get(block.id);
             return { result, slot: result ? undefined : toolSlots.get(block.id), partial: !result };
           }));
-        } else if (block.type === "text" && block.text) add(`${key}:${index}:text`, JSON.stringify([block.text, isStreaming]), () => ({ component: markdown(block.text, isStreaming) }),
+        } else if (block.type === "text" && block.text) add(`${key}:${index}:text`, JSON.stringify([block.text, isStreaming]), () => ({ component: markdown(block.text, isStreaming), kind: "assistant" }),
           component => component.setText(enhanceMarkdown(block.text, { isStreaming })));
-        else if (block.type === "thinking" && block.thinking) add(`${key}:${index}:thinking`, block.thinking,
-          () => ({ component: line(theme.fg("muted", `Thinking: ${sanitizeToolText(block.thinking)}`)) }),
-          component => component.setText(theme.fg("muted", `Thinking: ${sanitizeToolText(block.thinking)}`)));
-        else if (block.type === "image") add(`${key}:${index}:image`, JSON.stringify(block),
-          () => ({ component: createImageView({ components, theme, block }) }));
+        else if (block.type === "thinking" && block.thinking) {
+          const id = `thinking:${key}:${index}`;
+          const open = toggled.get(id) ?? expanded;
+          add(id, JSON.stringify([block.thinking, isStreaming, open]), () => thinkingCard(id, block.thinking, isStreaming));
+        } else if (block.type === "image") add(`${key}:${index}:image`, JSON.stringify(block),
+          () => ({ component: createImageView({ components, theme, block }), kind: "assistant" }));
       }
       if (message.stopReason === "error" || message.errorMessage) add(`${key}:error`, message.errorMessage,
-        () => ({ component: line(theme.fg("error", sanitizeLine(message.errorMessage || "Model request failed"))) }));
+        () => ({ component: line(theme.fg("error", sanitizeLine(message.errorMessage || "Model request failed"))), kind: "meta" }));
     };
     if (history) for (const entry of view.entries) {
       if (entry.kind === "pi.compaction") {
-        add(`compaction:${entry.id}`, "compacted", () => ({ component: line(theme.fg("muted", "Context compacted")) }));
+        add(`compaction:${entry.id}`, "compacted", () => ({ component: line(theme.fg("muted", "── Context compacted ──")), kind: "meta" }));
         continue;
       }
       if (!["pi.user", "pi.assistant"].includes(entry.kind)) continue;
@@ -106,7 +160,7 @@ export function createChatView({ components, theme, markdownTheme, requestRender
         const id = `user:${entry.id}`;
         const open = toggled.get(id) ?? expanded;
         add(id, JSON.stringify([message.content, open, toggled.get(`monitor:${entry.id}`)]), () => {
-          if (isRuntimeTaskContinuation(text)) return { component: line(theme.fg("muted", "↻ Continuing authorized task · internal runtime")) };
+          if (isRuntimeTaskContinuation(text)) return { component: line(theme.fg("muted", "↻ Continuing authorized task · internal runtime")), kind: "meta" };
           if (text.startsWith("A compute monitor event requires attention.")) {
             const fields = Object.fromEntries(text.split("\n").slice(1).flatMap(row => {
               const match = /^(event_id|job_id|state|reason|error_class)=(.*)$/u.exec(row);
@@ -117,44 +171,53 @@ export function createChatView({ components, theme, markdownTheme, requestRender
           const skill = /<skill[^>]*name="([^"]+)"[^>]*>/u.exec(text);
           if (skill) {
             const component = new Container();
-            component.addChild(line(`[skill] ${sanitizeLine(skill[1])} ${open ? "▴" : "▾"}`));
+            component.addChild(line(theme.fg("muted", `[skill] ${sanitizeLine(skill[1])} ${open ? "▴" : "▾"}`)));
             if (open) component.addChild(markdown(text));
-            return { component, id };
+            return { component, id, kind: "tool" };
           }
           const component = new Container();
-          component.addChild(markdown(`**You**\n\n${text}`));
+          if (text.trim()) component.addChild(createUserMessage(text, { theme, wrapTextWithAnsi, visibleWidth, truncateToWidth }));
           for (const image of images(message.content, "Attached image")) component.addChild(image);
-          return { component };
+          return { component, kind: "user" };
         });
       }
     }
     if (!history) {
       if (live.generation?.message) assistant(live.generation.message, "streaming", true);
-      if (!live.run && view.failure) output.push({ component: line(theme.fg("error", `${sanitizeLine(view.failure.summary)}: ${sanitizeLine(view.failure.detail)}`)) });
-      if (live.compactionFailure) output.push({ component: line(theme.fg("error", `Compaction failed: ${sanitizeLine(live.compactionFailure.error || live.compactionFailure.reason)}`)) });
+      if (!live.run && view.failure) output.push({ component: line(theme.fg("error", `${sanitizeLine(view.failure.summary)}: ${sanitizeLine(view.failure.detail)}`)), kind: "meta" });
+      if (live.compactionFailure) output.push({ component: line(theme.fg("error", `Compaction failed: ${sanitizeLine(live.compactionFailure.error || live.compactionFailure.reason)}`)), kind: "meta" });
       for (const item of view.docs["pi.inbox"]?.items || []) {
         if (item.mode === "write") continue;
         const text = messageText(item.content);
-        output.push({ component: line(theme.fg("muted", `[${sanitizeLine(item.mode)}] ${isRuntimeTaskContinuation(text) ? "Continuing authorized task" : sanitizeLine(text)}`)) });
+        output.push({ component: line(theme.fg("muted", `[${sanitizeLine(item.mode)}] ${isRuntimeTaskContinuation(text) ? "Continuing authorized task" : sanitizeLine(text)}`)), kind: "meta" });
       }
     }
     if (history) historyCache = nextCache; else liveCache = nextCache;
     return output;
   }
-  function layout(items, width, offset = 0) {
+  const needsSpacer = (previousKind, currentKind, atTop) => {
+    if (!previousKind) return atTop;
+    const compact = new Set(["tool", "thinking", "meta"]);
+    if (compact.has(previousKind) && compact.has(currentKind)) return false;
+    return true;
+  };
+  function layout(items, width, offset = 0, previousKind = undefined) {
     const lines = [], positions = [];
+    let lastKind = previousKind;
     for (const item of items) {
-      lines.push("");
-      const start = offset + lines.length;
       let cached = layouts.get(item.component);
       if (!cached || cached.width !== width || cached.signature !== item.signature || cached.revision !== item.revision) {
         cached = { width, signature: item.signature, revision: item.revision, lines: item.component.render(width) };
         layouts.set(item.component, cached);
       }
-      for (const line of cached.lines) lines.push(line);
+      if (!cached.lines.length) continue;
+      if (needsSpacer(lastKind, item.kind, offset === 0 && lines.length === 0)) lines.push("");
+      const start = offset + lines.length;
+      for (const renderedLine of cached.lines) lines.push(renderedLine);
       positions.push({ ...item, start, end: offset + lines.length });
+      lastKind = item.kind;
     }
-    return { lines, rows: positions, width };
+    return { lines, rows: positions, width, lastKind };
   }
   return {
     setScrollView(value) { scrollView = value; },
@@ -204,7 +267,7 @@ export function createChatView({ components, theme, markdownTheme, requestRender
       if (historyDirty) { historyItems = content(true); historyDirty = false; historyLayout = undefined; }
       if (liveDirty) { liveItems = content(false); liveDirty = false; }
       if (!historyLayout || historyLayout.width !== width) historyLayout = layout(historyItems, width);
-      const tail = layout(liveItems, width, historyLayout.lines.length);
+      const tail = layout(liveItems, width, historyLayout.lines.length, historyLayout.lastKind);
       rows = [...historyLayout.rows, ...tail.rows];
       renderedWidth = width;
       renderedLines = historyLayout.lines.slice();

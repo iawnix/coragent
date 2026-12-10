@@ -65,37 +65,49 @@ export function createStatusPresentation({ session, theme, truncateToWidth, visi
   const footer = {
     invalidate() {},
     render(width) {
-      const w = Math.max(1, width - 2); const { model, provider, thinking } = modelLabel();
-      const identity = `${provider ? `${provider}/` : ''}${model} · Thinking: ${thinking} · Workspace: ${session.workspaceId}`;
-      const variants = [
-        `${identity} · Session: ${session.sessionId}`,
-        `${identity} · Session: ${session.sessionId.slice(0,8)}…`,
-        `${model} · ${thinking} · ${session.workspaceId} · ${session.sessionId.slice(0,8)}…`,
-        `${model} · ${thinking} · ${session.workspaceId}`,
-      ];
-      const suffix = ` · ${thinking} · ${session.workspaceId}`;
-      const first = variants.find(value => visibleWidth(value) <= w)
-        || `${fit(model, Math.max(1,w-visibleWidth(suffix)))}${suffix}`;
+      if (width <= 0) return [];
+      const w = Math.max(1, width - 2);
+      const { model, thinking } = modelLabel();
+      const thinkingSuffix = thinking && thinking !== 'off' ? ` (${thinking})` : '';
+      const fullLeft = `${session.workspaceId} · ${model}${thinkingSuffix}`;
+      const compactLeft = `${model}${thinkingSuffix}`;
       const { tokens, capacity, budget: inputBudget, pending } = contextState();
       const percent = Number.isFinite(tokens) && capacity > 0 ? tokens / capacity * 100 : null;
-      const icon = ring && percent !== null ? `${['○','◔','◑','◕','●'][Math.min(4, Math.round(percent / 25))]} ` : '';
-      const context = `${icon}Context: ${Number.isFinite(tokens) ? formatTokens(tokens) : pending}/${formatTokens(capacity)}${percent === null ? '' : ` (${percent.toFixed(0)}%)`}`;
-      const budget = Number.isFinite(inputBudget) ? ` · Budget: ${formatTokens(inputBudget)}` : '';
-      const total = formatTokens(usageTotals(view?.docs?.['pi.usage'])?.totalTokens);
-      const second = `${context}${budget} · Total tokens: ${total}`;
-      const short = `${icon}Ctx: ${percent === null ? pending : `${percent.toFixed(0)}%`}${budget} · Tokens: ${total}`;
+      const icon = ring && percent !== null ? `${['○', '◔', '◑', '◕', '●'][Math.min(4, Math.round(percent / 25))]} ` : '';
+      const fullRight = `${icon}${Number.isFinite(tokens) ? formatTokens(tokens) : pending}/${formatTokens(capacity)}${percent === null ? '' : ` (${percent.toFixed(0)}%)`}`;
+      const shortRight = `${icon}${percent === null ? pending : `${percent.toFixed(0)}%`}`;
       const budgetPercent = Number.isFinite(tokens) && inputBudget > 0 ? tokens / inputBudget * 100 : null;
       const pressure = Math.max(percent ?? 0, budgetPercent ?? 0);
-      const color = pressure >= 90 ? 'error' : pressure >= 70 ? 'warning' : 'muted';
-      const lines = [fit(first,w), fit(visibleWidth(second) <= w ? second : short,w)];
-      return lines.map((line, index) => ` ${monochrome ? stripVTControlCharacters(line) : theme.fg(index ? color : 'muted', line)}`);
+      const rightColor = pressure >= 90 ? 'error' : pressure >= 70 ? 'warning' : 'muted';
+      const paint = (color, text) => monochrome ? stripVTControlCharacters(text) : theme.fg(color, text);
+
+      const pickPair = (left, right) => {
+        const lw = visibleWidth(left), rw = visibleWidth(right);
+        return lw + 2 + rw <= w ? { left, right, gap: w - lw - rw } : null;
+      };
+      const pair = pickPair(fullLeft, fullRight)
+        || pickPair(compactLeft, fullRight)
+        || pickPair(fullLeft, shortRight)
+        || pickPair(compactLeft, shortRight);
+      if (pair) {
+        return [` ${paint('muted', pair.left)}${' '.repeat(pair.gap)}${paint(rightColor, pair.right)}`];
+      }
+      const rightWidth = visibleWidth(shortRight);
+      if (rightWidth + 3 <= w) {
+        const leftFit = fit(compactLeft, w - rightWidth - 2);
+        const gap = Math.max(1, w - visibleWidth(leftFit) - rightWidth);
+        return [` ${paint('muted', leftFit)}${' '.repeat(gap)}${paint(rightColor, shortRight)}`];
+      }
+      return [` ${paint(rightColor, fit(shortRight, w))}`];
     },
   };
   const activity = { invalidate() {}, render(width) {
-    const state = activityStatus({monitor,monitorError,sessionId:session.sessionId});
+    if (width <= 0) return [];
+    const state = activityStatus({ monitor, monitorError, sessionId: session.sessionId });
+    if (!state.detail && state.taskState === 'None' && state.running === 0 && state.queued === 0) return [];
     const text = monochrome ? state.text
-      : `${theme.fg('muted','Monitor: ')}${theme.fg(state.color,state.connection)}${theme.fg('muted',state.text.slice(`Monitor: ${state.connection}`.length))}`;
-    return width > 0 ? [truncateToWidth(` ${text}`,width)] : [];
+      : `${theme.fg('muted', 'Monitor: ')}${theme.fg(state.color, state.connection)}${theme.fg('muted', state.text.slice(`Monitor: ${state.connection}`.length))}`;
+    return [truncateToWidth(` ${text}`, width)];
   } };
   return { footer, activity,
     update(value) {

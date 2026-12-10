@@ -82,8 +82,8 @@ function compactToolLine(toolName, args, theme, context = {}, expanded, showTogg
   return `${statusMark(theme, context)} ${theme.fg('toolTitle', theme.bold(safeName))}${detail}${elapsed}${toggle}`;
 }
 
-function textComponent(Text, candidate) {
-  return candidate instanceof Text ? candidate : new Text('', 0, 0);
+function textComponent(Text, candidate, paddingX = 0) {
+  return candidate instanceof Text ? candidate : new Text('', paddingX, 0);
 }
 
 export function createCoRAgentToolRenderers({ Text }, names) {
@@ -92,7 +92,7 @@ export function createCoRAgentToolRenderers({ Text }, names) {
     renderCall(args, theme, context = {}) {
       theme = presentationTheme(theme);
       const state = context.state || {};
-      const component = textComponent(Text, context.lastComponent || state.callComponent);
+      const component = textComponent(Text, context.lastComponent || state.callComponent, 1);
       component.setText(compactToolLine(name, args, theme, context, false, false));
       state.callComponent = component;
       return component;
@@ -110,7 +110,7 @@ export function createCoRAgentToolRenderers({ Text }, names) {
       // The compact title must stay attached to the call component we own;
       // otherwise duration and the collapse arrow are written into an
       // invisible result component and disappear on the next render.
-      const callComponent = textComponent(Text, state.callComponent || context.lastComponent);
+      const callComponent = textComponent(Text, state.callComponent || context.lastComponent, 1);
       const durationMs = Number.isFinite(context.durationMs) ? context.durationMs
         : Number.isFinite(options.durationMs) ? options.durationMs
           : Number.isFinite(result?.durationMs) ? result.durationMs : undefined;
