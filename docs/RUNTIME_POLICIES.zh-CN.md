@@ -17,10 +17,16 @@
 | `CORAGENT_JOB_OBSERVATION_TIMEOUT_SECONDS` | 0 | 0 继承平台命令期限，不再额外套 30 秒；正数限制一批观测 |
 | `CORAGENT_JOB_BACKOFF_MAX_MS` | 300000 | 失败观测的指数退避上限，实际不短于轮询间隔 |
 | `CORAGENT_WORKER_RECOVERY_CONCURRENCY` | 4 | Host 启动时恢复会话的并发数 |
+| `CORAGENT_WORKER_IDLE_HIBERNATE_MS` | 120000 | 空闲/终态 SessionWorker 自动休眠等待时间；0 表示禁用休眠 |
+| `CORAGENT_MAX_ACTIVE_WORKERS` | 16 | 在线 SessionWorker 软上限；达上限时优先按 LRU 休眠空闲 Worker，全忙时对后台唤醒返回 `busy` 背压（0 表示不限制） |
 | `CORAGENT_WORKER_RESTART_MAX_ATTEMPTS` | 0 | 0 持续重试；正数明确限制恢复尝试次数 |
 | `CORAGENT_WORKER_RESTART_MAX_DELAY_MS` | 60000 | 从 250 ms 开始指数退避，稳定运行 60 秒重置计数 |
 | `CORAGENT_WORKER_REQUEST_TIMEOUT_MS` | 60000 | Host 等待 Worker RPC 的期限 |
 | `CORAGENT_WORKER_STARTUP_TIMEOUT_MS` | 60000 | 单次 Worker 启动期限 |
+| `CORAGENT_BRIDGE_IDLE_MS` | 120000 | 空闲 Python 运行时桥接进程回收时间；0 表示禁用回收 |
+| `CORAGENT_MAX_CONCURRENT_MODEL_TURNS` | 4 | Host 级跨会话并发模型 HTTP 请求上限；0 表示不限制 |
+| `CORAGENT_PROVIDER_COOLDOWN_BASE_MS` | 5000 | 遇到瞬态限流/过载后按 Provider 共享冷却的起始退避 |
+| `CORAGENT_PROVIDER_COOLDOWN_MAX_MS` | 120000 | 按 Provider 共享冷却退避上限 |
 | `CORAGENT_MCP_CONNECT_TIMEOUT_MS` | 15000 | MCP 连接和工具发现期限 |
 | `CORAGENT_MCP_CALL_TIMEOUT_MS` | 60000 | MCP 调用等待期限 |
 
@@ -57,6 +63,7 @@ Worker 自动恢复只重新打开现有会话，不创建替代任务；不会�
 | --- | --- | --- |
 | `CORAGENT_MCP_RECONNECT_DELAY_MS` | 1000 | 连接失败后再次连接的最短间隔；0 表示允许立即重连 |
 | `CORAGENT_PLUGIN_RESOLVER_TIMEOUT_MS` | 30000 | 常驻 Python 解析器单次请求期限 |
+| `CORAGENT_PLUGIN_RESOLVER_IDLE_MS` | 30000 | 空闲 Python 解析器自动回收时间；0 表示禁用回收 |
 | `CORAGENT_PLUGIN_VERIFY_TTL_MS` | 60000 | 不可变版本校验复用的最长时间；0 表示每次重新计算摘要 |
 | `CORAGENT_PLUGIN_INLINE_MAX_BYTES` | 65536 | 插件结果内联阈值，最小 4096 字节 |
 | `CORAGENT_PLUGIN_TRANSPORT_MAX_BYTES` | 67108864 | Process/MCP 传输及序列化结果上限 |
@@ -68,7 +75,7 @@ Artifact ID、摘要、大小、有界预览和 `artifact_read` 参数。按 `ne
 嵌套 Core 调用回执同样适用。执行后存储失败不代表动作未执行，也不允许自动重放。
 Durable 是受信任的进程内代码；返回值限制无法约束插件内部的内存分配。
 
-解析器常驻至 Worker 退出。不可变安装版本每次调用仍检查目录、文件的设备号、
+解析器在突发调用间保持热态，空闲超过 `CORAGENT_PLUGIN_RESOLVER_IDLE_MS` 后自动退出并按需重建。不可变安装版本每次调用仍检查目录、文件的设备号、
 inode、mode、大小、mtime、ctime，拒绝符号链接；元数据变化或 TTL 到期时重算摘要。
 开发目录始终完整校验。因此消除的是重复 Python 冷启和文件内容哈希，目录遍历仍保留。
 

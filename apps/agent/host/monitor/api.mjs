@@ -7,6 +7,23 @@ import { validateId } from "../validation.mjs";
 /** Monitor state and control receipts belong exclusively to the SessionWorker. */
 export function createHostMonitor({ sessionBackend, workspace, stateRoot }) {
   return async function handle(method, params) {
+    if (method === "monitor/overview-batch") {
+      if (Object.keys(params).some(key => key !== "workspace_ids")) {
+        throw protocolError("invalid_params", "Unsupported Monitor parameter");
+      }
+      if (params.workspace_ids !== undefined) {
+        if (!Array.isArray(params.workspace_ids)) {
+          throw protocolError("invalid_params", "workspace_ids must be an array");
+        }
+        for (const id of params.workspace_ids) validateId(id, "workspace_id");
+      }
+      const [batch, worker, supervisor] = await Promise.all([
+        sessionBackend.overviewBatch({ workspaceIds: params.workspace_ids }),
+        readHealth(join(stateRoot, "job-manager-health.json")),
+        readHealth(join(stateRoot, "job-manager-supervisor.json")),
+      ]);
+      return { ...batch, host_worker_health: worker, supervisor_health: supervisor };
+    }
     await workspace(params.workspace_id);
     validateId(params.session_id, "session_id");
     const allowed = new Set(["workspace_id", "session_id"]);

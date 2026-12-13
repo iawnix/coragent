@@ -294,7 +294,11 @@ export function createHostSessions({ sessionBackend, workspace, deduplicate, cli
     }
     throw protocolError("method_not_found", `Unsupported Host method: ${method}`);
   }
-  return { handle, onClientClose };
+  return {
+    handle,
+    onClientClose,
+    hasActiveSubscribers: sessionKey => eventConsumers.has(sessionKey) || hasEventSubscribers(sessionKey),
+  };
 }
 
 function sanitizeSnapshot(snapshot) {

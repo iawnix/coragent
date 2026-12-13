@@ -1,15 +1,32 @@
 import { spawn } from 'node:child_process';
 import { integerPolicy } from '../platform/runtime-policy.mjs';
 
-let service, sequence = 0;
+let service, sequence = 0, idleTimer;
 const pending = new Map();
 const reference = (child, active) => {
   for (const handle of [child, child.stdin, child.stdout, child.stderr]) handle?.[active ? 'ref' : 'unref']?.();
 };
+function clearIdleTimer() {
+  if (!idleTimer) return;
+  clearTimeout(idleTimer);
+  idleTimer = undefined;
+}
+function scheduleIdleTermination(current) {
+  clearIdleTimer();
+  const idleMs = integerPolicy(process.env, 'CORAGENT_PLUGIN_RESOLVER_IDLE_MS', 30_000, 0);
+  if (idleMs <= 0 || current.stopped) return;
+  idleTimer = setTimeout(() => {
+    idleTimer = undefined;
+    if (service === current && ![...pending.values()].some(request => request.service === current)) {
+      terminate(current, new Error('Plugin resolver idle'));
+    }
+  }, idleMs);
+  idleTimer.unref();
+}
 function terminate(current, cause) {
   if (current.stopped) return;
   current.stopped = true;
-  if (service === current) service = undefined;
+  if (service === current) { clearIdleTimer(); service = undefined; }
   for (const [id, request] of pending) if (request.service === current) {
     clearTimeout(request.timer); pending.delete(id); request.reject(cause);
   }
@@ -45,7 +62,10 @@ function start(python) {
         request.reject(new Error(String(response.error || 'Plugin resolver failed')));
       } else request.resolve(response.result);
     }
-    if (![...pending.values()].some(request => request.service === current)) reference(child, false);
+    if (![...pending.values()].some(request => request.service === current)) {
+      reference(child, false);
+      scheduleIdleTermination(current);
+    }
   });
   child.stderr.on('data', () => {}); // Do not copy credentials or arbitrary diagnostics into model context.
   child.stdin.on('error', cause => terminate(current, cause));
@@ -79,6 +99,7 @@ export function requestResolver(request) {
   }
   if (service && service.python !== python) terminate(service, new Error('Plugin resolver interpreter changed'));
   const current = service ??= start(python);
+  clearIdleTimer();
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => terminate(current, new Error('Plugin resolver timed out')), timeout);
     pending.set(id, { service: current, timer, resolve, reject });

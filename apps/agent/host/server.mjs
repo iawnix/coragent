@@ -72,6 +72,7 @@ export async function startCoRAgentHost(options) {
   const runMonitor = createHostMonitor({ sessionBackend, workspace, stateRoot });
 
   const sessions = createHostSessions({ sessionBackend, workspace, deduplicate, clients, epoch, jobToken });
+  sessionBackend.setSubscriberCheck?.(sessions.hasActiveSubscribers);
 
   async function handle(client, method, params) {
     if (!params || typeof params !== "object" || Array.isArray(params)) throw protocolError("invalid_params", "params must be an object");
@@ -95,7 +96,7 @@ export async function startCoRAgentHost(options) {
     }
     if (MONITOR_METHODS.includes(method)) {
       const result = await runMonitor(method, params);
-      client.monitorWorkspaces.add(params.workspace_id);
+      if (params.workspace_id) client.monitorWorkspaces.add(params.workspace_id);
       return result;
     }
     throw protocolError("method_not_found", `Unsupported Host method: ${method}`);

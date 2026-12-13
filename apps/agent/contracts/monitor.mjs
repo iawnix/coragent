@@ -4,10 +4,14 @@ export const JOB_EVENT_IDS_LIMIT = limits.max_event_ids;
 
 /** Canonical Monitor methods shared by Host transports and clients. */
 export const MONITOR_METHODS = Object.freeze([
-  "monitor/overview", "monitor/tasks", "monitor/task/read", "monitor/task/pause",
+  "monitor/overview", "monitor/overview-batch", "monitor/tasks", "monitor/task/read", "monitor/task/pause",
   "monitor/task/resume", "monitor/task/cancel", "monitor/jobs", "monitor/job/read",
   "monitor/job/cancel", "monitor/runs", "monitor/run/read", "monitor/health",
 ]);
+
+export const SESSION_MONITOR_METHODS = Object.freeze(
+  MONITOR_METHODS.filter(method => method !== "monitor/overview-batch"),
+);
 
 export const MONITOR_MUTATIONS = Object.freeze([
   "monitor/task/pause", "monitor/task/resume", "monitor/task/cancel", "monitor/job/cancel",

@@ -3,6 +3,7 @@ import { codingExecutionContext } from "../tasks/execution-plan.mjs";
 import { loadPi } from "./source.mjs";
 import { createContextManager, contextPolicy, contextInputBudget } from "../context/manager.mjs";
 import { createCacheDiagnostics, cacheDiagnosticWriter } from "../context/cache-diagnostics.mjs";
+import { wrapModelRuntimeWithGate } from "./model-gate.mjs";
 import { requestCaptureWriter } from "../context/request-capture.mjs";
 import { recordUserSources } from "../tools/user-sources.mjs";
 import { createInputAdmission, createInputService, bindUserInputConversation, INPUT_ADMISSION_SERVICE_ID } from "./admission/input.mjs";
@@ -264,8 +265,9 @@ export async function createCoRAgentHarness(databasePath, options) {
     }));
     // Install plugin extensions after host admission hooks so plugins can never preempt Core policy.
     for (const extension of pluginRuntime.extensions) registry.install(defineExtension(extension));
+    const gatedModels = options.modelGate ? wrapModelRuntimeWithGate(modelRuntime, options.modelGate) : modelRuntime;
     harness = await Harness.open(await openNodeSqliteStorage(databasePath), {
-      models: cacheDiagnostics ? cacheDiagnostics.wrap(modelRuntime) : modelRuntime,
+      models: cacheDiagnostics ? cacheDiagnostics.wrap(gatedModels) : gatedModels,
       registry,
       settings: harnessSettings,
       env: executionEnvs.env,

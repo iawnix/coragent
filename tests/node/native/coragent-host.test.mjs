@@ -482,4 +482,23 @@ test("Monitor forwards queries without input admission and propagates authoritat
   assert.deepEqual(result.host_worker_health, health);
   assert.equal(result.supervisor_health, null);
   assert.deepEqual(result.task_controller, { ready: true });
+
+  // monitor/overview-batch validates optional workspace_ids and returns host health without per-session scope.
+  let batchArgs = null;
+  backend.overviewBatch = async (args) => {
+    batchArgs = args;
+    return {
+      schema_version: "coragent-monitor-batch/1",
+      workspaces: [{ workspace_id: TARGET.workspace_id, label: TARGET.workspace_id, sessions: [] }],
+      workers: { online: 0, hibernated: 1, total: 1 },
+      model_gate: { max_concurrent: 4, in_flight: 0, queued: 0, providers: {} },
+    };
+  };
+  await assert.rejects(client.request("monitor/overview-batch", { workspace_ids: "not-array" }), { code: "invalid_params" });
+  await assert.rejects(client.request("monitor/overview-batch", { extra: true }), { code: "invalid_params" });
+  const batch = await client.request("monitor/overview-batch", { workspace_ids: [TARGET.workspace_id] });
+  assert.deepEqual(batchArgs, { workspaceIds: [TARGET.workspace_id] });
+  assert.equal(batch.schema_version, "coragent-monitor-batch/1");
+  assert.deepEqual(batch.host_worker_health, health);
+  assert.equal(batch.workers.hibernated, 1);
 });

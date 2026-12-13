@@ -31,6 +31,7 @@ export interface PythonRuntimeBridgeOptions {
   readonly env?: NodeJS.ProcessEnv;
   /** Execution defaults to null; local queries default to 30000 milliseconds. */
   readonly timeout_ms?: number | null;
+  readonly idle_ms?: number;
   readonly max_pending?: number;
   readonly coalesce?: boolean;
 }

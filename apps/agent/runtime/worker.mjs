@@ -12,11 +12,27 @@ import { closePluginResolver } from '../resources/plugin-resolver.mjs';
 if (!process.send) throw new Error("Session worker requires a supervised IPC channel");
 process.umask(0o077);
 let messageScope, runtime, context, watch, release, startup, closing, viewTimer, latestView;
+let hostRequestId = 0;
+const hostRequests = new Map();
 const viewStream = createViewStream();
 const send = value => new Promise((resolve, reject) => {
   if (!process.connected) { resolve(); return; }
   process.send(value, error => error ? reject(error) : resolve());
 });
+function hostRequest(method, params = {}) {
+  if (!process.connected || closing) return Promise.reject(Object.assign(new Error("Host IPC channel is unavailable"), { code: "host_unavailable" }));
+  return new Promise((resolve, reject) => {
+    const id = ++hostRequestId;
+    hostRequests.set(id, { resolve, reject });
+    void send({ type: "host_request", id, method, params }).catch(error => {
+      if (hostRequests.delete(id)) reject(error);
+    });
+  });
+}
+const modelGate = {
+  acquire: params => hostRequest("model_gate/acquire", params),
+  release: params => hostRequest("model_gate/release", params),
+};
 
 
 async function open({ metadata, model }) {
@@ -36,7 +52,7 @@ async function open({ metadata, model }) {
       import("./setup.mjs"), import("@earendil-works/chord/context"),
     ]);
     context = BACKGROUND_CONTEXT;
-    runtime = await createCoRAgentHarness(databasePath, { metadata, extensions, provider: model?.provider, model: model?.id });
+    runtime = await createCoRAgentHarness(databasePath, { metadata, extensions, provider: model?.provider, model: model?.id, modelGate });
     watch = await runtime.conversation.watch(context);
     latestView = watch.value;
     watch.start(async value => {
@@ -57,6 +73,10 @@ async function open({ metadata, model }) {
 async function close() {
   if (closing) return closing;
   closing = (async () => {
+    for (const waiting of hostRequests.values()) {
+      waiting.reject(Object.assign(new Error("Worker is closing"), { code: "worker_closing" }));
+    }
+    hostRequests.clear();
     await startup?.catch(() => {});
     clearTimeout(viewTimer);
     await watch?.stop();
@@ -125,6 +145,14 @@ async function handle(method, params) {
 }
 
 process.on("message", message => {
+  if (message?.type === "host_response") {
+    const waiting = hostRequests.get(message.id);
+    if (!waiting) return;
+    hostRequests.delete(message.id);
+    if (message.error) waiting.reject(Object.assign(new Error(message.error.message), { code: message.error.code }));
+    else waiting.resolve(message.result);
+    return;
+  }
   if (!message || !Number.isSafeInteger(message.id) || typeof message.method !== "string") return;
   void (async () => {
     try { await send({ id: message.id, result: await handle(message.method, message.params ?? {}) }); }

@@ -18,14 +18,21 @@ regenerate the service configuration and restart it. Millisecond values are limi
 | `CORAGENT_JOB_OBSERVATION_TIMEOUT_SECONDS` | 0 | Inherit platform command timeouts; positive values bound a batch |
 | `CORAGENT_JOB_BACKOFF_MAX_MS` | 300000 | Error backoff ceiling, never shorter than poll interval |
 | `CORAGENT_WORKER_RECOVERY_CONCURRENCY` | 4 | Session recovery capacity at Host startup |
+| `CORAGENT_WORKER_IDLE_HIBERNATE_MS` | 120000 | Idle/terminal SessionWorker hibernation delay; 0 disables hibernation |
+| `CORAGENT_MAX_ACTIVE_WORKERS` | 16 | Soft cap on live SessionWorkers; evicts idle LRU workers and applies `busy` backpressure to background wakes when full (0 disables) |
 | `CORAGENT_WORKER_RESTART_MAX_ATTEMPTS` | 0 | Unlimited retry by default; positive values explicitly bound retries |
 | `CORAGENT_WORKER_RESTART_MAX_DELAY_MS` | 60000 | Exponential delay from 250 ms; 60 stable seconds reset attempts |
 | `CORAGENT_WORKER_REQUEST_TIMEOUT_MS` | 60000 | Host wait for Worker RPC |
 | `CORAGENT_WORKER_STARTUP_TIMEOUT_MS` | 60000 | One Worker startup attempt |
+| `CORAGENT_BRIDGE_IDLE_MS` | 120000 | Idle Python runtime bridge eviction delay; 0 disables eviction |
+| `CORAGENT_MAX_CONCURRENT_MODEL_TURNS` | 4 | Host-wide concurrent model HTTP requests across sessions; 0 disables limit |
+| `CORAGENT_PROVIDER_COOLDOWN_BASE_MS` | 5000 | Initial shared provider cooldown after transient rate-limit/overload errors |
+| `CORAGENT_PROVIDER_COOLDOWN_MAX_MS` | 120000 | Maximum shared provider cooldown backoff |
 | `CORAGENT_MCP_CONNECT_TIMEOUT_MS` | 15000 | MCP connection and tool discovery |
 | `CORAGENT_MCP_CALL_TIMEOUT_MS` | 60000 | MCP tool call wait |
 | `CORAGENT_MCP_RECONNECT_DELAY_MS` | 1000 | Delay after connection failure; 0 permits immediate reconnect |
 | `CORAGENT_PLUGIN_RESOLVER_TIMEOUT_MS` | 30000 | Persistent Python resolver request deadline |
+| `CORAGENT_PLUGIN_RESOLVER_IDLE_MS` | 30000 | Idle Python resolver eviction delay; 0 disables eviction |
 | `CORAGENT_PLUGIN_VERIFY_TTL_MS` | 60000 | Maximum reuse age for verified immutable revisions; 0 forces rehash |
 | `CORAGENT_PLUGIN_INLINE_MAX_BYTES` | 65536 | Inline plugin result threshold; minimum 4096 |
 | `CORAGENT_PLUGIN_TRANSPORT_MAX_BYTES` | 67108864 | Process/MCP transport and serialized result ceiling |
@@ -73,7 +80,8 @@ This also covers oversized errors and nested Core call receipts. A failure to st
 result after executing a write never authorizes replay. Durable plugins are trusted
 in-process code: the host bounds their returned value, not allocations inside them.
 
-The resolver stays alive until Worker shutdown. Every immutable-revision invocation
+The resolver stays warm across bursts and exits after `CORAGENT_PLUGIN_RESOLVER_IDLE_MS`
+of inactivity, respawning on demand. Every immutable-revision invocation
 checks directory and file metadata (device, inode, mode, size, mtime and ctime),
 rejects symlinks, and rehashes when metadata changes or the TTL expires. Development
 sources always receive full verification. This avoids repeated Python startup and

@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
 import { require_workspace_id } from "../contracts/workspace-id.mjs";
+import { integerPolicy } from "../platform/runtime-policy.mjs";
 import { KERNEL_BRIDGE_PORT_VERSION, KernelBridgeError, require_method } from "./ports.mjs";
 import { create_jsonl_subprocess_transport } from "./transport.mjs";
 import { setTimeout as delay } from "node:timers/promises";
@@ -95,20 +96,45 @@ export function create_runtime_bridge({ workspace_root, workspace_id, transport 
 
 /** Execution waits for its receipt. Scheduler, command and transfer deadlines
  * belong to the operation; a generic 30s timer cannot safely end a write. */
-export function create_python_runtime_bridge({ workspace_root, workspace_id, timeout_ms = null, ...transport_options } = {}) {
+export function create_python_runtime_bridge({
+  workspace_root,
+  workspace_id,
+  timeout_ms = null,
+  idle_ms = integerPolicy(process.env, "CORAGENT_BRIDGE_IDLE_MS", 120_000, 0),
+  ...transport_options
+} = {}) {
   const spawn = () => create_jsonl_subprocess_transport({ ...transport_options, timeout_ms });
-  let transport = spawn(), stopped = false, recovering = null, attempts = 0;
+  let transport = null, hibernated = true, stopped = false, recovering = null, attempts = 0, inFlight = 0, idleTimer;
+  const clearIdleTimer = () => {
+    if (!idleTimer) return;
+    clearTimeout(idleTimer);
+    idleTimer = undefined;
+  };
+  const scheduleIdleClose = () => {
+    clearIdleTimer();
+    if (stopped || hibernated || inFlight > 0 || !transport || transport.isClosed() || idle_ms <= 0) return;
+    idleTimer = setTimeout(() => {
+      idleTimer = undefined;
+      if (!stopped && !hibernated && inFlight === 0 && transport && !transport.isClosed()) {
+        const target = transport;
+        transport = null;
+        hibernated = true;
+        void target.close().catch(() => {});
+      }
+    }, idle_ms);
+    idleTimer.unref();
+  };
   // Recovery is explicit at runtime boundaries, never a replay of a failed
   // request. A session gets two replacement attempts, even if it stays broken.
   async function ensureReady() {
     if (stopped) throw new KernelBridgeError("Python runtime is stopped", { code: "transport_closed" });
     if (recovering) return recovering;
-    if (!transport.isClosed()) return;
+    if (hibernated || (transport && !transport.isClosed())) return;
     recovering = (async () => {
       let cause;
       while (attempts < 2 && !stopped) {
         attempts += 1;
-        await transport.close();
+        await transport?.close();
         await delay(attempts * 250);
         if (stopped) break;
         transport = spawn();
@@ -122,7 +148,10 @@ export function create_python_runtime_bridge({ workspace_root, workspace_id, tim
               timer.unref?.();
             }),
           ]);
-          if (!transport.isClosed() && !stopped) return;
+          if (!transport.isClosed() && !stopped) {
+            scheduleIdleClose();
+            return;
+          }
         } catch (error) { cause = error; }
         finally { clearTimeout(timer); }
         await transport.close();
@@ -136,10 +165,21 @@ export function create_python_runtime_bridge({ workspace_root, workspace_id, tim
     finally { recovering = null; }
   }
   const bridge = create_runtime_bridge({ workspace_root, workspace_id, transport: {
-    request: (method, payload) => transport.request(method, payload),
+    async request(method, payload) {
+      if (stopped) throw new KernelBridgeError("Python runtime transport is closed", { code: "transport_closed" });
+      clearIdleTimer();
+      if (hibernated) {
+        hibernated = false;
+        transport = spawn();
+      }
+      inFlight += 1;
+      try { return await transport.request(method, payload); }
+      finally { inFlight -= 1; scheduleIdleClose(); }
+    },
     async close() {
       stopped = true;
-      await transport.close();
+      clearIdleTimer();
+      await transport?.close();
       await recovering?.catch(() => {});
     },
   } });

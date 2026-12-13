@@ -26,7 +26,7 @@ export function appendWorkerDiagnostic(diagnosticFile, chunk) {
 }
 
 /** One supervised process and one in-flight startup per durable session. */
-export function startSessionWorker({ sourceRoot, packageRoot, metadata, producerToken, model, onView, onExit }) {
+export function startSessionWorker({ sourceRoot, packageRoot, metadata, producerToken, model, onView, onExit, onHostRequest }) {
   const requestTimeout = integerPolicy(process.env, "CORAGENT_WORKER_REQUEST_TIMEOUT_MS", 60_000);
   const startupTimeout = integerPolicy(process.env, "CORAGENT_WORKER_STARTUP_TIMEOUT_MS", 60_000);
   const pending = new Map();
@@ -71,6 +71,17 @@ export function startSessionWorker({ sourceRoot, packageRoot, metadata, producer
     if (message.type === "view") {
       try { const view = viewReplica.apply(message.frame); if (view) onView(view); }
       catch (cause) { fail(cause); child.kill("SIGTERM"); }
+      return;
+    }
+    if (message.type === "host_request" && onHostRequest) {
+      void Promise.resolve().then(() => onHostRequest(message.method, message.params ?? {})).then(
+        result => { if (!exited && child.connected) child.send({ type: "host_response", id: message.id, result }); },
+        cause => {
+          if (!exited && child.connected) {
+            child.send({ type: "host_response", id: message.id, error: { code: cause?.code || "host_request_failed", message: cause?.message || String(cause) } });
+          }
+        },
+      );
       return;
     }
     const waiting = pending.get(message.id);

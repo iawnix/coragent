@@ -125,3 +125,126 @@ test("an empty active workspace catalog does not recover archived sessions", asy
   });
   assert.deepEqual(result, { state: "ready", recovered: 0, failures: [] });
 });
+
+test("idle SessionWorker hibernates cleanly, overviewBatch reads cached summary without waking, and readSession wakes on demand", async t => {
+  const { mkdtemp, mkdir, rm } = await import("node:fs/promises");
+  const { join } = await import("node:path");
+  const { TEST_ROOT, pinnedPiSource } = await import("./test-environment.mjs");
+  const { create_workspace_initializer } = await import("../../../apps/agent/host/workspace.mjs");
+  const { createCoRAgentHarnessBackend } = await import("../../../apps/agent/runtime/backend.mjs");
+
+  const root = await mkdtemp(join(TEST_ROOT, "hibernate-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const workspaceRoot = join(root, "workspaces");
+  const workspaceDir = join(workspaceRoot, "ws_alpha");
+  const serverDir = join(root, "server");
+  const sessionDir = join(root, "sessions");
+  const stateRoot = join(root, "state");
+  await mkdir(serverDir, { recursive: true, mode: 0o700 });
+  await mkdir(sessionDir, { recursive: true, mode: 0o700 });
+  await mkdir(stateRoot, { recursive: true, mode: 0o700 });
+  const init = create_workspace_initializer();
+  await init.initialize_workspace({ workspace_root: workspaceDir, workspace_id: "ws_alpha", workspace_mode: "research" });
+  await init.admit_workspace(workspaceDir);
+
+  const backend = await createCoRAgentHarnessBackend({
+    sourceRoot: pinnedPiSource(),
+    packageRoot: process.cwd(),
+    workspaceRoot,
+    serverDirectory: serverDir,
+    sessionDir,
+    stateRoot,
+    idleHibernateMs: 60_000,
+  });
+  try {
+    const created = await backend.createSession({ workspace_id: "ws_alpha" });
+    const sessionId = created.session.session_id;
+    assert.equal(created.session.online, true);
+
+    // Force an idle sweep; empty session with no subscribers hibernates cleanly.
+    const count = await backend.hibernateIdleWorkers({ force: true });
+    assert.equal(count, 1);
+
+    // overviewBatch serves the cached overview WITHOUT waking the hibernated worker.
+    const batch = await backend.overviewBatch();
+    assert.equal(batch.workers.online, 0);
+    assert.equal(batch.workers.hibernated, 1);
+    assert.equal(batch.workspaces.length, 1);
+    assert.equal(batch.workspaces[0].sessions[0].session_id, sessionId);
+    assert.equal(batch.workspaces[0].sessions[0].online, false);
+    assert.equal(batch.workspaces[0].sessions[0].hibernated, true);
+    assert.equal(batch.workspaces[0].sessions[0].overview.workspace_id, "ws_alpha");
+    assert.equal(batch.model_gate.in_flight, 0);
+
+    // On-demand access wakes the SessionWorker transparently.
+    const woken = await backend.readSession("ws_alpha", sessionId);
+    assert.equal(woken.session.online, true);
+    const afterBatch = await backend.overviewBatch({ workspaceIds: ["ws_alpha"] });
+    assert.equal(afterBatch.workers.online, 1);
+    assert.equal(afterBatch.workers.hibernated, 0);
+  } finally {
+    await backend.close();
+  }
+});
+
+test("maxActiveWorkers evicts idle LRU worker and applies busy backpressure to background wakes when full", async t => {
+  const { mkdtemp, mkdir, rm } = await import("node:fs/promises");
+  const { join } = await import("node:path");
+  const { TEST_ROOT, pinnedPiSource } = await import("./test-environment.mjs");
+  const { create_workspace_initializer } = await import("../../../apps/agent/host/workspace.mjs");
+  const { createCoRAgentHarnessBackend } = await import("../../../apps/agent/runtime/backend.mjs");
+
+  const root = await mkdtemp(join(TEST_ROOT, "worker-cap-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const workspaceRoot = join(root, "workspaces");
+  const workspaceDir = join(workspaceRoot, "ws_cap");
+  const serverDir = join(root, "server");
+  const sessionDir = join(root, "sessions");
+  const stateRoot = join(root, "state");
+  await mkdir(serverDir, { recursive: true, mode: 0o700 });
+  await mkdir(sessionDir, { recursive: true, mode: 0o700 });
+  await mkdir(stateRoot, { recursive: true, mode: 0o700 });
+  const init = create_workspace_initializer();
+  await init.initialize_workspace({ workspace_root: workspaceDir, workspace_id: "ws_cap", workspace_mode: "research" });
+  await init.admit_workspace(workspaceDir);
+
+  const subscribed = new Set();
+  const backend = await createCoRAgentHarnessBackend({
+    sourceRoot: pinnedPiSource(),
+    packageRoot: process.cwd(),
+    workspaceRoot,
+    serverDirectory: serverDir,
+    sessionDir,
+    stateRoot,
+    idleHibernateMs: 60_000,
+    maxActiveWorkers: 1,
+  });
+  backend.setSubscriberCheck(key => subscribed.has(key));
+  try {
+    const first = await backend.createSession({ workspace_id: "ws_cap" });
+    const s1 = first.session.session_id;
+    // Opening a second session when maxActiveWorkers=1 evicts idle s1 automatically.
+    const second = await backend.createSession({ workspace_id: "ws_cap" });
+    const s2 = second.session.session_id;
+    const batch = await backend.overviewBatch();
+    assert.equal(batch.workers.max_active, 1);
+    assert.equal(batch.workers.online, 1);
+    assert.equal(batch.workers.hibernated, 1);
+
+    // Pin s2 as actively subscribed so it cannot be evicted; a background wake for hibernated s1 gets busy backpressure.
+    subscribed.add(`ws_cap/${s2}`);
+    const wake = await backend.sendInput({
+      workspace_id: "ws_cap",
+      session_id: s1,
+      client_message_id: "wake-backpressure-1",
+      source: "job_manager",
+      mode: "next_run",
+      event_ids: ["event_1"],
+    });
+    assert.equal(wake.accepted, false);
+    assert.equal(wake.error.code, "busy");
+    assert.equal((await backend.overviewBatch()).workers.online, 1);
+  } finally {
+    await backend.close();
+  }
+});

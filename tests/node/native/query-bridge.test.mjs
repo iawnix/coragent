@@ -212,3 +212,30 @@ for await (const line of createInterface({input:process.stdin})) {
   await assert.rejects(recovering, { code: 'transport_closed' });
   await closed;
 });
+
+test('idle bridge evicts its Python subprocess cleanly and respawns without consuming crash recovery budget', async t => {
+  const { root, options } = await fixture(t);
+  await writeFile(options.args[0], `
+import { createInterface } from 'node:readline';
+import { appendFileSync } from 'node:fs';
+appendFileSync('starts', 'start\\n');
+for await (const line of createInterface({input:process.stdin})) {
+  const {id}=JSON.parse(line);
+  console.log(JSON.stringify({id,ok:true,result:{ok:true}}));
+}
+`);
+  const bridge = create_python_runtime_bridge({ ...options, idle_ms: 40 });
+  try {
+    // Lazy startup: no process spawned until first request.
+    assert.equal(existsSync(join(root, 'starts')), false);
+    assert.deepEqual(await bridge.execute_command('job_list'), { ok: true });
+    assert.equal(await readFile(join(root, 'starts'), 'utf8'), 'start\n');
+
+    // Wait past idle_ms so bridge hibernates cleanly; ensureReady is a no-op and next request respawns.
+    await delay(90);
+    await bridge.ensureReady();
+    assert.equal(await readFile(join(root, 'starts'), 'utf8'), 'start\n');
+    assert.deepEqual(await bridge.execute_command('job_list'), { ok: true });
+    assert.equal(await readFile(join(root, 'starts'), 'utf8'), 'start\nstart\n');
+  } finally { await bridge.close(); }
+});
