@@ -142,6 +142,16 @@ provision compute environments or start remote services.
 
 Restart the Host after changing model or notification configuration. Rerun the
 installer to apply service settings such as service scope or Web listen addresses.
+Python backend connections are checked before model requests and automatic task
+continuations. A closed connection gets at most two replacement attempts per
+session worker, with a read-only workspace check and no replay of failed requests.
+If recovery fails, the independent Pi task store records `runtime_transport` with
+`attention_required`; normal assistant replies do not clear this condition.
+Inspect original Job/transaction receipts for uncertain operations, repair the
+runtime, and explicitly resume the task. Repeated failures exhaust the worker's
+replacement budget; replacing that worker (for example by restarting the Host)
+resets it. Compute subprocesses use isolated stdin, never the backend's JSONL
+instruction stream.
 Updates use the same configuration and a local maintenance record. Failures before
 activation restore the prior release and configuration; failures after activation
 retain the new state and require rerunning the installer for forward repair.

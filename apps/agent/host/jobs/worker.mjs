@@ -1,17 +1,14 @@
 import { jobPolicy } from "../../platform/runtime-policy.mjs";
-import { execFile } from "node:child_process";
-import { createWorkspaceCatalog } from "../workspaces.mjs";
-import { lstat, mkdir, readFile, realpath, rename, writeFile } from "node:fs/promises";
-import { promisify } from "node:util";
+import { create_jsonl_subprocess_transport } from "../../bridge/transport.mjs";
+import { lstat, mkdir, readdir, readFile, realpath, rename, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { validate_workspace_manifest } from "../workspace.mjs";
 import { createObservationScheduler, firstSessionBatches, interleaveWorkspaces, mapConcurrent } from "./scheduling.mjs";
 
 
-const executeFile = promisify(execFile);
-import { packageRoot } from "../../platform/resources.mjs";
 const python = process.env.CORAGENT_PYTHON || "python3";
+const DEFAULT_TICK_IDLE_MS = 60_000;
 
 
 // Job Manager only wakes the owning Agent; external delivery decisions belong to installed delivery plugins.
@@ -19,9 +16,9 @@ export async function deliverJobEvent({ workspace, deliveries, runJson, sendWake
   const errors = [];
   const requestId = deliveries[0].request_id;
   let claim;
-  let result = [];
+  let result = {};
   try {
-    claim = await runJson("claim", workspace, ["--request-id", requestId, "--channel", "wake"]);
+    claim = await runJson("claim", workspace, { request_id: requestId, channel: "wake" });
     if (!claim.claimed) return errors;
     const hostWorkspaceId = await jobHostWorkspaceId(workspace, claim.events[0]);
     if (claim.events.some(event => event.workspace_id !== hostWorkspaceId)) {
@@ -42,15 +39,19 @@ export async function deliverJobEvent({ workspace, deliveries, runJson, sendWake
     if (response.consumed !== true && response.skipped !== true) {
       throw new Error("Host returned an uncertain monitor wake");
     }
-    result = ["--delivered"];
+    result = { delivered: true };
   } catch (error) {
     errors.push(`wake: ${errorMessage(error)}`);
-    result = [`--error=${errorMessage(error)}`];
+    result = { error: errorMessage(error) };
   } finally {
     if (claim?.claimed) {
-      await runJson("complete", workspace,
-        ["--request-id", requestId, "--channel", "wake", "--claim-token", claim.claim_token, ...result]);
-      if (result[0] === "--delivered") onDelivered?.();
+      await runJson("complete", workspace, {
+        request_id: requestId,
+        channel: "wake",
+        claim_token: claim.claim_token,
+        ...result,
+      });
+      if (result.delivered) onDelivered?.();
     }
   }
   return errors;
@@ -77,13 +78,190 @@ export async function jobHostWorkspaceId(workspace, event) {
   return identity.workspace_id;
 }
 
+export async function workspaceHasMonitors(workspace) {
+  try {
+    const entries = await readdir(join(workspace, "operations", "monitors"), { withFileTypes: true });
+    return entries.some(entry => entry.isDirectory() || entry.isSymbolicLink());
+  } catch (error) {
+    if (error?.code === "ENOENT" || error?.code === "ENOTDIR") return false;
+    return true;
+  }
+}
+
+/**
+ * Dual-channel persistent Python bridge for the Job Worker:
+ * - One persistent Control worker handles workspace_catalog and fast local outbox commands.
+ * - One lazy-spawned, idle-evicted Tick worker handles external job observations concurrently.
+ */
+export function createJobManagerBridge({
+  workspaceRoot,
+  python: pythonCommand = python,
+  policy = jobPolicy(),
+  idleTickMs = DEFAULT_TICK_IDLE_MS,
+  listCacheMs = 0,
+  transportFactory = create_jsonl_subprocess_transport,
+  now = Date.now,
+} = {}) {
+  let closed = false;
+  let controlTransport;
+  let tickTransport;
+  let inFlightTicks = 0;
+  let tickIdleTimer;
+  let listCache;
+  let inFlightList;
+  let closePromise;
+
+  const baseEnv = () => ({ ...process.env, PYTHONNOUSERSITE: "1" });
+  const clearIdleTimer = () => {
+    if (!tickIdleTimer) return;
+    clearTimeout(tickIdleTimer);
+    tickIdleTimer = undefined;
+  };
+  const recycle = (which) => {
+    const target = which === "tick" ? tickTransport : controlTransport;
+    if (!target) return;
+    if (which === "tick") { clearIdleTimer(); tickTransport = undefined; }
+    else controlTransport = undefined;
+    void target.close().catch(() => {});
+  };
+  const scheduleTickIdleClose = () => {
+    clearIdleTimer();
+    if (closed || inFlightTicks > 0 || !tickTransport || idleTickMs <= 0) return;
+    tickIdleTimer = setTimeout(() => {
+      tickIdleTimer = undefined;
+      if (inFlightTicks === 0 && tickTransport) recycle("tick");
+    }, idleTickMs);
+    tickIdleTimer.unref?.();
+  };
+  const getControl = () => {
+    if (closed) throw new Error("Job Manager bridge is closed");
+    if (!controlTransport || controlTransport.isClosed()) {
+      controlTransport = transportFactory({
+        command: pythonCommand,
+        env: baseEnv(),
+        timeout_ms: 10_000,
+      });
+    }
+    return controlTransport;
+  };
+  const getTick = () => {
+    if (closed) throw new Error("Job Manager bridge is closed");
+    clearIdleTimer();
+    if (!tickTransport || tickTransport.isClosed()) {
+      const workers = Math.min(32, Math.max(4, policy.concurrency));
+      tickTransport = transportFactory({
+        command: pythonCommand,
+        env: { ...baseEnv(), CORAGENT_BRIDGE_WORKERS: String(workers) },
+        timeout_ms: null,
+      });
+    }
+    return tickTransport;
+  };
+
+  async function requestControl(method, payload) {
+    const transport = getControl();
+    try {
+      return await transport.request(method, payload);
+    } catch (error) {
+      if (controlTransport === transport && (transport.isClosed() || error?.code === "kernel_request_timeout")) {
+        recycle("control");
+      }
+      throw error;
+    }
+  }
+
+  async function listWorkspaces() {
+    if (closed) throw new Error("Job Manager bridge is closed");
+    if (listCache && listCacheMs > 0 && now() - listCache.at < listCacheMs) return listCache.workspaces;
+    if (inFlightList) return inFlightList;
+    const pending = (async () => {
+      const result = await requestControl("workspace_catalog", { workspace_root: workspaceRoot, operation: "list" });
+      if (!Array.isArray(result?.workspaces)) throw new Error("invalid workspace catalog response");
+      if (listCacheMs > 0) listCache = { at: now(), workspaces: result.workspaces };
+      return result.workspaces;
+    })();
+    inFlightList = pending;
+    try { return await pending; }
+    finally { if (inFlightList === pending) inFlightList = undefined; }
+  }
+
+  async function runJson(command, workspace, args = {}, commandSignal) {
+    if (commandSignal?.aborted) throw commandSignal.reason ?? new Error("aborted");
+    if (closed) throw new Error("Job Manager bridge is closed");
+    const payload = { workspace_root: workspace, action: command, args };
+    let value;
+    if (command !== "tick") {
+      value = await requestControl("job_manager", payload);
+    } else {
+      const transport = getTick();
+      inFlightTicks += 1;
+      let hardTimer;
+      try {
+        const seconds = args.timeout_seconds ?? 0;
+        const operation = transport.request("job_manager", payload);
+        if (seconds > 0) operation.catch(() => {});
+        value = seconds > 0
+          ? await Promise.race([
+            operation,
+            new Promise((_, reject) => {
+              hardTimer = setTimeout(() => {
+                const error = new Error(`tick worker exceeded hard timeout (${seconds}s)`);
+                error.code = "tick_hard_timeout";
+                reject(error);
+              }, (seconds + 10) * 1000);
+              hardTimer.unref?.();
+            }),
+          ])
+          : await operation;
+      } catch (error) {
+        if (tickTransport === transport && (transport.isClosed() || error?.code === "tick_hard_timeout")) {
+          recycle("tick");
+        }
+        throw error;
+      } finally {
+        if (hardTimer) clearTimeout(hardTimer);
+        inFlightTicks -= 1;
+        scheduleTickIdleClose();
+      }
+    }
+    if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(`invalid monitor JSON for ${command}`);
+    return value;
+  }
+
+  async function close() {
+    if (closePromise) return closePromise;
+    closed = true;
+    clearIdleTimer();
+    const targets = [controlTransport, tickTransport].filter(Boolean);
+    controlTransport = undefined;
+    tickTransport = undefined;
+    closePromise = Promise.allSettled(targets.map(target => target.close())).then(() => {});
+    return closePromise;
+  }
+
+  return {
+    listWorkspaces,
+    runJson,
+    close,
+    hasControlWorker: () => Boolean(controlTransport && !controlTransport.isClosed()),
+    hasTickWorker: () => Boolean(tickTransport && !tickTransport.isClosed()),
+  };
+}
+
 export async function runJobWorker(options, signal) {
   const { connectHost } = await import("../../transport/host-client.mjs");
   const token = process.env.CORAGENT_INTERNAL_JOB_TOKEN;
   delete process.env.CORAGENT_INTERNAL_JOB_TOKEN;
   if (!token) throw new Error("Job Manager must be started by the installation Host");
   let connection;
-  const catalog = createWorkspaceCatalog(options.workspaceRoot, { python });
+  const policy = options.policy ?? jobPolicy();
+  const listCacheMs = options.once ? 0 : Math.max(250, Math.floor(options.intervalMs / 2));
+  const bridge = createJobManagerBridge({
+    workspaceRoot: options.workspaceRoot,
+    python,
+    policy,
+    listCacheMs,
+  });
   const sendWake = async (params) => {
     const pending = connection ??= connectHost({ socketPath: options.hostSocket });
     try {
@@ -97,25 +275,30 @@ export async function runJobWorker(options, signal) {
     }
   };
   const closeConnection = () => { void connection?.then(client => client.close(), () => {}); };
-  signal.addEventListener("abort", closeConnection, { once: true });
-  const runJson = (command, workspace, extra, commandSignal = signal) => runJobManagerJson(command, workspace, extra, commandSignal);
+  const onAbort = () => { closeConnection(); void bridge.close(); };
+  signal.addEventListener("abort", onAbort, { once: true });
   try {
-    await runJobWorkerLoops(options, signal, { listWorkspaces: () => catalog.list(), runJson, sendWake,
-      publishHealth: value => writeHealth(options.stateRoot, value) });
+    await runJobWorkerLoops({ ...options, policy }, signal, {
+      listWorkspaces: () => bridge.listWorkspaces(),
+      runJson: (command, workspace, args, commandSignal = signal) => bridge.runJson(command, workspace, args, commandSignal),
+      hasMonitors: workspaceHasMonitors,
+      sendWake,
+      publishHealth: value => writeHealth(options.stateRoot, value),
+    });
   } finally {
-    signal.removeEventListener("abort", closeConnection);
+    signal.removeEventListener("abort", onAbort);
     closeConnection();
-    await catalog.close();
+    await bridge.close();
   }
 }
 
 /** Observation and delivery share durable records, but never await each other's work. */
-export async function runJobWorkerLoops(options, signal, { listWorkspaces, runJson, sendWake, publishHealth }) {
+export async function runJobWorkerLoops(options, signal, { listWorkspaces, runJson, sendWake, publishHealth, hasMonitors = () => true }) {
   const policy = options.policy ?? jobPolicy();
   const controller = new AbortController();
   signal = AbortSignal.any([signal, controller.signal]);
   const executeJson = runJson;
-  runJson = (command, workspace, extra = []) => executeJson(command, workspace, extra, signal);
+  runJson = (command, workspace, args = {}) => executeJson(command, workspace, args, signal);
   const health = { pid: process.pid, poll_interval_ms: options.intervalMs,
     last_successful_poll: null, last_successful_observation: null, last_successful_delivery: null,
     last_observation_error: null, last_delivery_error: null, last_error: null };
@@ -142,9 +325,10 @@ export async function runJobWorkerLoops(options, signal, { listWorkspaces, runJs
   const scheduler = createObservationScheduler({ signal, intervalMs: options.once ? Infinity : options.intervalMs,
     concurrency: policy.concurrency, endpointConcurrency: policy.endpointConcurrency,
     batchSize: policy.batchSize, backoffMaxMs: policy.backoffMaxMs,
-    observeBatch: items => runJson("tick", items[0].workspace,
-      ["--monitor-ids", JSON.stringify(items.map(item => item.monitor_id)),
-        "--timeout-seconds", String(policy.observationTimeoutSeconds)]),
+    observeBatch: items => runJson("tick", items[0].workspace, {
+      monitor_ids: items.map(item => item.monitor_id),
+      timeout_seconds: policy.observationTimeoutSeconds,
+    }),
     onResult(item, result, error) {
       if (signal.aborted) return;
       const errors = error ? [monitorCommandError(error)] : [
@@ -175,6 +359,15 @@ export async function runJobWorkerLoops(options, signal, { listWorkspaces, runJs
         await mapConcurrent(workspaces, policy.inventoryConcurrency, async ({ source_root: workspace }) => {
           if (signal.aborted) return;
           try {
+            if (!await hasMonitors(workspace)) {
+              inventory.delete(workspace);
+              for (const [key, row] of observationErrors) {
+                if (row.workspace === workspace && (row.key === "inventory" || row.key.startsWith("monitor:"))) {
+                  observationErrors.delete(key);
+                }
+              }
+              return;
+            }
             const result = await runJson("observations", workspace);
             inventory.set(workspace, result.observations.map(row => ({ ...row, workspace })));
             const monitors = new Set(result.observations.map(row => `monitor:${row.monitor_id}`));
@@ -205,6 +398,14 @@ export async function runJobWorkerLoops(options, signal, { listWorkspaces, runJs
         const batches = (await mapConcurrent(workspaces, policy.inventoryConcurrency, async ({ source_root: workspace }) => {
           if (signal.aborted) return [];
           try {
+            if (!await hasMonitors(workspace)) {
+              for (const [key, row] of deliveryErrors) {
+                if (row.workspace === workspace && (row.key === "pending" || row.key.startsWith("session:"))) {
+                  deliveryErrors.delete(key);
+                }
+              }
+              return [];
+            }
             const pending = await runJson("pending", workspace);
             recordErrors(deliveryErrors, workspace, "pending", []);
             const batches = firstSessionBatches(pending.deliveries || []);
@@ -227,15 +428,6 @@ export async function runJobWorkerLoops(options, signal, { listWorkspaces, runJs
           }
           catch (error) { errors = [monitorCommandError(error)]; }
           recordErrors(deliveryErrors, workspace, `session:${deliveries[0].session_id}`, errors);
-        });
-        await mapConcurrent(workspaces, policy.inventoryConcurrency, async ({ source_root: workspace }) => {
-          if (signal.aborted) return;
-          const errors = [...observationErrors.values(), ...deliveryErrors.values()]
-            .filter(row => row.workspace === workspace).map(row => row.message);
-          try {
-            await runJson("health", workspace, errors.length ? [`--error=${errors.join("; ")}`] : []);
-            recordErrors(deliveryErrors, workspace, "health", []);
-          } catch (error) { recordErrors(deliveryErrors, workspace, "health", [monitorCommandError(error)]); }
         });
       } catch (error) { recordErrors(deliveryErrors, null, "catalog", [monitorCommandError(error)]); }
       if (!signal.aborted) await publish();
@@ -266,30 +458,6 @@ async function writeHealth(stateRoot, value) {
   await rename(temporary, join(stateRoot, "job-manager-health.json"));
 }
 
-async function runJobManagerJson(command, workspace, extra = [], signal) {
-  if (signal?.aborted) throw signal.reason ?? new Error("aborted");
-  const seconds = Number(extra[extra.indexOf("--timeout-seconds") + 1]) || 0;
-  const operation = executeFile(python, [join(packageRoot, "apps/cli/job_manager.py"), command, "--root", workspace, ...extra], {
-    cwd: workspace, env: { ...process.env, PYTHONNOUSERSITE: "1" }, maxBuffer: 8 * 1024 * 1024,
-    timeout: command === "tick" ? (seconds ? (seconds + 5) * 1000 : 0) : 10_000, killSignal: "SIGTERM", signal });
-  // AbortSignal rejects execFile before Python's SIGTERM cleanup has completed.
-  const closed = new Promise(resolvePromise => {
-    if (operation.child.exitCode !== null || operation.child.signalCode !== null) resolvePromise();
-    else operation.child.once("close", resolvePromise);
-  });
-  let completed;
-  try { completed = await operation; }
-  finally {
-    const forceKill = setTimeout(() => {
-      if (operation.child.exitCode === null && operation.child.signalCode === null) operation.child.kill("SIGKILL");
-    }, 5000);
-    forceKill.unref?.();
-    try { await closed; } finally { clearTimeout(forceKill); }
-  }
-  const value = JSON.parse(completed.stdout.trim());
-  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(`invalid monitor JSON for ${command}`);
-  return value;
-}
 export function parseJobWorkerArguments(arguments_) {
   const values = { intervalMs: Number(process.env.CORAGENT_JOB_POLL_INTERVAL_MS || "5000"), once: false };
   const properties = { "workspace-root": "workspaceRoot", "host-socket": "hostSocket", "state-root": "stateRoot",

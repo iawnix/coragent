@@ -174,11 +174,11 @@ test("real worker terminal isolates monitor refresh, command feedback and task c
         await back();
       }
       const wideText = () => stripVTControlCharacters(frame(140,32).lines.join("\n"));
-      assert.match(wideText(),/Research & jobs/);
-      assert.doesNotMatch(text(),/Research & jobs/);
+      assert.match(wideText(),/Research & Jobs/);
+      assert.doesNotMatch(text(),/Research & Jobs/);
       assert.equal(frame(140,32).primaryScrollView,frame().primaryScrollView);
-      submit("/sidebar off");await waitFor(()=>!wideText().includes("Research & jobs"));await back();
-      submit("/sidebar auto");await waitFor(()=>wideText().includes("Research & jobs"));await back();
+      submit("/sidebar off");await waitFor(()=>!wideText().includes("Research & Jobs"));await back();
+      submit("/sidebar auto");await waitFor(()=>wideText().includes("Research & Jobs"));await back();
       submit("/retry");await waitFor(()=>text().includes("No tasks are paused"));await back();
       await mkdir(join(workspaceRoot,"startup","outputs"),{recursive:true});
       await writeFile(join(workspaceRoot,"startup","outputs","plot.png"),Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=","base64"));

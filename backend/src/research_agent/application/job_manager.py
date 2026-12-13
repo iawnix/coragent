@@ -5,7 +5,7 @@ import re
 import time
 import uuid
 from types import SimpleNamespace
-from research_agent.jobs import JobState
+from research_agent.jobs import JobState, TERMINAL_JOB_STATES
 from datetime import datetime, timezone
 from pathlib import Path
 from importlib.resources import files
@@ -17,6 +17,7 @@ from research_agent.research.operational_ids import allocate_id
 _CONTRACTS = json.loads(files(__package__).joinpath('monitor_contracts.json').read_text())
 _VALIDATORS = {name: Draft202012Validator(schema) for name, schema in _CONTRACTS.items()}
 JOB_EVENT_IDS_LIMIT = json.loads(files(__package__).joinpath('monitor_limits.json').read_text())['max_event_ids']
+_TERMINAL_STATES = frozenset(state.value for state in TERMINAL_JOB_STATES)
 
 
 def validate_record(kind, value):
@@ -85,6 +86,10 @@ def _command(root,base,action,args):
         for path in bindings:
             try:
                 binding = read_binding(path)
+                # Terminal Jobs with committed wake events do not need periodic
+                # polling; delivery of their outbox events is tracked by pending.
+                if binding['last_state'] in _TERMINAL_STATES and binding['sequence'] > 0:
+                    continue
                 intent = read(root / 'operations/jobs' / (binding['job_id'] + '.json'))
                 if intent['schema_version'] != 'job_intent/4' or intent['job_id'] != binding['job_id']:
                     raise ValueError('monitor_job_intent_mismatch')

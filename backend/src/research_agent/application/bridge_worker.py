@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
+import signal
 import sys
 import threading
 from pathlib import Path
@@ -10,11 +11,14 @@ from research_agent.foundation.transactions import TransactionCoordinator
 
 _SUPPORTED_METHODS = {
     "workspace_files", "workspace_catalog", "workspace_initialize", "workspace_attach",
-    "workspace_admit", "execute_command", "transaction_get", "transaction_recover",
+    "workspace_admit", "job_manager", "execute_command", "transaction_get", "transaction_recover",
     "transaction_begin", "transaction_prepare", "transaction_commit",
     "transaction_abort", "transaction_commit_files",
 }
-_CONCURRENT_METHODS = {"workspace_files", "workspace_catalog", "execute_command", "transaction_get"}
+_CONCURRENT_METHODS = {"workspace_files", "workspace_catalog", "job_manager", "execute_command", "transaction_get"}
+_JOB_MANAGER_ACTIONS = frozenset({
+    "observations", "tick", "pending", "claim", "event", "complete", "health", "list", "status",
+})
 _STDOUT_LOCK = threading.Lock()
 _MUTATION_LOCK = threading.Lock()
 
@@ -33,12 +37,18 @@ def _worker_limit() -> int:
 
 
 def _write_response(payload: dict) -> None:
+    from research_agent.jobs.command_scope import is_shutting_down
+    if is_shutting_down():
+        return
     encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
     with _STDOUT_LOCK:
         print(encoded, flush=True)
 
 
 def _handle_request(request_id: str, method: str, payload: dict) -> None:
+    from research_agent.jobs.command_scope import is_shutting_down
+    if is_shutting_down():
+        return
     try:
         if method in _CONCURRENT_METHODS:
             result = dispatch(method, payload)
@@ -87,11 +97,23 @@ def dispatch(method, payload):
             raise ValueError("workspace_root_symlink")
         _reject_nested_workspace(root, root / "workspace_manifest.json")
         manifest = json.loads((root / "workspace_manifest.json").read_text())
-        return validate_workspace_manifest(manifest, root)
+        validated = validate_workspace_manifest(manifest, root)
+        if payload.get("workspace_id") is not None and validated.get("workspace_id") != payload["workspace_id"]:
+            raise ValueError("research_workspace_id_mismatch")
+        return validated
     from research_agent.foundation.path_safety import lexical_path, path_has_symlink
     root = lexical_path(workspace_root)
     if path_has_symlink(root):
         raise ValueError("workspace_root_symlink")
+    if method == "job_manager":
+        action = payload.get("action")
+        args = payload.get("args", {})
+        if not isinstance(action, str) or action not in _JOB_MANAGER_ACTIONS:
+            raise ValueError("unsupported job_manager action: " + str(action))
+        if not isinstance(args, dict):
+            raise ValueError("job_manager args must be an object")
+        from research_agent.application.job_manager import command as job_manager_command
+        return job_manager_command(root, action, args)
     if method == "execute_command":
         command = payload.get("command")
         params = payload.get("params", {})
@@ -136,8 +158,21 @@ def dispatch(method, payload):
 
 
 def main() -> None:
+    from research_agent.jobs.command_scope import reap_active_process_groups
+
+    def _handle_shutdown(signum, _frame):
+        for watched in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            signal.signal(watched, signal.SIG_IGN)
+        reap_active_process_groups(mark_shutdown=True)
+        raise SystemExit(128 + signum)
+
+    for watched in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(watched, _handle_shutdown)
+
     workers = _worker_limit()
-    with ThreadPoolExecutor(max_workers=workers) as pool:
+    pool = ThreadPoolExecutor(max_workers=workers)
+    interrupted = False
+    try:
         for line in sys.stdin:
             if not line.strip():
                 continue
@@ -163,6 +198,13 @@ def main() -> None:
                 })
                 continue
             pool.submit(_handle_request, request_id, method, payload)
+    except BaseException:
+        interrupted = True
+        reap_active_process_groups(mark_shutdown=True)
+        raise
+    finally:
+        pool.shutdown(wait=True, cancel_futures=interrupted)
+        reap_active_process_groups(mark_shutdown=True)
 
 
 if __name__ == "__main__":

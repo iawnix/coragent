@@ -206,6 +206,7 @@ export async function createCoRAgentHarness(databasePath, options) {
       hooks: [
         hook(GenerationTask, {
           prepareContext: async (view, api, context) => {
+            await taskController.ensureRuntime(context);
             cacheDiagnostics?.context(api.taskId, view.head?.id);
             const live = await api.snapshot(LiveDoc, api.conversationId, context);
             const task = await taskController.current(context);
@@ -224,10 +225,12 @@ export async function createCoRAgentHarness(databasePath, options) {
             return prepared;
           },
           afterTools: async (_assistant, results, api, context) => {
+            await taskController.ensureRuntime(context);
             await taskController.observeToolResults(await Promise.all(results.map(id => api.entry(id, context))), context);
           },
           beforeRequest: (request, api, context) => {
             return (async () => {
+              await taskController.ensureRuntime(context);
               const live = await api.snapshot(LiveDoc, api.conversationId, context);
               await recordUserSources({ harness, admission: inputAdmission, jobAdmission, taskController, api, context, inputIds: live?.run?.inputs,
                 bridge: commandBridge, sessionId, recordedIds: recordedUserSources });

@@ -4,11 +4,50 @@ from __future__ import annotations
 from contextlib import contextmanager
 from contextvars import ContextVar
 import math
+import os
 import signal
+import threading
 import time
 
 
 _DEADLINE = ContextVar("job_observation_deadline", default=None)
+_ACTIVE_PGIDS: set[int] = set()
+_ACTIVE_PGIDS_LOCK = threading.Lock()
+_SHUTTING_DOWN = False
+
+
+def register_active_process_group(pgid: int) -> bool:
+    """Track an active subprocess group; return False once worker shutdown has begun."""
+    with _ACTIVE_PGIDS_LOCK:
+        if _SHUTTING_DOWN:
+            return False
+        _ACTIVE_PGIDS.add(pgid)
+        return True
+
+
+def unregister_active_process_group(pgid: int) -> None:
+    with _ACTIVE_PGIDS_LOCK:
+        _ACTIVE_PGIDS.discard(pgid)
+
+
+def is_shutting_down() -> bool:
+    with _ACTIVE_PGIDS_LOCK:
+        return _SHUTTING_DOWN
+
+
+def reap_active_process_groups(*, mark_shutdown: bool = False) -> None:
+    """Terminate all tracked observation subprocess groups."""
+    global _SHUTTING_DOWN
+    with _ACTIVE_PGIDS_LOCK:
+        if mark_shutdown:
+            _SHUTTING_DOWN = True
+        pgids = list(_ACTIVE_PGIDS)
+        _ACTIVE_PGIDS.clear()
+    for pgid in pgids:
+        try:
+            os.killpg(pgid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
 
 
 class ObservationTimeout(Exception):

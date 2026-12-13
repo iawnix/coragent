@@ -54,7 +54,14 @@ export function create_jsonl_subprocess_transport({
     closed = true;
     for (const entry of pending.values()) {
       clearTimeout(entry.timer);
-      entry.reject(error);
+      // These requests were sent: losing the response cannot prove that a
+      // submission or transaction did not commit. Never suggest replaying it.
+      entry.reject(Object.assign(new KernelBridgeError(error.message, {
+        code: error.code, cause: error,
+        details: { ...error.details, command: entry.command,
+          operation_request_id: entry.operationRequestId, action_outcome: "unknown",
+          retry_safe: false, recovery: "Inspect the original transaction or Job receipt before retrying; the request was not replayed." },
+      }), { action_outcome: "unknown", retry_safe: false, failure_class: "ambiguous" }));
     }
     pending.clear();
     requests.clear();
@@ -106,7 +113,7 @@ export function create_jsonl_subprocess_transport({
   });
 
   async function request(method, payload = {}) {
-    if (!["workspace_files", "workspace_catalog", "workspace_initialize", "workspace_attach", "workspace_admit"].includes(method)) require_method(method);
+    if (!["workspace_files", "workspace_catalog", "workspace_initialize", "workspace_attach", "workspace_admit", "job_manager"].includes(method)) require_method(method);
     if (closed) throw new KernelBridgeError("Python runtime transport is closed", { code: "transport_closed" });
     const key = coalesce ? JSON.stringify([method, payload]) : null;
     if (key !== null && requests.has(key)) return requests.get(key);
@@ -131,13 +138,16 @@ export function create_jsonl_subprocess_transport({
               elapsed_ms: Date.now() - entry.started })) },
         }));
       }, timeout_ms);
-      pending.set(id, { resolve: resolve_result, reject, timer, key, started, command: payload.command || method });
+      pending.set(id, { resolve: resolve_result, reject, timer, key, started, command: payload.command || method,
+        operationRequestId: payload.params?.request_id ?? payload.request_id ?? null });
       child.stdin.write(message, (error) => {
         if (!error) return;
         clearTimeout(timer);
         pending.delete(id);
         requests.delete(key);
-        reject(new KernelBridgeError(`cannot write Python runtime request: ${error.message}`, { code: "kernel_request_write_error", cause: error }));
+        reject(Object.assign(new KernelBridgeError(`cannot write Python runtime request: ${error.message}`, {
+          code: "kernel_request_write_error", cause: error,
+        }), { action_outcome: "unknown", retry_safe: false, failure_class: "ambiguous" }));
       });
     });
     if (key !== null) requests.set(key, promise);

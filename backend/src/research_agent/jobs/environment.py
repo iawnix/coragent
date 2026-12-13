@@ -101,12 +101,26 @@ def _native_check(selected, expected=None):
 
 
 def _capture(command, *, env=None, timeout):
-    from .command_scope import observation_timeout, remaining_timeout
+    from .command_scope import (
+        is_shutting_down,
+        observation_timeout,
+        register_active_process_group,
+        remaining_timeout,
+        unregister_active_process_group,
+    )
     timeout = remaining_timeout(command, timeout)
-    with subprocess.Popen(command, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    # The caller may be the persistent JSONL bridge. SSH must not read its
+    # protocol stream or change the shared descriptor's blocking mode.
+    with subprocess.Popen(command, env=env, text=True, stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                           start_new_session=True) as process:
+        registered = register_active_process_group(process.pid)
         try:
+            if not registered:
+                raise RuntimeError("observation worker shutting down")
             stdout, stderr = process.communicate(timeout=timeout)
+            if is_shutting_down():
+                raise RuntimeError("observation worker shutting down")
         except BaseException as error:
             # Cancellation of a monitoring CLI must also stop its SSH/handler
             # process group, which deliberately has a separate session.
@@ -118,6 +132,9 @@ def _capture(command, *, env=None, timeout):
             if isinstance(error, subprocess.TimeoutExpired):
                 raise observation_timeout(error) from None
             raise
+        finally:
+            if registered:
+                unregister_active_process_group(process.pid)
         return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
 
 

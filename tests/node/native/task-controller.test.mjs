@@ -35,6 +35,7 @@ async function fixture(t, storage = new MemoryStorage(), controllerOptions = {},
         const origin = await admission.origin(record, ctx);
         if (origin.producer !== "user") await controller.validateConsumption(record, origin, ctx);
       }
+      await controller.ensureRuntime(ctx);
       return beforeRequest?.(_request, api, ctx);
     },
   })] }));
@@ -85,6 +86,42 @@ async function fixture(t, storage = new MemoryStorage(), controllerOptions = {},
   return { assess, harness, conversation, admission, get controller() { return controller; }, native, faux, begin, jobStates, calls, kernel, session, artifacts,
     reopen: async () => { await controller.close(); controller = openController(); } };
 }
+
+test('backend failure persists without Python and stops continuations until explicit resume', async t => {
+  const f = await fixture(t);
+  await f.begin();
+  const execute = f.kernel.execute_command;
+  f.kernel.execute_command = async () => { throw new Error('Python runtime transport is closed'); };
+  f.kernel.ensureReady = async () => { throw Object.assign(new Error('Recovery exhausted'), { code: 'kernel_recovery_exhausted' }); };
+  await assert.rejects(f.controller.ensureRuntime(context), { code: 'kernel_recovery_exhausted' });
+  for (let i = 0; i < 3; i++) await f.controller.reconcile();
+  let task = await f.controller.current(context, { includeExecution: false });
+  assert.equal(task.execution_recovery.reason, 'runtime_transport');
+  assert.equal(task.execution_recovery.state, 'attention_required');
+  assert.equal(task.continuation.sequence, 0);
+  f.kernel.ensureReady = async () => {};
+  f.kernel.execute_command = execute;
+  await f.controller.reconcile();
+  assert.equal((await f.controller.current(context)).continuation.sequence, 0);
+  f.faux.setResponses([fauxAssistantMessage('Inspect original receipts before continuing')]);
+  task = await f.controller.current(context);
+  await f.controller.control({ user_task_id: task.user_task_id, expected_revision: task.revision,
+    request_id: 'resume-repaired-backend', action: 'resume' }, context);
+  await f.controller.reconcile();
+  await f.conversation.waitForIdle(context);
+  assert.equal((await f.controller.current(context)).continuation.sequence, 1);
+});
+
+test('deliberate transport_closed during shutdown does not poison the task with runtime_transport', async t => {
+  const f = await fixture(t);
+  await f.begin();
+  f.kernel.ensureReady = async () => {
+    throw Object.assign(new Error('Python runtime is stopped'), { code: 'transport_closed' });
+  };
+  await assert.rejects(f.controller.ensureRuntime(context), { code: 'transport_closed' });
+  const task = await f.controller.current(context, { includeExecution: false });
+  assert.equal(task.execution_recovery, null);
+});
 
 test("model task tools bound long histories while preserving durable control and field access", async t => {
   const { controller, conversation, begin } = await fixture(t);

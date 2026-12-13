@@ -11,6 +11,7 @@ import {
   taskError,
   requireValue,
   stamp,
+  changed,
   contextProjection,
   taskRecord,
   pendingJobEvents,
@@ -40,6 +41,33 @@ export function createTaskController({
 }) {
   const store = createTaskStore({ harness, conversation, admission, kernel, queryKernel, sessionId });
   const { currentTx, getCurrent, ownedJobs, pauseInTransaction } = store;
+
+  async function ensureRuntime(ctx) {
+    try {
+      await kernel.ensureReady?.();
+      if (queryKernel !== kernel) await queryKernel.ensureReady?.();
+    } catch (error) {
+      if (error?.code === "transport_closed" || ctx?.abortSignal?.aborted) throw error;
+      // Pi owns this record. Recording an infrastructure failure must not need
+      // the failed Python backend (as a task_update block would).
+      await conversation.commit(async tx => {
+        const { task } = await currentTx(tx);
+        if (!task || !["active", "waiting", "completing"].includes(task.state)) return;
+        if (task.execution_recovery?.reason === "runtime_transport"
+          && task.execution_recovery.control_epoch === task.control_epoch) return;
+        const live = await tx.doc(LiveDoc, conversation.id);
+        task.execution_recovery = {
+          state: "attention_required", phase: task.state === "completing" ? "delivery" : "research",
+          failures: 1, submission_id: live?.run?.inputs?.[0] ?? null,
+          control_epoch: task.control_epoch, reason: "runtime_transport",
+          detail: String(error.message || error), failure_domain: "agent_runtime",
+          failure_kind: "runtime_error", next_retry_at: null,
+        };
+        changed(task, "runtime_failure", "runtime", "Python backend recovery failed; automatic continuation is stopped");
+      }, ctx);
+      throw error;
+    }
+  }
 
   async function read({ user_task_id }, ctx) {
     const task = await harness.snapshot(UserTask, conversation.id, user_task_id, ctx);
@@ -90,6 +118,7 @@ export function createTaskController({
     recoveryPolicy,
     now,
     readTask: read,
+    ensureRuntime,
   });
   admission.setPolicy(reconciler.policy);
 
@@ -110,6 +139,7 @@ export function createTaskController({
   });
 
   const controller = {
+    ensureRuntime,
     inputOrigin: (record, ctx) => admission.origin(record, ctx),
     toolRestriction,
     async cancelJob({ job_id, request_id }, ctx) {

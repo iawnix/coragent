@@ -137,3 +137,78 @@ test('a sent mutation that times out has an unknown outcome and is not safe to r
     assert.equal((await readFile(join(root, 'calls'), 'utf8')).trim(), 'job_start\njob_list');
   } finally { await execution.close(); }
 });
+
+test('a dead bridge rebuilds once for concurrent health checks without replaying a sent Job', async t => {
+  const { root, options } = await fixture(t);
+  await writeFile(options.args[0], `
+import { createInterface } from 'node:readline';
+import { appendFileSync } from 'node:fs';
+appendFileSync('starts', 'start\\n');
+for await (const line of createInterface({input:process.stdin})) {
+  const {id,method,payload}=JSON.parse(line);
+  appendFileSync('calls', (payload.command || method)+'\\n');
+  if(payload.command==='job_start') process.exit(0);
+  console.log(JSON.stringify({id,ok:true,result:{ready:true}}));
+}`);
+  const bridge = create_python_runtime_bridge(options);
+  try {
+    await assert.rejects(bridge.execute_command('job_start', { request_id: 'stable-job' }), error => {
+      assert.equal(error.code, 'kernel_process_exit');
+      const { error: envelope } = attachToolErrorEnvelope(error, 'job_start', 'call').toolEnvelope;
+      assert.equal(envelope.action_outcome, 'unknown');
+      assert.equal(envelope.retryable, false);
+      assert.equal(error.details.operation_request_id, 'stable-job');
+      return true;
+    });
+    await Promise.all([bridge.ensureReady(), bridge.ensureReady()]);
+    assert.deepEqual(await bridge.execute_command('job_list'), { ready: true });
+    assert.equal(await readFile(join(root, 'calls'), 'utf8'), 'job_start\nworkspace_attach\njob_list\n');
+    assert.equal(await readFile(join(root, 'starts'), 'utf8'), 'start\nstart\n');
+  } finally { await bridge.close(); }
+  await assert.rejects(bridge.ensureReady(), { code: 'transport_closed' });
+});
+
+test('a repeatedly dying bridge exhausts its replacement budget and never replays requests', async t => {
+  const { root, options } = await fixture(t);
+  await writeFile(options.args[0], `
+import { createInterface } from 'node:readline';
+import { appendFileSync } from 'node:fs';
+appendFileSync('starts','start\\n');
+for await (const line of createInterface({input:process.stdin})) process.exit(0);
+`);
+  const bridge = create_python_runtime_bridge(options);
+  try {
+    await assert.rejects(bridge.execute_command('job_list'), { code: 'kernel_process_exit' });
+    await assert.rejects(bridge.ensureReady(), { code: 'kernel_recovery_exhausted' });
+    await assert.rejects(bridge.ensureReady(), { code: 'kernel_recovery_exhausted' });
+    assert.equal(await readFile(join(root, 'starts'), 'utf8'), 'start\nstart\nstart\n');
+  } finally { await bridge.close(); }
+});
+
+test('closing a bridge during ensureReady rejects with transport_closed and attach failures exhaust recovery', async t => {
+  const { options } = await fixture(t, { workspace_id: 'ws_' + 'a'.repeat(24) });
+  await writeFile(options.args[0], `
+import { createInterface } from 'node:readline';
+for await (const line of createInterface({input:process.stdin})) {
+  const {id,method,payload}=JSON.parse(line);
+  if(payload.command==='job_list') process.exit(0);
+  if(method==='workspace_attach') console.log(JSON.stringify({id,ok:false,error:{code:'ValueError',message:'research_workspace_id_mismatch'}}));
+}
+`);
+  const bridge = create_python_runtime_bridge(options);
+  try {
+    await assert.rejects(bridge.execute_command('job_list'), { code: 'kernel_process_exit' });
+    await assert.rejects(bridge.ensureReady(), error => {
+      assert.equal(error.code, 'kernel_recovery_exhausted');
+      assert.match(String(error.cause?.message), /research_workspace_id_mismatch/);
+      return true;
+    });
+  } finally { await bridge.close(); }
+
+  const closingBridge = create_python_runtime_bridge(options);
+  await assert.rejects(closingBridge.execute_command('job_list'), { code: 'kernel_process_exit' });
+  const recovering = closingBridge.ensureReady();
+  const closed = closingBridge.close();
+  await assert.rejects(recovering, { code: 'transport_closed' });
+  await closed;
+});

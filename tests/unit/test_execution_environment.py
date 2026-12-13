@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -23,6 +24,45 @@ from research_agent.foundation.transactions import TransactionCoordinator
 from research_agent.application.api import execute
 from research_agent.application.executors import prepare_script
 from tests.unit.test_job_recovery import workspace
+
+
+def test_capture_does_not_share_persistent_bridge_stdin(tmp_path):
+    """An SSH-like child must not change flags or consume the JSONL stream."""
+    child = tmp_path / 'stdio_child.py'
+    child.write_text("import os,sys\nos.set_blocking(0,False)\nprint(repr(sys.stdin.read()))\n")
+    worker = tmp_path / 'stdio_worker.py'
+    worker.write_text('''import json,os,sys
+from research_agent.jobs.environment import _capture
+for line in sys.stdin:
+    if line.strip() == 'probe':
+        result = _capture([sys.executable, '-B', sys.argv[1]], timeout=5)
+        print(json.dumps({'blocking': os.get_blocking(0), 'child': result.stdout.strip()}), flush=True)
+    else:
+        print('pong', flush=True)
+''')
+    with subprocess.Popen([sys.executable, '-B', str(worker), str(child)],
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          text=True) as process:
+        try:
+            process.stdin.write('probe\n')
+            process.stdin.flush()
+            # Bound a broken implementation instead of hanging the test runner.
+            import select
+            assert select.select([process.stdout], [], [], 10)[0]
+            response = json.loads(process.stdout.readline())
+            assert response == {'blocking': True, 'child': "''"}
+            process.stdin.write('ping\n')
+            process.stdin.flush()
+            assert select.select([process.stdout], [], [], 5)[0]
+            assert process.stdout.readline().strip() == 'pong'
+        finally:
+            process.stdin.close()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=5)
+        assert process.returncode == 0, process.stderr.read()
 
 
 def target():

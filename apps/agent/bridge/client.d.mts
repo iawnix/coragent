@@ -12,6 +12,8 @@ export interface RuntimeBridge {
   transaction_abort(request?: Record<string, unknown>): Promise<Record<string, unknown>>;
   transaction_commit_files(request?: Record<string, unknown>): Promise<Record<string, unknown>>;
   close(): Promise<void>;
+  /** Rebuild a closed worker with bounded attempts; never replay requests. */
+  ensureReady?(): Promise<void>;
 }
 
 export function create_runtime_bridge(request: {
@@ -35,6 +37,7 @@ export interface PythonRuntimeBridgeOptions {
 export function create_python_runtime_bridge(request: PythonRuntimeBridgeOptions): RuntimeBridge;
 
 export interface QueryRuntimeBridge {
+  ensureReady(): Promise<void>;
   execute_command<C extends 'research_read' | 'research_search' | 'job_list' | 'job_manager_assess'>(command: C, params?: Record<string, unknown>): Promise<CommandResults[C]>;
   close(): Promise<void>;
 }

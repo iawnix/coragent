@@ -2,6 +2,7 @@ import { resolve } from "node:path";
 import { require_workspace_id } from "../contracts/workspace-id.mjs";
 import { KERNEL_BRIDGE_PORT_VERSION, KernelBridgeError, require_method } from "./ports.mjs";
 import { create_jsonl_subprocess_transport } from "./transport.mjs";
+import { setTimeout as delay } from "node:timers/promises";
 
 function require_workspace_root(value) {
   if (typeof value !== "string" || value.length === 0) throw new TypeError("workspace_root is required");
@@ -95,9 +96,54 @@ export function create_runtime_bridge({ workspace_root, workspace_id, transport 
 /** Execution waits for its receipt. Scheduler, command and transfer deadlines
  * belong to the operation; a generic 30s timer cannot safely end a write. */
 export function create_python_runtime_bridge({ workspace_root, workspace_id, timeout_ms = null, ...transport_options } = {}) {
-  const transport = create_jsonl_subprocess_transport({ ...transport_options, timeout_ms });
-  const bridge = create_runtime_bridge({ workspace_root, workspace_id, transport });
-  return Object.freeze({ ...bridge });
+  const spawn = () => create_jsonl_subprocess_transport({ ...transport_options, timeout_ms });
+  let transport = spawn(), stopped = false, recovering = null, attempts = 0;
+  // Recovery is explicit at runtime boundaries, never a replay of a failed
+  // request. A session gets two replacement attempts, even if it stays broken.
+  async function ensureReady() {
+    if (stopped) throw new KernelBridgeError("Python runtime is stopped", { code: "transport_closed" });
+    if (recovering) return recovering;
+    if (!transport.isClosed()) return;
+    recovering = (async () => {
+      let cause;
+      while (attempts < 2 && !stopped) {
+        attempts += 1;
+        await transport.close();
+        await delay(attempts * 250);
+        if (stopped) break;
+        transport = spawn();
+        let timer;
+        try {
+          // A read-only attach validates both the new worker and the workspace.
+          await Promise.race([
+            transport.request("workspace_attach", { workspace_root, workspace_id }),
+            new Promise((_, reject) => {
+              timer = setTimeout(() => reject(new Error("Python runtime health check timed out")), 10000);
+              timer.unref?.();
+            }),
+          ]);
+          if (!transport.isClosed() && !stopped) return;
+        } catch (error) { cause = error; }
+        finally { clearTimeout(timer); }
+        await transport.close();
+      }
+      if (stopped) throw new KernelBridgeError("Python runtime is stopped", { code: "transport_closed" });
+      throw new KernelBridgeError("Python runtime recovery exhausted; inspect the runtime before resuming", {
+        code: "kernel_recovery_exhausted", cause, details: { attempts, retry_safe: false },
+      });
+    })();
+    try { return await recovering; }
+    finally { recovering = null; }
+  }
+  const bridge = create_runtime_bridge({ workspace_root, workspace_id, transport: {
+    request: (method, payload) => transport.request(method, payload),
+    async close() {
+      stopped = true;
+      await transport.close();
+      await recovering?.catch(() => {});
+    },
+  } });
+  return Object.freeze({ ...bridge, ensureReady });
 }
 
 // These commands read local durable state. In particular, job_status is not a
@@ -108,6 +154,7 @@ const LOCAL_QUERIES = new Set(["research_read", "research_search", "job_list", "
 export function create_query_runtime_bridge({ timeout_ms = 30_000, ...options } = {}) {
   const bridge = create_python_runtime_bridge({ ...options, timeout_ms, max_pending: 16, coalesce: true });
   return Object.freeze({
+    ensureReady: () => bridge.ensureReady(),
     execute_command(command, params = {}) {
       if (!LOCAL_QUERIES.has(command)) throw new TypeError(`Not a local runtime query: ${command}`);
       return bridge.execute_command(command, params);

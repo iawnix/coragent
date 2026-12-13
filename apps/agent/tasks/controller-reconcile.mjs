@@ -35,6 +35,7 @@ export function createTaskReconciler({
   recoveryPolicy,
   now,
   readTask,
+  ensureRuntime = async () => {},
 }) {
   const { currentTx, getCurrent, ownedJobs, verifyEvidence } = store;
   let stopped = false, started = false, timer, recoveryTimer, unsubscribe;
@@ -43,6 +44,7 @@ export function createTaskReconciler({
 
   function recordExecutionFailure(task, record, phase, superseded = false) {
     const previous = task.execution_recovery;
+    if (previous?.reason === "runtime_transport" && previous.control_epoch === task.control_epoch) return;
     if (previous?.submission_id === record.id) return;
     const failures = (previous?.control_epoch === task.control_epoch ? previous.failures : 0) + 1;
     const retry = !superseded && retryableSubmission(record)
@@ -239,7 +241,7 @@ export function createTaskReconciler({
       delete attempt.submission_id;
       if (record.status === "unanswered") {
         recordExecutionFailure(task, record, "research", true);
-      } else if (attempt.progressed) {
+      } else if (attempt.progressed && task.execution_recovery.reason !== "runtime_transport") {
         task.execution_recovery = null;
         changed(task, "user_execution_recovered", "runtime", "User execution completed with new task evidence");
       }
@@ -345,9 +347,12 @@ export function createTaskReconciler({
     // A queued compaction write is safe to flush at the next boundary. Only
     // queued user/steering inputs should hold back internal task recovery.
     if (live?.run || hasPendingInput(inbox?.items)) return;
+    try { await ensureRuntime(ctx); }
+    catch { return; } // The independent task store already holds the failure.
     await settleInputRecovery(ctx);
     task = await getCurrent(ctx);
     if (!enabled) return;
+    if (task.execution_recovery?.reason === "runtime_transport") return;
     if (task.state === "completing") {
       const delivery = await (await harness.submission(task.completion_submission_id, ctx)).status(ctx);
       if (!["done", "unanswered"].includes(delivery.status)) return;

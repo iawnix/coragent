@@ -189,3 +189,124 @@ def test_job_failure_is_not_misreported_as_monitor_failure(tmp_path, monkeypatch
     assert result['registration_errors'] == []
     assert ('error' in result['monitors'][0]) == observation_failed
     assert committed[0]['status']['error'] == 'execution diagnostic'
+
+
+def test_observations_skip_committed_terminal_monitors_but_keep_active_and_unknown(tmp_path):
+    workspace(tmp_path)
+    cases = [
+        (1, 'succeeded', 1),
+        (2, 'failed', 2),
+        (3, 'cancelled', 1),
+        (4, 'timed_out', 1),
+        (5, 'running', 0),
+        (6, 'unknown', 1),
+        (7, 'succeeded', 0),
+        (8, None, 0),
+    ]
+    for number, last_state, sequence in cases:
+        directory = monitor(tmp_path, number, 'local/qrun')
+        binding = json.loads((directory / 'binding.json').read_text())
+        binding['last_state'] = last_state
+        binding['sequence'] = sequence
+        (directory / 'binding.json').write_text(json.dumps(binding))
+    broken = tmp_path / 'operations/monitors/monitor_9'
+    broken.mkdir(parents=True)
+    (broken / 'binding.json').write_text('{}')
+
+    result = job_manager.command(tmp_path, 'observations', {})
+    assert [row['monitor_id'] for row in result['observations']] == [
+        'monitor_5', 'monitor_6', 'monitor_7', 'monitor_8',
+    ]
+    assert result['registration_errors'] == ['monitor_9: monitor_binding_schema_invalid']
+
+
+def test_bridge_worker_job_manager_dispatch_and_sigterm_reaps_threaded_process_groups(tmp_path):
+    from research_agent.application import bridge_worker
+
+    workspace(tmp_path)
+    monitor(tmp_path, 1, 'local/qrun')
+    manifest_id = json.loads((tmp_path / 'workspace_manifest.json').read_text())['workspace_id']
+    attached = bridge_worker.dispatch('workspace_attach', {
+        'workspace_root': str(tmp_path),
+        'workspace_id': manifest_id,
+    })
+    assert attached['workspace_id'] == manifest_id
+    with pytest.raises(ValueError, match='research_workspace_id_mismatch'):
+        bridge_worker.dispatch('workspace_attach', {
+            'workspace_root': str(tmp_path),
+            'workspace_id': 'other-workspace',
+        })
+    result = bridge_worker.dispatch('job_manager', {
+        'workspace_root': str(tmp_path),
+        'action': 'observations',
+        'args': {},
+    })
+    assert [row['monitor_id'] for row in result['observations']] == ['monitor_1']
+
+    with pytest.raises(ValueError, match='unsupported job_manager action'):
+        bridge_worker.dispatch('job_manager', {
+            'workspace_root': str(tmp_path),
+            'action': 'bogus',
+            'args': {},
+        })
+
+    link = tmp_path / 'symlink-ws'
+    link.symlink_to(tmp_path)
+    with pytest.raises(ValueError, match='workspace_root_symlink'):
+        bridge_worker.dispatch('job_manager', {
+            'workspace_root': str(link),
+            'action': 'observations',
+            'args': {},
+        })
+
+    child_file = tmp_path / 'worker-child.pid'
+    command = ['/bin/bash', '-c', 'sleep 60 & echo $! > "$1"; wait', 'bridge-observation', str(child_file)]
+    script = (
+        'import json, sys\n'
+        'from research_agent.application import bridge_worker\n'
+        'from research_agent.jobs.environment import _capture\n'
+        'cmd = json.loads(sys.argv[1])\n'
+        'orig = bridge_worker.dispatch\n'
+        'def fake_dispatch(method, payload):\n'
+        '    if method == "job_manager" and payload.get("action") == "tick":\n'
+        '        _capture(cmd, timeout=60)\n'
+        '        return {"monitors": [], "registration_errors": []}\n'
+        '    return orig(method, payload)\n'
+        'bridge_worker.dispatch = fake_dispatch\n'
+        'bridge_worker.main()\n'
+    )
+    proc = subprocess.Popen(
+        [sys.executable, '-u', '-c', script, json.dumps(command)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert proc.stdin is not None
+        proc.stdin.write(json.dumps({
+            'id': 'req_1',
+            'method': 'job_manager',
+            'payload': {'workspace_root': str(tmp_path), 'action': 'tick', 'args': {}},
+        }) + '\n')
+        proc.stdin.flush()
+        deadline = time.monotonic() + 5
+        while not child_file.exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert child_file.exists()
+        proc.terminate()
+        assert proc.wait(timeout=5) == 128 + signal.SIGTERM
+        pid = int(child_file.read_text())
+        deadline = time.monotonic() + 3
+        while Path('/proc', str(pid)).exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert not Path('/proc', str(pid)).exists()
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=5)
+        if child_file.exists():
+            try:
+                os.kill(int(child_file.read_text()), signal.SIGKILL)
+            except ProcessLookupError:
+                pass

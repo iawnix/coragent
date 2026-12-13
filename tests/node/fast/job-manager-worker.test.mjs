@@ -7,9 +7,11 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import {
+  createJobManagerBridge,
   deliverJobEvent,
   parseJobWorkerArguments,
   runJobWorkerLoops,
+  workspaceHasMonitors,
 } from "../../../apps/agent/host/jobs/worker.mjs";
 import { createObservationScheduler, firstSessionBatches } from "../../../apps/agent/host/jobs/scheduling.mjs";
 import { JOB_EVENT_IDS_LIMIT } from "../../../apps/agent/contracts/monitor.mjs";
@@ -29,13 +31,13 @@ async function fixture(t) {
   const receipts = [];
   return { workspace, canonicalId, event, delivery, deliveries: [delivery], completed, receipts,
     async runJson(command, _workspace, args) {
-      assert.equal(args[args.indexOf("--request-id") + 1], delivery.request_id);
-      const channel = args[args.indexOf("--channel") + 1];
+      assert.equal(args.request_id, delivery.request_id);
+      const channel = args.channel;
       if (command === "claim") return { ...delivery, claimed: !completed.has(channel), claim_token: `token-${channel}`,
         batch_event_ids: [event.event_id], events: [event] };
       assert.equal(command, "complete");
-      assert.equal(args[args.indexOf("--claim-token") + 1], `token-${channel}`);
-      const delivered = args.includes("--delivered");
+      assert.equal(args.claim_token, `token-${channel}`);
+      const delivered = Boolean(args.delivered);
       receipts.push({ channel, delivered });
       if (delivered) completed.add(channel);
       return {};
@@ -265,12 +267,11 @@ test("slow observations and a pending session do not block another session's del
         { monitor_id: "fast", platform: "FEDCluster/tri" },
       ] };
       if (command === "tick") {
-        assert.deepEqual(args.slice(2), ["--timeout-seconds", "0"]);
-        return JSON.parse(args[1])[0] === "slow" ? slow.promise : { monitors: [{ monitor_id: "fast" }] };
+        assert.equal(args.timeout_seconds, 0);
+        return args.monitor_ids[0] === "slow" ? slow.promise : { monitors: [{ monitor_id: "fast" }] };
       }
       if (command === "pending") return { deliveries };
-      if (command === "health") return {};
-      const requestId = args[args.indexOf("--request-id") + 1];
+      const requestId = args.request_id;
       const delivery = deliveries.find(row => row.request_id === requestId);
       if (command === "claim") {
         claims.push(requestId);
@@ -278,7 +279,7 @@ test("slow observations and a pending session do not block another session's del
           events: [{ ...state.event, event_id: delivery.event_id }] };
       }
       assert.equal(command, "complete");
-      completed.push({ requestId, delivered: args.includes("--delivered") });
+      completed.push({ requestId, delivered: Boolean(args.delivered) });
       if (requestId === "ready") delivered.resolve();
       return {};
     },
@@ -342,9 +343,8 @@ test("once delivers events created after its first pending scan", async t => {
         firstPending.resolve();
         return { deliveries: observed && !delivered ? [state.delivery] : [] };
       }
-      if (command === "health") return {};
       const result = await state.runJson(command, workspace, args);
-      if (command === "complete" && args.includes("--delivered")) delivered = true;
+      if (command === "complete" && args.delivered) delivered = true;
       return result;
     },
     async sendWake(params) { wakes.push(params); return { accepted: true, consumed: true }; },
@@ -374,4 +374,151 @@ test("standalone CLI entrypoint runs --once without ReferenceError and writes he
   assert.equal(typeof health.pid, "number");
   assert.equal(health.last_error, null);
   assert.ok(health.policy && typeof health.policy.concurrency === "number");
+});
+
+test("empty workspaces without operations/monitors skip observations, pending, and health", async t => {
+  const state = await fixture(t);
+  const calls = [];
+  await runJobWorkerLoops({ intervalMs: 1000, once: true }, new AbortController().signal, {
+    listWorkspaces: async () => [{ source_root: state.workspace }],
+    hasMonitors: workspaceHasMonitors,
+    async runJson(command) {
+      calls.push(command);
+      return { observations: [], deliveries: [] };
+    },
+    async sendWake() { return { accepted: true, consumed: true }; },
+    async publishHealth() {},
+  });
+  assert.deepEqual(calls, []);
+
+  await mkdir(join(state.workspace, "operations", "monitors", "monitor_1"), { recursive: true });
+  assert.equal(await workspaceHasMonitors(state.workspace), true);
+  await runJobWorkerLoops({ intervalMs: 1000, once: true }, new AbortController().signal, {
+    listWorkspaces: async () => [{ source_root: state.workspace }],
+    hasMonitors: workspaceHasMonitors,
+    async runJson(command) {
+      calls.push(command);
+      return { observations: [], deliveries: [] };
+    },
+    async sendWake() { return { accepted: true, consumed: true }; },
+    async publishHealth() {},
+  });
+  assert.ok(calls.includes("observations"));
+  assert.ok(calls.includes("pending"));
+  assert.ok(!calls.includes("health"));
+});
+
+test("dual-channel bridge reuses one control worker, lazy-spawns tick worker, and evicts idle tick worker", async () => {
+  let clock = 10_000;
+  const spawned = [];
+  const transportFactory = (options) => {
+    let closed = false;
+    const requests = [];
+    const instance = {
+      options,
+      requests,
+      closedCount: 0,
+      isClosed: () => closed,
+      async close() { closed = true; instance.closedCount += 1; },
+      async request(method, payload) {
+        if (closed) throw new Error("closed");
+        requests.push({ method, payload });
+        if (method === "workspace_catalog") return { workspaces: [{ source_root: "/ws-a" }] };
+        if (payload.action === "observations") return { observations: [], registration_errors: [] };
+        if (payload.action === "pending") return { deliveries: [] };
+        if (payload.action === "tick") return { monitors: [{ monitor_id: "monitor_1", state: "running" }], registration_errors: [] };
+        return {};
+      },
+    };
+    spawned.push(instance);
+    return instance;
+  };
+  const bridge = createJobManagerBridge({
+    workspaceRoot: "/workspaces",
+    policy: { concurrency: 6 },
+    idleTickMs: 30,
+    listCacheMs: 500,
+    transportFactory,
+    now: () => clock,
+  });
+  try {
+    // Coalescing + short TTL cache on workspace list shares one control worker.
+    const [firstList, secondList] = await Promise.all([bridge.listWorkspaces(), bridge.listWorkspaces()]);
+    assert.deepEqual(firstList, [{ source_root: "/ws-a" }]);
+    assert.deepEqual(secondList, [{ source_root: "/ws-a" }]);
+    await bridge.runJson("observations", "/ws-a");
+    await bridge.runJson("pending", "/ws-a");
+    assert.equal(spawned.length, 1);
+    assert.equal(spawned[0].requests.filter(row => row.method === "workspace_catalog").length, 1);
+    assert.equal(bridge.hasControlWorker(), true);
+    assert.equal(bridge.hasTickWorker(), false);
+
+    // Cache expiry triggers a fresh catalog list on the same control worker.
+    clock += 600;
+    await bridge.listWorkspaces();
+    assert.equal(spawned.length, 1);
+    assert.equal(spawned[0].requests.filter(row => row.method === "workspace_catalog").length, 2);
+
+    // First tick lazily spawns one tick worker with CORAGENT_BRIDGE_WORKERS; subsequent ticks reuse it.
+    await bridge.runJson("tick", "/ws-a", { monitor_ids: ["monitor_1"], timeout_seconds: 0 });
+    await bridge.runJson("tick", "/ws-a", { monitor_ids: ["monitor_1"], timeout_seconds: 0 });
+    assert.equal(spawned.length, 2);
+    assert.equal(spawned[1].options.env.CORAGENT_BRIDGE_WORKERS, "6");
+    assert.equal(spawned[1].requests.length, 2);
+    assert.equal(bridge.hasTickWorker(), true);
+
+    // After idleTickMs with no in-flight ticks, tick worker is evicted while control worker stays warm.
+    await new Promise(resolve => setTimeout(resolve, 70));
+    assert.equal(bridge.hasTickWorker(), false);
+    assert.equal(spawned[1].closedCount, 1);
+    assert.equal(bridge.hasControlWorker(), true);
+  } finally {
+    await bridge.close();
+  }
+  assert.equal(bridge.hasControlWorker(), false);
+});
+
+test("tick worker crash recycles only the tick channel without disrupting control worker", async () => {
+  const spawned = [];
+  let failFirstTick = true;
+  const transportFactory = (options) => {
+    let closed = false;
+    const instance = {
+      options,
+      isClosed: () => closed,
+      async close() { closed = true; },
+      async request(method, payload) {
+        if (payload.action === "tick" && failFirstTick) {
+          failFirstTick = false;
+          closed = true;
+          throw new Error("tick worker exited unexpectedly");
+        }
+        return payload.action === "tick"
+          ? { monitors: [{ monitor_id: "monitor_1", state: "running" }], registration_errors: [] }
+          : { deliveries: [] };
+      },
+    };
+    spawned.push(instance);
+    return instance;
+  };
+  const bridge = createJobManagerBridge({
+    workspaceRoot: "/workspaces",
+    policy: { concurrency: 4 },
+    idleTickMs: 0,
+    transportFactory,
+  });
+  try {
+    await bridge.runJson("pending", "/ws-a");
+    assert.equal(spawned.length, 1);
+    await assert.rejects(() => bridge.runJson("tick", "/ws-a", { monitor_ids: ["monitor_1"] }), /exited unexpectedly/);
+    assert.equal(bridge.hasControlWorker(), true);
+    assert.equal(bridge.hasTickWorker(), false);
+    // Next tick spawns a fresh tick worker while control worker remains the original instance.
+    const result = await bridge.runJson("tick", "/ws-a", { monitor_ids: ["monitor_1"] });
+    assert.equal(result.monitors[0].state, "running");
+    assert.equal(spawned.length, 3);
+    assert.equal(spawned[0].isClosed(), false);
+  } finally {
+    await bridge.close();
+  }
 });
