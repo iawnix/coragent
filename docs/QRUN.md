@@ -355,6 +355,18 @@ and the returned `scheduler_id`. Reusing an ID with different content is rejecte
 `found=false` is a point-in-time absence observation, not authorization for a new identity;
 repeating the same valid submit identity remains deduplicated by the daemon.
 
+When `probe.capabilities` includes `recover_fence`, recovery may also send
+`fence_if_missing: true`. The daemon serializes this with submission: an existing
+Job keeps its original ID and state; an absent request gets a durable, never-started
+`cancelled` receipt. Delayed submits with that identity return the cancelled receipt
+and cannot launch work. Ordinary pruning retains these identity fences. CoRAgent
+uses this capability to resolve missing receipts without replaying a submission;
+older adapters without it remain `unknown` when no receipt is found.
+
+The client retries a full Unix socket accept queue only before connecting, within
+the request timeout. Connection failure before sending a submit is `not_submitted`;
+send/receive failures remain `unknown` and are never automatically replayed.
+
 Operator commands and handler requests share the queue implementation:
 
 | CLI command | Handler action and fields |

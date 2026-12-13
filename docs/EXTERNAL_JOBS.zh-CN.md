@@ -204,3 +204,13 @@ Handler 操作任务前必须同时核对工作流身份和调度器 ID；队列
 明确的只读 `response_too_large` 错误也会触发拆批。Host 默认每批 64 个 Job，
 按工作区和持久化执行路由分组；这是单次请求的边界，不是 Job 总量上限。
 配置见[运行时策略](RUNTIME_POLICIES.zh-CN.md)。
+
+
+### 可选恢复围栏（`recover_fence`）
+
+`probe` 返回值也可在 `capabilities` 中声明 `"recover_fence"`。当 `recover` 返回
+`{"found": false}` 时，控制器会携带原请求身份再次发送带 `"fence_if_missing": true`
+的 `recover`。声明该能力的适配器必须将其与 `submit` 串行化：若作业已受理则返回原回执；
+若确实缺失，则针对该 `request_id` 持久化写入未启动的 `cancelled` 回执，使迟到的
+`submit` 无法启动重复计算。未声明 `recover_fence` 的适配器不会收到 `fence_if_missing`，
+缺失回执继续保持 `unknown`。

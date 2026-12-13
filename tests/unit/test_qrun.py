@@ -84,6 +84,166 @@ def status(queue, req):
     return queue.handle({**req, 'action': 'status'})
 
 
+def test_missing_submission_fence_survives_restart_prune_and_late_submit(pool):
+    queue, runtime, work = pool
+    req = request(work)
+    assert queue.handle({**req, 'action': 'recover'}) == {'found': False}
+    recovered = queue.handle({**req, 'action': 'recover', 'fence_if_missing': True})
+    assert recovered['submission_fenced'] is True
+    restored = qrun.Queue(queue.root, runtime=runtime)
+    try:
+        restored.handle({'schema_version': qrun.PROTOCOL, 'action': 'prune', 'keep_last': 0})
+        assert restored.handle(req)['scheduler_id'] == recovered['scheduler_id']
+        restored.tick()
+        assert status(restored, req)['state'] == 'cancelled'
+        assert status(restored, req)['started_at'] is None
+        assert len(restored.rows()) == 1
+        assert runtime.starts == runtime.stops == []
+        with pytest.raises(qrun.RequestError, match='different content'):
+            restored.handle({**req, 'resources': {'cpus': 1, 'memory_mb': 128}})
+    finally:
+        restored.close()
+
+
+def test_prune_keep_last_does_not_count_submission_fences_against_real_jobs(pool):
+    queue, runtime, work = pool
+    real_req = request(work, 'real-job')
+    real_submitted = queue.handle(real_req)
+    queue.tick()
+    runtime.finish(queue.rows()[0], code=0)
+    queue.tick()
+    assert status(queue, real_req)['state'] == 'succeeded'
+
+    fence_req = request(work, 'fenced-job')
+    fenced = queue.handle({**fence_req, 'action': 'recover', 'fence_if_missing': True})
+    assert fenced['submission_fenced'] is True
+
+    pruned = queue.handle({'schema_version': qrun.PROTOCOL, 'action': 'prune', 'keep_last': 1})
+    assert pruned == {'pruned': 0, 'retained': 2}
+    assert {row['request_id'] for row in queue.rows()} == {'real-job', 'fenced-job'}
+    assert status(queue, real_req)['scheduler_id'] == real_submitted['scheduler_id']
+
+
+def test_recovery_fence_preserves_an_already_accepted_job(pool):
+    queue, runtime, work = pool
+    req = request(work)
+    submitted = queue.handle(req)
+    recovered = queue.handle({**req, 'action': 'recover', 'fence_if_missing': True})
+    assert recovered == {'found': True, 'scheduler_id': submitted['scheduler_id']}
+    queue.tick()
+    assert status(queue, req)['state'] in {'submitted', 'running'}
+    assert len(runtime.starts) == 1
+
+
+@pytest.mark.parametrize('accepted', [False, True])
+def test_external_recovery_resolves_missing_receipt_without_dispatch_replay(pool, tmp_path, accepted):
+    queue, runtime, work = pool
+    platform = ExternalJobPlatform({'executor': 'qrun', 'transport': 'local',
+                                   'work_root': str(work), 'handler': ['qrun', 'handler']})
+    calls = []
+
+    def invoke(req):
+        calls.append(req['action'])
+        if req['action'] == 'submit':
+            if accepted:
+                queue.handle(req)
+            raise RuntimeError('lost response')
+        return queue.handle(req)
+
+    platform._invoke = invoke
+    cwd = tmp_path / 'controller'
+    cwd.mkdir()
+    spec = JobSpec(command=('/bin/true',), cwd=cwd, job_id='job_1',
+                   metadata={'resources': {'cpus': 1, 'memory_mb': 256}})
+    with pytest.raises(RuntimeError, match='lost response'):
+        platform.start(spec)
+    receipt = platform.recover_receipt('job_1', cwd)
+    assert platform.status(receipt).state == (JobState.QUEUED if accepted else JobState.CANCELLED)
+    assert calls.count('submit') == 1
+    assert len(queue.rows()) == 1
+    assert platform.recover_receipt('job_1', cwd).metadata['scheduler_id'] == receipt.metadata['scheduler_id']
+
+
+def test_client_retries_full_accept_queue_before_sending(tmp_path, monkeypatch):
+    address = str(tmp_path / 'socket')
+    monkeypatch.setattr(qrun, 'socket_path', lambda root: address)
+    server = socket.socket(socket.AF_UNIX)
+    blockers = []
+    requests = []
+    try:
+        server.bind(address)
+        server.listen(1)
+        server.settimeout(3)
+        for _ in range(2):
+            peer = socket.socket(socket.AF_UNIX)
+            peer.settimeout(1)
+            peer.connect(address)
+            blockers.append(peer)
+
+        def drain():
+            time.sleep(.1)
+            for _ in blockers:
+                peer, _ = server.accept()
+                peer.close()
+            peer, _ = server.accept()
+            with peer, peer.makefile('rb') as stream:
+                requests.append(json.loads(stream.readline()))
+                peer.sendall(b'{"scheduler_id":"1"}\n')
+
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            worker = executor.submit(drain)
+            assert qrun.client(tmp_path, {'action': 'submit'}, timeout=2)['scheduler_id'] == '1'
+            worker.result()
+        assert requests == [{'action': 'submit'}]
+    finally:
+        for peer in blockers:
+            peer.close()
+        server.close()
+
+
+def test_client_full_accept_queue_timeout_is_not_submitted(tmp_path, monkeypatch):
+    address = str(tmp_path / 'socket')
+    monkeypatch.setattr(qrun, 'socket_path', lambda root: address)
+    with socket.socket(socket.AF_UNIX) as server:
+        server.bind(address)
+        server.listen(0)
+        with socket.socket(socket.AF_UNIX) as blocker:
+            blocker.connect(address)
+            started = time.monotonic()
+            with pytest.raises(qrun.QueryError) as failure:
+                qrun.client(tmp_path, {'action': 'submit'}, timeout=.1)
+            assert failure.value.error['action_outcome'] == 'not_submitted'
+            assert time.monotonic() - started < 1
+
+
+def test_handler_connection_failure_preserves_non_submission_evidence(tmp_path):
+    reply = subprocess.run([sys.executable, '-B', qrun.__file__, '--state-dir', str(tmp_path), 'handler'],
+                           input=json.dumps({'action': 'submit'}), capture_output=True, text=True, check=True)
+    assert json.loads(reply.stdout)['error']['action_outcome'] == 'not_submitted'
+
+
+def test_client_does_not_reconnect_after_request_sent(tmp_path, monkeypatch):
+    address = str(tmp_path / 'socket')
+    monkeypatch.setattr(qrun, 'socket_path', lambda root: address)
+    with socket.socket(socket.AF_UNIX) as server:
+        server.bind(address)
+        server.listen(2)
+        server.settimeout(.2)
+
+        def lose_reply():
+            peer, _ = server.accept()
+            with peer, peer.makefile('rb') as stream:
+                assert json.loads(stream.readline()) == {'action': 'submit'}
+
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            worker = executor.submit(lose_reply)
+            with pytest.raises(json.JSONDecodeError):
+                qrun.client(tmp_path, {'action': 'submit'}, timeout=1)
+            worker.result()
+        with pytest.raises(TimeoutError):
+            server.accept()
+
+
 def test_fifo_reserves_cpu_and_memory_and_releases_only_after_exit(pool):
     queue, runtime, work = pool
     requests = [request(work, 'first', memory=3072), request(work, 'second', cpus=3),

@@ -251,3 +251,15 @@ are split before transport; an explicit `response_too_large` read error also
 splits the batch. The Host defaults to 64 Jobs per batch, grouped by workspace
 and durable execution route. This bounds each request, not the number of Jobs.
 See [runtime policies](RUNTIME_POLICIES.md).
+
+
+### Optional recovery fencing
+
+A `probe` response may also advertise `"recover_fence"` in `capabilities`.
+When `recover` returns `{"found": false}`, the controller sends `recover` with
+`"fence_if_missing": true` and the original request identity. An adapter that
+advertises `recover_fence` must serialize this with `submit`: return the
+existing receipt if the Job was already accepted, or durably record a
+never-started `cancelled` receipt for that exact `request_id` so a delayed
+`submit` cannot launch duplicate work. Adapters without `recover_fence` are not
+sent `fence_if_missing` and keep missing receipts `unknown`.

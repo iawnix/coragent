@@ -216,7 +216,15 @@ class ExternalJobPlatform(StagedJobPlatform):
         request = metadata["external_request"]
         value = self._invoke({**request, "action": "recover"})
         if value.get("found") is False:
-            return None
+            capabilities = self._invoke({"schema_version": PROTOCOL, "action": "probe"}).get("capabilities", [])
+            if "recover_fence" not in capabilities:
+                return None
+            # Absence alone is not proof: the original submit may still arrive.
+            # A capable adapter atomically returns the existing receipt or
+            # fences that exact identity without launching a new calculation.
+            value = self._invoke({**request, "action": "recover", "fence_if_missing": True})
+            if value.get("found") is not True:
+                return None
         return self._receipt(job_id, cwd, self._identity(value), {**metadata, "recovered": True},
                              spec["command"], spec.get("workspace_id"))
 

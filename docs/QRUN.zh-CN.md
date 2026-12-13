@@ -313,6 +313,16 @@ qrun cancel 4 --json
 同 ID 不同内容会被拒绝。`found=false` 只是当时未找到记录，不授权创建新身份；
 重复发送同一合法提交身份仍由守护进程去重。
 
+若 `probe.capabilities` 包含 `recover_fence`，恢复请求还可带上
+`fence_if_missing: true`。守护进程将此操作与提交串行处理：已有作业保留原编号和状态；
+确实缺失的请求写入未启动的 `cancelled` 回执，之后迟到的同身份提交只返回该取消记录，
+不会启动计算。普通历史清理会保留这些身份记录。CoRAgent 使用此能力解除缺失回执，
+不重放原提交；不支持此能力的旧适配器在查不到回执时仍保持 `unknown`。
+
+Unix socket 连接队列拥堵时，客户端只在连接尚未建立前、请求超时范围内有限重试。
+提交发送前的连接失败明确返回 `not_submitted`；发送或读取回复失败仍为 `unknown`，
+不会自动重放请求。
+
 人工命令和 handler 共用队列实现：
 
 | CLI 命令 | handler action 与字段 |

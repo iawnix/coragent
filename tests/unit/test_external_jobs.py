@@ -979,6 +979,45 @@ def test_batch_status_legacy_fallback_and_failed_batch_does_not_fan_out(queue, t
     assert calls == ['probe', 'status_many']
 
 
+def test_recover_receipt_uses_recover_fence_capability_only_when_advertised(queue, tmp_path, monkeypatch):
+    config, _ = queue
+    platform = ExternalJobPlatform(config)
+    cwd = tmp_path / 'recover-fence-job'
+    cwd.mkdir()
+    job_spec = spec(tmp_path, command=('/bin/true',))
+    job_spec = replace(job_spec, cwd=cwd)
+    calls = []
+    capabilities = []
+
+    def invoke(request):
+        calls.append((request['action'], request.get('fence_if_missing')))
+        if request['action'] == 'submit':
+            raise RuntimeError('lost reply')
+        if request['action'] == 'probe':
+            return {'available': True, 'capabilities': list(capabilities)}
+        if request['action'] == 'recover':
+            if request.get('fence_if_missing'):
+                return {'found': True, 'scheduler_id': 'fenced-1'}
+            return {'found': False}
+        raise AssertionError(f'unexpected action: {request}')
+
+    monkeypatch.setattr(platform, '_invoke', invoke)
+    with pytest.raises(RuntimeError, match='lost reply'):
+        platform.start(job_spec)
+
+    calls.clear()
+    assert platform.recover_receipt('job_1', cwd) is None
+    assert calls == [('recover', None), ('probe', None)]
+
+    capabilities.append('recover_fence')
+    calls.clear()
+    receipt = platform.recover_receipt('job_1', cwd)
+    assert receipt is not None
+    assert receipt.metadata['scheduler_id'] == 'fenced-1'
+    assert receipt.metadata['recovered'] is True
+    assert calls == [('recover', None), ('probe', None), ('recover', True)]
+
+
 @pytest.mark.usefixtures("execution_target_fixture")
 def test_public_acceptance_command_works_without_importing_installer_into_core(queue, tmp_path):
     from research_agent.public.execution import accept

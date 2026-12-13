@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import errno
 from collections import Counter
 from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
@@ -704,8 +705,10 @@ def query(root, request):
     """Only reads may fall back to the ledger when the daemon is unavailable."""
     try:
         answer = client(root, {'schema_version': PROTOCOL, **request}, timeout=5)
-    except (ConnectionError, FileNotFoundError, TimeoutError, json.JSONDecodeError):
+    except (ConnectionError, FileNotFoundError, TimeoutError, json.JSONDecodeError, QueryError) as exc:
         if request['action'] not in READ_ACTIONS:
+            if isinstance(exc, QueryError):
+                raise
             raise QueryError({'code': 'qrun_unavailable',
                 'message': 'Qrun daemon unavailable or response lost; operation outcome is unknown',
                 'retryable': True, 'action_outcome': 'unknown'}) from None
@@ -1122,11 +1125,14 @@ class Queue:
             if keep_days is None and keep_last is None:
                 raise RequestError('specify keep_days and/or keep_last', outcome='not_submitted', code='invalid_arguments')
             terminal_rows = [row for row in self.rows() if row['state'] in TERMINAL and row['cleaned']]
+            # Keep small identity fences after ordinary log pruning without
+            # counting them against keep_last for real completed jobs.
+            prunable_rows = [row for row in terminal_rows if not json.loads(row['request']).get('_submission_fenced')]
             protected = set()
             if keep_last is not None and keep_last > 0:
-                protected.update(row['id'] for row in terminal_rows[-keep_last:])
+                protected.update(row['id'] for row in prunable_rows[-keep_last:])
             to_remove = []
-            for row in terminal_rows:
+            for row in prunable_rows:
                 if row['id'] in protected:
                     continue
                 if keep_days is not None:
@@ -1149,7 +1155,7 @@ class Queue:
             cap = {'cpus': self.config['cpus'], 'memory_mb': self.config['memory_mb']}
             if self.config.get('gpus', 0) > 0:
                 cap['gpus'] = self.config['gpus']
-            return {'available': True, 'executor': 'qrun', 'capabilities': ['status_many'],
+            return {'available': True, 'executor': 'qrun', 'capabilities': ['status_many', 'recover_fence'],
                     'runtime': self.config.get('runtime', 'systemd'),
                     'scheduling_policy': self.config.get('scheduling_policy', 'fifo'),
                     'reserve_after_seconds': self.config.get('reserve_after_seconds', 0),
@@ -1189,6 +1195,27 @@ class Queue:
                     resources.get('gpus', 0), 'coragent-qrun-' + identifier[3:] + '.service', now()))
             return {'scheduler_id': str(inserted.lastrowid)}
         if action == 'recover':
+            if 'fence_if_missing' in request and type(request['fence_if_missing']) is not bool:
+                raise RequestError('fence_if_missing must be a boolean')
+            if job is None and request.get('fence_if_missing'):
+                # The single ledger writer serializes this fence with submit.
+                # Keep it in the ordinary jobs table so even an older daemon
+                # recognizes a delayed submit as the same terminal identity.
+                resources = self.validate_request(request)
+                identifier = 'qr-' + hashlib.sha256((str(self.root) + '\0' + request['request_id']).encode()).hexdigest()
+                stamp = now()
+                with self.connection:
+                    inserted = self.connection.execute('''INSERT INTO jobs
+                        (id,request_id,fingerprint,request,state,cpus,memory_mb,gpus,unit,
+                         cancel,created_at,finished_at,error,cleaned)
+                        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+                        (identifier, request['request_id'], self.fingerprint(request),
+                         json.dumps({**{key: value for key, value in request.items() if key != 'fence_if_missing'},
+                                     'action': 'submit', '_submission_fenced': True}),
+                         'cancelled', resources['cpus'], resources['memory_mb'], resources.get('gpus', 0),
+                         'coragent-qrun-' + identifier[3:] + '.service', 1, stamp, stamp,
+                         'Submission was absent from the queue; original request fenced against late dispatch', 1))
+                return {'found': True, 'scheduler_id': str(inserted.lastrowid), 'submission_fenced': True}
             return {'found': job is not None, **({'scheduler_id': str(job['seq'])} if job else {})}
         if job is None:
             raise RequestError('job not found; execution outcome is unknown')
@@ -1430,9 +1457,28 @@ def serve(root):
 
 
 def client(root, request, *, timeout=60):
+    deadline = time.monotonic() + timeout
     with socket.socket(socket.AF_UNIX) as connection:
-        connection.settimeout(timeout)
-        connection.connect(str(socket_path(root)))
+        delay = .01
+        while True:
+            connection.settimeout(max(.001, deadline - time.monotonic()))
+            try:
+                connection.connect(str(socket_path(root)))
+                break
+            except OSError as exc:
+                remaining = deadline - time.monotonic()
+                # A full Unix socket accept queue raises EAGAIN immediately.
+                # Retry only before connecting: no request bytes were sent.
+                if exc.errno in {errno.EAGAIN, errno.EWOULDBLOCK} and remaining > 0:
+                    time.sleep(min(delay, remaining))
+                    delay = min(.2, delay * 2)
+                    continue
+                raise QueryError({'code': 'qrun_connect_failed', 'message': str(exc),
+                    'retryable': True,
+                    'action_outcome': 'not_submitted' if request.get('action') == 'submit' else 'unknown'}) from exc
+        connection.settimeout(max(.001, deadline - time.monotonic()))
+        # After connection, never replay send/receive failures: the daemon may
+        # already have committed the submission even if its reply was lost.
         connection.sendall(json.dumps(request).encode() + b'\n')
         with connection.makefile('rb') as stream:
             raw = stream.readline(MAX_MESSAGE + 1)
@@ -1765,7 +1811,7 @@ def activate(root, record):
         try:
             if client(root, {'schema_version': PROTOCOL, 'action': 'probe'}, timeout=1).get('available'):
                 return
-        except (OSError, ValueError):
+        except (OSError, ValueError, QueryError):
             pass
         if time.monotonic() >= deadline:
             raise RuntimeError('Qrun service did not become ready')
@@ -1860,7 +1906,7 @@ def portable_service(root, *arguments):
         if daemon_locked(root):
             try:
                 client(root, {'schema_version': PROTOCOL, 'action': '_shutdown'}, timeout=5)
-            except (OSError, ValueError):
+            except (OSError, ValueError, QueryError):
                 saved = read_json(root / 'daemon.pid')
                 if saved and saved.get('boot') == boot_id():
                     observed = process_info(saved['pid'])
@@ -2735,8 +2781,9 @@ def main(argv=None):
         return 0
     except (OSError, ValueError, RuntimeError, sqlite3.Error, subprocess.SubprocessError) as exc:
         if args.action == 'handler':
-            print(json.dumps({'schema_version': PROTOCOL, 'error': {'code': 'qrun_unavailable',
-                'message': str(exc), 'retryable': True, 'action_outcome': 'unknown'}}))
+            error = exc.error if isinstance(exc, QueryError) else {'code': 'qrun_unavailable',
+                'message': str(exc), 'retryable': True, 'action_outcome': 'unknown'}
+            print(json.dumps({'schema_version': PROTOCOL, 'error': error}))
             return 0
         if json_requested:
             display(cli_error(exc, args.action), as_json=True)
