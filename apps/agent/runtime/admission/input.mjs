@@ -18,7 +18,7 @@ const keyFor = requestId => createHash("sha256").update(requestId).digest("hex")
 const INPUT_REASONS = Object.freeze({
   user: ["user_message"],
   job_manager: ["job_event"],
-  task_controller: ["task_continue", "execution_retry", "final_response_retry"],
+  task_controller: ["task_continue", "execution_retry", "final_response_retry", "initial_submission_retry"],
 });
 function inputReason(producer, reason = INPUT_REASONS[producer]?.[0]) {
   if (!Object.hasOwn(INPUT_REASONS, producer) || !INPUT_REASONS[producer].includes(reason)) {

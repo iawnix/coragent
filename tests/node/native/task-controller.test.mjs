@@ -10,6 +10,7 @@ import { pinnedPiSource } from "./test-environment.mjs";
 import { createInputAdmission, bindUserInputConversation } from "../../../apps/agent/runtime/admission/input.mjs";
 import { createSessionAdmission } from "../../../apps/agent/runtime/admission/session.mjs";
 import { createTaskController, UserTask } from "../../../apps/agent/tasks/controller.mjs";
+import { UserTasks } from "../../../apps/agent/tasks/controller-store.mjs";
 import { createMonitorService } from "../../../apps/agent/tasks/service.mjs";
 import { createTaskTools } from "../../../apps/agent/tasks/tools.mjs";
 import { createResearchTools } from "../../../apps/agent/tools/research/tools.mjs";
@@ -121,6 +122,76 @@ test('deliberate transport_closed during shutdown does not poison the task with 
   await assert.rejects(f.controller.ensureRuntime(context), { code: 'transport_closed' });
   const task = await f.controller.current(context, { includeExecution: false });
   assert.equal(task.execution_recovery, null);
+});
+
+test('orphaned execution_recovery in running state without live run reschedules instead of deadlocking', async t => {
+  let clock = 100_000;
+  const f = await fixture(t, new MemoryStorage(), {
+    now: () => clock,
+    recoveryPolicy: { maxRetries: 3, baseDelayMs: 1000, maxDelayMs: 5000 },
+  });
+  await f.begin();
+  const task = await f.controller.current(context, { includeExecution: false });
+  // Simulate a task left with execution_recovery.state === "running" after an orphaned retry run.
+  await f.conversation.commit(async tx => {
+    const doc = await tx.doc(UserTask, f.conversation.id, task.user_task_id, null);
+    doc.execution_recovery = {
+      state: "running",
+      phase: "research",
+      failures: 1,
+      submission_id: 99,
+      control_epoch: doc.control_epoch,
+      reason: "model_error",
+      detail: "Concurrency limit exceeded for user, please retry later",
+      failure_domain: "agent_runtime",
+      failure_kind: "provider_error",
+      next_retry_at: null,
+    };
+  }, context);
+
+  await f.controller.reconcile();
+  const rescheduled = await f.controller.current(context, { includeExecution: false });
+  assert.equal(rescheduled.execution_recovery.state, "retrying");
+  assert.equal(rescheduled.execution_recovery.failures, 2);
+  assert.ok(rescheduled.execution_recovery.next_retry_at);
+
+  // Once backoff elapses, reconcile submits a recovery continuation and completes.
+  clock += 5000;
+  f.faux.setResponses([fauxAssistantMessage("Recovered from orphaned running state")]);
+  await f.controller.reconcile();
+  await f.conversation.waitForIdle(context);
+  await f.controller.reconcile();
+  const after = await f.controller.current(context, { includeExecution: false });
+  assert.equal(after.execution_recovery, null);
+  assert.ok(after.continuation.sequence >= 1);
+});
+
+test('transient model failure on initial submission before task_begin retries automatically after backoff', async t => {
+  let clock = 200_000;
+  const f = await fixture(t, new MemoryStorage(), {
+    now: () => clock,
+    recoveryPolicy: { maxRetries: 2, baseDelayMs: 1000, maxDelayMs: 5000 },
+  });
+  f.faux.setResponses([
+    () => { throw new Error("Concurrency limit exceeded for user, please retry later"); },
+    fauxAssistantMessage("Initial request processed after transient retry"),
+  ]);
+  await f.admission.submitUser({ requestId: "initial-1", content: "Run initial calculation", whenBusy: "followUp" }, context);
+  await f.conversation.waitForIdle(context);
+
+  // First reconcile records initial_recovery with backoff.
+  await f.controller.reconcile();
+  const indexBefore = await f.harness.snapshot(UserTasks, f.conversation.id, context);
+  assert.equal(indexBefore.initial_recovery.failures, 1);
+  assert.ok(indexBefore.initial_recovery.next_retry_at);
+
+  // After backoff elapses, reconcile submits initial_submission_retry and settles cleanly.
+  clock += 2000;
+  await f.controller.reconcile();
+  await f.conversation.waitForIdle(context);
+  await f.controller.reconcile();
+  const indexAfter = await f.harness.snapshot(UserTasks, f.conversation.id, context);
+  assert.equal(indexAfter.initial_recovery, null);
 });
 
 test("model task tools bound long histories while preserving durable control and field access", async t => {

@@ -522,3 +522,51 @@ test("tick worker crash recycles only the tick channel without disrupting contro
     await bridge.close();
   }
 });
+
+test("rejected wake deliveries back off exponentially instead of reclaiming every poll cycle", async t => {
+  const state = await fixture(t);
+  let clock = 10_000;
+  let claims = 0;
+  let pendingPolls = 0;
+  let delivered = false;
+  const controller = new AbortController();
+  const snapshots = [];
+
+  await runJobWorkerLoops({ intervalMs: 25, once: false, policy: { concurrency: 2, endpointConcurrency: 2, inventoryConcurrency: 2, deliveryConcurrency: 2, batchSize: 4, observationTimeoutSeconds: 0, backoffMaxMs: 500 } }, controller.signal, {
+    now: () => clock,
+    listWorkspaces: async () => [{ source_root: state.workspace }],
+    async runJson(command, _workspace, args) {
+      if (command === "observations") return { observations: [], registration_errors: [] };
+      if (command === "pending") {
+        pendingPolls += 1;
+        if (pendingPolls === 2) {
+          // Still inside backoff window -> must not claim again on poll 2.
+          clock += 10;
+        } else if (pendingPolls === 3) {
+          // Advance past backoff window -> should retry and succeed on poll 3.
+          clock += 200;
+        } else if (pendingPolls >= 4) {
+          controller.abort();
+        }
+        return { deliveries: delivered ? [] : [state.delivery] };
+      }
+      if (command === "claim") {
+        claims += 1;
+        return { ...state.delivery, claimed: true, claim_token: `tok-${claims}`, batch_event_ids: [state.event.event_id], events: [state.event] };
+      }
+      assert.equal(command, "complete");
+      if (args.delivered) delivered = true;
+      return {};
+    },
+    async sendWake() {
+      if (claims === 1) return { accepted: false, error: { code: "task_execution_recovery", message: "Execution recovery is pending" } };
+      return { accepted: true, consumed: true };
+    },
+    async publishHealth(value) { snapshots.push(value); },
+  });
+
+  assert.equal(claims, 2);
+  assert.equal(delivered, true);
+  assert.ok(snapshots.some(s => s.scheduling.delivery_backoff_batches === 1));
+  assert.equal(snapshots.at(-1).scheduling.delivery_backoff_batches, 0);
+});

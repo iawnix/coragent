@@ -139,6 +139,7 @@ export function createTaskReconciler({
       const { index, task } = await currentTx(tx);
       if (producer === "user") {
         index.user_epoch += 1;
+        index.initial_recovery = null;
         if (task && !terminal.has(task.state)) {
           task.control_epoch += 1;
           if (task.execution_recovery) {
@@ -150,6 +151,12 @@ export function createTaskReconciler({
         return null;
       }
       requireValue(enabled && !index.automatic_suppressed, "task_paused", "Automatic input is suppressed");
+      if (producer === "task_controller" && identity?.initial_submission_id) {
+        requireValue(!task && !index.ids.length && index.user_epoch === basis.user_epoch
+          && index.latest_user_submission_id === identity.initial_submission_id,
+        "task_superseded", "Initial submission recovery basis changed");
+        return { initial_submission_id: identity.initial_submission_id };
+      }
       if (task?.execution_recovery) requireValue(producer === "task_controller"
         && recoveryReady(task.execution_recovery, task.control_epoch, now(), recoveryPolicy.maxRetries),
       "task_execution_recovery", "Execution recovery is pending or needs attention; inspect the recovery record before resuming");
@@ -191,6 +198,14 @@ export function createTaskReconciler({
         return;
       }
       if (!control) return;
+      if (control.initial_submission_id) {
+        const index = await tx.doc(UserTasks, conversation.id);
+        if (index.initial_recovery?.submission_id === control.initial_submission_id) {
+          index.initial_recovery.retry_submission_id = String(id);
+          index.initial_recovery.next_retry_at = null;
+        }
+        return;
+      }
       const task = await tx.doc(UserTask, conversation.id, control.user_task_id, null);
       task.continuation.sequence += 1;
       task.continuation.reservation = {
@@ -300,10 +315,21 @@ export function createTaskReconciler({
         && receiptDoc.submission_ids?.includes(record.id) && live.run?.inputs.includes(record.id);
     }
     if (origin.producer === "task_controller") {
-      requireValue(task?.user_task_id === origin.identity.user_task_id && (finalizingBlock || finalizingStop || !["paused", "blocked", "cancelled", "completed", "partial"].includes(task.state)),
-        "task_superseded", "Task no longer permits automatic execution");
-      if (!origin.consumption) requireValue(task.control_epoch === origin.admission_basis.control_epoch,
-        "task_superseded", "New user input superseded this automatic continuation");
+      if (origin.identity?.initial_submission_id) {
+        if (!origin.consumption) {
+          requireValue(!task && !index.ids.length && index.user_epoch === origin.admission_basis.user_epoch
+            && index.latest_user_submission_id === origin.identity.initial_submission_id,
+          "task_superseded", "New user input superseded this initial retry");
+        } else if (task) {
+          requireValue(finalizingBlock || finalizingStop || !["paused", "blocked", "cancelled", "completed", "partial"].includes(task.state),
+            "task_superseded", "Task no longer permits automatic execution");
+        }
+      } else {
+        requireValue(task?.user_task_id === origin.identity.user_task_id && (finalizingBlock || finalizingStop || !["paused", "blocked", "cancelled", "completed", "partial"].includes(task.state)),
+          "task_superseded", "Task no longer permits automatic execution");
+        if (!origin.consumption) requireValue(task.control_epoch === origin.admission_basis.control_epoch,
+          "task_superseded", "New user input superseded this automatic continuation");
+      }
     } else if (task) {
       requireValue(finalizingBlock || finalizingStop || !["paused", "blocked", "cancelled", "completed", "partial"].includes(task.state), "task_paused", "Task is not accepting automatic execution");
       if (!origin.consumption) requireValue(task.continuation.reservation?.submission_id === record.id
@@ -334,6 +360,91 @@ export function createTaskReconciler({
     }, ctx);
   }
 
+  async function reconcileInitialSubmission(ctx) {
+    if (!enabled) return;
+    const index = await harness.snapshot(UserTasks, conversation.id, ctx);
+    if (!index || index.automatic_suppressed || index.ids.length || !index.latest_user_submission_id) return;
+    const [live, inbox] = await Promise.all([
+      harness.snapshot(LiveDoc, conversation.id, ctx),
+      harness.snapshot(InboxDoc, conversation.id, ctx),
+    ]);
+    if (live?.run || hasPendingInput(inbox?.items)) return;
+    const userRecord = await (await harness.submission(Number(index.latest_user_submission_id), ctx)).status(ctx);
+    if (!userRecord || userRecord.status !== "unanswered" || !retryableSubmission(userRecord)) return;
+    let recovery = index.initial_recovery;
+    if (recovery?.submission_id === String(userRecord.id) && recovery.retry_submission_id) {
+      const retryRecord = await (await harness.submission(Number(recovery.retry_submission_id), ctx)).status(ctx);
+      if (!["done", "unanswered"].includes(retryRecord?.status)) return;
+      if (retryRecord.status === "done") {
+        await conversation.commit(async tx => {
+          const current = await tx.doc(UserTasks, conversation.id);
+          if (current.initial_recovery?.retry_submission_id === recovery.retry_submission_id) current.initial_recovery = null;
+        }, ctx);
+        return;
+      }
+      if (!retryableSubmission(retryRecord)) {
+        await conversation.commit(async tx => {
+          const current = await tx.doc(UserTasks, conversation.id);
+          if (current.initial_recovery?.retry_submission_id === recovery.retry_submission_id) {
+            current.initial_recovery = { ...current.initial_recovery, retry_submission_id: null, exhausted: true, next_retry_at: null, detail: retryRecord.detail || null };
+          }
+        }, ctx);
+        return;
+      }
+    }
+    if (recovery?.submission_id === String(userRecord.id) && recovery.exhausted) return;
+    if (!recovery || recovery.submission_id !== String(userRecord.id) || recovery.retry_submission_id) {
+      await conversation.commit(async tx => {
+        const current = await tx.doc(UserTasks, conversation.id);
+        if (current.ids.length || current.latest_user_submission_id !== String(userRecord.id)) return;
+        const prior = current.initial_recovery?.submission_id === String(userRecord.id) ? current.initial_recovery : null;
+        const failures = (prior?.failures ?? 0) + 1;
+        if (!recoveryAttemptsAvailable(failures, recoveryPolicy.maxRetries)) {
+          current.initial_recovery = { submission_id: String(userRecord.id), user_epoch: current.user_epoch, failures, retry_submission_id: null, exhausted: true, next_retry_at: null, detail: userRecord.detail || null };
+          return;
+        }
+        const delay = Math.min(recoveryPolicy.maxDelayMs, recoveryPolicy.baseDelayMs * 2 ** Math.min(failures - 1, 30));
+        current.initial_recovery = {
+          submission_id: String(userRecord.id),
+          user_epoch: current.user_epoch,
+          failures,
+          retry_submission_id: null,
+          exhausted: false,
+          next_retry_at: new Date(now() + delay).toISOString(),
+          detail: userRecord.detail || null,
+        };
+      }, ctx);
+      const refreshed = await harness.snapshot(UserTasks, conversation.id, ctx);
+      recovery = refreshed?.initial_recovery;
+    }
+    if (!recovery || recovery.exhausted || !recovery.next_retry_at) return;
+    const remaining = Date.parse(recovery.next_retry_at) - now();
+    if (remaining > 0) {
+      clearTimeout(recoveryTimer);
+      if (started) {
+        recoveryTimer = setTimeout(schedule, Math.max(1, Math.min(2147483647, remaining)));
+        recoveryTimer.unref();
+      }
+      return;
+    }
+    try { await ensureRuntime(ctx); }
+    catch { return; }
+    const requestId = `initial-retry:${recovery.submission_id}:${recovery.failures}`;
+    try {
+      await admission.submitInternal({
+        requestId,
+        producer: "task_controller",
+        whenBusy: "reject",
+        reason: "initial_submission_retry",
+        identity: { initial_submission_id: recovery.submission_id, attempt: recovery.failures },
+        basis: { user_epoch: recovery.user_epoch },
+        content: "The previous initial response failed due to a transient model/provider error before completing. Process the user's original request now; inspect existing workspace state first and do not repeat any already-committed actions.",
+      }, ctx);
+    } catch (error) {
+      if (!["busy", "task_superseded", "task_paused"].includes(error.code)) throw error;
+    }
+  }
+
   async function reconcile(ctx = context) {
     const index = await harness.snapshot(UserTasks, conversation.id, ctx);
     for (const requestId of index?.job_cancellations || []) {
@@ -342,7 +453,11 @@ export function createTaskReconciler({
     }
     for (const id of index?.cancellation_tasks || []) await settleCancellations(await readTask({ user_task_id: id }, ctx), ctx);
     let task = await settleWait(ctx);
-    if (!task || !["active", "waiting", "completing"].includes(task.state)) return;
+    if (!task) {
+      await reconcileInitialSubmission(ctx);
+      return;
+    }
+    if (!["active", "waiting", "completing"].includes(task.state)) return;
     const [live, inbox] = await Promise.all([harness.snapshot(LiveDoc, conversation.id, ctx), harness.snapshot(InboxDoc, conversation.id, ctx)]);
     // A queued compaction write is safe to flush at the next boundary. Only
     // queued user/steering inputs should hold back internal task recovery.
@@ -389,10 +504,9 @@ export function createTaskReconciler({
         if (current.continuation.reservation?.submission_id === delivery.id) current.continuation.reservation = null;
       }, ctx);
     } else {
-      if (task.state === "waiting") return;
       await conversation.commit(async tx => {
         const { task: current } = await currentTx(tx);
-        if (current.revision !== task.revision || current.state !== "active") return;
+        if (current.revision !== task.revision || !["active", "waiting"].includes(current.state)) return;
         const reservation = current.continuation.reservation;
         if (!reservation) return;
         const record = await tx.submissionByRequest(conversation.id, reservation.request_id);
@@ -407,9 +521,31 @@ export function createTaskReconciler({
         current.continuation.reservation = null;
         changed(current, "reconcile", "task_controller", current.reason);
       }, ctx);
+      if (task.state === "waiting") return;
     }
     task = await getCurrent(ctx);
     if (!["active", "completing"].includes(task.state)) return;
+    if (task.execution_recovery?.state === "running") {
+      await conversation.commit(async tx => {
+        const { task: current } = await currentTx(tx);
+        if (!current || current.revision !== task.revision || current.execution_recovery?.state !== "running") return;
+        const [liveNow, inboxNow] = await Promise.all([tx.doc(LiveDoc, conversation.id), tx.doc(InboxDoc, conversation.id)]);
+        if (liveNow.run || hasPendingInput(inboxNow.items)) return;
+        const rec = current.execution_recovery;
+        const failures = (rec.control_epoch === current.control_epoch ? rec.failures : 0) + 1;
+        const retry = rec.control_epoch === current.control_epoch
+          && retryableSubmission({ reason: rec.reason, detail: rec.detail })
+          && recoveryAttemptsAvailable(failures, recoveryPolicy.maxRetries);
+        const delay = Math.min(recoveryPolicy.maxDelayMs, recoveryPolicy.baseDelayMs * 2 ** Math.min(failures - 1, 30));
+        rec.state = retry ? "retrying" : "attention_required";
+        rec.failures = failures;
+        rec.next_retry_at = retry ? new Date(now() + delay).toISOString() : null;
+        changed(current, "runtime_failure", "task_controller", retry
+          ? "Orphaned execution recovery rescheduled with backoff"
+          : "Orphaned execution recovery requires attention");
+      }, ctx);
+      task = await getCurrent(ctx);
+    }
     if (task.execution_recovery?.state === "retrying"
       && !recoveryAttemptsAvailable(task.execution_recovery.failures, recoveryPolicy.maxRetries)) {
       await conversation.commit(async tx => {

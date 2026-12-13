@@ -293,7 +293,7 @@ export async function runJobWorker(options, signal) {
 }
 
 /** Observation and delivery share durable records, but never await each other's work. */
-export async function runJobWorkerLoops(options, signal, { listWorkspaces, runJson, sendWake, publishHealth, hasMonitors = () => true }) {
+export async function runJobWorkerLoops(options, signal, { listWorkspaces, runJson, sendWake, publishHealth, hasMonitors = () => true, now = Date.now }) {
   const policy = options.policy ?? jobPolicy();
   const controller = new AbortController();
   signal = AbortSignal.any([signal, controller.signal]);
@@ -304,6 +304,7 @@ export async function runJobWorkerLoops(options, signal, { listWorkspaces, runJs
     last_observation_error: null, last_delivery_error: null, last_error: null };
   const observationErrors = new Map();
   const deliveryErrors = new Map();
+  const deliveryBackoff = new Map();
   let observationKeys = new Set();
   const observedSincePoll = new Set();
   let healthWrite = Promise.resolve();
@@ -317,7 +318,9 @@ export async function runJobWorkerLoops(options, signal, { listWorkspaces, runJs
     health.last_observation_error = messages(observationErrors).join("; ") || null;
     health.last_delivery_error = messages(deliveryErrors).join("; ") || null;
     health.last_error = [health.last_observation_error, health.last_delivery_error].filter(Boolean).join("; ") || null;
-    const snapshot = { ...health, policy, scheduling: scheduler.metrics(), updated_at: new Date().toISOString() };
+    const snapshot = { ...health, policy,
+      scheduling: { ...scheduler.metrics(), delivery_backoff_batches: deliveryBackoff.size },
+      updated_at: new Date().toISOString() };
     // Both loops publish to one file; serialize its atomic rename.
     healthWrite = healthWrite.catch(() => {}).then(() => publishHealth(snapshot));
     return healthWrite;
@@ -419,14 +422,32 @@ export async function runJobWorkerLoops(options, signal, { listWorkspaces, runJs
             return [];
           }
         })).flat();
-        await mapConcurrent(interleaveWorkspaces(batches), policy.deliveryConcurrency, async ({ workspace, deliveries }) => {
+        const activeBatchKeys = new Set(batches.map(({ workspace, deliveries }) => JSON.stringify([workspace, deliveries[0].request_id])));
+        for (const key of deliveryBackoff.keys()) if (!activeBatchKeys.has(key)) deliveryBackoff.delete(key);
+        const currentTime = now();
+        const dueBatches = options.once ? batches : batches.filter(({ workspace, deliveries }) => {
+          const entry = deliveryBackoff.get(JSON.stringify([workspace, deliveries[0].request_id]));
+          return !entry || entry.due <= currentTime;
+        });
+        await mapConcurrent(interleaveWorkspaces(dueBatches), policy.deliveryConcurrency, async ({ workspace, deliveries }) => {
           if (signal.aborted) return;
+          const batchKey = JSON.stringify([workspace, deliveries[0].request_id]);
           let errors;
+          let delivered = false;
           try {
             errors = await deliverJobEvent({ workspace, deliveries, runJson, sendWake,
-              onDelivered() { health.last_successful_delivery = new Date().toISOString(); } });
+              onDelivered() { delivered = true; health.last_successful_delivery = new Date().toISOString(); } });
           }
           catch (error) { errors = [monitorCommandError(error)]; }
+          if (delivered) {
+            deliveryBackoff.delete(batchKey);
+          } else if (!options.once) {
+            const failures = (deliveryBackoff.get(batchKey)?.failures ?? 0) + 1;
+            const waitMs = errors.length
+              ? Math.min(policy.backoffMaxMs, Math.max(options.intervalMs, options.intervalMs * 2 ** Math.min(failures, 10)))
+              : Math.min(policy.backoffMaxMs, options.intervalMs * 2);
+            deliveryBackoff.set(batchKey, { failures, due: now() + waitMs });
+          }
           recordErrors(deliveryErrors, workspace, `session:${deliveries[0].session_id}`, errors);
         });
       } catch (error) { recordErrors(deliveryErrors, null, "catalog", [monitorCommandError(error)]); }
