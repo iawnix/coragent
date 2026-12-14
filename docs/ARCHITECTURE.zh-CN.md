@@ -114,7 +114,7 @@ Workspace、Research Memory、Task 与上下文管理保留完整研究核心的
 研究读取在应用组合层读取本地 Job 观察并重放已保存事实，不查询外部队列；已有 Job 使用原记录路由，
 不随当前平台配置变化而改道。
 
-Task Controller 位于 SessionWorker 内。普通工具工作继续使用原生 Pi 循环；run 正常结束后，活跃且空闲的任务通过同一输入接纳事务提交 `task_controller` 内部输入。当前实现不安装 `onYield` 延续路径。watch 和 30 秒核对恢复推进责任；等待只查询实际归属 Job，条件未满足时不请求模型。无新证据轮数仅作为模型重新评估方法的提示，不自动阻塞研究。临时模型服务故障按指数退避提交新的 Pi 输入，默认从 30 秒开始、最多间隔 5 分钟，不再默认限制恢复次数。CORAGENT_TASK_RECOVERY_MAX_RETRIES 可显式设置有限次数（0 禁用恢复，未设置或 unlimited 表示不限次数）；CORAGENT_TASK_RECOVERY_BASE_DELAY_MS 与 CORAGENT_TASK_RECOVERY_MAX_DELAY_MS 配置退避间隔。不可重试故障或显式额度耗尽时记录执行待处理，研究任务保留 active 或 completing。已有待处理记录仍需用户明确恢复；默认值变化不会解除暂停、阻塞或被新用户输入取代的工作。最终回复恢复保留完成证据，仅允许读取与回复。回复结束不代表研究完成：完成提议必须覆盖全部交付条件的证据，并且最终回复成功交付。
+Task Controller 位于 SessionWorker 内。普通工具工作继续使用原生 Pi 循环；run 正常结束后，活跃且空闲的任务通过同一输入接纳事务提交 `task_controller` 内部输入。当前实现不安装 `onYield` 延续路径。watch 和 30 秒核对恢复推进责任；等待只查询实际归属 Job，条件未满足时不请求模型。`task_update action=wait` 会为当前 run 登记等待收尾限制（阻止继续轮询 `job_status` 或写入，直至当前回合结束或收到新用户输入），重复提交相同等待条件会被拒绝（`task_already_waiting`）且不递增修订号。无新证据轮数仅作为模型重新评估方法的提示，不自动阻塞研究。临时模型服务故障按指数退避提交新的 Pi 输入，默认从 30 秒开始、最多间隔 5 分钟，不再默认限制恢复次数。CORAGENT_TASK_RECOVERY_MAX_RETRIES 可显式设置有限次数（0 禁用恢复，未设置或 unlimited 表示不限次数）；CORAGENT_TASK_RECOVERY_BASE_DELAY_MS 与 CORAGENT_TASK_RECOVERY_MAX_DELAY_MS 配置退避间隔。不可重试故障或显式额度耗尽时记录执行待处理，研究任务保留 active 或 completing。已有待处理记录仍需用户明确恢复；默认值变化不会解除暂停、阻塞或被新用户输入取代的工作。最终回复恢复保留完成证据，仅允许读取与回复。回复结束不代表研究完成：完成提议必须覆盖全部交付条件的证据，并且最终回复成功交付。
 
 暂停只抑制后续自动执行，当前回复和已有 Job 可以收尾；用户打断回复会同时暂停任务。恢复是用户控制操作。取消任务须显式选择保留还是请求取消已有 Job。Monitor 查询不发送模型输入或恢复任务。`CORAGENT_AUTOMATIC_CONTINUATION=0` 关闭自动输入，保留用户输入与状态读取。
 

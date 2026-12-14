@@ -1757,3 +1757,63 @@ test("user-directed limits can change on an existing plan without replacing work
   assert.deepEqual(read.execution_usage, { limits: params.execution_limits, jobs_created: 2, in_flight: 1, in_flight_job_ids: ["job_2"] });
   assert.deepEqual(read.execution_plan, plan);
 });
+
+test("task_update(wait) rejects identical repeats without bumping revision and enforces wait finalization for the active run", async t => {
+  const f = await fixture(t);
+  f.jobStates.set("job_1", "running");
+  let task = await f.begin();
+  const baseWait = {
+    action: "wait",
+    wait: { job_ids: ["job_1"], mode: "all" },
+    next_action: "Collect job_1 outputs and verify results.",
+  };
+
+  // Start an active Pi run that calls task_update(wait) and pauses on its closing turn.
+  let enteredClosing, releaseClosing;
+  const inClosing = new Promise(resolve => { enteredClosing = resolve; });
+  f.faux.setResponses([
+    async () => ({ ...fauxAssistantMessage(""), stopReason: "toolUse",
+      content: [{ type: "toolCall", id: "wait-call", name: "task_update",
+        arguments: { ...baseWait, expected_revision: (await f.controller.current(context)).revision } }] }),
+    () => new Promise(resolve => { enteredClosing(); releaseClosing = () => resolve(fauxAssistantMessage("Waiting for job_1.")); }),
+  ]);
+  await f.admission.submitUser({ requestId: "enter-wait-run", content: "Wait for job_1." }, context);
+  await inClosing;
+
+  try {
+    const waiting = await f.controller.current(context);
+    assert.equal(waiting.state, "waiting");
+    const revAfterWait = waiting.revision;
+
+    // Repeating an identical wait must reject as a conflict without incrementing revision.
+    await assert.rejects(
+      f.controller.update({ ...baseWait, expected_revision: revAfterWait }, "dup-wait", context),
+      { code: "task_already_waiting", failure_class: "conflict" },
+    );
+    assert.equal((await f.controller.current(context)).revision, revAfterWait);
+
+    // Within the same run that recorded the wait, WaitFinalization blocks both reads (job_status) and writes.
+    assert.match(await f.controller.toolRestriction(context, "job_status", { effect: "read" }), /already waiting/i);
+    assert.match(await f.controller.toolRestriction(context, "task_update", { effect: "task_write" }), /already waiting/i);
+    assert.match(await f.controller.toolRestriction(context, "job_start", { effect: "execution_control" }), /already waiting/i);
+    await assert.rejects(f.controller.binding(context), { code: "task_not_active" });
+  } finally {
+    releaseClosing();
+  }
+  await f.conversation.waitForIdle(context);
+
+  // Once the run finishes, a new user-initiated run (e.g. status question) is not blocked by WaitFinalization.
+  let inStatusRun, releaseStatusRun;
+  const enteredStatus = new Promise(resolve => { inStatusRun = resolve; });
+  f.faux.setResponses([
+    () => new Promise(resolve => { inStatusRun(); releaseStatusRun = () => resolve(fauxAssistantMessage("job_1 is still running.")); }),
+  ]);
+  await f.admission.submitUser({ requestId: "ask-status", content: "How is job_1 doing?" }, context);
+  await enteredStatus;
+  try {
+    assert.equal(await f.controller.toolRestriction(context, "job_status", { effect: "read" }), null);
+  } finally {
+    releaseStatusRun();
+  }
+  await f.conversation.waitForIdle(context);
+});

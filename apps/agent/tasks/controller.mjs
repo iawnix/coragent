@@ -5,6 +5,7 @@ import {
   UserTask,
   ControlReceipt,
   UserControlFinalization,
+  WaitFinalization,
   terminal,
   hash,
   copy,
@@ -85,20 +86,29 @@ export function createTaskController({
     };
   }
 
-  async function toolRestriction(ctx, toolName) {
+  async function toolRestriction(ctx, toolName, { effect } = {}) {
     const task = await getCurrent(ctx);
     const live = await harness.snapshot(LiveDoc, conversation.id, ctx);
     if (task && ["paused", "cancelled"].includes(task.state)) {
       const receipt = await harness.snapshot(UserControlFinalization, conversation.id, task.user_task_id, ctx);
       if (receipt?.control_epoch === task.control_epoch && receipt.submission_id === live?.run?.inputs[0]) {
-        if (toolName === "job_cancel") return null;
+        if (toolName === "job_cancel" || effect === "read") return null;
         return "The user stopped this task. Only read-only checks, Job cancellation and the final acknowledgement are permitted; do not launch work or create a replacement task.";
+      }
+    }
+    if (task?.state === "waiting" && live?.run?.inputs?.length) {
+      const receipt = await harness.snapshot(WaitFinalization, conversation.id, task.user_task_id, ctx);
+      if (receipt?.control_epoch === task.control_epoch
+        && receipt.submission_id === live.run.inputs[0]
+        && live.run.inputs.every(id => receipt.submission_ids?.includes(id))) {
+        return "The task is already waiting for owned Jobs to finish. Do not poll job_status or repeat task_update(wait); end this turn with a brief status reply so Monitor can wake the task automatically.";
       }
     }
     if (task?.execution_recovery?.phase !== "delivery") return null;
     if (live?.run?.inputs[0] !== task.completion_submission_id) return null;
     const record = await (await harness.submission(task.completion_submission_id, ctx)).status(ctx);
     if ((await admission.origin(record, ctx))?.producer !== "task_controller") return null;
+    if (effect === "read") return null;
     return "Delivery recovery permits read-only tools and the final response. Existing completion evidence is retained; do not repeat calculations, writes or external delivery.";
   }
 
@@ -194,7 +204,8 @@ export function createTaskController({
     },
     pauseInTransaction,
     async binding(ctx) {
-      requireValue(!await toolRestriction(ctx), "task_not_active", "This run may only finalize the user's stop request");
+      const restricted = await toolRestriction(ctx, "job_start");
+      requireValue(!restricted, "task_not_active", restricted || "This run may only finalize the current task state");
       const task = await reconciler.settleWait(ctx);
       if (!task || terminal.has(task.state)) return null;
       requireValue(task.state === "active", "task_not_active", "Only an active user task may start new Jobs");

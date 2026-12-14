@@ -125,6 +125,10 @@ export async function createCoRAgentHarness(databasePath, options) {
     const transactionCoordinator = createTransactionCoordinator({ bridge: commandBridge, workspaceRoot: cwd });
     const businessTools = createCoreTools({ commandBridge,
       getTaskBinding: context => taskController.binding(context),
+      getWaitedJobIds: async context => {
+        const task = await taskController.current(context, { includeExecution: false });
+        return task?.state === "waiting" ? (task.wait?.job_ids || []) : [];
+      },
       getResearchTaskId: async context => (await taskController.current(context, { includeExecution: false }))?.user_task_id ?? null,
       bindResearchNode: (nodeId, context, taskId) => taskController.bindResearchNode(nodeId, context, taskId) });
     const promptManifest = createSystemPromptManifest({
@@ -160,9 +164,10 @@ export async function createCoRAgentHarness(databasePath, options) {
     }));
     let jobAdmission, inputAdmission;
     async function beforeTool(call, api, context) {
-      const restriction = await taskController.toolRestriction(context, call.name);
       const tool = durableTools.find(tool => tool.name === call.name);
-      if (restriction && !["read", "grep", "find", "ls"].includes(call.name) && tool?.metadata?.effect !== "read") return { block: restriction };
+      const effect = ["read", "grep", "find", "ls"].includes(call.name) ? "read" : tool?.metadata?.effect;
+      const restriction = await taskController.toolRestriction(context, call.name, { effect });
+      if (restriction) return { block: restriction };
       const packagePolicy = packageReadGuard({ toolName: call.name, args: call.arguments });
       if (packagePolicy?.block) return { block: packagePolicy.block.reason || String(packagePolicy.block) };
       return undefined;

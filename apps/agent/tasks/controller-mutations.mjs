@@ -12,6 +12,7 @@ import {
   UserTask,
   BlockFinalization,
   UserControlFinalization,
+  WaitFinalization,
   terminal,
   copy,
   clearCompletion,
@@ -45,7 +46,8 @@ export function createTaskMutations({
   const { currentTx, getCurrent, ownedJobs, sourceRecords, verifyResearch, verifyEvidence, receipt, readReceipt } = store;
 
   async function begin(params, requestId, ctx) {
-    requireValue(!await toolRestriction(ctx), "task_not_active", "This run may only finalize the user's stop request");
+    const restricted = await toolRestriction(ctx, "task_begin");
+    requireValue(!restricted, "task_not_active", restricted || "This run may only finalize the current task state");
     const replayed = await readReceipt(requestId, params, ctx);
     if (replayed !== null) return replayed;
     const sources = await sourceRecords(params.source_submission_ids, ctx);
@@ -383,9 +385,29 @@ export function createTaskMutations({
       } else if (params.action === "set_research") {
         task.research = copy(params.research);
       } else if (params.action === "wait") {
+        const nextAction = params.next_action.trim();
+        const sameWait = task.state === "waiting"
+          && task.wait?.mode === params.wait.mode
+          && JSON.stringify([...(task.wait?.job_ids || [])].sort()) === JSON.stringify([...params.wait.job_ids].sort())
+          && task.next_action === nextAction;
+        if (sameWait) {
+          throw Object.assign(taskError(
+            "task_already_waiting",
+            "The task is already waiting on these Jobs with the same next_action. End this turn with a brief status reply; Monitor will wake the task automatically.",
+          ), { failure_class: "conflict" });
+        }
+        const live = await tx.doc(LiveDoc, conversation.id);
+        if (live.run?.inputs?.length) {
+          const finalization = await tx.doc(WaitFinalization, conversation.id, task.user_task_id, null);
+          Object.assign(finalization, {
+            submission_id: live.run.inputs[0],
+            submission_ids: [...live.run.inputs],
+            control_epoch: task.control_epoch,
+          });
+        }
         task.state = "waiting";
         task.wait = params.wait;
-        task.next_action = params.next_action.trim();
+        task.next_action = nextAction;
         task.block_details = null;
       } else if (params.action === "block") {
         requireValue(params.reason, "task_reason_required", "A blocker needs an explanation");

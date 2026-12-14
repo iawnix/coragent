@@ -397,11 +397,12 @@ def verify_job_bindings(args, installed, backend_configs):
         raise RuntimeError("environment verification requires the installed Python runtime")
     environment = {
         **os.environ,
+        "PYTHONDONTWRITEBYTECODE": "1",
         "CORAGENT_INSTALL_ROOT": str(Path(args.install_root).expanduser().resolve()),
         "CORAGENT_PACKAGE_ROOT": str(Path(installed["package_root"]) / "agent"),
     }
     completed = subprocess.run(
-        [python, "-m", "research_agent.application.environment_check", "--config", job["path"]],
+        [python, "-B", "-m", "research_agent.application.environment_check", "--config", job["path"]],
         env=environment,
         text=True,
         capture_output=True,
@@ -489,7 +490,8 @@ def prepare_app_server_runtime(
     if installer.is_symlink() or not installer.is_file():
         raise RuntimeError(f"installed App Server runtime installer is unavailable: {installer}")
     completed = subprocess.run(
-        [sys.executable, str(installer), "--install", str(root)],
+        [sys.executable, "-B", str(installer), "--install", str(root)],
+        env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
         text=True,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,

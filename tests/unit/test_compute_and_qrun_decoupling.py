@@ -609,3 +609,45 @@ def test_compute_verify_and_attach_check_only_requested_targets(tmp_path: Path, 
     )
     assert install_compute.main(["verify", "--install-root", str(inst_root), "--target", "p2/tri"]) == 1
     capsys.readouterr()
+
+
+def test_install_compute_imports_without_jsonschema_and_delegates_verify_to_managed_python(
+    tmp_path: Path, monkeypatch
+):
+    import subprocess
+    import sys
+
+    # Fresh Python process with jsonschema blocked must still import install_compute cleanly.
+    probe = (
+        "import sys; sys.modules['jsonschema'] = None; "
+        f"sys.path[:0] = [{str(ROOT / 'packaging')!r}, {str(ROOT / 'backend/src')!r}, {str(ROOT)!r}]; "
+        "import coragent_packaging.installer.install_compute as ic; "
+        "assert hasattr(ic, 'main') and hasattr(ic, '_job_acceptance')"
+    )
+    completed = subprocess.run([sys.executable, "-B", "-S", "-c", probe], capture_output=True, text=True)
+    assert completed.returncode == 0, completed.stderr
+
+    # When a distinct managed Python is configured, _run_acceptance delegates to it with -B.
+    fake_managed = tmp_path / "managed-python"
+    fake_managed.write_text("#!/bin/sh\nexit 0\n")
+    fake_managed.chmod(0o700)
+    layout = type("Layout", (), {"root": tmp_path / "inst"})()
+    monkeypatch.setattr(install_compute, "_managed_python", lambda _layout: str(fake_managed))
+    captured = {}
+
+    def fake_run(cmd, **_kw):
+        captured["cmd"] = cmd
+        report_idx = cmd.index("--report") + 1
+        Path(cmd[report_idx]).write_text('{"targets": {"colab/qrun": {"status": "environment_verified"}}}\n')
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(install_compute.subprocess, "run", fake_run)
+    jobs_dir = tmp_path / "stage" / "jobs"
+    jobs_dir.mkdir(parents=True)
+    report = install_compute._run_acceptance(
+        layout, tmp_path / "job.toml", ROOT, jobs_dir, ["colab/qrun"], 30,
+    )
+    assert report == {"targets": {"colab/qrun": {"status": "environment_verified"}}}
+    assert captured["cmd"][:2] == [str(fake_managed), "-B"]
+    assert Path(captured["cmd"][2]).name == "_job_acceptance.py"
+    assert "--install-root" in captured["cmd"]

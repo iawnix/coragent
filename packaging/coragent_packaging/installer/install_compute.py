@@ -13,6 +13,7 @@ import argparse
 import json
 import os
 import re
+import subprocess
 import tempfile
 import tomllib
 
@@ -34,6 +35,38 @@ from coragent_packaging.installer import _configuration, _job_acceptance, _job_i
 
 ROOT = Path(__file__).resolve().parents[3]
 _PLUGIN_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+
+
+def _run_acceptance(layout, config_path: Path, package_root: Path, directory: Path, targets: list[str], timeout: int) -> dict:
+    managed = _managed_python(layout)
+    if Path(managed).resolve() != Path(sys.executable).resolve():
+        report_path = directory.parent / "readiness.json"
+        command = [
+            managed, "-B",
+            str(package_root / "packaging/coragent_packaging/installer/_job_acceptance.py"),
+            "--config", str(config_path),
+            "--package-root", str(package_root),
+            "--directory", str(directory),
+            "--report", str(report_path),
+            "--targets", json.dumps(targets),
+            "--timeout", str(timeout),
+            "--install-root", str(layout.root),
+        ]
+        completed = subprocess.run(
+            command,
+            text=True,
+            capture_output=True,
+            env=_job_install.acceptance_environment(package_root, managed, install_root=layout.root),
+            check=False,
+        )
+        if report_path.is_file():
+            return json.loads(report_path.read_text(encoding="utf-8"))
+        detail = (completed.stderr or completed.stdout or "").strip()
+        raise RuntimeError(f"compute acceptance failed: {detail or f'exit {completed.returncode}'}")
+    return _job_acceptance.accept(
+        config_path, package_root, directory, targets, timeout,
+        install_root=layout.root,
+    )
 
 
 def _active_package_root(layout) -> Path:
@@ -222,9 +255,8 @@ def _attach_compute(args: argparse.Namespace) -> int:
             if args.verify:
                 package_root = _active_package_root(locked)
                 with tempfile.TemporaryDirectory(prefix="coragent-compute-attach-verify-") as tmpdir:
-                    verification_report = _job_acceptance.accept(
-                        locked.job_config, package_root, Path(tmpdir) / "jobs", attached_targets, args.timeout,
-                        install_root=locked.root,
+                    verification_report = _run_acceptance(
+                        locked, locked.job_config, package_root, Path(tmpdir) / "jobs", attached_targets, args.timeout,
                     )
                 failed = _failed_targets(verification_report, attached_targets)
                 if failed:
@@ -423,9 +455,8 @@ def main(argv: list[str] | None = None) -> int:
             raise ValueError("no execution targets configured to verify")
         package_root = _active_package_root(layout)
         with tempfile.TemporaryDirectory(prefix="coragent-compute-verify-") as tmpdir:
-            report = _job_acceptance.accept(
-                config_path, package_root, Path(tmpdir) / "jobs", targets, args.timeout,
-                install_root=layout.root,
+            report = _run_acceptance(
+                layout, config_path, package_root, Path(tmpdir) / "jobs", targets, args.timeout,
             )
         if args.json:
             print(json.dumps(report, indent=2))

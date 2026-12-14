@@ -102,7 +102,7 @@ export function formatJobStartResult(result) {
   return JSON.stringify({ ...receipt, metadata: compactMetadata });
 }
 
-export function createJobTools({ commandBridge, getTaskBinding = async () => null }) {
+export function createJobTools({ commandBridge, getTaskBinding = async () => null, getWaitedJobIds = async () => [] }) {
   // Advisory only: always query live execution state, never cache a running
   // result or change task scheduling in response to repeated reads.
   const observations = new Map();
@@ -133,8 +133,15 @@ export function createJobTools({ commandBridge, getTaskBinding = async () => nul
         observations.delete(key);
         observations.set(key, { state: result.state, count });
         if (observations.size > 256) observations.delete(observations.keys().next().value);
-        const polling = { unchanged_observations: count, recommended_interval_seconds: Math.min(60, 10 * 2 ** Math.min(count, 3)),
-          guidance: "Continue independent work. If none remains, use task_update action=wait with this job_id and a concrete next_action describing what to inspect after completion, then finish the turn; Monitor will wake the task. Repeated unchanged reads are not progress." };
+        const waitingIds = await getWaitedJobIds(context);
+        const alreadyWaiting = waitingIds.includes(result.job_id);
+        const polling = {
+          unchanged_observations: count,
+          recommended_interval_seconds: Math.min(60, 10 * 2 ** Math.min(count, 3)),
+          guidance: alreadyWaiting
+            ? "This task is already waiting on this Job. Do not call job_status or task_update(wait) again; finish the turn now so Monitor can wake the task on completion."
+            : "Continue independent work. If none remains, use task_update action=wait with this job_id and a concrete next_action describing what to inspect after completion, then finish the turn; Monitor will wake the task. Repeated unchanged reads are not progress.",
+        };
         const output = toolResult(result, formatToolJson({ ...result, polling }));
         output.details.polling = polling;
         return output;

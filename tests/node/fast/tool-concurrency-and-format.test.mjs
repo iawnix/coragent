@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { TOOL_CONTRACTS, formatToolJson, toolResult } from "../../../apps/agent/tools/shared.mjs";
 import { wrapToolForHarness } from "../../../apps/agent/tools/envelope.mjs";
-import { formatJobCollectResult, formatJobStartResult } from "../../../apps/agent/tools/jobs/tools.mjs";
+import { createJobTools, formatJobCollectResult, formatJobStartResult } from "../../../apps/agent/tools/jobs/tools.mjs";
 import { formatTaskMutationResult, readTask } from "../../../apps/agent/tasks/read.mjs";
 import { createResearchTools } from "../../../apps/agent/tools/research/tools.mjs";
 import { contextPolicy } from "../../../apps/agent/context/manager.mjs";
@@ -256,4 +256,23 @@ test("research write tools omit bulky workspace relations from model text while 
   assert.equal(textParsed.relations, undefined);
   assert.equal(textParsed.relations_omitted, 40);
   assert.equal(out.details.result.relations.length, 40);
+});
+
+test("job_status polling guidance tells already-waiting tasks to end the turn instead of repeating wait", async () => {
+  const ctx = { callId: "c1", coragent: { workspace_root: "/tmp/ws", session_id: "s1", operation_id: "op1", principal: "root_agent" } };
+  const runningResult = { job_id: "job_2", state: "running", platform: "colab/qrun" };
+  let waited = [];
+  const tools = createJobTools({
+    commandBridge: { async execute_command() { return runningResult; } },
+    getWaitedJobIds: async () => waited,
+  });
+  const statusTool = tools.find(t => t.name === "job_status");
+
+  const first = JSON.parse((await statusTool.execute({ job_id: "job_2" }, ctx)).content[0].text);
+  assert.match(first.polling.guidance, /task_update action=wait/);
+
+  waited = ["job_2"];
+  const second = JSON.parse((await statusTool.execute({ job_id: "job_2" }, ctx)).content[0].text);
+  assert.match(second.polling.guidance, /already waiting/i);
+  assert.match(second.polling.guidance, /Do not call job_status or task_update\(wait\) again/i);
 });

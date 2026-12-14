@@ -68,6 +68,20 @@ export const UserControlFinalization = defineDocFamily({
   initial: () => ({}),
 });
 
+// Entering an explicit Job wait ends tool work for that run; the run that
+// recorded the wait must finish its turn with a brief status reply so Monitor
+// can wake the task on Job completion without busy-wait polling.
+export const WaitFinalization = defineDocFamily({
+  kind: "coragent.task-wait-finalization",
+  version: 1,
+  family: true,
+  scope: "conversation",
+  history: "latest",
+  fork: "initial",
+  checkpointWhen: () => false,
+  initial: () => ({}),
+});
+
 // Link user-driven recovery to Pi's submission outcome. Merely asking a question
 // must not restart automatic work; new task evidence and a successful run must agree.
 export const UserRecoveryAttempt = defineDocFamily({

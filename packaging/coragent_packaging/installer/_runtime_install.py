@@ -434,7 +434,7 @@ def _pip_install_wheel(
 
 def _run_runtime_probe(python: Path, package_root: Path) -> dict[str, Any]:
     completed = subprocess.run(
-        [str(python), "-m", "research_agent.bootstrap.probe", "--json"],
+        [str(python), "-B", "-m", "research_agent.bootstrap.probe", "--json"],
         # Do not run from the source checkout: an ignored ``*.egg-info``
         # directory there can shadow the freshly installed wheel metadata.
         cwd=package_root.parent,
@@ -457,7 +457,7 @@ def _run_base_probe(python: Path, package_root: Path) -> dict[str, Any]:
         "print(json.dumps(probe_runtime_capabilities(require_distribution=False),sort_keys=True))"
     )
     completed = subprocess.run(
-        [str(python), "-c", program, *source_roots],
+        [str(python), "-B", "-c", program, *source_roots],
         cwd=package_root.parent,
         env=_clean_python_environment(),
         text=True,

@@ -21,9 +21,6 @@ import shutil
 import tempfile
 
 from coragent_packaging.installer._job_install import profiles, resource, write_private
-from research_agent.application.api import execute
-from research_agent.application.environment_check import check_environments
-from research_agent.application.executors import prepare, prepare_script
 from research_agent.jobs.config_contract import (
     binding_digest, configured_targets, load_job_config, resolve_job_config_path,
     scoped_job_config, target_identity, target_key,
@@ -36,6 +33,13 @@ from research_agent.research.workspace import initialize_workspace, admit_resear
 TERMINAL = COMPLETED_JOB_STATES
 
 
+def __getattr__(name):
+    if name == "execute":
+        from research_agent.application.api import execute as _execute
+        return _execute
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
 class AcceptanceJobError(RuntimeError):
     def __init__(self, message, receipt, status):
         super().__init__(message)
@@ -46,20 +50,24 @@ class AcceptanceJobError(RuntimeError):
 
 
 def run_job(root, request, timeout):
+    exec_fn = globals().get("execute")
+    if exec_fn is None:
+        from research_agent.application.api import execute as exec_fn
+
     path = root / (request['request_id'] + '.json')
     raw = (json.dumps(request) + '\n').encode()
     write_private(path, raw)
-    receipt = execute('job_start', root, {'request_file': str(path), 'request_sha256': hashlib.sha256(raw).hexdigest()})
+    receipt = exec_fn('job_start', root, {'request_file': str(path), 'request_sha256': hashlib.sha256(raw).hexdigest()})
     deadline = time.monotonic() + timeout
     terminal, collected_outputs = False, False
     try:
         while time.monotonic() < deadline:
-            status = execute('job_status', root, {'job_id': receipt['job_id']})
+            status = exec_fn('job_status', root, {'job_id': receipt['job_id']})
             if status['state'] in TERMINAL:
                 terminal = True
                 if status['state'] != 'succeeded':
                     raise AcceptanceJobError('acceptance_job_' + status['state'], receipt, status)
-                collected = execute('job_collect', root, {'job_id': receipt['job_id']})
+                collected = exec_fn('job_collect', root, {'job_id': receipt['job_id']})
                 collected_outputs = True
                 if not collected['output_validation']['complete']:
                     raise AcceptanceJobError('acceptance_outputs_incomplete', receipt, status)
@@ -71,10 +79,10 @@ def run_job(root, request, timeout):
         raise RuntimeError('acceptance_queue_or_execution_timeout')
     finally:
         if not terminal:
-            execute('job_cancel', root, {'job_id': receipt['job_id']})
+            exec_fn('job_cancel', root, {'job_id': receipt['job_id']})
             cleanup = time.monotonic() + min(30, timeout)
             while time.monotonic() < cleanup:
-                if execute('job_status', root, {'job_id': receipt['job_id']})['state'] in TERMINAL:
+                if exec_fn('job_status', root, {'job_id': receipt['job_id']})['state'] in TERMINAL:
                     terminal = True
                     break
                 time.sleep(.2)
@@ -83,7 +91,7 @@ def run_job(root, request, timeout):
         if (terminal and receipt.get('metadata', {}).get('remote_dir')
                 and receipt['metadata'].get('file_mode', 'staged') != 'shared'):
             if not collected_outputs:
-                execute('job_collect', root, {'job_id': receipt['job_id']})
+                exec_fn('job_collect', root, {'job_id': receipt['job_id']})
             from research_agent.jobs import platforms_from_config
             active_config = resolve_job_config_path()
             settings = load_job_config(active_config)
@@ -119,6 +127,9 @@ def accept(config, package, directory, targets, timeout, *, bindings_only=False,
 
 
 def _accept_scoped(config, package, directory, targets, timeout, *, bindings_only=False, expected_node=None, profile_data=None):
+    from research_agent.application.environment_check import check_environments
+    from research_agent.application.executors import prepare, prepare_script
+
     settings = load_job_config(config)
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     available = profiles(package) if profile_data is None else profile_data
@@ -220,9 +231,11 @@ def main():
     p.add_argument('--timeout', type=int, default=180)
     p.add_argument('--bindings-only', action='store_true')
     p.add_argument('--profiles-file', type=Path)
+    p.add_argument('--install-root', type=Path)
     args = p.parse_args()
     report = accept(args.config, args.package_root, args.directory, args.targets, args.timeout, bindings_only=args.bindings_only,
-                    profile_data=json.loads(args.profiles_file.read_text()) if args.profiles_file else None)
+                    profile_data=json.loads(args.profiles_file.read_text()) if args.profiles_file else None,
+                    install_root=args.install_root)
     write_private(args.report, (json.dumps(report, indent=2) + '\n').encode())
     return int(any(row['status'] == 'failed' for row in report['targets'].values()))
 
