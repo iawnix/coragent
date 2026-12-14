@@ -378,6 +378,9 @@ class ExternalJobPlatform(StagedJobPlatform):
                     'stderr': str(Path(receipt.cwd) / 'logs/stderr.log')}
         return super().collect(receipt)
 
-    def logs(self, receipt, *, stream="stdout", offset=None, limit=16384, identity=None):
+    def logs(self, receipt, *, stream="stdout", offset=None, limit=None, identity=None):
         self._check_target(receipt.metadata)
-        return super().logs(receipt, stream=stream, offset=offset, limit=limit, identity=identity)
+        kwargs = {"stream": stream, "offset": offset, "identity": identity}
+        if limit is not None:
+            kwargs["limit"] = limit
+        return super().logs(receipt, **kwargs)

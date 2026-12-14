@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from .models import ACTIVE_JOB_STATES, JobReceipt, JobSpec, JobState, JobStatus, TERMINAL_JOB_STATES
-from .log_reader import empty_log_chunk, read_log_chunk, remote_script_source
+from .log_reader import DEFAULT_JOB_LOGS_LIMIT, MAX_JOB_LOGS_LIMIT, empty_log_chunk, read_log_chunk, remote_script_source
 from .platform import ExecutionPlatform
 from .config_contract import execution_timeout
 from .process_environment import job_process_environment
@@ -296,13 +296,13 @@ class StagedJobPlatform(ExecutionPlatform):
         *,
         stream: str = "stdout",
         offset: int | None = None,
-        limit: int = 16384,
+        limit: int = DEFAULT_JOB_LOGS_LIMIT,
         identity: str | None = None,
     ) -> dict[str, Any]:
         if stream not in self.LOG_STREAMS:
             raise ValueError("job_logs_stream_invalid: use stdout, stderr, scheduler_stdout or scheduler_stderr")
-        if type(limit) is not int or not 1 <= limit <= 65536:
-            raise ValueError("job_logs_limit_invalid: limit must be 1..65536 bytes")
+        if type(limit) is not int or not 1 <= limit <= MAX_JOB_LOGS_LIMIT:
+            raise ValueError(f"job_logs_limit_invalid: limit must be 1..{MAX_JOB_LOGS_LIMIT} bytes")
         if offset is not None and (type(offset) is not int or offset < 0):
             raise ValueError("job_logs_offset_invalid: offset must be a non-negative integer")
         if identity is not None and (not isinstance(identity, str) or len(identity) > 256):

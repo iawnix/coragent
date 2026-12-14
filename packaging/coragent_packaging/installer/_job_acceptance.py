@@ -54,10 +54,16 @@ def run_job(root, request, timeout):
     if exec_fn is None:
         from research_agent.application.api import execute as exec_fn
 
-    path = root / (request['request_id'] + '.json')
-    raw = (json.dumps(request) + '\n').encode()
-    write_private(path, raw)
-    receipt = exec_fn('job_start', root, {'request_file': str(path), 'request_sha256': hashlib.sha256(raw).hexdigest()})
+    if (request.get('metadata') or {}).get('execution_binding'):
+        path = root / (request['request_id'] + '.json')
+        raw = (json.dumps(request) + '\n').encode()
+        write_private(path, raw)
+        start_params = {'request_file': str(path), 'request_sha256': hashlib.sha256(raw).hexdigest()}
+    else:
+        start_params = dict(request)
+    receipt = exec_fn('job_start', root, start_params)
+    if receipt.get('accepted') is False:
+        raise RuntimeError('acceptance_job_rejected: ' + str(receipt.get('code') or receipt))
     deadline = time.monotonic() + timeout
     terminal, collected_outputs = False, False
     try:
@@ -161,6 +167,31 @@ def _accept_scoped(config, package, directory, targets, timeout, *, bindings_onl
             expected_checks = Counter(check['backend'] for profile in available.values()
                 for check in profile.get('checks', []) if not bindings_only or check.get('script'))
             completed_checks = Counter()
+            probe_verified = False
+            if not target.get('backends') and not bindings_only:
+                probe_request = {
+                    'request_id': 'acceptance-probe-' + hashlib.sha256(name.encode('utf-8')).hexdigest()[:12],
+                    'execution_target': target_identity(name),
+                    'command': ['/bin/sh', '-c', 'printf \'{"status":"ok"}\\n\' > probe.json'],
+                    'outputs': [{'path': 'probe.json', 'required': True}],
+                    'timeout_seconds': timeout,
+                }
+                try:
+                    result = run_job(root, probe_request, timeout)
+                except AcceptanceJobError as error:
+                    row['jobs'].append({**error.job, 'backend': None, 'probe': 'scheduler_execution'})
+                    raise
+                job = {**{k: v for k, v in result.items() if k != 'cwd'}, 'backend': None, 'probe': 'scheduler_execution'}
+                row['jobs'].append(job)
+                if expected_node is not None and result.get('actual_node') != expected_node:
+                    job['status'] = 'failed'
+                    raise RuntimeError('acceptance_node_mismatch: expected ' + expected_node
+                                       + ', observed ' + str(result.get('actual_node')))
+                probe_value = json.loads((Path(result['cwd']) / 'probe.json').read_text())
+                if probe_value.get('status') != 'ok':
+                    job['status'] = 'failed'
+                    raise RuntimeError('acceptance_result_mismatch')
+                probe_verified = True
             for profile in available.values():
                 for check in profile.get('checks', []):
                     if bindings_only and not check.get('script'):
@@ -206,7 +237,7 @@ def _accept_scoped(config, package, directory, targets, timeout, *, bindings_onl
                     row['tested_backends'] = sorted(key for key, count in completed_checks.items()
                                                    if count == expected_checks[key])
                     row['untested_backends'] = sorted(target.get('backends', {}).keys() - set(row['tested_backends']))
-            row['status'] = 'execution_verified' if row['tested_backends'] else 'environment_verified'
+            row['status'] = 'execution_verified' if (row['tested_backends'] or probe_verified) else 'environment_verified'
             accepted = True
         except (OSError, RuntimeError, ValueError) as error:
             row['status'] = 'failed'

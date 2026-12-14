@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any, Mapping
 
+from .log_reader import DEFAULT_JOB_LOGS_LIMIT
 from .models import JobReceipt, JobSpec, JobStatus
 from .platform import ExecutionPlatform
 
@@ -46,7 +47,7 @@ class JobManager:
         *,
         stream: str = "stdout",
         offset: int | None = None,
-        limit: int = 16384,
+        limit: int = DEFAULT_JOB_LOGS_LIMIT,
         identity: str | None = None,
     ) -> dict[str, Any]:
         return self._platform(receipt.platform).logs(

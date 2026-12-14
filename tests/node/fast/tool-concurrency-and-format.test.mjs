@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { TOOL_CONTRACTS, formatToolJson, toolResult } from "../../../apps/agent/tools/shared.mjs";
 import { wrapToolForHarness } from "../../../apps/agent/tools/envelope.mjs";
-import { createJobTools, formatJobCollectResult, formatJobStartResult } from "../../../apps/agent/tools/jobs/tools.mjs";
+import { createJobTools, formatJobCollectResult, formatJobLogsResult, formatJobStartResult } from "../../../apps/agent/tools/jobs/tools.mjs";
 import { formatTaskMutationResult, readTask } from "../../../apps/agent/tasks/read.mjs";
 import { createResearchTools } from "../../../apps/agent/tools/research/tools.mjs";
 import { contextPolicy } from "../../../apps/agent/context/manager.mjs";
@@ -275,4 +275,48 @@ test("job_status polling guidance tells already-waiting tasks to end the turn in
   const second = JSON.parse((await statusTool.execute({ job_id: "job_2" }, ctx)).content[0].text);
   assert.match(second.polling.guidance, /already waiting/i);
   assert.match(second.polling.guidance, /Do not call job_status or task_update\(wait\) again/i);
+});
+
+test("formatJobLogsResult emits compact metadata header plus unescaped verbatim log text", async () => {
+  const raw = {
+    job_id: "job_5",
+    platform: "colab/qrun",
+    stream: "stderr",
+    source: "staged",
+    available: true,
+    text: 'Step 1\nTraceback:\n  ValueError: "bad shape"\n',
+    offset: 4096,
+    size_bytes: 8192,
+    identity: "1:42",
+    reset: false,
+    truncated: true,
+    eof: true,
+    state: "failed",
+    finished: true,
+  };
+  const formatted = formatJobLogsResult(raw);
+  const newline = formatted.indexOf("\n");
+  assert.ok(newline > 0);
+  const header = JSON.parse(formatted.slice(0, newline));
+  const body = formatted.slice(newline + 1);
+  assert.equal(header.job_id, "job_5");
+  assert.equal(header.offset, 4096);
+  assert.equal(header.truncated, true);
+  assert.equal(header.text, undefined);
+  assert.equal(body, raw.text);
+  assert.ok(!body.includes("\\n"), "log newlines must not be JSON-escaped");
+
+  const empty = formatJobLogsResult({ ...raw, text: "", available: false });
+  assert.equal(empty.includes("\n"), false);
+  assert.equal(JSON.parse(empty).available, false);
+
+  const tools = createJobTools({ commandBridge: { async execute_command() { return raw; } } });
+  const logsTool = tools.find(t => t.name === "job_logs");
+  assert.match(logsTool.parameters.properties.limit.description, /default 4096/);
+  const out = await logsTool.execute(
+    { job_id: "job_5", stream: "stderr" },
+    { callId: "c2", coragent: { workspace_root: "/tmp/ws", session_id: "s1", operation_id: "op1", principal: "root_agent" } },
+  );
+  assert.equal(out.content[0].text, formatted);
+  assert.deepEqual(out.details.result, raw);
 });

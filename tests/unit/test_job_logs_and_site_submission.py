@@ -153,6 +153,54 @@ def test_job_logs_application_api_handles_shared_and_not_submitted(queue, tmp_pa
     assert rej_logs["state"] == "failed"
 
 
+def test_job_logs_default_tail_limit_is_4096_bytes_and_explicit_limit_still_works(queue, tmp_path, monkeypatch):
+    from research_agent.jobs.log_reader import DEFAULT_JOB_LOGS_LIMIT
+
+    assert DEFAULT_JOB_LOGS_LIMIT == 4096
+    root, _request, state = application_queue(queue, tmp_path, monkeypatch, file_mode="shared")
+    (state / "auto-run").touch()
+    started = execute("job_start", root, {
+        "request_id": "logs-default-4k",
+        "command": ["/bin/sh", "-c", "python3 -c \"print('A' * 6000 + '\\nTAIL_MARKER')\""],
+    })
+    tail = execute("job_logs", root, {"job_id": started["job_id"], "stream": "stdout"})
+    assert tail["available"] is True
+    assert tail["truncated"] is True
+    assert tail["eof"] is True
+    assert len(tail["text"].encode("utf-8")) == 4096
+    assert tail["text"].endswith("TAIL_MARKER\n")
+
+    wider = execute("job_logs", root, {"job_id": started["job_id"], "stream": "stdout", "limit": 8192})
+    assert wider["truncated"] is False
+    assert len(wider["text"].encode("utf-8")) > 6000
+
+
+def test_acceptance_zero_backend_target_executes_real_staged_probe_and_cleans_up(queue, tmp_path, monkeypatch):
+    from coragent_packaging.installer import _job_acceptance as acceptance
+    from research_agent.jobs.config_contract import configured_targets, load_job_config
+
+    _root, _request, state = application_queue(queue, tmp_path, monkeypatch, file_mode="staged")
+    (state / "auto-run").touch()
+    config_path = Path(os.environ["CORAGENT_JOB_CONFIG"])
+    target_name = next(iter(configured_targets(load_job_config(config_path))))
+    package_root = Path(__file__).resolve().parents[2]
+    report = acceptance.accept(
+        config_path,
+        package_root,
+        tmp_path / "acceptance-real-probe",
+        [target_name],
+        30,
+        profile_data={},
+    )
+    row = report["targets"][target_name]
+    assert row["status"] == "execution_verified", row
+    assert row["tested_backends"] == []
+    assert row["untested_backends"] == []
+    assert len(row["jobs"]) == 1
+    assert row["jobs"][0]["probe"] == "scheduler_execution"
+    assert row["jobs"][0]["status"] == "execution_verified"
+
+
 def _batch_config(executor, submission):
     return {"execution": execution_config("hpc", {"hpc": {
         "executor": executor,

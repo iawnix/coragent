@@ -102,6 +102,21 @@ export function formatJobStartResult(result) {
   return JSON.stringify({ ...receipt, metadata: compactMetadata });
 }
 
+/**
+ * Compact model-facing text view for job_logs responses.
+ * Emits one compact metadata JSON line followed by verbatim log text so
+ * newlines/quotes in stdout/stderr are not double-escaped by JSON stringification.
+ * Full raw data remains intact in toolResult.details.result.
+ */
+export function formatJobLogsResult(result) {
+  if (!result || typeof result !== "object" || typeof result.text !== "string") {
+    return formatToolJson(result);
+  }
+  const { text, ...meta } = result;
+  const header = JSON.stringify(meta);
+  return text ? `${header}\n${text}` : header;
+}
+
 export function createJobTools({ commandBridge, getTaskBinding = async () => null, getWaitedJobIds = async () => [] }) {
   // Advisory only: always query live execution state, never cache a running
   // result or change task scheduling in response to repeated reads.
@@ -149,6 +164,7 @@ export function createJobTools({ commandBridge, getTaskBinding = async () => nul
       if (name === "job_status") observations.delete(JSON.stringify([root, toolContext.session_id, result.job_id || params.job_id || params.event_id]));
       if (name === "job_collect") return toolResult(result, formatJobCollectResult(result));
       if (name === "job_start") return toolResult(result, formatJobStartResult(result));
+      if (name === "job_logs") return toolResult(result, formatJobLogsResult(result));
       return toolResult(result);
     },
   }));

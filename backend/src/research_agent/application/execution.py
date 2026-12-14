@@ -284,11 +284,13 @@ def dispatch(operation: str, params: dict[str, Any]) -> dict[str, Any]:
         else:
             raise
     if operation == "logs":
+        from ..jobs.log_reader import DEFAULT_JOB_LOGS_LIMIT
+
         return runtime.job_logs(
             receipt,
             stream=params.get("stream", "stdout"),
             offset=params.get("offset"),
-            limit=params.get("limit", 16384),
+            limit=params.get("limit", DEFAULT_JOB_LOGS_LIMIT),
             identity=params.get("identity"),
         )
     if operation == "status":

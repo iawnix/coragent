@@ -651,3 +651,65 @@ def test_install_compute_imports_without_jsonschema_and_delegates_verify_to_mana
     assert captured["cmd"][:2] == [str(fake_managed), "-B"]
     assert Path(captured["cmd"][2]).name == "_job_acceptance.py"
     assert "--install-root" in captured["cmd"]
+
+
+def test_acceptance_zero_backend_target_runs_scheduler_probe_for_execution_verified(tmp_path: Path, monkeypatch):
+    from coragent_packaging.installer import _job_acceptance as acceptance
+    from research_agent.application import environment_check
+
+    cfg = tmp_path / "job.toml"
+    cfg.write_text(
+        '[execution]\n'
+        'schema_version = 2\n'
+        'default_platform = "colab"\n'
+        '[execution.platforms.colab]\n'
+        'default_scheduler = "qrun"\n'
+        'transport = "local"\n'
+        'storage.work_root = "/tmp/colab-work"\n'
+        'schedulers.qrun.executor = "qrun"\n'
+        'schedulers.qrun.handler = ["qrun", "handler"]\n'
+        'submission = {resources = {cpus = 2, memory_mb = 1024}}\n',
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(environment_check, "check_environments", lambda *_a, **_kw: {"colab/qrun": {}})
+    monkeypatch.setattr(acceptance, "profiles", lambda _pkg: {})
+    monkeypatch.setattr(acceptance, "initialize_workspace", lambda *_a: None)
+    monkeypatch.setattr(acceptance, "admit_research_workspace", lambda *_a: None)
+
+    seen_requests = []
+
+    def fake_run_job(root, request, timeout):
+        seen_requests.append((request, timeout))
+        job_cwd = root / "runs" / "jobs" / "job_1"
+        job_cwd.mkdir(parents=True, exist_ok=True)
+        (job_cwd / "probe.json").write_text('{"status":"ok"}\n')
+        return {
+            "job_id": "job_1",
+            "status": "execution_verified",
+            "cwd": str(job_cwd),
+            "actual_node": None,
+            "diagnostics": {"executor": "qrun"},
+        }
+
+    monkeypatch.setattr(acceptance, "run_job", fake_run_job)
+    report = acceptance.accept(cfg, ROOT, tmp_path / "accept", ["colab/qrun"], 30)
+    row = report["targets"]["colab/qrun"]
+    assert row["status"] == "execution_verified"
+    assert row["tested_backends"] == []
+    assert row["untested_backends"] == []
+    assert len(row["jobs"]) == 1
+    assert row["jobs"][0]["probe"] == "scheduler_execution"
+    assert row["jobs"][0]["backend"] is None
+    assert seen_requests[0][0]["execution_target"] == {"platform": "colab", "scheduler_entry": "qrun"}
+    assert seen_requests[0][0]["outputs"] == [{"path": "probe.json", "required": True}]
+    assert install_compute._failed_targets(report, ["colab/qrun"]) == []
+
+    # When the scheduler probe fails, the target must fail (not silently pass as environment_verified).
+    def failing_run_job(root, request, timeout):
+        raise acceptance.AcceptanceJobError("acceptance_job_failed", {"job_id": "job_2"}, {"diagnostics": {}})
+
+    monkeypatch.setattr(acceptance, "run_job", failing_run_job)
+    failed_report = acceptance.accept(cfg, ROOT, tmp_path / "accept-fail", ["colab/qrun"], 30)
+    assert failed_report["targets"]["colab/qrun"]["status"] == "failed"
+    assert install_compute._failed_targets(failed_report, ["colab/qrun"]) == ["colab/qrun"]

@@ -3,6 +3,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from typing import Any
 
+from .log_reader import DEFAULT_JOB_LOGS_LIMIT
 from .models import JobReceipt, JobSpec, JobStatus
 
 
@@ -42,7 +43,7 @@ class ExecutionPlatform(ABC):
         *,
         stream: str = "stdout",
         offset: int | None = None,
-        limit: int = 16384,
+        limit: int = DEFAULT_JOB_LOGS_LIMIT,
         identity: str | None = None,
     ) -> dict[str, Any]:
         """Read a bounded slice of one Job log stream without mutating execution state."""

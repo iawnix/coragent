@@ -10,6 +10,10 @@ from pathlib import Path
 from typing import Any
 
 
+DEFAULT_JOB_LOGS_LIMIT = 4096
+MAX_JOB_LOGS_LIMIT = 65536
+
+
 def empty_log_chunk() -> dict[str, Any]:
     return {
         "available": False,
@@ -29,7 +33,7 @@ def read_log_chunk(
     filename: str,
     *,
     offset: int | None = None,
-    limit: int = 16384,
+    limit: int = DEFAULT_JOB_LOGS_LIMIT,
     identity: str | None = None,
     encode_base64: bool = False,
 ) -> dict[str, Any]:
