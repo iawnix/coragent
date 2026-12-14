@@ -15,6 +15,7 @@
 | 不同自旋表面交叉 | `reaction-mechanism` | Gaussian | `chemical.mecp-gaussian`、`chemical.crossing-check` | 能隙、投影梯度、态身份和可选曲率 |
 | Gaussian 计算后端 | `gaussian` | Gaussian 绑定 | `chemical.gaussian`、`chemical.gaussian-input`、`chemical.electronic-gaussian`、`chemical.state-tracking` | 原始输出和操作层证据 |
 | xTB 计算后端 | `xtb` | xTB 绑定或原生命令 | `chemical.xtb`、`chemical.scan-xtb`、`chemical.gradient-xtb`、`chemical.neb-xtb` | 原始输出和操作层证据 |
+| PySCF 通用计算后端 | `pyscf` | PySCF 绑定或独立脚本 | `chemical.pyscf` | 收敛、频率、热化学与独立脚本接口范围 |
 | CF22D 计算后端 | `cf22d` | PySCF 绑定 | `chemical.cf22d` | 收敛、频率和热化学范围 |
 | CREST 计算后端 | `crest` | CREST 绑定 | `chemical.crest` 及集合执行器 | 集合回执和逐成员证据 |
 

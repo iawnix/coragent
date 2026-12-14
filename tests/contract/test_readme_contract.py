@@ -25,7 +25,7 @@ FOCUSED_SKILLS = {
     "research-workflow": ORCHESTRATION_ROOT,
     **{name: ROOT / "packs" / "chemical" / "skills" / name for name in (
         "structure-prep", "reaction-mechanism", "validation-energetics",
-        "chemical-report", "cf22d", "xtb", "crest", "gaussian",
+        "chemical-report", "cf22d", "pyscf", "xtb", "crest", "gaussian",
     )},
     "email": ROOT / "packs" / "email" / "skills" / "email",
 }

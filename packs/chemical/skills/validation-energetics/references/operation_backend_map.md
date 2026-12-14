@@ -17,6 +17,7 @@ not by itself establish the scientific conclusion listed in the last column.
 | Different-spin surface crossing | `reaction-mechanism` | Gaussian | `chemical.mecp-gaussian`, `chemical.crossing-check` | gap, projected gradient, state identity and optional curvature |
 | Gaussian calculation backend | `gaussian` | Gaussian binding | `chemical.gaussian`, `chemical.gaussian-input`, `chemical.electronic-gaussian`, `chemical.state-tracking` | raw output and operation-specific evidence |
 | xTB calculation backend | `xtb` | xTB binding or native command | `chemical.xtb`, `chemical.scan-xtb`, `chemical.gradient-xtb`, `chemical.neb-xtb` | raw output and operation-specific evidence |
+| PySCF calculation backend | `pyscf` | PySCF binding or standalone script | `chemical.pyscf` | convergence, frequencies, thermochemistry and standalone API scope |
 | CF22D calculation backend | `cf22d` | PySCF binding | `chemical.cf22d` | convergence, frequencies and thermochemistry scope |
 | CREST calculation backend | `crest` | CREST binding | `chemical.crest` and ensemble entries | ensemble receipt and member-level evidence |
 

@@ -44,6 +44,73 @@ def test_cf22d_rejects_method_substitution_before_calculation(tmp_path):
     assert not (tmp_path/'out').exists()
 
 
+def test_pyscf_entrypoint_requires_explicit_xc_and_supports_general_functionals(tmp_path):
+    import shutil
+    from types import SimpleNamespace
+
+    installed = tmp_path / 'skills'
+    shutil.copytree(SKILLS / 'scripts' / 'pyscf', installed / 'scripts' / 'pyscf')
+    shutil.copytree(SKILLS / 'scripts' / 'cf22d', installed / 'scripts' / 'cf22d')
+    shutil.copytree(SKILLS / '_shared', installed / '_shared')
+
+    help_run = subprocess.run(
+        [sys.executable, str(installed / 'scripts/pyscf/run.py'), '--help'],
+        cwd=tmp_path, env={**os.environ, 'PYTHONPATH': ''}, capture_output=True, text=True,
+    )
+    assert help_run.returncode == 0, help_run.stderr
+    assert '--xc' in help_run.stdout and '--density-fit' in help_run.stdout and '--disp' in help_run.stdout
+
+    xyz = tmp_path / 'h2.xyz'
+    xyz.write_text('2\nh2\nH 0 0 0\nH 0 0 0.74\n')
+    missing_xc = subprocess.run(
+        [sys.executable, str(installed / 'scripts/pyscf/run.py'), '--xyz', str(xyz), '--task', 'sp', '--output-dir', str(tmp_path / 'out')],
+        cwd=tmp_path, env={**os.environ, 'PYTHONPATH': ''}, capture_output=True, text=True,
+    )
+    assert missing_xc.returncode == 2
+    assert '--xc' in missing_xc.stderr
+
+    # Verify general functional + density_fit + disp flow cleanly through shared CLI and runner config.
+    for extra in (SKILLS / '_shared', SKILLS / 'scripts/cf22d'):
+        if str(extra) not in sys.path:
+            sys.path.insert(0, str(extra))
+    spec_cli = importlib.util.spec_from_file_location('test_pyscf_cli', SKILLS / 'scripts/pyscf/cli.py')
+    pyscf_cli = importlib.util.module_from_spec(spec_cli)
+    spec_cli.loader.exec_module(pyscf_cli)
+    parsed = pyscf_cli.parse_arguments([
+        '--xyz', str(xyz), '--task', 'ts_verify', '--xc', 'b3lyp', '--basis', 'def2-tzvp',
+        '--density-fit', '--disp', 'd3bj', '--output-dir', str(tmp_path / 'res'),
+    ])
+    assert parsed.xc == 'b3lyp'
+    assert parsed.density_fit is True
+    assert parsed.disp == 'd3bj'
+
+    spec_runner = importlib.util.spec_from_file_location('test_pyscf_runner', SKILLS / 'scripts/cf22d/runner.py')
+    pyscf_runner = importlib.util.module_from_spec(spec_runner)
+    sys.modules['test_pyscf_runner'] = pyscf_runner
+    spec_runner.loader.exec_module(pyscf_runner)
+    parsed.task = 'ts_freq'
+    cfg = pyscf_runner.build_config(parsed, allow_any_xc=True)
+    assert cfg.xc == 'b3lyp'
+    assert cfg.density_fit is True
+    assert cfg.disp == 'd3bj'
+
+    df_called = []
+    class FakeMF:
+        def __init__(self, mol, xc):
+            self.mol, self.xc, self.disp = mol, xc, None
+            self.grids = SimpleNamespace(level=0)
+            self.conv_tol = 0.0
+            self.max_cycle = 0
+        def density_fit(self):
+            df_called.append(True)
+            return self
+    fake_dft = SimpleNamespace(KS=lambda mol, xc: FakeMF(mol, xc))
+    mf = pyscf_runner._build_method(fake_dft, 'mol', cfg)
+    assert mf.xc == 'b3lyp'
+    assert mf.disp == 'd3bj'
+    assert df_called == [True]
+
+
 def test_report_bash_preserves_source_digests_and_accepts_empty_output(tmp_path):
     import hashlib
     source = tmp_path/'result.json'

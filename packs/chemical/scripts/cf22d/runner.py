@@ -52,6 +52,8 @@ class PyscfRunConfig:
     # Python API is used directly.  The CLI/adapter may still pass an explicit
     # true/false override.
     use_initial_hessian: bool | None = None
+    density_fit: bool = False
+    disp: str | None = None
     keep_scratch: bool = False
 
 
@@ -185,7 +187,14 @@ def run_pyscf(config: PyscfRunConfig) -> dict[str, Any]:
     try:
         symbols, coordinates = _read_xyz(config.xyz)
         summary["atom_count"] = len(symbols)
-        runtime, pyscf_version, geometric_version, dispersion_version = _load_runtime()
+        is_cf22d = config.xc.upper() == "CF22D"
+        if is_cf22d and not config.disp:
+            runtime, pyscf_version, geometric_version, dispersion_version = _load_runtime()
+        else:
+            runtime, pyscf_version, geometric_version, dispersion_version = _load_runtime(
+                require_cf22d=is_cf22d,
+                require_dispersion=bool(config.disp),
+            )
         gto, dft, hessian_thermo, geometric_optimize = runtime
         scratch = _make_scratch(config.output_dir)
 
@@ -470,7 +479,7 @@ def run_pyscf(config: PyscfRunConfig) -> dict[str, Any]:
                 print(f"PYSCF_SCRATCH_CLEANUP_FAILED {cleanup_exc}", file=sys.stderr, flush=True)
 
 
-def build_config(args: Any) -> PyscfRunConfig:
+def build_config(args: Any, *, allow_any_xc: bool = False) -> PyscfRunConfig:
     raw = {
         "basis": args.basis,
         "charge": args.charge,
@@ -492,9 +501,14 @@ def build_config(args: Any) -> PyscfRunConfig:
             if args.use_initial_hessian is not None
             else args.task in {"ts", "ts_freq"}
         ),
+        "density_fit": bool(getattr(args, "density_fit", False)),
     }
+    if getattr(args, "disp", None):
+        raw["disp"] = args.disp
     settings = normalize_pyscf_settings(
-        {key: _format_cli_value(value) for key, value in raw.items()}, args.task
+        {key: _format_cli_value(value) for key, value in raw.items()},
+        args.task,
+        allow_any_xc=allow_any_xc,
     )
     return PyscfRunConfig(
         xyz=Path(args.xyz),
@@ -504,7 +518,7 @@ def build_config(args: Any) -> PyscfRunConfig:
     )
 
 
-def _load_runtime():
+def _load_runtime(*, require_cf22d: bool = True, require_dispersion: bool = False):
     try:
         import pyscf
         from pyscf import dft, gto
@@ -515,8 +529,8 @@ def _load_runtime():
         from pyscf.geomopt.geometric_solver import kernel as geometric_optimize
     except Exception as exc:
         raise RuntimeError(
-            "PySCF runtime is unavailable; install PySCF, geomeTRIC, "
-            "and pyscf-dispersion in the bound environment"
+            "PySCF runtime is unavailable; install PySCF and geomeTRIC "
+            "(plus pyscf-dispersion when using CF22D or --disp) in the bound environment"
         ) from exc
     try:
         import geometric
@@ -527,37 +541,42 @@ def _load_runtime():
     # ``pyscf-dispersion`` installs its Python package below the PySCF
     # namespace.  There is intentionally no top-level ``pyscf_dispersion``
     # import; the distribution metadata is the package-presence check.
+    dispersion_version: str | None = None
     try:
         dispersion_module = importlib.import_module("pyscf.dispersion")
         distribution_version = importlib.metadata.version("pyscf-dispersion")
         dispersion_version = getattr(dispersion_module, "__version__", None) or distribution_version
     except importlib.metadata.PackageNotFoundError as exc:
-        raise RuntimeError("pyscf-dispersion is required for CF22D") from exc
+        if require_cf22d or require_dispersion:
+            reason = "CF22D" if require_cf22d else "explicit dispersion (--disp)"
+            raise RuntimeError(f"pyscf-dispersion is required for {reason}") from exc
     except Exception as exc:
-        raise RuntimeError(
-            "pyscf-dispersion could not import its pyscf.dispersion module"
-        ) from exc
-    # CF22D is a PySCF/LibXC functional.  The dispersion distribution supplies
-    # the D3 implementation selected by PySCF's CF22D parser; it does not
-    # register a separate top-level functional.
-    try:
-        from pyscf.scf import dispersion as scf_dispersion
+        if require_cf22d or require_dispersion:
+            raise RuntimeError(
+                "pyscf-dispersion could not import its pyscf.dispersion module"
+            ) from exc
+    if require_cf22d:
+        # CF22D is a PySCF/LibXC functional.  The dispersion distribution supplies
+        # the D3 implementation selected by PySCF's CF22D parser; it does not
+        # register a separate top-level functional.
+        try:
+            from pyscf.scf import dispersion as scf_dispersion
 
-        probe_mol = gto.Mole()
-        probe_mol.stdout = sys.stdout
-        probe_mol.build(
-            atom="H 0 0 0; H 0 0 1.4",
-            basis="sto-3g",
-            spin=0,
-            verbose=0,
-        )
-        probe_mf = dft.KS(probe_mol, xc="CF22D")
-        if not scf_dispersion.check_disp(probe_mf):
-            raise RuntimeError("CF22D did not select its D3 dispersion correction")
-        if getattr(scf_dispersion, "dftd3", None) is None:
-            raise RuntimeError("PySCF cannot access the installed D3 dispersion implementation")
-    except Exception as exc:
-        raise RuntimeError("CF22D is unavailable in the selected PySCF runtime") from exc
+            probe_mol = gto.Mole()
+            probe_mol.stdout = sys.stdout
+            probe_mol.build(
+                atom="H 0 0 0; H 0 0 1.4",
+                basis="sto-3g",
+                spin=0,
+                verbose=0,
+            )
+            probe_mf = dft.KS(probe_mol, xc="CF22D")
+            if not scf_dispersion.check_disp(probe_mf):
+                raise RuntimeError("CF22D did not select its D3 dispersion correction")
+            if getattr(scf_dispersion, "dftd3", None) is None:
+                raise RuntimeError("PySCF cannot access the installed D3 dispersion implementation")
+        except Exception as exc:
+            raise RuntimeError("CF22D is unavailable in the selected PySCF runtime") from exc
     return (
         (gto, dft, hessian_thermo, geometric_optimize),
         getattr(pyscf, "__version__", "unknown"),
@@ -568,9 +587,13 @@ def _load_runtime():
 
 def _build_method(dft: Any, mol: Any, config: PyscfRunConfig) -> Any:
     mf = dft.KS(mol, xc=config.xc)
+    if config.disp:
+        mf.disp = config.disp
     mf.grids.level = config.grid_level
     mf.conv_tol = config.conv_tol
     mf.max_cycle = config.max_cycle
+    if config.density_fit:
+        mf = mf.density_fit()
     return mf
 
 

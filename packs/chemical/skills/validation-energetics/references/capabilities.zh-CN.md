@@ -19,6 +19,7 @@
 | xTB 单点与优化 | `chemical.xtb` | 内置 GFN2-xTB 的 sp/opt/opt-sp；Hessian/MD 使用通用 Job，有界扫描/梯度/NEB 使用下方独立入口 |
 | Gaussian 单点与优化 | `chemical.gaussian` | XYZ 的 sp/opt/opt-sp；能量解释受下述 HF/DFT SCF 解析边界限制 |
 | Gaussian TS、频率、QST、IRC、扫描 | `chemical.gaussian-input` | 显式 GJF 执行及有限检查；不能从正常终止或虚频数直接认定目标路径；无完整扫描验收器 |
+| PySCF（通用 DFT） | `chemical.pyscf` | 支持显式 `--xc` 泛函与可选 `--density-fit`/`--disp` 的 sp/opt/opt-sp/ts/freq/thermo/opt_freq/ts_freq/opt_freq_refine/ts_verify；已有 RRHO，不包含 IRC、NEB、交叉点 |
 | CF22D | `chemical.cf22d`、`chemical.cf22d-doctor` | PySCF 的 sp/opt/opt-sp/ts/freq/thermo/opt_freq/ts_freq 及环境诊断；已有 RRHO，不包含 IRC、NEB、交叉点 |
 | 映射端点与 TS 验证 IRC 输入 | `chemical.path-candidates`、`chemical.path-irc` | 候选端点准备和鞍点验证后的 IRC 输入准备；通用显式变换、相容单片段自动嵌入或给定映射端点；准备输入不执行 Gaussian |
 | CREST 构象集合 | `chemical.crest`、`chemical.crest-ensemble`、`chemical.ensemble-select` | 有界 3.0.2 GFN1/GFN2 基态搜索、主要证据核验、身份推断与几何/电子能筛选；保留部分结果，不认证穷尽或自由能 |

@@ -64,7 +64,10 @@ _RESULT_MAX_BYTES = 8 * 1024 * 1024
 
 
 def normalize_pyscf_settings(
-    settings: dict[str, str], task_type: str | None = None
+    settings: dict[str, str],
+    task_type: str | None = None,
+    *,
+    allow_any_xc: bool = False,
 ) -> dict[str, Any]:
     """Normalize capability scalars into the runner's bounded settings."""
 
@@ -85,6 +88,8 @@ def normalize_pyscf_settings(
         "temperature",
         "pressure",
         "use_initial_hessian",
+        "density_fit",
+        "disp",
     }
     unknown = sorted(set(settings) - allowed)
     if unknown:
@@ -99,11 +104,19 @@ def normalize_pyscf_settings(
     xc = str(settings.get("xc", "CF22D")).strip()
     if not basis or len(basis) > 128:
         raise ValueError("PySCF basis must be 1-128 characters")
-    if not xc or len(xc) > 128:
-        raise ValueError("PySCF xc must be 1-128 characters")
-    if xc.upper() != "CF22D":
+    if not xc or len(xc) > 128 or any(ord(ch) < 32 for ch in xc) or xc.startswith("-"):
+        raise ValueError("PySCF xc must be 1-128 safe characters")
+    if xc.upper() == "CF22D":
+        xc = "CF22D"
+    elif not allow_any_xc:
         raise ValueError("the CF22D backend only permits xc=CF22D")
-    xc = "CF22D"
+
+    raw_disp = settings.get("disp")
+    disp: str | None = None
+    if raw_disp is not None and str(raw_disp).strip() not in {"", "none", "None"}:
+        disp = str(raw_disp).strip()
+        if len(disp) > 32 or any(ord(ch) < 32 for ch in disp) or disp.startswith("-"):
+            raise ValueError("PySCF disp must be 1-32 safe characters")
 
     normalized = {
         "basis": basis,
@@ -132,6 +145,8 @@ def normalize_pyscf_settings(
             ),
             "use_initial_hessian",
         ),
+        "density_fit": _boolean(settings.get("density_fit", "false"), "density_fit"),
+        "disp": disp,
     }
     return normalized
 
@@ -243,14 +258,19 @@ def _settings_match(
     if not isinstance(actual, dict):
         return False
     try:
-        normalized = normalize_pyscf_settings(expected, task_type)
+        normalized = normalize_pyscf_settings(expected, task_type, allow_any_xc=True)
     except ValueError:
         return False
     for key, value in normalized.items():
+        if key in {"density_fit", "disp"} and key not in expected and key not in actual:
+            continue
         if key not in actual:
             return False
         candidate = actual[key]
-        if isinstance(value, bool):
+        if value is None:
+            if candidate not in (None, ""):
+                return False
+        elif isinstance(value, bool):
             if isinstance(candidate, str):
                 candidate = candidate.strip().lower() in {"true", "1", "yes", "on"}
             if bool(candidate) != value:

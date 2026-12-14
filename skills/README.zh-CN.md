@@ -31,6 +31,7 @@ Skill 提供科学操作、方法/后端适配和研究协调方面的指导，�
 | Skill | 用途 |
 | --- | --- |
 | [cf22d](../packs/chemical/skills/cf22d/SKILL.zh-CN.md) | 将已声明的 CF22D/PySCF 输入、闭环优化/TS 验证和解析证据适配到注册的 pyscf 绑定。 |
+| [pyscf](../packs/chemical/skills/pyscf/SKILL.zh-CN.md) | 运行支持显式声明泛函的通用 PySCF DFT 工作流（`chemical.pyscf@1`），并提供独立脚本接口约定。 |
 | [crest](../packs/chemical/skills/crest/SKILL.zh-CN.md) | 为有界构象和刚性片段集合操作适配 CREST，保留身份、证据与来源。 |
 | [gaussian](../packs/chemical/skills/gaussian/SKILL.zh-CN.md) | 为已声明的量子化学计算适配 Gaussian，提供闭环优化/频率/TS/IRC 验证并说明解析边界。 |
 | [xtb](../packs/chemical/skills/xtb/SKILL.zh-CN.md) | 将已声明的 GFN2-xTB 输入、闭环精修/TS/构象筛选、原生绑定和解析证据适配到注册后端。 |

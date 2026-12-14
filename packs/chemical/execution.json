@@ -62,14 +62,87 @@
         "_shared/science.py": "sha256:55e3449ef636e92ad4aa30d13af4259ed7ea04f78bca0d87ea71e65e5371ca02",
         "_shared/workflow_ops.py": "sha256:50d3fb2b0eedd80392990e736f4b2356ef24ecaa2a02355f86b05929a3a6a92e",
         "_shared/xyz.py": "sha256:40144fd8c30dac3b650a89064b49821f22a90e06f2063e5e27f1a49e3df7b1a9",
-        "scripts/cf22d/cli.py": "sha256:ff834ae8cf78f094c502a4b3d22a5487e68d63744f10a665da3b6a98d7146fe1",
+        "scripts/cf22d/cli.py": "sha256:a85c457654637952746dcc820e1ff213c7e76fabcb80ba8cab936ce5762cd579",
         "scripts/cf22d/doctor.py": "sha256:4455e8f7c09390d2575fc3a186170421a8da4d54570556c8565d726c12d5ddb6",
-        "scripts/cf22d/run.py": "sha256:8395c13ce38643710fc2db0891d6c15b3ce4c98bba05e1d9701910c826790d54",
-        "scripts/cf22d/runner.py": "sha256:8c35a8e662f1d9fbb64642589a2c145af7038b6d584cb681584c9f6c76a30673",
-        "scripts/cf22d/settings.py": "sha256:d39bfd87b7ce43bc673af8e5c2584cbb89540dc6ccf2d14bf4b13543550ef11a"
+        "scripts/cf22d/run.py": "sha256:240865c8ffd51026f6e86209b812fb71b3d0d956a3db1f87f1cf87afddf36412",
+        "scripts/cf22d/runner.py": "sha256:5c6252e4b83f64cd0da8f821bc208a5fa7852f0ca9ca94ea71893d8a91e8bcde",
+        "scripts/cf22d/settings.py": "sha256:921423d5749715a11a1c1d6fd8ac1304f421d41986a563a1154af91ba43d2501"
       },
       "module_paths": [
         "_shared"
+      ],
+      "resource_contract": "_shared/job_resources.py"
+    },
+    {
+      "id": "chemical.pyscf",
+      "version": "1",
+      "skill": "pyscf",
+      "backend": "pyscf",
+      "runtime": "python",
+      "entry": "scripts/pyscf/run.py",
+      "cli": "scripts/pyscf/cli.py",
+      "argv": [
+        "{entry}",
+        "--xyz",
+        "{input:geometry}",
+        "--output-dir",
+        "results",
+        "{args}"
+      ],
+      "inputs": {
+        "geometry": "input.xyz"
+      },
+      "outputs": [
+        {
+          "path": "results",
+          "recursive": true,
+          "required": false,
+          "min_bytes": 0
+        },
+        {
+          "path": "results/result.json",
+          "required": true,
+          "min_bytes": 2,
+          "media_type": "application/json"
+        },
+        {
+          "path": "results/geometry.xyz",
+          "required": true,
+          "min_bytes": 1,
+          "media_type": "chemical/x-xyz"
+        }
+      ],
+      "requirements": {
+        "python": ">=3.11",
+        "packages": {
+          "pyscf": ">=2.7,<3",
+          "geometric": ">=1,<2",
+          "numpy": ">=1.26,<3"
+        },
+        "imports": [
+          "pyscf",
+          "pyscf.geomopt.geometric_solver",
+          "geometric"
+        ]
+      },
+      "resources": {
+        "_shared/geometry_safety.py": "sha256:641ebf0dc98a5a11251b97ed1d50e6ddf57e6258cc64078acfaeb0311312a314",
+        "_shared/job_resources.py": "sha256:65b9ca274a093520a9714eb7544565a104505223d40d37dcc72494f75c364f70",
+        "_shared/path_validation.py": "sha256:9da86b96640ebb969ebc675d09eb91a995b0ac9773af024a64ef0d6528758db2",
+        "_shared/reaction_checks.py": "sha256:a8d4b1bd463521213d092a74222c9ff7c2f5802a3dc4d84fb7e14bf770a56191",
+        "_shared/science.py": "sha256:55e3449ef636e92ad4aa30d13af4259ed7ea04f78bca0d87ea71e65e5371ca02",
+        "_shared/workflow_ops.py": "sha256:50d3fb2b0eedd80392990e736f4b2356ef24ecaa2a02355f86b05929a3a6a92e",
+        "_shared/xyz.py": "sha256:40144fd8c30dac3b650a89064b49821f22a90e06f2063e5e27f1a49e3df7b1a9",
+        "scripts/cf22d/cli.py": "sha256:a85c457654637952746dcc820e1ff213c7e76fabcb80ba8cab936ce5762cd579",
+        "scripts/cf22d/run.py": "sha256:240865c8ffd51026f6e86209b812fb71b3d0d956a3db1f87f1cf87afddf36412",
+        "scripts/cf22d/runner.py": "sha256:5c6252e4b83f64cd0da8f821bc208a5fa7852f0ca9ca94ea71893d8a91e8bcde",
+        "scripts/cf22d/settings.py": "sha256:921423d5749715a11a1c1d6fd8ac1304f421d41986a563a1154af91ba43d2501",
+        "scripts/pyscf/cli.py": "sha256:ce730f83f5b9cd08d09c5c0b4d89238194507ca0cf889c047e5d7afc980a6f8c",
+        "scripts/pyscf/run.py": "sha256:93cacbf19f3512604edb615bee0306bd7b18c56ba09a133b311a741cec5fb93d"
+      },
+      "module_paths": [
+        "_shared",
+        "scripts/cf22d"
       ],
       "resource_contract": "_shared/job_resources.py"
     },
@@ -1076,11 +1149,11 @@
         "_shared/reaction_checks.py": "sha256:a8d4b1bd463521213d092a74222c9ff7c2f5802a3dc4d84fb7e14bf770a56191",
         "_shared/science.py": "sha256:55e3449ef636e92ad4aa30d13af4259ed7ea04f78bca0d87ea71e65e5371ca02",
         "_shared/xyz.py": "sha256:40144fd8c30dac3b650a89064b49821f22a90e06f2063e5e27f1a49e3df7b1a9",
-        "scripts/cf22d/cli.py": "sha256:ff834ae8cf78f094c502a4b3d22a5487e68d63744f10a665da3b6a98d7146fe1",
+        "scripts/cf22d/cli.py": "sha256:a85c457654637952746dcc820e1ff213c7e76fabcb80ba8cab936ce5762cd579",
         "scripts/cf22d/doctor.py": "sha256:4455e8f7c09390d2575fc3a186170421a8da4d54570556c8565d726c12d5ddb6",
-        "scripts/cf22d/run.py": "sha256:8395c13ce38643710fc2db0891d6c15b3ce4c98bba05e1d9701910c826790d54",
-        "scripts/cf22d/runner.py": "sha256:8c35a8e662f1d9fbb64642589a2c145af7038b6d584cb681584c9f6c76a30673",
-        "scripts/cf22d/settings.py": "sha256:d39bfd87b7ce43bc673af8e5c2584cbb89540dc6ccf2d14bf4b13543550ef11a"
+        "scripts/cf22d/run.py": "sha256:240865c8ffd51026f6e86209b812fb71b3d0d956a3db1f87f1cf87afddf36412",
+        "scripts/cf22d/runner.py": "sha256:5c6252e4b83f64cd0da8f821bc208a5fa7852f0ca9ca94ea71893d8a91e8bcde",
+        "scripts/cf22d/settings.py": "sha256:921423d5749715a11a1c1d6fd8ac1304f421d41986a563a1154af91ba43d2501"
       },
       "module_paths": [
         "_shared"

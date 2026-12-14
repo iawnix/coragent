@@ -38,6 +38,7 @@ they do not define the research question by themselves.
 | Skill | Purpose |
 | --- | --- |
 | [cf22d](../packs/chemical/skills/cf22d/SKILL.md) | Adapt declared CF22D/PySCF inputs, closed-loop optimization/TS verification, and parser evidence to the registered pyscf binding. |
+| [pyscf](../packs/chemical/skills/pyscf/SKILL.md) | Run general PySCF DFT workflows across declared functionals (`chemical.pyscf@1`) and standalone PySCF API conventions. |
 | [crest](../packs/chemical/skills/crest/SKILL.md) | Adapt CREST for bounded conformer and rigid-fragment ensemble operations while preserving identity, evidence and provenance. |
 | [gaussian](../packs/chemical/skills/gaussian/SKILL.md) | Adapt Gaussian for declared quantum-chemical calculations, closed-loop opt/freq/TS/IRC verification, and parser boundaries. |
 | [xtb](../packs/chemical/skills/xtb/SKILL.md) | Adapt declared GFN2-xTB inputs, closed-loop refinement/TS/conformer screening, native bindings, and parser evidence. |

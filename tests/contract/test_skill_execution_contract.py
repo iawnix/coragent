@@ -9,6 +9,8 @@ def test_chemical_execution_skills_use_generic_job_runtime() -> None:
     files = [
         CHEMICAL_SKILLS / "cf22d" / "SKILL.md",
         CHEMICAL_SKILLS / "cf22d" / "SKILL.zh-CN.md",
+        CHEMICAL_SKILLS / "pyscf" / "SKILL.md",
+        CHEMICAL_SKILLS / "pyscf" / "SKILL.zh-CN.md",
         CHEMICAL_SKILLS / "xtb" / "SKILL.md",
         CHEMICAL_SKILLS / "xtb" / "SKILL.zh-CN.md",
         CHEMICAL_SKILLS / "gaussian" / "SKILL.md",

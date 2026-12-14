@@ -19,6 +19,7 @@
 | xTB SP/optimization | `chemical.xtb` | Bundled GFN2-xTB sp/opt/opt-sp; Hessian/MD uses generic Jobs; bounded scan/gradient/NEB has separate entries below |
 | Gaussian SP/optimization | `chemical.gaussian` | XYZ sp/opt/opt-sp; target energy interpretation has the HF/DFT SCF boundary below |
 | Gaussian TS/frequency/QST/IRC/scan | `chemical.gaussian-input` | Explicit GJF execution and limited checks; termination/frequency count does not prove the target path; no complete scan validator |
+| PySCF (general DFT) | `chemical.pyscf` | PySCF sp/opt/opt-sp/ts/freq/thermo/opt_freq/ts_freq/opt_freq_refine/ts_verify across explicit `--xc` functionals with optional `--density-fit`/`--disp`; includes RRHO, not IRC/NEB/crossings |
 | CF22D | `chemical.cf22d`, `chemical.cf22d-doctor` | PySCF sp/opt/opt-sp/ts/freq/thermo/opt_freq/ts_freq and diagnostics; includes RRHO, not IRC/NEB/crossings |
 | Mapped endpoints and TS-validation IRC inputs | `chemical.path-candidates`, `chemical.path-irc` | Candidate endpoint preparation and post-saddle IRC input preparation; explicit transformations, compatible single-fragment embedding or provided mapped geometries; preparation does not run Gaussian |
 | CREST ensembles | `chemical.crest`, `chemical.crest-ensemble`, `chemical.ensemble-select` | Bounded 3.0.2 GFN1/GFN2 ground-state search, primary consistency, inferred identity and geometric/electronic-energy screening; partial results retained; no exhaustive coverage or free energies |
