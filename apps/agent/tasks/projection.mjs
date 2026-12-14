@@ -39,8 +39,14 @@ export function projectMonitorTask(task, { list = false } = {}) {
 }
 
 /** A read-time scheduling observation, never a new persisted task lifecycle. */
-export function projectMonitorContinuation(task, health = {}, now = Date.now()) {
-  if (!task || ["completed", "partial", "cancelled"].includes(task.state)) return { state: "idle" };
+export function projectMonitorContinuation(task, health = {}, now = Date.now(), initialRecovery = null) {
+  if (!task) {
+    if (initialRecovery && !initialRecovery.exhausted && (initialRecovery.next_retry_at || initialRecovery.retry_submission_id)) {
+      return { state: "retrying" };
+    }
+    return { state: "idle" };
+  }
+  if (["completed", "partial", "cancelled"].includes(task.state)) return { state: "idle" };
   if (["paused", "blocked"].includes(task.state)) return { state: task.state };
   if (health.error) return { state: "error" };
   if (task.execution_recovery?.state === "attention_required") return { state: "attention_required" };

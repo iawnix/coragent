@@ -506,8 +506,6 @@ function delay(milliseconds, signal) {
   });
 }
 function monitorCommandError(error) {
-  const output = String(error?.stderr || error?.stdout || "").trim();
-  if (output) return output.slice(-4_000);
   return errorMessage(error);
 }
 function errorMessage(error) { return error instanceof Error ? error.message : String(error); }

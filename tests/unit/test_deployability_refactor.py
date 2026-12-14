@@ -139,7 +139,7 @@ def test_backup_rebind_and_gc_installation(tmp_path: Path, monkeypatch):
     (ws_dir / "workspace_manifest.json").write_text(json.dumps({"workspace_id": "chem-1", "workspace_root": str(old_ws_dir)}))
     cat_dir = new_ws_root / ".coragent-catalog"
     cat_dir.mkdir(parents=True)
-    (cat_dir / "workspaces.json").write_text(json.dumps({"workspaces": [{"workspace_id": "chem-1", "source_root": str(old_ws_dir)}]}))
+    (cat_dir / "workspaces.json").write_text(json.dumps({"workspaces": {"chem-1": {"workspace_id": "chem-1", "source_root": str(old_ws_dir)}}}))
 
     sess_dir = layout.sessions / "chem-1" / "sess-1"
     sess_dir.mkdir(parents=True)
@@ -161,7 +161,7 @@ def test_backup_rebind_and_gc_installation(tmp_path: Path, monkeypatch):
     rebound = migration.rebind_installation(install_root, new_workspace_root=new_ws_root, old_workspace_root=old_ws_root)
     assert rebound["ok"] is True
     assert json.loads((ws_dir / "workspace_manifest.json").read_text())["workspace_root"] == str(ws_dir.resolve())
-    assert json.loads((cat_dir / "workspaces.json").read_text())["workspaces"][0]["source_root"] == str(ws_dir.resolve())
+    assert json.loads((cat_dir / "workspaces.json").read_text())["workspaces"]["chem-1"]["source_root"] == str(ws_dir.resolve())
     assert json.loads((sess_dir / "meta.json").read_text())["cwd"] == str(ws_dir.resolve())
     conn2 = sqlite3.connect(str(db_path))
     doc_text = conn2.execute("SELECT doc FROM docs WHERE id='pi.agent'").fetchone()[0]

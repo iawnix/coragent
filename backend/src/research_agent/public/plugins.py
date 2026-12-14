@@ -9,11 +9,8 @@ import subprocess
 import sys
 import selectors
 import time
-import tomllib
 
-from research_agent.foundation.path_safety import path_has_symlink
-from research_agent.foundation.plugin_snapshot import _CONFIG_ENV_VAR_PATTERN, _is_restricted_config_env
-from research_agent.foundation.plugins import _is_restricted_pass_env
+from research_agent.foundation.plugins import expand_plugin_command, resolve_plugin_env_additions
 
 __all__ = ("PluginCommandError", "resolve_command", "invoke_plugin_command")
 
@@ -53,36 +50,7 @@ def _command_environment(plugin, declaration, plugin_id):
     config_dir = str(Path(config_root) / plugin_id) if config_root else None
     if config_dir:
         env['CORAGENT_PLUGIN_CONFIG_DIR'] = config_dir
-    for name in declaration.get('pass_environment', []):
-        if _is_restricted_pass_env(name):
-            raise ValueError(f"Plugin command cannot request restricted environment variable: {name}")
-        if name in os.environ:
-            env[name] = os.environ[name]
-    for reference in declaration.get('config_environment', []):
-        section, field = reference.split('.')
-        section_info = plugin.get('config_sections', {}).get(section)
-        if not section_info:
-            continue
-        candidates = []
-        override = env.get(plugin_config_override, '').strip()
-        if override:
-            candidates.append(Path(override))
-        if config_dir:
-            candidates.append(Path(config_dir) / section_info['generated_filename'])
-        for path in candidates:
-            if not path.exists() and not path.is_symlink():
-                continue
-            if path_has_symlink(path) or not path.is_file() or path.stat().st_mode & 0o077:
-                raise ValueError('plugin configuration must be a private regular file')
-            variable = tomllib.loads(path.read_text(encoding='utf-8')).get(field)
-            if variable is not None:
-                if (not isinstance(variable, str)
-                        or not _CONFIG_ENV_VAR_PATTERN.fullmatch(variable)
-                        or _is_restricted_config_env(variable)):
-                    raise ValueError('invalid configured credential environment variable')
-                if variable in os.environ:
-                    env[variable] = os.environ[variable]
-            break
+    env.update(resolve_plugin_env_additions(plugin, declaration, plugin_id, config_dir=config_dir))
     return env
 
 
@@ -100,8 +68,7 @@ def invoke_plugin_command(plugin_id, command, request, *, workspace):
     Its version is part of the declared command name (for example service_v1).
     """
     plugin, declaration = resolve_command(plugin_id, command)
-    argv = [sys.executable if arg == '{python}' else str(plugin['root'] / arg[9:])
-            if arg.startswith('{plugin}/') else arg for arg in declaration['command']]
+    argv = expand_plugin_command(declaration['command'], plugin['root'], python_executable=sys.executable)
     env = _command_environment(plugin, declaration, plugin_id)
     timeout = declaration.get('timeout_seconds', 180)
     payload_bytes = json.dumps(request).encode('utf-8')

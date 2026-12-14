@@ -13,7 +13,7 @@ from research_agent.foundation.path_safety import has_symlink_component, lexical
 
 
 def _root(params: dict[str, Any]) -> Path:
-    value = params.get("workspace_root") or params.get("root")
+    value = params.get("workspace_root")
     if not isinstance(value, str) or not value:
         raise ValueError("workspace root is required")
     root = lexical_path(value)
@@ -34,13 +34,13 @@ def _store(root: Path) -> PayloadStore:
 
 def dispatch(operation: str, params: dict[str, Any]) -> dict[str, Any]:
     from research_agent.foundation.transactions import workspace_transaction
-    return workspace_transaction("material." + operation)(_dispatch)(params.get("workspace_root") or params.get("root"), {"operation": operation, "params": params})
+    return workspace_transaction("material." + operation)(_dispatch)(params.get("workspace_root"), {"operation": operation, "params": params})
 
 
 def _dispatch(root, request):
     operation, params = request["operation"], request["params"]
     from .api import validate_command_params
-    validate_command_params("artifact_" + operation, params, transport_fields=("root", "workspace_root"))
+    validate_command_params("artifact_" + operation, params, transport_fields=("workspace_root",))
     root = _root(params); store = _store(root)
     supplied = params.get("artifact_id")
     if operation in {"create", "register"}:

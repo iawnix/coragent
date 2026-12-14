@@ -126,7 +126,7 @@ handles these `action` values:
 | Action | Input | Required response |
 | --- | --- | --- |
 | `probe` | Protocol and action | `available` boolean; optional `error` |
-| `submit` | Stable `request_id`, `job_id`, execution `cwd`, absolute `script`, `resources`, optional `queue`, effective `timeout_seconds` | Nonempty string `scheduler_id` |
+| `submit` | Stable `request_id`, `job_id`, execution `cwd`, absolute `script`, `resources`, optional `queue`, optional site fields (`account`, `qos`, `constraint`, `gres`, `extra_args`), effective `timeout_seconds` | Nonempty string `scheduler_id` |
 | `status` | Original submission fields plus `scheduler_id` | Matching `scheduler_id`, normalized `state`, exit/finish evidence |
 | `cancel` | Original submission fields plus `scheduler_id` | Matching `scheduler_id`, `accepted` boolean |
 | `recover` | Original submission fields and stable `request_id` | Existing `scheduler_id`, or `found: false` after a conclusive lookup |

@@ -35,7 +35,7 @@ export interface PythonRuntimeBridgeOptions {
   readonly max_pending?: number;
   readonly coalesce?: boolean;
 }
-export function create_python_runtime_bridge(request: PythonRuntimeBridgeOptions): RuntimeBridge;
+export function create_python_runtime_bridge(request: PythonRuntimeBridgeOptions): RuntimeBridge & { ensureReady(): Promise<void> };
 
 export interface QueryRuntimeBridge {
   ensureReady(): Promise<void>;

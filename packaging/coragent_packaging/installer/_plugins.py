@@ -753,19 +753,24 @@ def _is_scrubbed_run_env(key: str) -> bool:
     return upper.endswith(('_SECRET', '_TOKEN', '_PASSWORD', '_API_KEY', '_PRIVATE_KEY', '_CREDENTIAL'))
 
 
-def _plugin_run_env(layout, selected, *, package_root: Path, using_managed_python: bool) -> dict[str, str]:
+def _plugin_run_env(layout, selected, declaration, *, package_root: Path, using_managed_python: bool) -> dict[str, str]:
+    from research_agent.foundation.plugins import resolve_plugin_env_additions
+
     env = {key: value for key, value in os.environ.items() if not _is_scrubbed_run_env(key)}
     if using_managed_python:
         env.pop('PYTHONPATH', None)
+    config_dir = layout.generated / 'plugins' / selected['id']
     env.update({
         'CORAGENT_INSTALL_ROOT': str(layout.root),
         'CORAGENT_PLUGIN_ROOT': str(selected['root']),
         'CORAGENT_PACKAGE_ROOT': str(package_root),
         'CORAGENT_PLUGIN_CONFIG_ROOT': str(layout.generated / 'plugins'),
+        'CORAGENT_PLUGIN_CONFIG_DIR': str(config_dir),
         'CORAGENT_PLUGIN_DATA_ROOT': str(layout.state / 'plugins'),
         'PYTHONDONTWRITEBYTECODE': '1',
         'PYTHONNOUSERSITE': '1',
     })
+    env.update(resolve_plugin_env_additions(selected, declaration, selected['id'], config_dir=config_dir))
     return env
 
 
@@ -781,15 +786,16 @@ def main(argv=None):
         selected = next((p for p in discover_plugins(install_root=layout.root, strict=False) if p['id'] == args.plugin), None)
         if selected is None or args.command not in selected['commands']:
             raise ValueError('plugin command is not enabled')
+        from research_agent.foundation.plugins import expand_plugin_command
         declaration = selected['commands'][args.command]
         python, using_managed = _managed_python(layout)
         package_root = _active_package_root(layout)
-        command = [python if arg == '{python}' else str(selected['root'] / arg[9:]) if arg.startswith('{plugin}/') else arg for arg in declaration['command']]
+        command = expand_plugin_command(declaration['command'], selected['root'], python_executable=python)
         arguments = args.arguments[1:] if args.arguments[:1] == ['--'] else args.arguments
         process = subprocess.Popen(
             [*command, *arguments],
             start_new_session=True,
-            env=_plugin_run_env(layout, selected, package_root=package_root, using_managed_python=using_managed),
+            env=_plugin_run_env(layout, selected, declaration, package_root=package_root, using_managed_python=using_managed),
         )
         try:
             return process.wait(timeout=declaration.get('timeout_seconds', 180))

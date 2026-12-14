@@ -137,9 +137,13 @@ def recover(scheduler, request, journal):
 RESERVED_LONG_EXTRA_FLAGS = frozenset({
     "--", "--parsable", "--comment", "--job-name", "--chdir",
     "--output", "--error", "--wrap", "--requeue", "--no-requeue", "--export",
+    "--prolog", "--epilog", "--task-prolog", "--task-epilog", "--get-user-env", "--input",
 })
 RESERVED_SHORT_EXTRA_FLAGS = frozenset({
-    "-J", "-D", "-o", "-e", "-N", "-v", "-V", "-r", "-m",
+    "-J", "-D", "-o", "-e", "-N", "-v", "-V", "-r", "-m", "-S", "-d", "-i",
+})
+RESERVED_PBS_W_ATTRS = frozenset({
+    "stagein", "stageout", "depend", "umask", "sandbox", "prolog", "epilog",
 })
 
 
@@ -150,14 +154,24 @@ def _extra_args(request):
     if not isinstance(raw, list) or len(raw) > 32:
         raise ValueError("extra_args must be an array of at most 32 strings")
     checked_args = []
-    for item in raw:
+    for idx, item in enumerate(raw):
         if not isinstance(item, str) or not item or len(item) > 256 or any(ch in item for ch in "\n\r\0"):
             raise ValueError("extra_args contains an invalid argument")
         head = item.split("=", 1)[0]
-        if head in RESERVED_LONG_EXTRA_FLAGS:
+        if head in RESERVED_LONG_EXTRA_FLAGS or (
+            head.startswith("--") and len(head) >= 4
+            and any(flag.startswith(head) for flag in RESERVED_LONG_EXTRA_FLAGS if flag != "--")
+        ):
             raise ValueError("extra_args cannot override reserved scheduler flag: " + head)
         if any(item == flag or item.startswith(flag) for flag in RESERVED_SHORT_EXTRA_FLAGS):
             raise ValueError("extra_args cannot override reserved scheduler flag: " + item[:2])
+        if item == "-W" or item.startswith("-W"):
+            spec = item[2:] if len(item) > 2 else (raw[idx + 1] if idx + 1 < len(raw) else "")
+            if isinstance(spec, str):
+                for part in spec.split(","):
+                    attr = part.split("=", 1)[0].strip().lower()
+                    if attr in RESERVED_PBS_W_ATTRS:
+                        raise ValueError("extra_args cannot override reserved PBS -W attribute: " + attr)
         checked_args.append(item)
     return checked_args
 

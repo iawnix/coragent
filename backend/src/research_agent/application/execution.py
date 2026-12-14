@@ -103,7 +103,7 @@ def _job_manager(root: Path) -> JobManager:
 def dispatch(operation: str, params: dict[str, Any]) -> dict[str, Any]:
     from .api import validate_command_params
 
-    validate_command_params("job_" + operation, params, transport_fields=("root", "workspace_root"))
+    validate_command_params("job_" + operation, params, transport_fields=("workspace_root",))
     root = _root(params)
     if operation == "list":
         from .job_state import list_executions
@@ -122,7 +122,7 @@ def dispatch(operation: str, params: dict[str, Any]) -> dict[str, Any]:
 
         transport = {
             key: params[key]
-            for key in ("root", "workspace_root", "session_id", "user_task_id", "execution_context")
+            for key in ("workspace_root", "session_id", "user_task_id", "execution_context")
             if key in params
         }
         controls = {key: params[key] for key in ("timeout_seconds", "repeat", "node_id") if key in params}
@@ -337,7 +337,7 @@ def _commit_result(root, request):
         paths = [str(Path(receipt.cwd) / row["path"]) for row in value.get("outputs", []) if row.get("exists")]
         paths += [value[key] for key in ("stdout", "stderr") if value.get(key) and Path(value[key]).is_file()]
         value["artifacts"] = [
-            artifact_dispatch("register", {"root": str(root), "path": path, "job_id": receipt.job_id})
+            artifact_dispatch("register", {"workspace_root": str(root), "path": path, "job_id": receipt.job_id})
             for path in dict.fromkeys(paths)
         ]
         value["artifacts"] = list({a["artifact_id"]: a for a in value["artifacts"]}.values())

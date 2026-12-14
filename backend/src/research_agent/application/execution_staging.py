@@ -73,7 +73,7 @@ class InputSourceResolver:
 
 
 def _root(params: dict[str, Any]) -> Path:
-    value = params.get("workspace_root") or params.get("root")
+    value = params.get("workspace_root")
     if not isinstance(value, str) or not value:
         raise ValueError("workspace root is required")
     root = lexical_path(value)

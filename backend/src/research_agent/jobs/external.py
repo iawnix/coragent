@@ -66,13 +66,17 @@ class ExternalJobPlatform(StagedJobPlatform):
         if not isinstance(value, dict) or value.get("schema_version") != PROTOCOL:
             raise ValueError("invalid external handler response")
         if isinstance(value.get('error'), dict):
-            error = value['error']
-            if (not isinstance(error.get('code'), str) or not isinstance(error.get('message'), str)
-                    or type(error.get('retryable')) is not bool
-                    or error.get('action_outcome') not in {'unknown', 'not_submitted'}):
-                raise ValueError('invalid external handler error')
-            raise ExternalHandlerError(error)
+            raise ExternalHandlerError(self._validate_handler_error(value['error']))
         return value
+
+    @staticmethod
+    def _validate_handler_error(error):
+        if (not isinstance(error, dict)
+                or not isinstance(error.get('code'), str) or not isinstance(error.get('message'), str)
+                or type(error.get('retryable')) is not bool
+                or error.get('action_outcome') not in {'unknown', 'not_submitted'}):
+            raise ValueError('invalid external handler error')
+        return error
 
     def probe(self, spec):
         missing = [str(path) for path in spec.inputs if not path.exists()]
@@ -306,7 +310,7 @@ class ExternalJobPlatform(StagedJobPlatform):
             if not isinstance(value, dict):
                 raise ValueError("invalid external status response")
             if isinstance(value.get("error"), dict):
-                raise ExternalHandlerError(value["error"])
+                raise ExternalHandlerError(self._validate_handler_error(value["error"]))
             if self._identity(value) != receipt.metadata["scheduler_id"]:
                 raise ValueError("external status identity mismatch")
             raw_state = value.get("state")

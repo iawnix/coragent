@@ -285,6 +285,7 @@ def test_bridge_worker_job_manager_dispatch_and_sigterm_reaps_threaded_process_g
     try:
         assert proc.stdin is not None
         proc.stdin.write(json.dumps({
+            'protocol_version': 'kernel_bridge_port_2',
             'id': 'req_1',
             'method': 'job_manager',
             'payload': {'workspace_root': str(tmp_path), 'action': 'tick', 'args': {}},

@@ -12,12 +12,12 @@ test("retired compute bootstrap and implementation have no compatibility modules
 });
 
 test("canonical command adapters reject obsolete fields instead of dropping them", async () => {
-  const { commandArguments, createCommandService } = await import("../../apps/agent/tools/commands.mjs");
+  const { createCommandService, validateCommandInvocation } = await import("../../apps/agent/tools/commands.mjs");
   let called = false;
   const service = createCommandService({ execute() { called = true; } });
   for (const params of [{ jobId: "job_1" }, { intent_id: "calc_1" }, { job_id: "job_1", unknown: null }]) {
     assert.throws(() => service.execute("job_collect", "/unused", params), /schema_field_invalid/);
-    assert.throws(() => commandArguments("job_collect", params), /schema_field_invalid/);
+    assert.throws(() => validateCommandInvocation("job_collect", params), /schema_field_invalid/);
   }
   for (const params of [{ node_ref: "node_1" }, { storage_operation: "status" }]) {
     assert.throws(() => service.execute("research_read", "/unused", params), /schema_field_invalid/);
@@ -27,12 +27,12 @@ test("canonical command adapters reject obsolete fields instead of dropping them
     ["research_update",{node_id:"node_1",note:"Update",progress:"Retired field"}],
     ["research_update",{node_id:"node_1",note:"Update",proposal:"Retired field"}],
     ["research_result",{node_id:"node_1",conclusion:"Finding",progress:"Retired field"}],
-  ]) assert.throws(()=>commandArguments(command,params),/schema_field_invalid/);
+  ]) assert.throws(()=>validateCommandInvocation(command,params),/schema_field_invalid/);
   for (const field of ["proposal","progress"]) {
-    assert.throws(()=>commandArguments("research_read",{ref:"node_1",field}));
+    assert.throws(()=>validateCommandInvocation("research_read",{ref:"node_1",field}));
   }
   assert.equal(called, false);
-  assert.deepEqual(commandArguments("job_collect", { job_id: "job_1" }), ["--job-id", "job_1"]);
+  assert.deepEqual(validateCommandInvocation("job_collect", { job_id: "job_1" }), { command: "job_collect", params: { job_id: "job_1" } });
 });
 
 test('task action contracts require their own payloads and reject ignored fields',()=>{

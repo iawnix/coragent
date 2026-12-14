@@ -12,7 +12,9 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import sys
+import tomllib
 import types
 import subprocess
 import signal
@@ -45,6 +47,82 @@ def _is_restricted_pass_env(name: str) -> bool:
         or name.startswith(("CORAGENT_", "PI_", "LD_", "DYLD_", "PYTHON", "NODE_"))
         or name.endswith(("_SECRET", "_TOKEN", "_PASSWORD", "_API_KEY", "_PRIVATE_KEY", "_CREDENTIAL"))
     )
+
+
+def expand_plugin_command(
+    command: list[str],
+    plugin_root: Path | str,
+    *,
+    python_executable: str | None = None,
+    node_executable: str | None = None,
+) -> list[str]:
+    """Expand verified `{python}`, `{node}`, and `{plugin}/...` tokens identically across runners."""
+    root = Path(plugin_root)
+    python_bin = python_executable or sys.executable
+    expanded: list[str] = []
+    for arg in command:
+        if arg == "{python}":
+            expanded.append(python_bin)
+        elif arg == "{node}":
+            node_bin = node_executable or os.environ.get("CORAGENT_NODE") or shutil.which("node")
+            if not node_bin:
+                raise ValueError("Node runtime is required to execute a {node} plugin command")
+            expanded.append(node_bin)
+        elif arg.startswith("{plugin}/"):
+            expanded.append(str(root / arg[9:]))
+        else:
+            expanded.append(arg)
+    return expanded
+
+
+def resolve_plugin_env_additions(
+    plugin: dict[str, Any],
+    declaration: dict[str, Any],
+    plugin_id: str,
+    *,
+    config_dir: str | Path | None = None,
+    environ: dict[str, str] | None = None,
+) -> dict[str, str]:
+    """Resolve declared `pass_environment` and `config_environment` variables consistently."""
+    from research_agent.foundation.plugin_snapshot import _CONFIG_ENV_VAR_PATTERN, _is_restricted_config_env
+
+    source_env = os.environ if environ is None else environ
+    additions: dict[str, str] = {}
+    for name in declaration.get("pass_environment", []):
+        if _is_restricted_pass_env(name):
+            raise ValueError(f"Plugin command cannot request restricted environment variable: {name}")
+        if name in source_env:
+            additions[name] = source_env[name]
+    override_key = f"CORAGENT_PLUGIN_{re.sub(r'[^A-Za-z0-9]+', '_', plugin_id).upper()}_CONFIG"
+    override = source_env.get(override_key, "").strip()
+    config_root = Path(config_dir) if config_dir else None
+    for reference in declaration.get("config_environment", []):
+        section, field = reference.split(".")
+        section_info = plugin.get("config_sections", {}).get(section)
+        if not section_info:
+            continue
+        candidates: list[Path] = []
+        if override:
+            candidates.append(Path(override))
+        if config_root:
+            candidates.append(config_root / section_info["generated_filename"])
+        for path in candidates:
+            if not path.exists() and not path.is_symlink():
+                continue
+            if path_has_symlink(path) or not path.is_file() or path.stat().st_mode & 0o077:
+                raise ValueError("plugin configuration must be a private regular file")
+            variable = tomllib.loads(path.read_text(encoding="utf-8")).get(field)
+            if variable is not None:
+                if (
+                    not isinstance(variable, str)
+                    or not _CONFIG_ENV_VAR_PATTERN.fullmatch(variable)
+                    or _is_restricted_config_env(variable)
+                ):
+                    raise ValueError("invalid configured credential environment variable")
+                if variable in source_env:
+                    additions[variable] = source_env[variable]
+            break
+    return additions
 
 
 def validate_plugin_tools(value, root, *, name_pattern=_TOOL_NAME_PATTERN):
@@ -286,8 +364,13 @@ def verify_plugin(pack_root: str | Path, *, verify_resources: bool = True) -> di
         entries = manifest.get(kind, {})
         if not isinstance(entries, dict):
             raise ValueError('invalid plugin ' + kind)
+        allowed_keys = (
+            {'command', 'description'}
+            if kind == 'adapters'
+            else {'command', 'timeout_seconds', 'description', 'pass_environment', 'config_environment'}
+        )
         for identifier, entry in entries.items():
-            if not SECTION_NAME_PATTERN.fullmatch(identifier) or not isinstance(entry, dict) or set(entry) - {'command', 'timeout_seconds', 'description', 'pass_environment', 'config_environment'}:
+            if not SECTION_NAME_PATTERN.fullmatch(identifier) or not isinstance(entry, dict) or set(entry) - allowed_keys:
                 raise ValueError('invalid plugin ' + kind + ' entry')
             validate_plugin_tools([{'name': identifier, 'description': entry.get('description', identifier),
                 'parameters': {'type': 'object'}, 'effect': 'external_write', **entry}], root, name_pattern=SECTION_NAME_PATTERN)

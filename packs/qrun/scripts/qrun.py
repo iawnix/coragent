@@ -1017,7 +1017,11 @@ class Queue:
 
     @staticmethod
     def fingerprint(request):
-        fields = {key: request.get(key) for key in ('request_id', 'job_id', 'cwd', 'script', 'resources', 'queue', 'gres', 'timeout_seconds')}
+        fields = {
+            key: request.get(key)
+            for key in ('request_id', 'job_id', 'cwd', 'script', 'resources', 'queue',
+                        'account', 'qos', 'constraint', 'gres', 'extra_args', 'timeout_seconds')
+        }
         return hashlib.sha256(json.dumps(fields, sort_keys=True, allow_nan=False).encode()).hexdigest()
 
     def lookup(self, request):
@@ -2563,7 +2567,7 @@ def cli_help(*, full=False):
             'list is the legacy unbounded array exception, with no freshness guarantee.')
         sections.append('Machine protocol:\n'
             '  handler       one coragent-external-job/1 JSON request on stdin\n'
-            '                actions: probe, submit, recover, status, cancel; queue views/controls\n'
+            '                actions: probe, submit, recover, status, status_many, cancel; queue views/controls\n'
             '                unchanged protocol envelope; errors are JSON, exit status is 0\n'
             '                preserve request_id and request fields; recover after response loss\n\n'
             'Internal lifecycle (not job submission interfaces):\n'

@@ -31,10 +31,10 @@ export function createBrowserGateway({ peer, identity, authToken, host = "127.0.
       const address = server.address();
       const hosts = new Set([authority(host, address.port), authority(address.address, address.port)]);
       if (["127.0.0.1", "::1", "localhost"].includes(host)) hosts.add(authority("localhost", address.port));
-      if (!hosts.has(request.headers.host)) return send(403, { error: "Host is not allowed" });
-      if (request.headers.origin && request.headers.origin !== `http://${request.headers.host}`) return send(403, { error: "Origin is not allowed" });
+      if (!hosts.has(request.headers.host)) return send(403, { error: { code: "host_not_allowed", message: "Host is not allowed" } });
+      if (request.headers.origin && request.headers.origin !== `http://${request.headers.host}`) return send(403, { error: { code: "origin_not_allowed", message: "Origin is not allowed" } });
       const actual = Buffer.from(request.headers.authorization || "");
-      if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) return send(401, { error: "Unauthorized" });
+      if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) return send(401, { error: { code: "unauthorized", message: "Unauthorized" } });
       const url = new URL(request.url, "http://localhost");
       if (request.method === "GET" && url.pathname === "/health") return send(200, { protocol: HOST_PROTOCOL, ...identity, connected: !peer.isClosed() });
       const prefix = `/v1/session/${encodeURIComponent(identity.session_id)}`;
@@ -82,31 +82,31 @@ export function createBrowserGateway({ peer, identity, authToken, host = "127.0.
         }
         return;
       }
-      if (request.method !== "POST" || url.pathname !== "/rpc") return send(404, { error: "Unknown route" });
-      if (!/^application\/json(?:\s*;|$)/iu.test(request.headers["content-type"] || "")) return send(415, { error: "Content-Type must be application/json" });
+      if (request.method !== "POST" || url.pathname !== "/rpc") return send(404, { error: { code: "not_found", message: "Unknown route" } });
+      if (!/^application\/json(?:\s*;|$)/iu.test(request.headers["content-type"] || "")) return send(415, { error: { code: "unsupported_media_type", message: "Content-Type must be application/json" } });
       const chunks = [];
       let size = 0;
       for await (const chunk of request) {
         size += chunk.length;
-        if (size > 1024 * 1024) return send(413, { error: "Request too large" });
+        if (size > 1024 * 1024) return send(413, { error: { code: "payload_too_large", message: "Request too large" } });
         chunks.push(chunk);
       }
       const input = JSON.parse(Buffer.concat(chunks).toString("utf8"));
       if (!object(input) || Object.keys(input).some(key => !["id", "method", "params"].includes(key))
           || !METHODS.has(input.method) || (input.params !== undefined && !object(input.params))) {
-        return send(400, { error: "Expected a supported Host {id, method, params} request" });
+        return send(400, { error: { code: "invalid_request", message: "Expected a supported Host {id, method, params} request" } });
       }
       const params = input.params || {};
-      if (Object.keys(identity).some(key => params[key] !== undefined && params[key] !== identity[key])) return send(403, { error: "Request belongs to another session" });
+      if (Object.keys(identity).some(key => params[key] !== undefined && params[key] !== identity[key])) return send(403, { error: { code: "session_scope_mismatch", message: "Request belongs to another session" } });
       // JSON-RPC `id` doubles as the idempotency key only for mutations; the Host
       // rejects request_id on reads, so a read's `id` must not be forwarded.
       let forwarded = { ...params, ...identity };
       if (MUTATIONS.has(input.method)) {
         const requestId = params.request_id ?? input.id;
-        if (typeof requestId !== "string" || !requestId) return send(400, { error: "Mutations require a stable request_id or id" });
+        if (typeof requestId !== "string" || !requestId) return send(400, { error: { code: "invalid_params", message: "Mutations require a stable request_id or id" } });
         forwarded = { ...forwarded, request_id: requestId };
       } else if (params.request_id !== undefined) {
-        return send(400, { error: "request_id is only accepted for mutations" });
+        return send(400, { error: { code: "invalid_params", message: "request_id is only accepted for mutations" } });
       }
       const result = await peer.request(input.method, forwarded);
       send(200, { id: input.id ?? null, result });
@@ -209,6 +209,7 @@ async function main(args) {
   const peer = await connectHost({ socketPath: options.connect.slice(7) });
   try {
     await peer.request("session/attach", identity);
+    await peer.request("monitor/overview", identity);
     const server = createBrowserGateway({ peer, identity, authToken, host: options.host });
     await new Promise((done, fail) => { server.once("error", fail); server.listen(Number(options.port), options.host, done); });
     server.once("close", () => peer.close());

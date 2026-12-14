@@ -23,7 +23,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     writeFileSync('started', '');
     while (!existsSync('release')) await delay(5);
   }
-  console.log(JSON.stringify({ id, ok: true, result: { command: payload.command } }));
+  console.log(JSON.stringify({ protocol_version: 'kernel_bridge_port_2', id, ok: true, result: { command: payload.command } }));
 }
 `;
 async function fixture(t, options = {}) {
@@ -148,7 +148,7 @@ for await (const line of createInterface({input:process.stdin})) {
   const {id,method,payload}=JSON.parse(line);
   appendFileSync('calls', (payload.command || method)+'\\n');
   if(payload.command==='job_start') process.exit(0);
-  console.log(JSON.stringify({id,ok:true,result:{ready:true}}));
+  console.log(JSON.stringify({protocol_version:'kernel_bridge_port_2',id,ok:true,result:{ready:true}}));
 }`);
   const bridge = create_python_runtime_bridge(options);
   try {
@@ -192,7 +192,7 @@ import { createInterface } from 'node:readline';
 for await (const line of createInterface({input:process.stdin})) {
   const {id,method,payload}=JSON.parse(line);
   if(payload.command==='job_list') process.exit(0);
-  if(method==='workspace_attach') console.log(JSON.stringify({id,ok:false,error:{code:'ValueError',message:'research_workspace_id_mismatch'}}));
+  if(method==='workspace_attach') console.log(JSON.stringify({protocol_version:'kernel_bridge_port_2',id,ok:false,error:{code:'ValueError',message:'research_workspace_id_mismatch'}}));
 }
 `);
   const bridge = create_python_runtime_bridge(options);
@@ -221,7 +221,7 @@ import { appendFileSync } from 'node:fs';
 appendFileSync('starts', 'start\\n');
 for await (const line of createInterface({input:process.stdin})) {
   const {id}=JSON.parse(line);
-  console.log(JSON.stringify({id,ok:true,result:{ok:true}}));
+  console.log(JSON.stringify({protocol_version:'kernel_bridge_port_2',id,ok:true,result:{ok:true}}));
 }
 `);
   const bridge = create_python_runtime_bridge({ ...options, idle_ms: 40 });

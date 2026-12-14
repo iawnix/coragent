@@ -74,6 +74,8 @@ def local(request):
 
 
 def run(request):
+    if not isinstance(request, dict) or request.get('schema_version') != 'coragent-resource-request/1':
+        raise ValueError('unsupported resource request schema')
     spec = validate(request['spec'])
     if request['action'] == 'plan' or spec.get('transport', 'local') == 'local':
         return local(request)

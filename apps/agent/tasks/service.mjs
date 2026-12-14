@@ -1,5 +1,5 @@
 import { defineDoc } from "@earendil-works/pi-durable";
-import { taskError } from "./controller.mjs";
+import { UserTasks, taskError } from "./controller.mjs";
 import { projectMonitorTask, projectMonitorContinuation } from "./projection.mjs";
 export { MONITOR_SERVICE_ID } from "../contracts/monitor.mjs";
 
@@ -55,6 +55,7 @@ export function createMonitorService({ controller, harness, conversation, queryK
   const handlers = {
     "monitor/overview": async (params, context) => {
       const [task, live] = await Promise.all([controller.current(context), harness.snapshot(LiveDoc, conversation.id, context)]);
+      const initialRecovery = task ? null : (await harness.snapshot(UserTasks, conversation.id, context))?.initial_recovery ?? null;
       const jobScope = task ? { user_task_id: task.user_task_id } : {};
       const counts = { running: 0, queued: 0, total: 0 };
       const active = [], queued = new Set(["queued", "held", "submitted", "started", "created"]);
@@ -72,7 +73,7 @@ export function createMonitorService({ controller, harness, conversation, queryK
         task: projectMonitorTask(task),
         jobs: { scope: task ? "task" : "session", counts, active, active_omitted: counts.running + counts.queued - active.length },
         execution: { state: live?.run ? "running" : "idle", run_id: live?.run ? String(live.run.inputs[0]) : null },
-        continuation: projectMonitorContinuation(task, controller.health()), updated_at: new Date().toISOString() };
+        continuation: projectMonitorContinuation(task, controller.health(), Date.now(), initialRecovery), updated_at: new Date().toISOString() };
     },
     "monitor/tasks": async (params, context) => {
       const page = await controller.list(context, params);

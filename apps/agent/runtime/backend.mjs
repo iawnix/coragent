@@ -94,14 +94,10 @@ export async function createCoRAgentHarnessBackend(options = {}) {
     if (binding.snapshot.operation !== null) return false;
     if (hasActiveSubscribers(binding.key)) return false;
     if (hasPendingInput(binding.view?.docs?.["pi.inbox"]?.items)) return false;
-    const initialRecovery = binding.view?.docs?.["coragent.user-tasks"]?.initial_recovery;
-    if (initialRecovery && !initialRecovery.exhausted && (initialRecovery.next_retry_at || initialRecovery.retry_submission_id)) {
-      return false;
-    }
     const task = overview?.task;
-    if (!task) return true;
+    if (!task) return overview?.continuation?.state !== "retrying";
     if (["completed", "partial", "cancelled", "waiting", "paused", "blocked"].includes(task.state)) return true;
-    if (overview?.continuation?.execution_recovery?.state === "attention_required") return true;
+    if (overview?.continuation?.state === "attention_required" || task.execution_recovery?.state === "attention_required") return true;
     return false;
   }
   async function hibernateBinding(binding, overview) {
@@ -604,7 +600,6 @@ function normalizeLane(value, previousView, previousLane) {
     runningTools: Array.isArray(live.tools) ? live.tools.filter((tool) => tool?.status === "running") : [],
   } : null;
   const queues = Array.isArray(inbox.items) ? inbox.items.map((item) => ({
-    entryId: String(item.id),
     id: String(item.id),
     mode: item.mode,
     message: item.content ?? item.entry ?? null,

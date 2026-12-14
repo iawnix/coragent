@@ -2,7 +2,7 @@
 import { spawn } from "node:child_process";
 import { resolve } from "node:path";
 import { packageRoot } from "../platform/resources.mjs";
-import { KernelBridgeError, require_method } from "./ports.mjs";
+import { KERNEL_BRIDGE_PORT_VERSION, KernelBridgeError, require_transport_method } from "./ports.mjs";
 
 const REPOSITORY_ROOT = packageRoot;
 const ACTIVE_KERNEL_CHILDREN = new Set();
@@ -93,7 +93,11 @@ export function create_jsonl_subprocess_transport({
       pending.delete(response.id);
       requests.delete(entry.key);
       clearTimeout(entry.timer);
-      if (response.ok === true) entry.resolve(response.result);
+      if (response.protocol_version !== KERNEL_BRIDGE_PORT_VERSION) {
+        entry.reject(new KernelBridgeError(`Python runtime protocol mismatch: ${String(response.protocol_version)}`, {
+          code: "invalid_kernel_protocol",
+        }));
+      } else if (response.ok === true) entry.resolve(response.result);
       else entry.reject(new KernelBridgeError(response?.error?.message || "Python runtime request failed", {
         code: response?.error?.code || "python_kernel_error",
         details: response?.error?.details || {},
@@ -113,7 +117,7 @@ export function create_jsonl_subprocess_transport({
   });
 
   async function request(method, payload = {}) {
-    if (!["workspace_files", "workspace_catalog", "workspace_initialize", "workspace_attach", "workspace_admit", "job_manager"].includes(method)) require_method(method);
+    require_transport_method(method);
     if (closed) throw new KernelBridgeError("Python runtime transport is closed", { code: "transport_closed" });
     const key = coalesce ? JSON.stringify([method, payload]) : null;
     if (key !== null && requests.has(key)) return requests.get(key);
@@ -121,7 +125,7 @@ export function create_jsonl_subprocess_transport({
       code: "kernel_request_busy", details: { command: payload.command, pending_requests: pending.size },
     });
     const id = `bridge_${++sequence}`;
-    const message = `${JSON.stringify({ id, method, payload })}\n`;
+    const message = `${JSON.stringify({ protocol_version: KERNEL_BRIDGE_PORT_VERSION, id, method, payload })}\n`;
     const started = Date.now();
     const promise = new Promise((resolve_result, reject) => {
       const timer = timeout_ms === null ? undefined : setTimeout(() => {

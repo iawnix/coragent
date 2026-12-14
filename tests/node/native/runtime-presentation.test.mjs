@@ -18,7 +18,7 @@ test("task-controller input is marked for presentation without changing model ro
   assert.deepEqual(markInternalInput(richContent, "task_controller"), richContent);
 });
 
-test("runtime continuation renderer recognizes current and legacy messages", async () => {
+test("runtime continuation renderer recognizes structured markers only", async () => {
   const { isRuntimeTaskContinuation, createChatView } = await import("../../../apps/agent/terminal/chat.mjs");
   const [components,themes] = await Promise.all([
     import(pathToFileURL(join(source,"packages/tui/src/index.ts"))),
@@ -27,8 +27,8 @@ test("runtime continuation renderer recognizes current and legacy messages", asy
   themes.initTheme("dark");
   const prompt = "Continue the existing authorized user task using the runtime task snapshot.";
   assert.equal(isRuntimeTaskContinuation(`${RUNTIME_TASK_CONTINUATION_START}\n${prompt}\n${RUNTIME_TASK_CONTINUATION_END}`), true);
-  assert.equal(isRuntimeTaskContinuation(prompt), true);
-  assert.equal(isRuntimeTaskContinuation("Recover only the final response for the existing completion proposal."), true);
+  assert.equal(isRuntimeTaskContinuation(prompt), false);
+  assert.equal(isRuntimeTaskContinuation("Recover only the final response for the existing completion proposal."), false);
   assert.equal(isRuntimeTaskContinuation("Please inspect the candidate transition state."), false);
   const chat = createChatView({components,theme:themes.theme,markdownTheme:themes.getMarkdownTheme(),requestRender(){}});
   chat.update({docs:{},entries:[{id:1,kind:"pi.user",model:[{role:"user",content:markInternalInput(prompt,"task_controller")}]}]});

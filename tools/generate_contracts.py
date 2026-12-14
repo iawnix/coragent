@@ -154,7 +154,6 @@ export function createCommandService(transport: {
   execute<C extends CommandId>(command: C, root: string, params?: Record<string, unknown>, signal?: AbortSignal): Promise<CommandResults[C]>;
 };
 export function validateCommandInvocation(command: string, params?: Record<string, unknown>): CommandInvocation;
-export function commandArguments(command: string, params?: Record<string, unknown>): string[];
 export function parseSlashCommand(name: string, input?: string): CommandInvocation | {
   readonly command: "client.sys-prompt" | "client.resume" | "client.quit" | "client.usage" | "client.monitor";
   readonly params: Readonly<Record<string, unknown>>;

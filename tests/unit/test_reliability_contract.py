@@ -16,11 +16,11 @@ from research_agent.foundation.transactions import TransactionCoordinator
 
 
 def finished(root, *, code=0, session_id='session', job_id='job_one'):
-    receipt=dispatch('start', {'root':str(root), 'request_id':job_id, 'session_id':session_id,
+    receipt=dispatch('start', {'workspace_root':str(root), 'request_id':job_id, 'session_id':session_id,
         'command':[sys.executable, '-c', f"from pathlib import Path;Path('result').write_text('observed');raise SystemExit({code})"],
         'outputs':[{'path':'result','required':True}]})
     for _ in range(200):
-        status=dispatch('status', {'root':str(root),'job_id':receipt['job_id']})
+        status=dispatch('status', {'workspace_root':str(root),'job_id':receipt['job_id']})
         if status['state'] not in {'running','started','queued','submitted'}:break
         time.sleep(.02)
     assert status['state'] in {'succeeded','failed'}
@@ -48,12 +48,12 @@ def test_monitor_records_failure_without_note_and_cannot_cross_sessions(tmp_path
 def test_collection_versions_and_material_provenance(tmp_path):
     workspace(tmp_path)
     job=finished(tmp_path)
-    first=dispatch('collect',{'root':str(tmp_path),'job_id':job['job_id']})
+    first=dispatch('collect',{'workspace_root':str(tmp_path),'job_id':job['job_id']})
     assert first['result_receipt']['collection_state']=='complete'
     assert all(a['provenance']['job_id']==job['job_id'] for a in first['artifacts'])
-    assert dispatch('collect',{'root':str(tmp_path),'job_id':job['job_id']})['result_receipt']==first['result_receipt']
+    assert dispatch('collect',{'workspace_root':str(tmp_path),'job_id':job['job_id']})['result_receipt']==first['result_receipt']
     Path(job['cwd'],'result').write_text('changed output')
-    newer=dispatch('collect',{'root':str(tmp_path),'job_id':job['job_id']})
+    newer=dispatch('collect',{'workspace_root':str(tmp_path),'job_id':job['job_id']})
     assert newer['result_receipt']['receipt_id']!=first['result_receipt']['receipt_id']
     assert execution(tmp_path,job['job_id'])['latest_result_receipt_ref']==newer['result_receipt']['receipt_id']
     with pytest.raises(ValueError):
@@ -70,7 +70,7 @@ def test_terminal_conflict_is_preserved_until_reconciled(tmp_path):
     assert execution(tmp_path,job['job_id'])['state']=='succeeded'
     snapshot = read(tmp_path)
     assert any(row.get('execution_conflict') == conflict for row in snapshot['running_jobs'] + snapshot['uncollected_jobs'])
-    dispatch('reconcile',{'root':str(tmp_path),'job_id':job['job_id']})
+    dispatch('reconcile',{'workspace_root':str(tmp_path),'job_id':job['job_id']})
     assert execution(tmp_path,job['job_id'])['execution_conflict'] is None
 
 
@@ -81,11 +81,11 @@ def test_lost_submission_receipt_never_resubmits(tmp_path, monkeypatch):
     calls=[]
     def lost(self,spec): calls.append(spec.job_id); raise RuntimeError('lost')
     monkeypatch.setattr(ExternalJobPlatform,'start',lost)
-    request={'root':str(tmp_path),'request_id':'job_uncertain','command':['true']}
+    request={'workspace_root':str(tmp_path),'request_id':'job_uncertain','command':['true']}
     with pytest.raises(RuntimeError): dispatch('start',request)
     assert dispatch('start',request)['state']=='unknown'
     assert len(calls)==1
-    assert dispatch('status',{'root':str(tmp_path),'job_id':'job_1'})['state']=='unknown'
+    assert dispatch('status',{'workspace_root':str(tmp_path),'job_id':'job_1'})['state']=='unknown'
     assert read(tmp_path)['running_jobs'][0]['state']=='unknown'
 
 
@@ -100,7 +100,7 @@ def test_collection_commit_recovers_as_one_transaction(tmp_path,monkeypatch):
             armed[0]=False; raise OSError('crash during result publish')
         return original(path,value)
     monkeypatch.setattr(transactions,'_atomic_json',crash)
-    with pytest.raises(OSError): dispatch('collect',{'root':str(tmp_path),'job_id':job['job_id']})
+    with pytest.raises(OSError): dispatch('collect',{'workspace_root':str(tmp_path),'job_id':job['job_id']})
     TransactionCoordinator(tmp_path).recover()
     current=execution(tmp_path,job['job_id'])
     receipt=json.loads((tmp_path/'operations/results'/(current['latest_result_receipt_ref']+'.json')).read_text())

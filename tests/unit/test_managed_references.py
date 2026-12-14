@@ -67,14 +67,14 @@ def test_concurrent_preparation_and_restart_reuse_one_reference(tmp_path):
 
 def test_artifact_ids_are_canonical_and_aliases_are_rejected(tmp_path):
     workspace(tmp_path)
-    item = evidence("create", {"root": str(tmp_path), "name": "note", "content": "result"})
+    item = evidence("create", {"workspace_root": str(tmp_path), "name": "note", "content": "result"})
     assert item["artifact_id"] == "art_1"
     assert "artifact_ref" not in item
-    assert evidence("create", {"root": str(tmp_path), "name": "note", "content": "result"}) == item
-    assert evidence("read", {"root": str(tmp_path), "artifact_id": "art_1"})["content"] == "result"
+    assert evidence("create", {"workspace_root": str(tmp_path), "name": "note", "content": "result"}) == item
+    assert evidence("read", {"workspace_root": str(tmp_path), "artifact_id": "art_1"})["content"] == "result"
     for selector in ({"artifact_ref": "a1"}, {"artifact_id": "a1"}, {"artifact_id": "art_" + "a" * 64}):
         with pytest.raises(ValueError, match="schema_field_invalid"):
-            evidence("read", {"root": str(tmp_path), **selector})
+            evidence("read", {"workspace_root": str(tmp_path), **selector})
     assert read_manifest(tmp_path, "art_1")["artifact_id"] == "art_1"
 
 
@@ -82,9 +82,9 @@ def test_artifact_ids_are_scoped_to_the_workspace(tmp_path):
     first, other = tmp_path / "first", tmp_path / "other"
     first.mkdir(); other.mkdir()
     workspace(first); workspace(other)
-    evidence("create", {"root": str(first), "name": "note", "content": "result"})
+    evidence("create", {"workspace_root": str(first), "name": "note", "content": "result"})
     with pytest.raises(ValueError, match="artifact_not_found"):
-        evidence("read", {"root": str(other), "artifact_id": "art_1"})
+        evidence("read", {"workspace_root": str(other), "artifact_id": "art_1"})
 
 
 @pytest.mark.usefixtures("execution_target_fixture")
@@ -150,12 +150,12 @@ def test_repeated_reference_submissions_reuse_the_same_real_job(tmp_path):
     # long-lived service is involved.
     import time
     for _ in range(200):
-        if execute_job("status", {"root": str(tmp_path), "job_id": first["job_id"]})["state"] in {"succeeded", "failed"}:
+        if execute_job("status", {"workspace_root": str(tmp_path), "job_id": first["job_id"]})["state"] in {"succeeded", "failed"}:
             break
         time.sleep(.01)
     assert marker.read_text() == "run\n"
     assert len(list((tmp_path/"operations/executions").glob("*.json"))) == 1
-    assert execute_job("collect", {"root": str(tmp_path), "job_id": first["job_id"]})["status"]["state"] == "succeeded"
+    assert execute_job("collect", {"workspace_root": str(tmp_path), "job_id": first["job_id"]})["status"]["state"] == "succeeded"
 
 
 def test_registry_index_and_snapshot_recover_as_one_transaction(tmp_path, monkeypatch):
@@ -233,7 +233,7 @@ def test_file_submission_freezes_one_read_and_replays_without_execution(tmp_path
     assert replay["job_id"] == first["job_id"]
     assert execute("job_start", tmp_path, {"prepared_ref": "prepared_1"})["job_id"] == first["job_id"]
     for _ in range(200):
-        status = execute_job("status", {"root": str(tmp_path), "job_id": first["job_id"]})
+        status = execute_job("status", {"workspace_root": str(tmp_path), "job_id": first["job_id"]})
         if status["state"] in {"succeeded", "failed"}:
             break
         time.sleep(.01)

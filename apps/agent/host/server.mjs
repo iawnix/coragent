@@ -7,7 +7,6 @@ import { createRequestStore } from "./requests.mjs";
 import { MONITOR_METHODS } from "../contracts/monitor.mjs";
 import { createHostMonitor } from "./monitor/api.mjs";
 import { createServer, createConnection } from "node:net";
-import { existsSync } from "node:fs";
 import { chmod, lstat, mkdir, realpath, unlink } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { basename, dirname, join, resolve } from "node:path";
@@ -42,7 +41,6 @@ export async function startCoRAgentHost(options) {
   if ((await lstat(workspaceRoot)).isSymbolicLink()) throw protocolError("invalid_workspace_root", "Workspace container must not be a symlink");
   const physicalRoot = await realpath(workspaceRoot);
   const epoch = randomUUID();
-  const monitorAvailable = existsSync(join(packageRoot, "apps/cli/job_manager.py"));
   const capabilities = [...BASE_CAPABILITIES, ...MONITOR_METHODS, ...FILE_METHODS];
   const clients = new Set();
   for (const marker of [
@@ -97,6 +95,11 @@ export async function startCoRAgentHost(options) {
     if (MONITOR_METHODS.includes(method)) {
       const result = await runMonitor(method, params);
       if (params.workspace_id) client.monitorWorkspaces.add(params.workspace_id);
+      else if (method === "monitor/overview-batch" && Array.isArray(result?.workspaces)) {
+        for (const ws of result.workspaces) {
+          if (typeof ws?.workspace_id === "string" && ws.workspace_id) client.monitorWorkspaces.add(ws.workspace_id);
+        }
+      }
       return result;
     }
     throw protocolError("method_not_found", `Unsupported Host method: ${method}`);
@@ -145,7 +148,7 @@ export async function startCoRAgentHost(options) {
     // the cursor before accepting clients so restarting Host does not replay
     // historical monitor files; clients recover state through monitor/overview.
     await scanMonitorFiles({ notify: false });
-    monitorTimer = monitorAvailable && monitorPollMs > 0 ? setInterval(() => void pollMonitors().catch(cause => {
+    monitorTimer = monitorPollMs > 0 ? setInterval(() => void pollMonitors().catch(cause => {
       process.stderr.write(`CoRAgent Host: monitor poll failed: ${cause?.message || cause}\n`);
     }), monitorPollMs) : null;
     monitorTimer?.unref();

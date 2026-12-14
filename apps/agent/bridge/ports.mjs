@@ -12,6 +12,15 @@ export const KERNEL_BRIDGE_METHODS = Object.freeze([
   "transaction_abort",
   "transaction_commit_files",
 ]);
+export const BRIDGE_TRANSPORT_METHODS = Object.freeze([
+  "workspace_files",
+  "workspace_catalog",
+  "workspace_initialize",
+  "workspace_attach",
+  "workspace_admit",
+  "job_manager",
+  ...KERNEL_BRIDGE_METHODS,
+]);
 
 
 export class KernelBridgeError extends Error {
@@ -26,4 +35,8 @@ export class KernelBridgeError extends Error {
 
 export function require_method(method) {
   if (!KERNEL_BRIDGE_METHODS.includes(method)) throw new TypeError(`unsupported kernel bridge method: ${String(method)}`);
+}
+
+export function require_transport_method(method) {
+  if (!BRIDGE_TRANSPORT_METHODS.includes(method)) throw new TypeError(`unsupported kernel bridge method: ${String(method)}`);
 }

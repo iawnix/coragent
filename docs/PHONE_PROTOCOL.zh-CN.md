@@ -39,9 +39,13 @@ Host 和 Link 是两个传输层，版本号独立。客户端应使用当前 Ho
 }
 ```
 
-客户端根据 initialize 返回的 capabilities 展示功能。会话创建、恢复和 `model/select`
-使用 `model: {provider, id}`。读取与附着的游标为 `after_cursor: {epoch, sequence}`；
-epoch 改变时重新读取快照。输入使用稳定 `client_message_id`，响应丢失后查询 `input/status`。
+客户端根据 initialize 返回的 capabilities 展示功能。`session/list` 返回的会话摘要包含
+`online` 与 `hibernated` 状态（空闲或终态会话的 Worker 可能处于休眠，读写/发消息时透明唤醒）。
+会话创建、恢复和 `model/select` 使用 `model: {provider, id}`。读取与附着的游标为
+`after_cursor: {epoch, sequence}`；epoch 改变时重新读取快照。输入使用稳定
+`request_id` 与 `client_message_id`，响应丢失后查询 `input/status`。
+终端客户端附带 `presentation: "terminal"` 时，Host 响应额外保留本地 `client` 传输描述符；
+其他客户端默认剥离该字段。
 
 ## Monitor 和材料
 
@@ -50,8 +54,10 @@ Monitor 方法、请求字段、分页和 DTO 以[Monitor 合同](../contracts/m
 `jobs: "keep"` 或 `jobs: "cancel"`。控制状态保存在 SessionWorker 的 Pi durable 中。
 
 执行记录区分 `producer` 和 `reason`：来源为 `user`、`job_manager`、`task_controller`，
-原因为 `user_message`、`job_event`、`task_continue`、`execution_retry` 或
-`final_response_retry`。Task DTO 使用 `research_context`，其可用性、投影完整性及摘要状态
+原因为 `user_message`、`job_event`、`task_continue`、`execution_retry`、
+`final_response_retry` 或 `initial_submission_retry`。多工作区总览可使用
+`monitor/overview-batch`（`coragent-monitor-batch/1`），由 Host 聚合且不唤醒休眠 Worker。
+Task DTO 使用 `research_context`，其可用性、投影完整性及摘要状态
 含义见[研究上下文](RESEARCH_CONTEXT.zh-CN.md)。
 
 `monitor/event` 是刷新提示。`session/event` 与 attach/read 共用

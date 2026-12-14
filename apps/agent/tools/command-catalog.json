@@ -3081,6 +3081,7 @@
     {
       "id": "job_platforms",
       "domain": "runtime",
+      "effect": "read",
       "allowed": [],
       "required": [],
       "schema": {
@@ -3185,6 +3186,7 @@
     {
       "id": "job_resolve_target",
       "domain": "runtime",
+      "effect": "read",
       "allowed": [
         "target",
         "scheduler",
@@ -3274,6 +3276,7 @@
     {
       "id": "job_start",
       "domain": "runtime",
+      "effect": "write",
       "allowed": [
         "request_id",
         "command",
@@ -3831,6 +3834,7 @@
     {
       "id": "job_status",
       "domain": "runtime",
+      "effect": "read",
       "allowed": [
         "job_id",
         "event_id",
@@ -4116,6 +4120,7 @@
     {
       "id": "job_collect",
       "domain": "runtime",
+      "effect": "write",
       "allowed": [
         "job_id",
         "event_id"
@@ -4617,6 +4622,7 @@
     {
       "id": "job_cancel",
       "domain": "runtime",
+      "effect": "write",
       "allowed": [
         "job_id",
         "event_id"
@@ -4758,6 +4764,7 @@
     {
       "id": "job_probe",
       "domain": "runtime",
+      "effect": "read",
       "allowed": [
         "job_id",
         "request_id",
@@ -4941,6 +4948,7 @@
     {
       "id": "job_reconcile",
       "domain": "runtime",
+      "effect": "write",
       "allowed": [
         "job_id",
         "event_id"
@@ -5634,6 +5642,7 @@
     {
       "id": "job_resources",
       "domain": "runtime",
+      "effect": "read",
       "allowed": [
         "execution_target"
       ],
@@ -5802,6 +5811,7 @@
     {
       "id": "artifact_register",
       "domain": "runtime",
+      "effect": "write",
       "allowed": [
         "path",
         "job_id",
@@ -5920,6 +5930,7 @@
     {
       "id": "artifact_create",
       "domain": "runtime",
+      "effect": "write",
       "allowed": [
         "content",
         "name",
@@ -6053,6 +6064,7 @@
     {
       "id": "artifact_read",
       "domain": "runtime",
+      "effect": "read",
       "allowed": [
         "artifact_id",
         "offset",

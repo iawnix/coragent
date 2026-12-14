@@ -160,7 +160,7 @@ def test_tri_permission_denied_submit_is_not_submitted(queue, tmp_path, monkeypa
     assert receipt['metadata']['scheduler_id'] is None
     assert receipt['metadata']['submission_error']['code'] == 'permission_denied'
     assert receipt['metadata']['submission_error']['message'] == 'tri sub: account disabled'
-    status = dispatch('status', {'root': str(root), 'job_id': receipt['job_id']})
+    status = dispatch('status', {'workspace_root': str(root), 'job_id': receipt['job_id']})
     assert status['state'] == 'failed'
 
 
@@ -207,7 +207,7 @@ def application_queue(queue, tmp_path, monkeypatch, file_mode='staged'):
     monkeypatch.setenv('CORAGENT_JOB_CONFIG', str(path))
     root = (Path(config['work_root']) if file_mode == 'shared' else tmp_path) / 'research'
     workspace(root)
-    request = {'root': str(root), 'request_id': 'external-check', 'session_id': 'fixture', 'command': ['/bin/true']}
+    request = {'workspace_root': str(root), 'request_id': 'external-check', 'session_id': 'fixture', 'command': ['/bin/true']}
     return root, request, state
 
 
@@ -225,7 +225,7 @@ def test_rejected_submission_is_durable_failed_job_without_scheduler_retries(que
     Draft202012Validator(schema).validate(first)
     _JOB_MANAGERS.clear()
     assert dispatch('start', request) == first
-    selector = {'root': str(root), 'job_id': first['job_id']}
+    selector = {'workspace_root': str(root), 'job_id': first['job_id']}
     for action in ('status', 'reconcile', 'cancel'):
         assert dispatch(action, selector)['state'] == 'failed'
     assert not command(root, 'tick', {})['registration_errors']
@@ -271,7 +271,7 @@ def test_real_handler_queue_age_wakes_monitor_once_and_reports_allocation(queue,
     assert diagnostics['requested_resources'] == {'cpus': 12, 'memory_bytes': 16384 * 1024**2, 'gpus': 1}
     assert diagnostics['assigned_cpus'] is None
     update_task(state, state='run', node='fed1', assigned_cpus='0-11', assigned_gpus='2')
-    diagnostics = dispatch('status', {'root': str(root), 'job_id': 'job_1'})['diagnostics']
+    diagnostics = dispatch('status', {'workspace_root': str(root), 'job_id': 'job_1'})['diagnostics']
     assert diagnostics['node'] == 'fed1'
     assert diagnostics['assigned_cpus'] == '0-11'
     assert diagnostics['assigned_gpus'] == '2'
@@ -714,7 +714,7 @@ def test_application_jobs_reconcile_and_collect_external_tasks(queue, tmp_path, 
     workspace(root)
     if lose_response:
         (state / "lose-submit-response").touch()
-    request = {"root": str(root), "request_id": "external-check",
+    request = {"workspace_root": str(root), "request_id": "external-check",
                "command": ["/bin/sh", "-c", "echo result > result.txt"],
                "outputs": [{"path": "result.txt", "required": True}]}
     if lose_response:
@@ -729,7 +729,7 @@ def test_application_jobs_reconcile_and_collect_external_tasks(queue, tmp_path, 
     elif current_configuration == "unset":
         monkeypatch.delenv("CORAGENT_JOB_CONFIG")
     _JOB_MANAGERS.clear()
-    selector = {"root": str(root), "job_id": "job_1"}
+    selector = {"workspace_root": str(root), "job_id": "job_1"}
     if lose_response:
         assert dispatch("status", selector)["state"] == "unknown"
     assert dispatch("reconcile", selector)["state"] == "queued"
@@ -747,7 +747,7 @@ def test_existing_job_monitor_cancel_and_history_do_not_require_current_configur
     receipt = dispatch('start', request)
     monkeypatch.delenv('CORAGENT_JOB_CONFIG')
     _JOB_MANAGERS.clear()
-    selector = {'root': str(root), 'job_id': receipt['job_id']}
+    selector = {'workspace_root': str(root), 'job_id': receipt['job_id']}
     assert dispatch('status', selector)['state'] == 'queued'
     assert not command(root, 'tick', {})['registration_errors']
     assert dispatch('cancel', selector)['state'] == 'cancelled'
@@ -760,7 +760,7 @@ def test_existing_job_monitor_cancel_and_history_do_not_require_current_configur
     with monkeypatch.context() as local_reads:
         local_reads.setattr(ExternalJobPlatform, '__init__',
                             lambda *args, **kwargs: pytest.fail('local history must not construct a platform'))
-        rows = dispatch('list', {'root': str(root)})['jobs']
+        rows = dispatch('list', {'workspace_root': str(root)})['jobs']
         summaries = jobs(root)
     assert summaries[0]['job_id'] == receipt['job_id'] and summaries[0]['state'] == 'cancelled'
     assert len(rows) == 1 and rows[0]['state'] == 'cancelled'
@@ -873,7 +873,7 @@ def test_pre_submission_failures_are_durable_without_contacting_queue_again(queu
     # is still unavailable, and must not mistake another Job for this one.
     cwd = Path(receipt['cwd'])
     (cwd / 'receipt.json').unlink()
-    selector = {'root': str(root), 'job_id': receipt['job_id']}
+    selector = {'workspace_root': str(root), 'job_id': receipt['job_id']}
     assert dispatch('reconcile', selector)['state'] == 'failed'
     assert dispatch('cancel', selector)['state'] == 'failed'
     result = dispatch('collect', selector)
@@ -906,7 +906,7 @@ def test_tri_resources_observation_reports_per_node_capacity_and_filters_held_or
         {'name': 'fed3', 'online': False, 'quarantined': False, 'cpu_total': 8, 'cpu_used': 0,
          'memory_bytes': 16384 * 1024**2, 'memory_used': 0, 'gpu_total': 0, 'gpu_used': 0},
     ]))
-    observed = dispatch('resources', {'root': str(root)})
+    observed = dispatch('resources', {'workspace_root': str(root)})
     assert observed['available'] is True
     assert observed['executor'] == 'tri'
     assert observed['memory_enforcement'] == 'cgroup'

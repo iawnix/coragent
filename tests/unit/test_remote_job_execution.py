@@ -154,7 +154,7 @@ def test_raw_job_submission_resolves_defaults_before_recording_attempt(tmp_path,
     config = tmp_path / 'defaults.toml'
     config.write_text('[execution]\nschema_version = 2\ndefault_platform="local"\n[execution.platforms.local]\ndefault_scheduler = "main"\nschedulers.main.executor = "qrun"\nschedulers.main.handler = ["qrun", "handler"]\ntransport = "local"\nstorage.work_root = "/fixture/qrun/jobs"\n[execution.platforms.local.schedulers.main.submission.resources]\ncpus=1\nmemory_mb=256\nwalltime="00:00:15"\n')
     monkeypatch.setenv('CORAGENT_JOB_CONFIG', str(config))
-    request = {'root': str(root), 'request_id': 'job_1',
+    request = {'workspace_root': str(root), 'request_id': 'job_1',
                'command': ['/bin/true'], 'metadata': {'resources': {'memory_mb': 128}}}
     result = dispatch('start', request)
     expected = {'cpus': 1, 'memory_mb': 128, 'walltime': '00:00:15'}

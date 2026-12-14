@@ -55,17 +55,6 @@ export function validateCommandInvocation(command, params = {}) {
   return Object.freeze({ command, params: Object.freeze(normalized) });
 }
 
-export function commandArguments(command, params = {}) {
-  const invocation = validateCommandInvocation(command, params);
-  const args = [];
-  const fields = ["ref", "query", "origin", "limit", "offset", "after_sequence", "job_id", "artifact_id", "event_id"];
-  for (const [key, value] of Object.entries(invocation.params)) {
-    if (!fields.includes(key)) throw new Error(`unsupported_command_arguments: ${key}`);
-    args.push("--" + key.replaceAll("_", "-"), String(value));
-  }
-  return args;
-}
-
 export function parseSlashCommand(name, input = "") {
   const definition = SLASH_COMMAND_DEFINITIONS[name];
   if (!definition) throw new Error(`unsupported slash command: /${name}`);

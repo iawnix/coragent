@@ -230,10 +230,10 @@ connects and checks the complete interface; a changed interface returns
 reconnect; dispatched writes are never automatically replayed. Diagnostics are live.
 A service that supplied no tools at first binding needs a new session to expose tools.
 
-Version 1 sidecars remain readable without rewriting their contract: missing MCP
-tools retain their descriptors, and reconnect must match those descriptors before
-execution. Missing or corrupt code and local interface changes still fail recovery.
-Credentials are read on reconnect and never persisted in the interface contract.
+Capability sidecars require `coragent-session-capabilities/2`; older v1 sidecars
+are rejected fail-closed rather than migrated implicitly. Missing or corrupt code
+and local interface changes fail recovery. Credentials are read on reconnect and
+never persisted in the interface contract.
 
 All plugin tool kinds share managed Artifact overflow, including errors. See
 [runtime policies](RUNTIME_POLICIES.md) for inline versus transport limits, paging

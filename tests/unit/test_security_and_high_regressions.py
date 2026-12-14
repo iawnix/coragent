@@ -348,7 +348,7 @@ def test_symlinked_workspace_root_rejected_in_bridge_execution_and_evidence(tmp_
 
     completed = subprocess.run(
         [sys.executable, "-m", "research_agent.application.bridge_worker"],
-        input=json.dumps({"id": "1", "method": "transaction_recover", "payload": {"workspace_root": str(link_ws)}}) + "\n",
+        input=json.dumps({"protocol_version": "kernel_bridge_port_2", "id": "1", "method": "transaction_recover", "payload": {"workspace_root": str(link_ws)}}) + "\n",
         text=True,
         capture_output=True,
         check=True,
@@ -404,7 +404,7 @@ def test_not_submitted_job_transitions_execution_record_to_failed(tmp_path: Path
 
     monkeypatch.setattr(execution, "_job_manager", lambda _root: FakeRuntime())
     result = execution.dispatch("start", {
-        "root": str(root),
+        "workspace_root": str(root),
         "request_id": "req-not-submitted-1",
         "command": ["true"],
     })

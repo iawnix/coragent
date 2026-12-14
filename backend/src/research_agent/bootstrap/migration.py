@@ -470,11 +470,7 @@ def _rebind_installation_unlocked(
             catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
             catalog_dirty = False
             raw_workspaces = catalog.get("workspaces") if isinstance(catalog, dict) else None
-            entries = (
-                raw_workspaces.values() if isinstance(raw_workspaces, dict)
-                else raw_workspaces if isinstance(raw_workspaces, list)
-                else ()
-            )
+            entries = raw_workspaces.values() if isinstance(raw_workspaces, dict) else ()
             for entry in entries:
                 if not isinstance(entry, dict):
                     continue

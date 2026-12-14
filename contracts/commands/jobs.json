@@ -4,6 +4,7 @@
     {
       "id": "job_platforms",
       "domain": "runtime",
+      "effect": "read",
       "schema": {
         "type": "object",
         "properties": {},
@@ -109,6 +110,7 @@
     {
       "id": "job_resolve_target",
       "domain": "runtime",
+      "effect": "read",
       "schema": {
         "type": "object",
         "properties": {
@@ -165,6 +167,7 @@
     {
       "id": "job_start",
       "domain": "runtime",
+      "effect": "write",
       "schema": {
         "type": "object",
         "properties": {
@@ -284,6 +287,7 @@
     {
       "id": "job_status",
       "domain": "runtime",
+      "effect": "read",
       "schema": {
         "type": "object",
         "properties": {
@@ -373,6 +377,7 @@
     {
       "id": "job_collect",
       "domain": "runtime",
+      "effect": "write",
       "schema": {
         "type": "object",
         "properties": {
@@ -396,6 +401,7 @@
     {
       "id": "job_cancel",
       "domain": "runtime",
+      "effect": "write",
       "schema": {
         "type": "object",
         "properties": {
@@ -419,6 +425,7 @@
     {
       "id": "job_probe",
       "domain": "runtime",
+      "effect": "read",
       "schema": {
         "type": "object",
         "properties": {
@@ -490,6 +497,7 @@
     {
       "id": "job_reconcile",
       "domain": "runtime",
+      "effect": "write",
       "schema": {
         "type": "object",
         "properties": {
@@ -641,6 +649,7 @@
     {
       "id": "job_resources",
       "domain": "runtime",
+      "effect": "read",
       "schema": {
         "$ref": "shared.json#/tools/job_resources"
       },

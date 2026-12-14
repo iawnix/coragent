@@ -87,20 +87,20 @@ def workspace(root):
 def test_job_attempt_collection_and_repeated_request_are_durable(tmp_path):
     workspace(tmp_path)
     source=tmp_path/'in.txt';source.write_text('input')
-    request={'root':str(tmp_path),'request_id':'job_1','command':[sys.executable,'-c',"from pathlib import Path;Path('result').write_text(Path('data/source').read_text())"],
+    request={'workspace_root':str(tmp_path),'request_id':'job_1','command':[sys.executable,'-c',"from pathlib import Path;Path('result').write_text(Path('data/source').read_text())"],
         'inputs':[{'source':str(source),'destination':'data/source'}], 'outputs':[{'path':'result','required':True,'min_bytes':1}]}
     receipt=dispatch('start',request)
     assert dispatch('start',request)['job_id']==receipt['job_id']
     for _ in range(100):
-        if dispatch('status',{'root':str(tmp_path),'job_id':'job_1'})['state'] not in {'queued', 'submitted', 'running'}:break
+        if dispatch('status',{'workspace_root':str(tmp_path),'job_id':'job_1'})['state'] not in {'queued', 'submitted', 'running'}:break
         time.sleep(.02)
-    result=dispatch('collect',{'root':str(tmp_path),'job_id':'job_1'})
+    result=dispatch('collect',{'workspace_root':str(tmp_path),'job_id':'job_1'})
     materials=list(manifests(tmp_path))
     assert execution(tmp_path, receipt['job_id'])['state']=='succeeded'
     assert result['output_validation']['complete']
     assert len(materials)>=2
     assert all(a['provenance']['job_id']==receipt['job_id'] for a in materials)
-    again=dispatch('collect',{'root':str(tmp_path),'job_id':'job_1'})
+    again=dispatch('collect',{'workspace_root':str(tmp_path),'job_id':'job_1'})
     assert len(list(manifests(tmp_path)))==len(materials)
     with pytest.raises(ValueError,match='different parameters'):
         dispatch('start',{**request,'command':[sys.executable,'-c','pass']})
@@ -110,12 +110,12 @@ def test_job_attempt_collection_and_repeated_request_are_durable(tmp_path):
 def test_caller_request_id_replays_without_submitting_again(tmp_path):
     workspace(tmp_path)
     request = {
-        'root': str(tmp_path), 'request_id': 'skill_stable_submission',
+        'workspace_root': str(tmp_path), 'request_id': 'skill_stable_submission',
         'command': [sys.executable, '-c', "from pathlib import Path; p=Path('count'); p.write_text(str(int(p.read_text())+1) if p.exists() else '1')"],
     }
     first = dispatch('start', request)
     for _ in range(100):
-        if dispatch('status', {'root': str(tmp_path), 'job_id': first['job_id']})['state'] not in {'queued', 'submitted', 'running'}:
+        if dispatch('status', {'workspace_root': str(tmp_path), 'job_id': first['job_id']})['state'] not in {'queued', 'submitted', 'running'}:
             break
         time.sleep(.02)
     second = dispatch('start', request)

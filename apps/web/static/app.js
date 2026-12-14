@@ -33,6 +33,7 @@ async function api(path) {
 const route = path => `/api/workspace/${encodeURIComponent(state.workspace)}/${path}`;
 function failure(error) {$("status").textContent=error.message; $("status").className="error";}
 function recordCard(row) {return `<article class="record"><p class="meta">${esc(source[row.origin] || row.kind)} · ${esc(row.created_at || "")}</p><h3>${esc(row.title)}</h3><pre>${esc(row.excerpt ?? row.content)}</pre><button data-ref="${esc(row.ref)}">查看完整记录</button></article>`;}
+function taskCard(row) {return `<article class="record"><p class="meta">${esc(source.user)}</p><pre>${esc(row.content)}</pre><button data-ref="${esc(row.ref)}">查看完整记录</button></article>`;}
 async function refresh() {
   const generation=++state.generation;
   if (!state.workspace) return;
@@ -40,7 +41,7 @@ async function refresh() {
   if (generation !== state.generation) return;
   const view=data.snapshot;
   $("progress").innerHTML="<h2>研究问题</h2>"+view.nodes.map(node=>`<article class="record"><h3>${esc(node.title)}</h3><p class="meta">${esc(node.status)}</p><pre>${esc(node.goal)}</pre>${node.assessment ? `<p>当前判断：${esc(node.assessment.content)}</p>` : ""}${(node.recent_notes?.records || []).map(note=>`<p>过程笔记：${esc(note.content)} <button data-ref="${esc(note.ref)}">查看笔记</button></p>`).join("")}<button data-ref="${esc(node.id)}">查看思路、结果与关系</button></article>`).join("");
-  $("tasks").innerHTML="<h2>原始任务</h2>"+view.tasks.map(recordCard).join("");
+  $("tasks").innerHTML="<h2>原始任务</h2>"+view.tasks.map(taskCard).join("");
   $("jobs").innerHTML="<h2>运行中或待收集的计算</h2>"+[...view.running_jobs,...view.uncollected_jobs].map(job=>`<p><code>${esc(job.job_id)}</code> · ${esc(job.state)} · ${esc(job.collection_state)}</p>`).join("");
   $("status").className=""; $("status").textContent=Object.values(view.bounds.omitted || {}).some(count => Number(count) > 0) ? "当前为部分进度快照。请检索下方记录查看完整历史。" : "已读取最新进度";
   await search(false,generation);

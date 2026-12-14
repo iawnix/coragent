@@ -33,6 +33,8 @@ def validate_workspace_manifest(manifest, root, *, require_ready=False, validate
             raise WorkspaceModeError("workspace_" + field + "_mismatch")
     if manifest.get("state") not in WORKSPACE_STATES or require_ready and manifest["state"] != "ready":
         raise WorkspaceModeError("workspace_admission_required")
+    if not isinstance(manifest.get("created_at"), str) or not manifest["created_at"]:
+        raise WorkspaceModeError("workspace_created_at_missing")
     if manifest.get("directories") != list(DIRECTORIES):
         raise WorkspaceModeError("workspace_directories_mismatch")
     if manifest.get("research_memory") != {"initialized": True, "admission_required": manifest["state"] != "ready"}:

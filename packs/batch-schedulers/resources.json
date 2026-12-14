@@ -2,7 +2,7 @@
   "schema_version": "coragent-resources/1",
   "files": {
     "plugin.json": "sha256:22e8b9deee7e2b36584cc164dcaeeb9dd36745148f697133d738c0a36fac26fd",
-    "scripts/batch.py": "sha256:1b60789e4360822a5f2dc70142c95462d6160b009d239998ee8739053739d624",
+    "scripts/batch.py": "sha256:68555d6be47b31ea1b50cb21183e5a6b828b0f7be7f25a44552d90ea04080657",
     "scripts/tri.py": "sha256:dcc1390c3f27236c26600ce86fb17bcd834a8409ba344dbbb30d19265900b697",
     "scripts/verify_tri_nodes.py": "sha256:bae91dfb8dfcd603ef35b62d97a679df03dc3790bb834b18a61639b34f35ac18",
     "skills/batch-schedulers/SKILL.md": "sha256:78fb408581c8928daa69d89b6275884f42f3e91f1d02541e6c165545cc804f35",

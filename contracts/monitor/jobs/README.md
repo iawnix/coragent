@@ -6,12 +6,17 @@ workspace, Job, owning session, `user_task_id` (a task ID or null), and research
 Events use `coragent-job-monitor-event/2`; delivery receipts use
 `coragent-job-monitor-delivery/2`.
 
-Job observation and outbox delivery run independently. Observation uses recorded
-Job routes, interleaves workspaces, and allows four concurrent queries globally
-with one per named platform, across its scheduler entries. Each Job observation
-shares a 30-second budget across its subprocess commands; the Node supervisor
-also applies a 35-second CLI timeout. Timeout or cancellation stops the local
-query process group, and the supervisor waits for Python to exit before releasing
+Job observation and outbox delivery run independently over a dual-channel
+persistent Python JSONL bridge (one control worker for catalog/outbox commands
+and one lazy-spawned, idle-evicted tick worker for external observations).
+Observation uses recorded Job routes, interleaves workspaces, and scales global
+concurrency to host parallelism (clamped to 4–32 by default, configurable via
+`CORAGENT_JOB_OBSERVATION_CONCURRENCY`), with per-endpoint concurrency keyed by
+the route's endpoint digest (`CORAGENT_JOB_ENDPOINT_CONCURRENCY`). Observation
+timeout is disabled by default (`CORAGENT_JOB_OBSERVATION_TIMEOUT_SECONDS=0`);
+when configured to a positive duration, the Node worker also applies a
+`(timeout + 10)s` hard recycle deadline. Timeout or cancellation stops the local
+query process group, and the worker recycles the tick bridge before releasing
 the query slot. An observation timeout preserves the last recorded Job state and
 reports a health error. It does not cancel the scientific Job. Stopping local SSH
 does not establish that every remote query process has exited.
@@ -30,9 +35,9 @@ Batch creation, claims and completion use workspace transactions. Redo writes ar
 retained until all files are durably committed, then replaced by a compact receipt
 with request identity, result and digests. A claim returns
 the validated events and one token for the batch; completion acknowledges all
-claimed members atomically. The delivery worker uses two Python CLI calls per
-batch, `claim` and `complete`, instead of per-event calls. Claims expire after
-60 seconds. Existing oversized batches retain their identity and fail with
+claimed members atomically. The delivery worker uses two persistent bridge
+requests per batch, `claim` and `complete`, instead of per-event calls. Claims
+expire after 60 seconds. Existing oversized batches retain their identity and fail with
 `monitor_batch_too_large`; upgrades do not automatically repartition them.
 Maintenance must stop delivery and verify that Pi never accepted the original
 request before repairing such a batch. An expired claim or `delivered: false`

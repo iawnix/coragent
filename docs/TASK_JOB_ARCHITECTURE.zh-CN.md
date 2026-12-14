@@ -74,7 +74,7 @@ Task 保存 objective、criteria、next_action、execution_plan、进展依据�
 | --- | --- | --- |
 | user | 用户 | user_message |
 | job_manager | 作业事件投递 | job_event |
-| task_controller | 任务推进 | task_continue / execution_retry / final_response_retry |
+| task_controller | 任务推进 | task_continue / execution_retry / final_response_retry / initial_submission_retry |
 
 producer 与 reason 都由运行时验证，参与幂等身份。Monitor 的执行列表显示原因，
 不能通过普通用户文本伪造内部事件。研究上下文根据相关事实版本刷新，独立于 producer。

@@ -166,7 +166,7 @@ await startupPromise;
 // Job Manager owns background tracking and reliable event delivery.
 // Do not put the Host into a restart loop when that optional component is not
 // present.  Host session traffic remains available either way.
-if (process.env.CORAGENT_JOB_TRACKING_DISABLED !== "1" && existsSync(join(packageRoot, "apps/cli/job_manager.py"))) supervise("job-manager", "apps/agent/host/jobs/worker.mjs", [
+if (process.env.CORAGENT_JOB_TRACKING_DISABLED !== "1" && existsSync(join(packageRoot, "apps/agent/host/jobs/worker.mjs"))) supervise("job-manager", "apps/agent/host/jobs/worker.mjs", [
   "--workspace-root", workspaceRoot, "--host-socket", socketPath, "--state-root", stateRoot,
 ], { CORAGENT_INTERNAL_JOB_TOKEN: jobToken });
 if (process.env.CORAGENT_LINK_URL || process.env.CORAGENT_LINK_HOST_TOKEN_FILE) {

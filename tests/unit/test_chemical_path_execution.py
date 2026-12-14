@@ -116,15 +116,15 @@ def test_unsupported_irc_energy_remains_reference_only(tmp_path):
 
 def run_job(root, params):
     from research_agent.application.execution import dispatch
-    job=dispatch('start',{'root':str(root),'timeout_seconds':20,**params})
+    job=dispatch('start',{'workspace_root':str(root),'timeout_seconds':20,**params})
     deadline=time.monotonic()+20
     while time.monotonic()<deadline:
-        status=dispatch('status',{'root':str(root),'job_id':job['job_id']})
+        status=dispatch('status',{'workspace_root':str(root),'job_id':job['job_id']})
         if status['state'] in {'succeeded','failed','cancelled','timed_out'}:break
         time.sleep(.02)
     else:
-        dispatch('cancel',{'root':str(root),'job_id':job['job_id']});raise AssertionError('fixture Job timed out')
-    result=dispatch('collect',{'root':str(root),'job_id':job['job_id']})
+        dispatch('cancel',{'workspace_root':str(root),'job_id':job['job_id']});raise AssertionError('fixture Job timed out')
+    result=dispatch('collect',{'workspace_root':str(root),'job_id':job['job_id']})
     assert status['state']=='succeeded',(result,Path(result['stderr']).read_text() if result.get('stderr') else '')
     return result
 
@@ -160,7 +160,7 @@ def test_generic_jobs_execute_candidate_gaussian_and_registered_validators(tmp_p
     from research_agent.application.validators import prepare
     workspace(tmp_path)
     _,row=candidate(tmp_path);spec,logs=synthetic_logs(row)
-    spec_record=artifact('register',{'root':str(tmp_path),'path':row['files']['spec.json']['path']})
+    spec_record=artifact('register',{'workspace_root':str(tmp_path),'path':row['files']['spec.json']['path']})
     ref=spec_record['artifact_id']
     with pytest.raises(ValueError,match='collected_output'):
         prepare(tmp_path,{'validator_id':'chemical.gaussian_frequency', "validator_version": "1",'input_artifact_ids':[ref]})

@@ -1,6 +1,6 @@
 """Resolve generic capability references and retain their immutable identity."""
 import sys
-from research_agent.foundation.plugins import discover_plugins, verify_plugin
+from research_agent.foundation.plugins import discover_plugins, expand_plugin_command, verify_plugin
 
 
 def bind_adapter(config):
@@ -21,8 +21,7 @@ def bind_adapter(config):
         raise ValueError('adapter capability is missing')
     result = {**config, 'adapter_pin': {'root': str(plugin['root']), 'digest': plugin['digest']}}
     if config['transport'] == 'local':
-        result['handler'] = [sys.executable if arg == '{python}' else str(plugin['root'] / arg[9:]) if arg.startswith('{plugin}/') else arg
-                             for arg in plugin['adapters'][name]['command']]
+        result['handler'] = expand_plugin_command(plugin['adapters'][name]['command'], plugin['root'], python_executable=sys.executable)
     elif not config.get('handler') or config['handler'] == ['plugin-adapter']:
         raise ValueError('remote adapter needs an explicit handler on the submission host')
     return result

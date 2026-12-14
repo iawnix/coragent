@@ -48,7 +48,10 @@ export function create_runtime_bridge({ workspace_root, workspace_id, transport 
   async function invoke(method, request = {}) {
     require_method(method);
     require_object(request, `${method} request`);
-    const supplied_root = request.workspace_root ?? request.root;
+    if (Object.hasOwn(request, "root")) {
+      throw new KernelBridgeError("bridge request must use workspace_root, not root", { code: "invalid_bridge_field" });
+    }
+    const supplied_root = request.workspace_root;
     if (supplied_root !== undefined && require_workspace_root(supplied_root) !== root) {
       throw new KernelBridgeError("research_workspace_root_mismatch", { code: "workspace_root_mismatch" });
     }

@@ -257,7 +257,7 @@ def test_m2_web_strips_private_paths_and_maps_client_errors_non_retryable(tmp_pa
     from research_agent.research import nodes
 
     node = nodes.create(ws, {"title": "Study", "goal": "Check paths"})
-    art = evidence.dispatch("create", {"root": str(ws), "name": "output.txt", "content": "hello world\n"})
+    art = evidence.dispatch("create", {"workspace_root": str(ws), "name": "output.txt", "content": "hello world\n"})
 
     state_dir = tmp_path / "web-state"
     ws_roots = [tmp_path]
@@ -489,3 +489,81 @@ def test_m9_m10_l2_l4_launcher_examples_and_config_flag(tmp_path: Path) -> None:
     cfg_path.write_text("schema_version = 1\n", encoding="utf-8")
     assert _plugins.main(["list", "--install-root", str(inst2), "--config", str(cfg_path)]) == 0
     assert _plugin_resources.main(["list", "--install-root", str(inst2), "--config", str(cfg_path)]) == 0
+
+
+def test_dev_audit_protocol_alignment_regressions(tmp_path: Path) -> None:
+    # 1. ExternalJobPlatform status_many validates malformed item error dicts instead of crashing with KeyError
+    from research_agent.jobs.external import ExternalJobPlatform
+    from research_agent.jobs.models import JobReceipt, JobState
+
+    platform = ExternalJobPlatform.__new__(ExternalJobPlatform)
+    platform.name = "ext"
+    receipt = JobReceipt(job_id="job_1", platform="ext", workspace_id="ws", submitted_at="", command=("true",), cwd=tmp_path, metadata={"scheduler_id": "42"})
+    status = platform._status_response(receipt, lambda: {"schema_version": "coragent-external-job/1", "error": {"oops": 1}})
+    assert status.state == JobState.UNKNOWN
+    assert "invalid external handler error" in (status.error or "")
+
+    # 2. batch.py _extra_args blocks all reserved flags & PBS -W attributes aligned with config_contract.py
+    batch = _load_module("test_batch_mod", ROOT / "packs/batch-schedulers/scripts/batch.py")
+    for bad in (["--prolog=/tmp/x"], ["--epilog=/tmp/x"], ["--prol=/tmp/x"], ["-S", "/bin/sh"], ["-W", "stagein=foo"]):
+        with pytest.raises(ValueError, match="reserved"):
+            batch._extra_args({"extra_args": bad})
+
+    # 3. expand_plugin_command expands {node}, {python}, {plugin}/; adapters reject pass_environment/timeout_seconds
+    from research_agent.foundation.plugins import expand_plugin_command, verify_plugin
+
+    expanded = expand_plugin_command(["{node}", "{plugin}/run.mjs"], tmp_path, node_executable="/usr/bin/node")
+    assert expanded == ["/usr/bin/node", str(tmp_path / "run.mjs")]
+
+    bad_adapter_dir = tmp_path / "bad-adapter"
+    bad_adapter_dir.mkdir()
+    (bad_adapter_dir / "adapter.py").write_text("print('{}')\n", encoding="utf-8")
+    (bad_adapter_dir / "plugin.json").write_text(json.dumps({
+        "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+        "name": "bad-adapter",
+        "version": "1.0.0",
+        "extensions": {"org.coragent": {
+            "api": 1,
+            "adapters": {"q": {"command": ["{python}", "{plugin}/adapter.py"], "pass_environment": ["FOO"]}},
+        }},
+    }), encoding="utf-8")
+    files = {
+        rel: "sha256:" + hashlib.sha256((bad_adapter_dir / rel).read_bytes()).hexdigest()
+        for rel in ("adapter.py", "plugin.json")
+    }
+    (bad_adapter_dir / "resources.json").write_text(json.dumps({"schema_version": "coragent-resources/1", "files": files}), encoding="utf-8")
+    with pytest.raises(ValueError, match="invalid plugin adapters entry"):
+        verify_plugin(bad_adapter_dir)
+
+    # 4. merge_execution_config requires explicit schema_version = 2 in config.toml [execution]
+    from research_agent.bootstrap.layout import merge_execution_config
+
+    with pytest.raises(ValueError, match="schema_version"):
+        merge_execution_config({"platforms": {}}, [])
+
+    # 5. Bundled plugin subprocesses reject invalid schema_version
+    email_proc = subprocess.run(
+        [sys.executable, str(ROOT / "packs/email/scripts/tool.py")],
+        input=json.dumps({"schema_version": "wrong/1", "tool": "check", "arguments": {}, "context": {"workspace_root": str(tmp_path)}}),
+        capture_output=True, text=True, check=True,
+    )
+    assert json.loads(email_proc.stdout)["ok"] is False
+
+    qrun_prov_proc = subprocess.run(
+        [sys.executable, str(ROOT / "packs/qrun/scripts/provider.py")],
+        input=json.dumps({"schema_version": "wrong/1", "action": "plan", "spec": {}}),
+        capture_output=True, text=True,
+    )
+    assert qrun_prov_proc.returncode == 2
+    assert json.loads(qrun_prov_proc.stdout)["ok"] is False
+
+    # 6. bridge_worker enforces protocol_version on the wire
+    bridge_proc = subprocess.run(
+        [sys.executable, "-m", "research_agent.application.bridge_worker"],
+        input=json.dumps({"id": "b1", "method": "transaction_get", "payload": {"workspace_root": str(tmp_path)}}) + "\n",
+        capture_output=True, text=True, check=True,
+    )
+    bridge_resp = json.loads(bridge_proc.stdout.strip())
+    assert bridge_resp["protocol_version"] == "kernel_bridge_port_2"
+    assert bridge_resp["ok"] is False
+    assert "protocol_version" in bridge_resp["error"]["message"]

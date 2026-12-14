@@ -9,6 +9,7 @@ from pathlib import Path
 
 from research_agent.foundation.transactions import TransactionCoordinator
 
+BRIDGE_PROTOCOL_VERSION = "kernel_bridge_port_2"
 _SUPPORTED_METHODS = {
     "workspace_files", "workspace_catalog", "workspace_initialize", "workspace_attach",
     "workspace_admit", "job_manager", "execute_command", "transaction_get", "transaction_recover",
@@ -55,9 +56,10 @@ def _handle_request(request_id: str, method: str, payload: dict) -> None:
         else:
             with _MUTATION_LOCK:
                 result = dispatch(method, payload)
-        _write_response({"id": request_id, "ok": True, "result": result})
+        _write_response({"protocol_version": BRIDGE_PROTOCOL_VERSION, "id": request_id, "ok": True, "result": result})
     except Exception as error:
         _write_response({
+            "protocol_version": BRIDGE_PROTOCOL_VERSION,
             "id": request_id,
             "ok": False,
             "error": {
@@ -180,6 +182,9 @@ def main() -> None:
             try:
                 request = _object(json.loads(line), "bridge request")
                 request_id = request.get("id")
+                protocol_version = request.get("protocol_version")
+                if protocol_version != BRIDGE_PROTOCOL_VERSION:
+                    raise ValueError("unsupported kernel bridge protocol_version: " + str(protocol_version))
                 method = request.get("method")
                 if not isinstance(request_id, str) or not request_id:
                     raise ValueError("bridge request id is required")
@@ -188,6 +193,7 @@ def main() -> None:
                 payload = _object(request.get("payload", {}), "bridge payload")
             except Exception as error:
                 _write_response({
+                    "protocol_version": BRIDGE_PROTOCOL_VERSION,
                     "id": request_id,
                     "ok": False,
                     "error": {
@@ -204,7 +210,7 @@ def main() -> None:
         raise
     finally:
         pool.shutdown(wait=True, cancel_futures=interrupted)
-        reap_active_process_groups(mark_shutdown=True)
+        reap_active_process_groups(mark_shutdown=interrupted)
 
 
 if __name__ == "__main__":

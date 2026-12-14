@@ -129,8 +129,8 @@ def test_bridge_worker_executes_concurrent_requests_in_parallel() -> None:
         return {"echo": payload["n"]}
 
     lines = [
-        json.dumps({"id": "r1", "method": "execute_command", "payload": {"workspace_root": "/tmp", "n": 1}}) + "\n",
-        json.dumps({"id": "r2", "method": "execute_command", "payload": {"workspace_root": "/tmp", "n": 2}}) + "\n",
+        json.dumps({"protocol_version": "kernel_bridge_port_2", "id": "r1", "method": "execute_command", "payload": {"workspace_root": "/tmp", "n": 1}}) + "\n",
+        json.dumps({"protocol_version": "kernel_bridge_port_2", "id": "r2", "method": "execute_command", "payload": {"workspace_root": "/tmp", "n": 2}}) + "\n",
     ]
     with (
         mock.patch.object(bridge_worker, "dispatch", side_effect=fake_dispatch),

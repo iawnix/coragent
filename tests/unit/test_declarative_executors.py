@@ -233,7 +233,7 @@ def test_validator_on_remote_default_uses_remote_python_and_selected_resources(t
     monkeypatch.setenv("CORAGENT_PLUGIN_DIRS", "")
     config = tmp_path / "job.toml"
     config.write_text('[execution]\nschema_version = 2\ndefault_platform="cluster"\n[execution.platforms.cluster]\ndefault_scheduler = "main"\nschedulers.main.executor = "external"\ntransport="ssh"\nschedulers.main.handler=["/bin/true"]\nssh_host="fixture"\nstorage.work_root="/scratch/jobs"\n[execution.platforms.cluster.schedulers.main.submission]\nqueue="science"\n[execution.platforms.cluster.schedulers.main.submission.resources]\ncpus=3\n[execution.platforms.cluster.bindings.validation]\n[execution.platforms.cluster.bindings.validation.python]\nmanager="conda"\nconda_executable="/cluster/conda/bin/conda"\nprefix="/cluster/validation"\nlock_ref="/cluster/validation.lock"\n[execution.platforms.local]\ndefault_scheduler = "main"\nschedulers.main.executor = "qrun"\nschedulers.main.handler = ["qrun", "handler"]\ntransport = "local"\nstorage.work_root = "/fixture/qrun/jobs"\nsubmission = {resources = {cpus = 1, memory_mb = 512}}\n')
-    artifact = evidence("create", {"root": str(tmp_path), "content": "registered input"})
+    artifact = evidence("create", {"workspace_root": str(tmp_path), "content": "registered input"})
     params = {"validator_id": "external.validator", "validator_version": "1", "input_artifact_ids": [artifact["artifact_id"]]}
     request = prepare_validator(tmp_path, params)
     assert request["execution_target"] == {'platform': 'cluster', 'scheduler_entry': 'main'}
@@ -265,7 +265,7 @@ def test_structure_generation_collects_every_output_with_binding_and_attempt(tmp
         from tests.unit.test_generic_path_preparation import RING_OPENING
         spec = tmp_path / "input.json"
         spec.write_text(json.dumps(RING_OPENING if kind == "generic-path-candidates" else SPEC))
-        registered = evidence("register", {"root": str(tmp_path), "path": str(spec)})
+        registered = evidence("register", {"workspace_root": str(tmp_path), "path": str(spec)})
         inputs, refs = {"spec": spec}, [registered["artifact_id"]]
         arguments = ["--enumerate-stereo", "--conformers", "1"]
         expected = "results/candidate-1-1/ts.gjf"

@@ -65,10 +65,11 @@ def merge_execution_config(base_execution, dropins):
     if base_execution is not None:
         if not isinstance(base_execution, dict):
             raise ValueError('execution section must be a table')
+        if base_execution.get('schema_version') != 2:
+            raise ValueError('execution.schema_version must be 2')
         merged = copy.deepcopy(base_execution)
     else:
         merged = {'schema_version': 2, 'platforms': {}}
-    merged.setdefault('schema_version', 2)
     platforms = dict(merged.get('platforms') or {})
     default_platform = merged.get('default_platform')
     default_source = 'config.toml' if default_platform else None

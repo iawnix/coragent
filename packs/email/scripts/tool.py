@@ -9,6 +9,8 @@ from notify_lib.artifacts import workspace_path
 
 def main():
     request = json.load(sys.stdin)
+    if not isinstance(request, dict) or request.get('schema_version') != 'coragent-plugin-tool-request/1':
+        raise ValueError('unsupported plugin tool request schema')
     context = request['context']
     root = Path(context['workspace_root'])
     config_dir = context.get('config_dir')

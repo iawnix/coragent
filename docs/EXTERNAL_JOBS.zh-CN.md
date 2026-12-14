@@ -105,7 +105,7 @@ CoRAgent 按 argv 执行 `handler`，通过 stdin 发送一个 JSON 对象，接
 | 操作 | 输入 | 必需响应 |
 | --- | --- | --- |
 | `probe` | 协议版本和操作名 | 布尔值 `available`，可附 `error` |
-| `submit` | 稳定的 `request_id`、`job_id`、执行目录 `cwd`、绝对路径 `script`、`resources`、可选 `queue`、有效 `timeout_seconds` | 非空字符串 `scheduler_id` |
+| `submit` | 稳定的 `request_id`、`job_id`、执行目录 `cwd`、绝对路径 `script`、`resources`、可选 `queue` 与站点字段（`account`、`qos`、`constraint`、`gres`、`extra_args`）、有效 `timeout_seconds` | 非空字符串 `scheduler_id` |
 | `status` | 原始提交字段及 `scheduler_id` | 对应的 `scheduler_id`、统一的 `state`、退出/结束证据 |
 | `cancel` | 原始提交字段及 `scheduler_id` | 对应的 `scheduler_id`、布尔值 `accepted` |
 | `recover` | 原始提交字段及稳定的 `request_id` | 已有的 `scheduler_id`，或确切查无记录后的 `found: false` |

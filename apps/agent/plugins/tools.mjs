@@ -89,7 +89,11 @@ export function createPluginTools(plugins, { getTaskBinding = async () => null, 
       if (definition.command.includes('{python}') && !process.env.CORAGENT_PYTHON) {
         throw new Error('CORAGENT_PYTHON is required to run Python plugin tools');
       }
-      const command = definition.command.map(arg => arg === '{python}' ? process.env.CORAGENT_PYTHON : arg.startsWith('{plugin}/') ? join(plugin.root, arg.slice(9)) : arg);
+      const command = definition.command.map(arg => (
+        arg === '{python}' ? process.env.CORAGENT_PYTHON
+          : arg === '{node}' ? process.execPath
+            : arg.startsWith('{plugin}/') ? join(plugin.root, arg.slice(9)) : arg
+      ));
       const configDir = configRoot ? join(configRoot, plugin.id) : undefined;
       // Revision paths stay available after update/remove; refuse altered bytes.
       // When config_environment is active, pluginEnvironment verifies the exact

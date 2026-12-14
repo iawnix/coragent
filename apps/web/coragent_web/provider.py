@@ -85,7 +85,9 @@ class ProviderClient:
             raise ProviderClientError("Research memory provider response identity is invalid")
         if response.get("ok") is True:
             return response.get("payload")
-        error = response.get("error") if isinstance(response.get("error"), dict) else {}
+        error = response.get("error")
+        if not isinstance(error, dict) or error.get("schema_version") != "research-memory-error/1":
+            raise ProviderClientError("Research memory provider error envelope is invalid")
         message = error.get("error") if isinstance(error.get("error"), str) else "Research memory provider rejected the request"
         raise ProviderClientError(message, retryable=error.get("retryable") is True)
 

@@ -126,7 +126,7 @@ def test_qrun_provider_remote_ssh_command_is_csh_safe_and_supports_update(tmp_pa
             "ssh_host": "hpc.example.invalid",
             "python": "/opt/python/bin/python3",
         }
-        res = qrun_provider.run({"action": "update", "spec": spec, "context": {"owner": "coragent-" + "a" * 64}})
+        res = qrun_provider.run({"schema_version": "coragent-resource-request/1", "action": "update", "spec": spec, "context": {"owner": "coragent-" + "a" * 64}})
         assert res == {"ready": True}
         remote_cmd = captured["cmd"][-1]
         # Must not contain shell metacharacters that break csh/tcsh

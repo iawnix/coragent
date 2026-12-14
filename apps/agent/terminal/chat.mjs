@@ -10,9 +10,7 @@ export const messageText = content => typeof content === "string" ? content
 
 export function isRuntimeTaskContinuation(text) {
   const value = text.trim();
-  return (value.startsWith('<runtime_task_continuation origin="runtime">') && value.endsWith("</runtime_task_continuation>"))
-    || value.startsWith("Continue the existing authorized user task using the runtime task snapshot.")
-    || value.startsWith("Recover only the final response for the existing completion proposal.");
+  return value.startsWith('<runtime_task_continuation origin="runtime">') && value.endsWith("</runtime_task_continuation>");
 }
 
 function createUserMessage(text, { theme, wrapTextWithAnsi, visibleWidth, truncateToWidth }) {

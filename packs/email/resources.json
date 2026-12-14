@@ -9,7 +9,7 @@
     "scripts/notify_lib/delivery.py": "sha256:5fb144988fdf83b94088f263199abb4eef9cef1909c6265e3e8ae35dc10450e0",
     "scripts/notify_lib/errors.py": "sha256:7dc09f5a7ed33bcf17deac92ee1b0a0e4261382e15ab19845b231eb3b8551d12",
     "scripts/public_command.py": "sha256:1789a30709a5ab775fd26585c1586d8ef67d9dc5451c036f64dc13ddb4b531b1",
-    "scripts/tool.py": "sha256:53d7d155d1c424fcbdd673be92cf7e81d00fe025eefe87ac805635950ba91f87",
+    "scripts/tool.py": "sha256:0dcef35116a5ac46f33c02b5f9c2f018c07fb3099442d0b6642af2f3819fdb62",
     "skills/email/SKILL.md": "sha256:14a49037c14e36570e857be91101cf166209d96e73317586688aabc0b8c4c81c",
     "skills/email/SKILL.zh-CN.md": "sha256:aced0a40f4a5803456d4aebc78b2de73189e6228283a5f985b68939b02e61a68",
     "skills/email/references/email_delivery.md": "sha256:8ab5c7a18d0d0bb4237ca2e84fb01cb2a096b8a97724202e765cd7e5ea9da66d",

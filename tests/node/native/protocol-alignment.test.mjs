@@ -163,3 +163,35 @@ test('M8 & L3: monitor formatter shows latest_result_receipt_ref and drops phant
   assert.match(detail, /Receipt ref: job_result_9/);
   assert.match(detail, /Artifacts: art_1, art_2/);
 });
+
+test('dev audit: initial_submission_retry formatting, continuation retrying state, and structured gateway errors', async (t) => {
+  const { projectMonitorContinuation } = await import('../../../apps/agent/tasks/projection.mjs');
+  const runsText = formatMonitor('monitor/runs', {
+    items: [{ run_id: '7', state: 'done', reason: 'initial_submission_retry', generation_count: 1 }],
+    next_cursor: null,
+  });
+  assert.match(runsText, /Retry initial response/);
+  assert.deepEqual(
+    projectMonitorContinuation(null, {}, Date.now(), { exhausted: false, next_retry_at: new Date(Date.now() + 5000).toISOString() }),
+    { state: 'retrying' },
+  );
+  assert.deepEqual(projectMonitorContinuation(null, {}, Date.now(), { exhausted: true, next_retry_at: null }), { state: 'idle' });
+
+  const peer = new EventEmitter();
+  peer.request = async () => ({ accepted: true });
+  peer.isClosed = () => false;
+  const server = createBrowserGateway({ peer, identity: { workspace_id: 'ws_a', session_id: 'sess_1' }, authToken: 'tok' });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(async () => { server.closeAllConnections(); await new Promise(done => server.close(done)); });
+  const req = request({ hostname: '127.0.0.1', port: server.address().port, path: '/rpc', method: 'POST', headers: { authorization: 'Bearer wrong' } });
+  req.end();
+  const [res] = await once(req, 'response');
+  let raw = '';
+  for await (const chunk of res) raw += chunk;
+  const payload = JSON.parse(raw);
+  assert.equal(res.statusCode, 401);
+  assert.equal(typeof payload.error, 'object');
+  assert.equal(payload.error.code, 'unauthorized');
+  assert.equal(typeof payload.error.message, 'string');
+});

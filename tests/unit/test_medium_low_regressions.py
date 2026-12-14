@@ -49,12 +49,12 @@ def test_artifact_read_preserves_media_type_and_detects_tampering(tmp_path: Path
     initialize_workspace(ws, "ws-art-mt", "research")
     admit_research_workspace(ws)
     created = evidence.dispatch("create", {
-        "root": str(ws),
+        "workspace_root": str(ws),
         "name": "notes.md",
         "content": "# hello\n",
         "media_type": "text/markdown",
     })
-    read_back = evidence.dispatch("read", {"root": str(ws), "artifact_id": created["artifact_id"]})
+    read_back = evidence.dispatch("read", {"workspace_root": str(ws), "artifact_id": created["artifact_id"]})
     assert read_back["media_type"] == "text/markdown"
     assert read_back["content"] == "# hello\n"
 
@@ -62,7 +62,7 @@ def test_artifact_read_preserves_media_type_and_detects_tampering(tmp_path: Path
     payload_path = ws / "artifacts" / created["artifact_id"] / "payload"
     payload_path.write_bytes(b"tampered")
     with pytest.raises(ValueError, match="artifact_integrity_mismatch"):
-        evidence.dispatch("read", {"root": str(ws), "artifact_id": created["artifact_id"]})
+        evidence.dispatch("read", {"workspace_root": str(ws), "artifact_id": created["artifact_id"]})
 
 
 def test_job_probe_with_command_does_not_mutate_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -91,7 +91,7 @@ def test_job_probe_with_command_does_not_mutate_workspace(tmp_path: Path, monkey
     from research_agent.jobs.config_contract import load_job_config
     monkeypatch.setattr(execution, "_load_execution_runtime", lambda: (load_job_config(job_cfg), FakeRuntime()))
     result = execution.dispatch("probe", {
-        "root": str(ws),
+        "workspace_root": str(ws),
         "job_id": "job_1",
         "command": ["true"],
     })

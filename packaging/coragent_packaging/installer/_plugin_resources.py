@@ -68,29 +68,36 @@ _PROVIDER_ENV_KEYS = (
 )
 
 
-def _provider_environment(root, plugin_root) -> dict[str, str]:
+def _provider_environment(root, plugin, entry) -> dict[str, str]:
+    from research_agent.foundation.plugins import resolve_plugin_env_additions
+
+    install_root = Path(root).resolve()
+    config_dir = install_root / 'generated' / 'plugins' / plugin['id']
     env = {key: os.environ[key] for key in _PROVIDER_ENV_KEYS if key in os.environ}
     env.update({
-        'CORAGENT_INSTALL_ROOT': str(Path(root).resolve()),
-        'CORAGENT_PLUGIN_ROOT': str(plugin_root),
+        'CORAGENT_INSTALL_ROOT': str(install_root),
+        'CORAGENT_PLUGIN_ROOT': str(plugin['root']),
+        'CORAGENT_PLUGIN_CONFIG_DIR': str(config_dir),
         'PYTHONDONTWRITEBYTECODE': '1',
         'PYTHONNOUSERSITE': '1',
     })
+    env.update(resolve_plugin_env_additions(plugin, entry, plugin['id'], config_dir=config_dir))
     return env
 
 
 def invoke(root, row, action, *, cancel=False, purge=False):
+    from research_agent.foundation.plugins import expand_plugin_command
+
     plugin, name = pinned(root, row)
     entry = plugin['providers'][name]
-    command = [sys.executable if arg == '{python}' else str(plugin['root'] / arg[9:]) if arg.startswith('{plugin}/') else arg
-               for arg in entry['command']]
+    command = expand_plugin_command(entry['command'], plugin['root'], python_executable=sys.executable)
     request = {'schema_version': 'coragent-resource-request/1', 'action': action,
                'spec': row['spec'], 'previous': row.get('result'), 'cancel': cancel, 'purge': purge,
                'context': {'installation_root': str(Path(root).resolve()), 'resource_id': row['id'],
                            'operation_id': row['operation_id'], 'creation_operation_id': row.get('creation_operation_id'), 'owner': row['owner'],
                            'plugin_id': plugin['id'], 'plugin_digest': plugin['digest'], 'resource_root': str(plugin['root'])}}
     process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                               text=True, start_new_session=True, env=_provider_environment(root, plugin['root']))
+                               text=True, start_new_session=True, env=_provider_environment(root, plugin, entry))
     try:
         stdout, stderr = process.communicate(json.dumps(request), timeout=entry.get('timeout_seconds', 180))
         if len(stdout) > 1024 * 1024:

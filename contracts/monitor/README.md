@@ -5,10 +5,14 @@ Task Controller owns automatic continuation policy. Input admission is an intern
 
 Monitor uses the existing `coragent-host/4` RPC envelope and authentication.
 `apps/agent/contracts/monitor.mjs` is the canonical method/capability list shared
-by Host and browser transports. All methods are scoped to `workspace_id` and
-`session_id`; there is no workspace-wide task mutation or alternate protocol.
-Host forwards `{method, params}` unchanged to the owning SessionWorker's
-`coragent.monitor.handle`. The Worker returns `{result, error}` internally;
+by Host (`MONITOR_METHODS`) and browser transports (`SESSION_MONITOR_METHODS`,
+which omits Host-wide `monitor/overview-batch`). All session-scoped methods are
+scoped to `workspace_id` and `session_id`; there is no workspace-wide task
+mutation or alternate protocol. Host forwards session-scoped `{method, params}`
+unchanged to the owning SessionWorker's `coragent.monitor.handle` (enriching
+`monitor/health` with Host recovery, worker capacity, model gate, and job-worker
+health). `monitor/overview-batch` is aggregated by Host across workspaces without
+waking hibernated SessionWorkers. The Worker returns `{result, error}` internally;
 Host exposes the result directly through its normal RPC result envelope.
 
 ## Requests
@@ -16,6 +20,7 @@ Host exposes the result directly through its normal RPC result envelope.
 | Method | Additional parameters | Result |
 | --- | --- | --- |
 | `monitor/overview` | none | Overview |
+| `monitor/overview-batch` | `workspace_ids?` (no `workspace_id`/`session_id`) | OverviewBatch |
 | `monitor/tasks` | `limit?`, `cursor?` | Page of TaskListItem |
 | `monitor/task/read` | `user_task_id` | `{task: UserTask, research: ResearchSnapshot, session_job_ids: string[]}` |
 | `monitor/task/pause` | task control fields | TaskControl |
@@ -58,8 +63,13 @@ type TaskState = "active" | "waiting" | "paused" | "blocked"
 type Criterion = { id: string; description: string };
 type CompletionEvidence = {
   criterion_id: string;
-  status?: "met" | "unmet";
+  status?: "met" | "unmet" | "undetermined";
+  assessment_ref?: string;
   evidence_refs: string[];
+  evidence_identities?: string[];
+  checks?: unknown[];
+  conflicts?: unknown[];
+  requirements_revision?: number;
   reason?: string;
 };
 type ExecutionTarget = { platform: string; scheduler_entry: string };
@@ -85,7 +95,14 @@ type UserTask = {
   sources: { submission_id: string; entry_id: unknown; text: string }[];
   criteria: Criterion[];
   requirements_revision: number;
-  completion_outcome: "completed" | "partial" | null;
+  completion_outcome: "full" | "partial" | null;
+  completion_stop_basis?: unknown | null;
+  completion_history?: {
+    completion: CompletionEvidence[] | null;
+    outcome: "full" | "partial" | null;
+    stop_basis: unknown | null;
+    closed_at: string;
+  }[];
   execution_target: ExecutionTarget | null;
   execution_selection: ExecutionSelection | null;
   execution_policy: {
@@ -99,6 +116,9 @@ type UserTask = {
     revision: number;
     items: unknown[];
   } | null;
+  execution_progress?: unknown | null;
+  execution_usage?: unknown | null;
+  execution_usage_error?: string;
   active_execution_item: string | null;
   research: { entry_node_ids: string[]; focus_node_ids: string[] };
   research_context: {
@@ -116,12 +136,15 @@ type UserTask = {
     kind: "missing_user_input" | "resource_unavailable" | "execution_failure" | "budget_exhausted" | "scientific_dead_end";
     resume_when: string;
     evidence_refs: string[];
+    failure_domain?: string;
+    failure_kind?: string;
+    submission_id?: number | null;
   } | null;
   revision: number;
   control_epoch: number;
   wait: { job_ids: string[]; mode: "all" | "any" } | null;
   progress: {
-    summary: string;
+    summary: string | null;
     evidence_refs: string[];
     at: string;
   } | null;
@@ -135,14 +158,17 @@ type UserTask = {
     state: "retrying" | "running" | "attention_required";
     phase: "research" | "delivery";
     failures: number;
-    submission_id: number;
+    submission_id: number | null;
     control_epoch: number;
     reason: string;
     detail: string | null;
+    failure_domain?: string;
+    failure_kind?: string;
     next_retry_at: string | null;
   } | null;
   cancel_jobs?: {
     policy: "keep" | "cancel";
+    discovery_pending?: boolean;
     pending: string[];
     receipts: Record<string, Job>;
     uncertain: string[];
@@ -167,7 +193,7 @@ type TaskListItem = {
   revision: number; // Retained for optimistic task controls.
   title: string; // At most 256 serialized UTF-8 bytes.
   state: TaskState;
-  completion_outcome: "completed" | "partial" | null;
+  completion_outcome: "full" | "partial" | null;
   updated_at: string;
   truncated: boolean;
 };
@@ -220,7 +246,7 @@ type RunSummary = {
   user_task_id: string | null;
   state: "queued" | "placed" | "done" | "unanswered";
   producer: "user" | "job_manager" | "task_controller";
-  reason: "user_message" | "job_event" | "task_continue" | "execution_retry" | "final_response_retry";
+  reason: "user_message" | "job_event" | "task_continue" | "execution_retry" | "final_response_retry" | "initial_submission_retry";
   generation_count: number;
 };
 type RunDetail = {
@@ -246,13 +272,57 @@ type ControllerHealth = {
   check_interval_ms: number;
   recovery_policy: { maxRetries: number | null; baseDelayMs: number; maxDelayMs: number };
 };
+type WorkerCapacity = {
+  online: number;
+  hibernated: number;
+  total: number;
+  max_active: number;
+};
+type ModelGateMetrics = {
+  max_concurrent: number;
+  in_flight: number;
+  queued: number;
+  providers: Record<string, {
+    backoff_level: number;
+    cooldown_remaining_ms: number;
+    cooldown_until: string | null;
+  }>;
+};
+type OverviewBatch = {
+  schema_version: "coragent-monitor-batch/1";
+  workspaces: {
+    workspace_id: string;
+    label: string;
+    sessions: {
+      session_id: string;
+      online: boolean;
+      hibernated: boolean;
+      is_streaming: boolean;
+      overview: Overview | null;
+      updated_at: string;
+    }[];
+  }[];
+  workers: WorkerCapacity;
+  model_gate: ModelGateMetrics;
+  host_worker_health: object | null;
+  supervisor_health: object | null;
+  updated_at: string;
+};
 type Health = {
   task_controller: ControllerHealth;
   recovery: {
     state: "recovering" | "ready" | "degraded" | "stopped";
     recovered: number;
     failures: { workspace_id: string | null; session_id: string | null; code: string; message: string }[];
+    scheduling: {
+      pending: number;
+      active: number;
+      max_attempts: number;
+      max_delay_ms: number;
+    };
   };
+  workers: WorkerCapacity;
+  model_gate: ModelGateMetrics;
   host_worker_health: object | null;
   supervisor_health: object | null;
 };
@@ -279,15 +349,17 @@ of 30 seconds or three check intervals. `ready` means eligible for controller
 checking, not proof of an active model response; `execution.state` reports that
 separately. Only `waiting` warrants “Continues when ready.”
 
-The terminal maps these observations to five activity labels: Working, Waiting,
-Stopped, Completed, and Idle. It shows `—` when the observation cannot establish
-current activity. Detailed continuation explanations remain in overview; precise
-lifecycle states remain in task detail and task lists. This is presentation only:
-it does not change these wire fields, durable state, or scheduling behavior.
+The terminal status line maps Monitor connection, Task lifecycle state, and Job
+counts into concise presentation labels (such as `Researching`, `Waiting for
+compute`, `Paused`, `Needs attention`, `Preparing delivery`, `Completed`,
+`Partially completed`, `Cancelled`, `None`, or `Unknown`). Detailed continuation
+explanations remain in overview; precise lifecycle states remain in task detail
+and task lists. This is presentation only: it does not change these wire fields,
+durable state, or scheduling behavior.
 
 Job counts include every page for the current task within the authenticated
 session. With no current task they cover the session instead. Total includes
-ended jobs; queued includes created, submitted, queued, and held observations.
+ended jobs; queued includes created, submitted, started, queued, and held observations.
 The active preview includes only running or queued jobs, with at most five entries;
 `active_omitted` counts additional active jobs. Fetch full pages using
 `monitor/jobs` with the same task scope. These reads are not atomic across pages.

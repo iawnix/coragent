@@ -11,8 +11,8 @@ from tests.unit.test_job_recovery import workspace
 
 
 def request(root, identifier="a"):
-    selection = dispatch('resolve_target', {'root': str(root)})
-    return {'root': str(root), 'request_id': 'plan-' + identifier, 'work_id': identifier,
+    selection = dispatch('resolve_target', {'workspace_root': str(root)})
+    return {'workspace_root': str(root), 'request_id': 'plan-' + identifier, 'work_id': identifier,
             'session_id': 'plan-session', 'user_task_id': 'task_1',
             'command': ['/bin/sh', '-c', 'sleep 1; printf done-' + identifier],
             'execution_context': {'selection': {key: selection[key] for key in ('target', 'route_digest')},
@@ -27,11 +27,11 @@ def test_item_submission_replays_original_receipt_and_is_visible_in_job_list(tmp
     params = request(tmp_path)
     first = dispatch('start', params)
     assert dispatch('start', params)['job_id'] == first['job_id']
-    rows = dispatch('list', {'root': str(tmp_path), 'user_task_id': 'task_1'})['jobs']
+    rows = dispatch('list', {'workspace_root': str(tmp_path), 'user_task_id': 'task_1'})['jobs']
     assert len(rows) == 1 and rows[0]['execution_item']['id'] == 'a'
     duplicate = dispatch('start', {**params, 'request_id': 'different-attempt'})
     assert duplicate['code'] == 'duplicate_execution' and duplicate['job_id'] == first['job_id']
-    dispatch('cancel', {'root': str(tmp_path), 'job_id': first['job_id']})
+    dispatch('cancel', {'workspace_root': str(tmp_path), 'job_id': first['job_id']})
 
 
 @pytest.mark.usefixtures("execution_target_fixture")
@@ -48,7 +48,7 @@ def test_unknown_dispatch_holds_budget_and_prevents_other_item_submission(tmp_pa
     assert len(list((tmp_path / 'operations/jobs').glob('*.json'))) == 1
     assert not list((tmp_path / 'operations/staging').glob('*.json'))
     assert not (tmp_path / 'runs/jobs/job_2').exists()
-    dispatch('cancel', {'root': str(tmp_path), 'job_id': first['job_id']})
+    dispatch('cancel', {'workspace_root': str(tmp_path), 'job_id': first['job_id']})
 
 
 @pytest.mark.usefixtures("execution_target_fixture")
@@ -70,8 +70,8 @@ def test_submitted_job_uses_recorded_route_after_current_handler_changes(tmp_pat
     config = Path(os.environ['CORAGENT_JOB_CONFIG'])
     config.write_text(config.read_text().replace('schedulers.main.executor = "qrun"',
         'schedulers.main.executor = "external"\nschedulers.main.handler = ["/does/not/exist"]'))
-    assert dispatch('status', {'root': str(tmp_path), 'job_id': first['job_id']})['state'] != 'unknown'
-    assert dispatch('cancel', {'root': str(tmp_path), 'job_id': first['job_id']})['state'] in {'cancelled', 'running', 'succeeded'}
+    assert dispatch('status', {'workspace_root': str(tmp_path), 'job_id': first['job_id']})['state'] != 'unknown'
+    assert dispatch('cancel', {'workspace_root': str(tmp_path), 'job_id': first['job_id']})['state'] in {'cancelled', 'running', 'succeeded'}
 
 
 @pytest.mark.usefixtures("execution_target_fixture")
@@ -108,7 +108,7 @@ def test_preparation_stages_handoff_artifact_and_rejects_changed_bytes(tmp_path,
 
 def finish(root, job_id):
     for _ in range(200):
-        status = dispatch('status', {'root': str(root), 'job_id': job_id})
+        status = dispatch('status', {'workspace_root': str(root), 'job_id': job_id})
         if status['state'] in {'failed', 'succeeded', 'cancelled', 'timed_out'}:
             return status
         time.sleep(.02)
@@ -250,7 +250,7 @@ def test_prepared_repeat_preserves_work_and_bytes_but_gets_an_idempotent_attempt
     params = request(tmp_path)
     params['command'] = ['/bin/sh', '-c', 'exit 3']
     params['execution_context']['policy'] = {'max_in_flight': None, 'max_attempts': None, 'max_retries_per_work': 1}
-    transport = {key: params[key] for key in ('root', 'session_id', 'user_task_id', 'execution_context')}
+    transport = {key: params[key] for key in ('workspace_root', 'session_id', 'user_task_id', 'execution_context')}
     payload = {key: value for key, value in params.items() if key not in transport}
     path = tmp_path / 'prepared-request.json'
     path.write_text(json.dumps(payload))

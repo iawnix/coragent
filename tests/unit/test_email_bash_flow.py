@@ -77,19 +77,19 @@ password_env = "CORAGENT_FIXTURE_PASSWORD"
         monkeypatch.setenv("SSL_CERT_FILE", str(cert))
         monkeypatch.setenv("CORAGENT_FIXTURE_PASSWORD", "fixture-only")
         script = Path(__file__).resolve().parents[2] / "packs/chemical/scripts/chemical-report/email_delivery.py"
-        calculation = dispatch("start", {"root": str(tmp_path), "request_id": "calculation",
+        calculation = dispatch("start", {"workspace_root": str(tmp_path), "request_id": "calculation",
             "command": [sys.executable, "-c", "import json;from pathlib import Path;Path('result.json').write_text(json.dumps({'method':'fixture','validated':True,'steps':[{'task':'sp','energy_hartree':-1}]}))"],
             "outputs": [{"path": "result.json", "required": True}]})
         try:
             for _ in range(200):
-                status = dispatch("status", {"root": str(tmp_path), "job_id": calculation["job_id"]})
+                status = dispatch("status", {"workspace_root": str(tmp_path), "job_id": calculation["job_id"]})
                 if status["state"] in {"succeeded", "failed", "timed_out"}: break
                 time.sleep(.02)
             assert status["state"] == "succeeded"
-            collected = dispatch("collect", {"root": str(tmp_path), "job_id": calculation["job_id"]})
+            collected = dispatch("collect", {"workspace_root": str(tmp_path), "job_id": calculation["job_id"]})
             assert collected["status"]["state"] in {"succeeded", "collected"}
         finally:
-            dispatch("cancel", {"root": str(tmp_path), "job_id": calculation["job_id"]})
+            dispatch("cancel", {"workspace_root": str(tmp_path), "job_id": calculation["job_id"]})
         builder = Path(__file__).resolve().parents[2] / "packs/chemical/scripts/chemical-report/build.py"
         output = tmp_path / "reports/comparison"
         subprocess.run(["bash", "-c", 'exec "$@"', "report", sys.executable, str(builder),
@@ -120,7 +120,7 @@ password_env = "CORAGENT_FIXTURE_PASSWORD"
         _, status = cli("email_status", "status", "--receipt-ref", "reports/email/email_send.json")
         assert status["state"] == "sent"
         # Recover delivery registration independently of the already-sent effect.
-        evidence = artifact('register', {'root': str(tmp_path), 'path': sent['receipt_ref']})
+        evidence = artifact('register', {'workspace_root': str(tmp_path), 'path': sent['receipt_ref']})
         update(tmp_path, {'node_id': delivery_node, 'note': 'Delivery verified in receipt material ' + evidence['artifact_id']})
         _, replay = cli('email_after_terminal', 'send', '--request-file', str(prepared))
         assert replay['state'] == 'already_sent'

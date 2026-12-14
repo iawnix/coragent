@@ -25,7 +25,7 @@ export function validate_workspace_manifest(manifest, root) {
     throw new Error(`unsupported_workspace_manifest: ${String(manifest.schema_version)}`);
   }
   const expected_root = resolve(root);
-  if (typeof manifest.workspace_root !== "string" || resolve(manifest.workspace_root) !== expected_root) {
+  if (typeof manifest.workspace_root !== "string" || manifest.workspace_root !== expected_root) {
     throw new Error("workspace_root_mismatch");
   }
   require_workspace_id(manifest.workspace_id);
@@ -56,6 +56,7 @@ export function validate_workspace_manifest(manifest, root) {
   }
   const kernel = manifest.research_memory;
   if (!kernel || typeof kernel !== "object" || Array.isArray(kernel)
+    || Object.keys(kernel).length !== 2
     || kernel.initialized !== true
     || typeof kernel.admission_required !== "boolean") {
     throw new Error("workspace_research_memory_mismatch");
