@@ -45,28 +45,58 @@ export function readTask(task, { field, offset = 0, limit = 8000, expected_diges
   return view;
 }
 
+const SELECTION_ACTIONS = new Set(["bind_execution", "correct_execution", "refine", "set_execution_plan"]);
+const POLICY_ACTIONS = new Set(["bind_execution", "correct_execution", "refine", "set_execution_plan", "set_execution_limits"]);
+
 /** Canonical subset of UserTask fields for task_update model text. Uses exact
- * UserTask field names and shapes (never inventing alternate DTO keys). Full
- * task remains in durable storage, task_read, Monitor, and details.result. */
+ * UserTask field names and shapes (never inventing alternate DTO keys) and
+ * echoes Core-resolved fields mutated by each action. Receives a readTask-bounded
+ * view so oversized fields carry through their canonical read_more pointers.
+ * Full task remains in durable storage, task_read, Monitor, and details.result. */
 function compactTaskFields(task, action) {
-  return {
+  const includeSelection = SELECTION_ACTIONS.has(action);
+  const includePolicy = POLICY_ACTIONS.has(action);
+  const includePlan = action === "set_execution_plan";
+  const includeResearch = action === "set_research"
+    || Boolean(task.research?.entry_node_ids?.length || task.research?.focus_node_ids?.length);
+  const includeProgress = action === "progress";
+  const includeStopBasis = action === "propose_completion";
+  const view = {
     user_task_id: task.user_task_id,
     revision: task.revision,
     state: task.state,
     ...(task.requirements_revision !== undefined ? { requirements_revision: task.requirements_revision } : {}),
     ...(task.execution_target ? { execution_target: task.execution_target } : {}),
-    ...(task.execution_selection && ["bind_execution", "correct_execution", "set_execution_plan"].includes(action)
-      ? { execution_selection: task.execution_selection } : {}),
-    ...(task.execution_policy && action === "set_execution_limits"
-      ? { execution_policy: task.execution_policy } : {}),
+    ...(includeSelection && task.execution_selection ? { execution_selection: task.execution_selection } : {}),
+    ...(includePolicy && task.execution_policy ? { execution_policy: task.execution_policy } : {}),
+    ...(includePlan && task.execution_plan ? { execution_plan: task.execution_plan } : {}),
     ...(task.active_execution_item !== undefined ? { active_execution_item: task.active_execution_item } : {}),
     ...(task.next_action ? { next_action: task.next_action } : {}),
     ...(task.wait ? { wait: task.wait } : {}),
     ...(task.reason ? { reason: task.reason } : {}),
     ...(task.block_details ? { block_details: task.block_details } : {}),
+    ...(includeProgress && task.progress ? { progress: task.progress } : {}),
     ...(task.completion_outcome ? { completion_outcome: task.completion_outcome } : {}),
-    ...(task.research?.entry_node_ids?.length || task.research?.focus_node_ids?.length ? { research: task.research } : {}),
+    ...(includeStopBasis && task.completion_stop_basis ? { completion_stop_basis: task.completion_stop_basis } : {}),
+    ...(includeResearch && task.research ? { research: task.research } : {}),
   };
+  if (task.read_more) {
+    const relevantKeys = [
+      "execution_target", "next_action", "wait", "reason", "block_details",
+      ...(includeSelection ? ["execution_selection"] : []),
+      ...(includePolicy ? ["execution_policy"] : []),
+      ...(includePlan ? ["execution_plan"] : []),
+      ...(includeProgress ? ["progress"] : []),
+      ...(includeStopBasis ? ["completion_stop_basis"] : []),
+      ...(includeResearch ? ["research"] : []),
+    ];
+    const readMore = {};
+    for (const key of relevantKeys) {
+      if (Object.hasOwn(task.read_more, key)) readMore[key] = task.read_more[key];
+    }
+    if (Object.keys(readMore).length > 0) view.read_more = readMore;
+  }
+  return view;
 }
 
 export function formatTaskMutationResult(result, action) {

@@ -3,7 +3,7 @@ import test from "node:test";
 import { TOOL_CONTRACTS, formatToolJson, toolResult } from "../../../apps/agent/tools/shared.mjs";
 import { wrapToolForHarness } from "../../../apps/agent/tools/envelope.mjs";
 import { formatJobCollectResult, formatJobStartResult } from "../../../apps/agent/tools/jobs/tools.mjs";
-import { formatTaskMutationResult } from "../../../apps/agent/tasks/read.mjs";
+import { formatTaskMutationResult, readTask } from "../../../apps/agent/tasks/read.mjs";
 import { createResearchTools } from "../../../apps/agent/tools/research/tools.mjs";
 import { contextPolicy } from "../../../apps/agent/context/manager.mjs";
 
@@ -117,22 +117,70 @@ test("formatTaskMutationResult and formatJobStartResult retain canonical field s
     next_action: "Run TS opt",
     execution_target: { platform: "Com30", scheduler_entry: "qrun" },
     execution_selection: { target: { platform: "Com30", scheduler_entry: "qrun" }, executor: "qrun", selection_mode: "explicit" },
+    execution_policy: { max_active_jobs: 4, max_total_submissions: 32 },
     execution_plan: { revision: 2, items: Array.from({ length: 10 }, (_, i) => ({ id: `it_${i}`, title: "x".repeat(400), completion: i < 3 ? {} : null })) },
+    progress: { summary: "Finished IRC check", evidence_refs: ["result_1"], at: "2026-12-13T00:00:00Z" },
+    research: { entry_node_ids: ["node_1"], focus_node_ids: ["node_1"] },
     sources: [{ submission_id: "1", text: "y".repeat(2000) }],
     audit: Array.from({ length: 30 }, (_, i) => ({ action: "progress", reason: "z".repeat(200), revision: i })),
   };
-  const compactTaskText = formatTaskMutationResult(bigTask, "select_execution_item");
+  const compactTaskText = formatTaskMutationResult(readTask(bigTask, {}), "select_execution_item");
   assert.ok(compactTaskText.length < 500, `expected compact task receipt, got ${compactTaskText.length}`);
   const parsedTask = JSON.parse(compactTaskText);
   assert.equal(parsedTask.user_task_id, "task_1");
   assert.equal(parsedTask.revision, 5);
   assert.equal(parsedTask.execution_plan, undefined);
+  assert.equal(parsedTask.execution_policy, undefined);
+  assert.equal(parsedTask.execution_selection, undefined);
+  assert.equal(parsedTask.progress, undefined);
+  assert.equal(parsedTask.read_more, undefined);
   assert.equal(parsedTask.audit, undefined);
   assert.equal(parsedTask.sources, undefined);
   assert.equal(parsedTask.action, undefined);
 
+  // bind_execution and refine echo Core-resolved execution_selection + execution_policy
+  for (const act of ["bind_execution", "refine"]) {
+    const parsed = JSON.parse(formatTaskMutationResult(readTask(bigTask, {}), act));
+    assert.deepEqual(parsed.execution_selection, bigTask.execution_selection);
+    assert.deepEqual(parsed.execution_policy, bigTask.execution_policy);
+    assert.equal(parsed.execution_plan, undefined);
+  }
+
+  // set_execution_plan echoes Core-resolved execution_plan, and carries read_more when oversized
+  const planParsed = JSON.parse(formatTaskMutationResult(readTask(bigTask, {}), "set_execution_plan"));
+  assert.equal(planParsed.execution_plan.revision, 2);
+  assert.equal(planParsed.execution_plan.items.length, 10);
+  assert.deepEqual(planParsed.execution_policy, bigTask.execution_policy);
+
+  const hugePlanTask = {
+    ...bigTask,
+    execution_plan: { revision: 3, items: Array.from({ length: 80 }, (_, i) => ({ id: `it_${i}`, title: "p".repeat(500) })) },
+  };
+  const boundedHugePlan = readTask(hugePlanTask, {});
+  const hugePlanParsed = JSON.parse(formatTaskMutationResult(boundedHugePlan, "set_execution_plan"));
+  assert.equal(hugePlanParsed.execution_plan, undefined);
+  assert.ok(hugePlanParsed.read_more?.execution_plan?.expected_digest);
+  assert.equal(hugePlanParsed.read_more?.audit, undefined);
+
+  // set_research confirms cleared empty bindings; progress and propose_completion echo their mutated fields
+  const clearedResearch = JSON.parse(formatTaskMutationResult(
+    readTask({ ...bigTask, research: { entry_node_ids: [], focus_node_ids: [] } }, {}),
+    "set_research",
+  ));
+  assert.deepEqual(clearedResearch.research, { entry_node_ids: [], focus_node_ids: [] });
+
+  const progressParsed = JSON.parse(formatTaskMutationResult(readTask(bigTask, {}), "progress"));
+  assert.deepEqual(progressParsed.progress, bigTask.progress);
+
+  const partialParsed = JSON.parse(formatTaskMutationResult(
+    readTask({ ...bigTask, state: "completing", completion_outcome: "partial", completion_stop_basis: { kind: "user_requested", source_submission_ids: ["2"] } }, {}),
+    "propose_completion",
+  ));
+  assert.equal(partialParsed.completion_outcome, "partial");
+  assert.deepEqual(partialParsed.completion_stop_basis, { kind: "user_requested", source_submission_ids: ["2"] });
+
   // apply_user_control preserves { task, jobs_policy } canonical shape without leaking audit[]
-  const wrappedText = formatTaskMutationResult({ task: { ...bigTask, state: "paused" }, jobs_policy: "keep" }, "apply_user_control");
+  const wrappedText = formatTaskMutationResult({ task: readTask({ ...bigTask, state: "paused" }, {}), jobs_policy: "keep" }, "apply_user_control");
   const parsedWrapped = JSON.parse(wrappedText);
   assert.equal(parsedWrapped.task.state, "paused");
   assert.equal(parsedWrapped.jobs_policy, "keep");

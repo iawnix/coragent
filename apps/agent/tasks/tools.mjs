@@ -13,7 +13,7 @@ export function createTaskTools(getController) {
         const bounded = result && params?.action === "apply_user_control"
           ? { ...result, task: readTask(result.task, {}) }
           : readTask(result, {});
-        return toolResult(bounded, formatTaskMutationResult(result, params?.action));
+        return toolResult(bounded, formatTaskMutationResult(bounded, params?.action));
       }
       return toolResult(readTask(result, method === "current" ? params : {}));
     },
