@@ -40,9 +40,17 @@ export function createResearchTools({ commandBridge, getResearchTaskId = async (
 // Pi bounds explicit tool text after execute. Compact JSON avoids line-limit
 // truncation; oversized replies keep commit outcomes and offer smaller reads.
 // Their omitted Node fields must never advance the session's read receipt.
+// Write receipts omit the workspace-wide `relations` edge list from model text
+// (retrievable via research_read) while retaining full details in details.result.
 function researchToolView(result, name, params) {
-  const text = JSON.stringify(result);
-  if (Buffer.byteLength(text) <= RESEARCH_OUTPUT_LIMITS.maxBytes) return {value: result, text, complete: true};
+  const writing = ["research_create", "research_update", "research_result"].includes(name);
+  let projected = result;
+  if (writing && Array.isArray(result.relations)) {
+    const { relations, ...rest } = result;
+    projected = relations.length > 0 ? { ...rest, relations_omitted: relations.length } : rest;
+  }
+  const text = JSON.stringify(projected);
+  if (Buffer.byteLength(text) <= RESEARCH_OUTPUT_LIMITS.maxBytes) return { value: result, text, complete: true };
   const read = [];
   if (name === "research_read" || name === "research_search") {
     read.push({tool: name, ...params, limit: Math.max(1, Math.min(name === "research_search" ? 5 : 2000, Math.floor((params.limit || 16000) / 2)))});

@@ -11,7 +11,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 256,
-          "description": "Exact Node, Result or research record reference. Omit for a snapshot. For Artifacts use artifact_read; for Jobs use job_status."
+          "description": "Exact Node, Result, or record ref (omit for overview snapshot)."
         },
         "field": {
           "anyOf": [
@@ -44,18 +44,18 @@
               "const": "subjects"
             }
           ],
-          "description": "Read one editable field of a Node; requires ref pointing to a Node. Not supported for Results or records."
+          "description": "Single editable Node field (requires Node ref)."
         },
         "offset": {
           "type": "integer",
           "minimum": 0,
-          "description": "Starting Unicode character offset for a referenced object, default 0. Continue with returned next_offset."
+          "description": "Starting Unicode character offset (default 0)."
         },
         "limit": {
           "type": "integer",
           "minimum": 1,
           "maximum": 32000,
-          "description": "Maximum Unicode characters for a referenced object (default 16000); responses also have a byte budget. For snapshots this is a byte budget. Follow returned pagination."
+          "description": "Max Unicode chars for ref or bytes for snapshot (default 16000)."
         }
       },
       "additionalProperties": false,
@@ -83,7 +83,7 @@
         "query": {
           "type": "string",
           "maxLength": 1000,
-          "description": "Case-insensitive literal substring, not a regular expression. Empty or omitted lists recent objects."
+          "description": "Case-insensitive literal substring (omit to list recent)."
         },
         "node_id": {
           "type": "string",
@@ -94,7 +94,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
-          "description": "Exact object/record kind: node, result, or a returned record kind such as task, note, job or result_published. Omit for all kinds; record is not an aggregate filter. Use origin=user/runtime/agent to filter record authors."
+          "description": "Filter by node, result, or exact record kind (omit for all)."
         },
         "origin": {
           "anyOf": [
@@ -115,7 +115,7 @@
         "after_sequence": {
           "type": "integer",
           "minimum": 0,
-          "description": "Return entries whose sequence is strictly greater than this value. Use a prior index_sequence to look for changes."
+          "description": "Return entries with sequence > this value."
         },
         "offset": {
           "type": "integer",
@@ -160,7 +160,7 @@
           "type": "string",
           "minLength": 0,
           "maxLength": 16000,
-          "description": "Current research approach, including hypotheses, intended comparisons and validation. Record observations and intermediate reasoning as notes; publish supported conclusions as Results. Maximum 16000 Unicode characters (code points).",
+          "description": "Research strategy, hypotheses, and validation plan (<=16000 chars).",
           "pattern": "^[\\s\\S]{0,16000}(?![\\s\\S])",
           "$comment": "The pattern enforces Unicode code-point length even in validators whose maxLength counts grapheme clusters."
         },
@@ -173,7 +173,7 @@
           },
           "maxItems": 64,
           "uniqueItems": true,
-          "description": "Original user requirements: exact Research Memory user_* references returned by research_read/search. Never derive a user_* reference from a Task Controller submission ID; use source_submission_ids for current task inputs. Only user messages are accepted; use input_refs for background materials."
+          "description": "Exact user_* refs from research_read/search."
         },
         "source_submission_ids": {
           "type": "array",
@@ -184,7 +184,7 @@
           },
           "maxItems": 64,
           "uniqueItems": true,
-          "description": "Current Pi/Task Controller user submission IDs, as strings. The runtime resolves these to exact Research Memory user_* references; never prefix these values with user_."
+          "description": "Decimal user submission IDs resolved to user_* refs by runtime."
         },
         "input_refs": {
           "type": "array",
@@ -195,7 +195,7 @@
           },
           "maxItems": 64,
           "uniqueItems": true,
-          "description": "Background references for this Node: existing Nodes, Results, user messages, notes, runtime records, Jobs, collection receipts or verified Artifacts. These create citations, not fixed Result input dependencies. Unlike research_result.inputs, this field accepts contextual records."
+          "description": "Background refs (Nodes, Results, notes, Jobs, Artifacts)."
         },
         "relations": {
           "type": "array",
@@ -249,7 +249,7 @@
           "additionalProperties": {
             "type": "string"
           },
-          "description": "Named roles such as target and calculated, pointing only to existing result_* or verified Artifact references. Nodes, user messages, Jobs, receipts and file paths are not accepted. Labels do not certify identity."
+          "description": "Named role -> existing result_* or art_* map."
         }
       },
       "additionalProperties": false
@@ -268,21 +268,21 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 256,
-          "description": "Exact existing node_id returned by research_create or research_read. Reuse the returned reference; do not invent an ID."
+          "description": "Existing node_* ID."
         },
         "note": {
           "type": "string",
           "minLength": 1,
           "maxLength": 64000,
           "pattern": "^(?=[\\s\\S]*\\S)[\\s\\S]{1,64000}(?![\\s\\S])",
-          "description": "Research observation or current judgment. For as_assessment=true, write a concise, complete account of established findings, unresolved questions and limitations; place full evidence in referenced records. Maximum 64000 Unicode characters.",
+          "description": "Process note or concise judgment for as_assessment=true (<=64000 chars).",
           "$comment": "The pattern enforces Unicode code-point length even in validators whose maxLength counts grapheme clusters."
         },
         "plan": {
           "type": "string",
           "minLength": 0,
           "maxLength": 16000,
-          "description": "Current research approach, including hypotheses, intended comparisons and validation. Record observations and intermediate reasoning as notes; publish supported conclusions as Results. Maximum 16000 Unicode characters (code points).",
+          "description": "Updated research strategy (<=16000 chars).",
           "pattern": "^[\\s\\S]{0,16000}(?![\\s\\S])",
           "$comment": "The pattern enforces Unicode code-point length even in validators whose maxLength counts grapheme clusters."
         },
@@ -354,13 +354,13 @@
           },
           "maxItems": 64,
           "uniqueItems": true,
-          "description": "Exact link_* IDs of declared relations returned for this Node. Do not pass a target node_id or citation link; only part_of, requires and alternative_to relations can be removed."
+          "description": "Existing link_* IDs to remove (part_of/requires/alternative_to)."
         },
         "assessment_ref": {
           "type": "string",
           "minLength": 1,
           "maxLength": 256,
-          "description": "Select an existing Result or agent-authored note/record belonging to this Node as its current research judgment. Use as_assessment=true to select the note written by this call instead. Selection does not certify scientific validity."
+          "description": "Existing same-Node Result/note ref to select as current judgment (mutually exclusive with as_assessment)."
         },
         "subjects": {
           "type": "object",
@@ -371,7 +371,7 @@
           "additionalProperties": {
             "type": "string"
           },
-          "description": "Named roles such as target and calculated, pointing only to existing result_* or verified Artifact references. Nodes, user messages, Jobs, receipts and file paths are not accepted. Labels do not certify identity."
+          "description": "Named role -> existing result_* or art_* map."
         },
         "references": {
           "type": "array",
@@ -382,11 +382,11 @@
           },
           "maxItems": 64,
           "uniqueItems": true,
-          "description": "Explicit existing research, Job or Artifact references supporting this note. Use exact returned IDs; references do not certify scientific validity."
+          "description": "Existing research, Job, or Artifact refs supporting this note."
         },
         "as_assessment": {
           "type": "boolean",
-          "description": "Atomically select this new note as the current research judgment and optionally revise the plan. Keep established findings, unresolved questions and important limitations together. Read the Node first. Cannot be combined with assessment_ref."
+          "description": "Atomically select this note as the Node's current judgment (cannot combine with assessment_ref)."
         }
       },
       "additionalProperties": false,
@@ -424,7 +424,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 256,
-          "description": "Exact existing node_id returned by research_create or research_read. Reuse the returned reference; do not invent an ID."
+          "description": "Existing node_* ID."
         },
         "conclusion": {
           "type": "string",
@@ -467,7 +467,7 @@
           },
           "maxItems": 64,
           "uniqueItems": true,
-          "description": "Fixed materials actually used to derive this Result: existing result_* references or verified Artifact references only. Omit if none. User messages (user_*), Nodes, notes, runtime records, Jobs and collection receipts belong in evidence_refs, not inputs."
+          "description": "Fixed result_* or art_* inputs used to derive this Result."
         },
         "evidence_refs": {
           "type": "array",
@@ -478,7 +478,7 @@
           },
           "maxItems": 64,
           "uniqueItems": true,
-          "description": "Supporting citations: exact returned references to Artifacts, Results, user messages (user_*), Nodes, notes, runtime records, Jobs or collection receipts. User messages record requirements, not proof of a scientific claim. Unlike inputs, this field accepts contextual and execution records."
+          "description": "Supporting art_*, result_*, job_*, or receipt refs."
         },
         "files": {
           "type": "array",
@@ -515,17 +515,17 @@
             "additionalProperties": false
           },
           "maxItems": 128,
-          "description": "Files delivered with this Result. Register/create files as Artifacts or collect Job outputs first, then put their returned artifact_id values in artifact_ref. Mutable filesystem paths are not accepted as artifact_ref."
+          "description": "Artifacts delivered with this Result."
         },
         "supersedes": {
           "type": "string",
           "minLength": 1,
           "maxLength": 256,
-          "description": "Exact result_* reference of an older Result on this same Node being explicitly corrected. Does not delete the older Result or select the new assessment automatically."
+          "description": "Exact result_* reference of an older Result on this same Node being explicitly corrected."
         },
         "as_assessment": {
           "type": "boolean",
-          "description": "Set true only to explicitly select this Result as the Node current assessment using the Node revision last read. Publication and assessment selection are atomic: a stale read basis rejects both. Defaults to false; publication alone does not change the current assessment."
+          "description": "Atomically select this Result as the Node's current judgment."
         },
         "subjects": {
           "type": "object",
@@ -536,7 +536,7 @@
           "additionalProperties": {
             "type": "string"
           },
-          "description": "Named roles such as target and calculated, pointing only to existing result_* or verified Artifact references. Nodes, user messages, Jobs, receipts and file paths are not accepted. Labels do not certify identity."
+          "description": "Named roles such as target and calculated, pointing only to existing result_* or verified Artifact references."
         },
         "check_refs": {
           "type": "array",
@@ -545,7 +545,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Evidence for scoped checks: verified Artifact or Job collection receipt references only. Use the exact receipt returned by job_collect, not a job_id. A check may be inconclusive; citation does not certify a pass verdict."
+          "description": "Verified art_* or Job collection receipt refs for scoped checks."
         }
       },
       "additionalProperties": false
@@ -560,19 +560,19 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 256,
-          "description": "Existing research Node for this calculation. Required even with request_file or prepared_ref; reuse the exact returned node_id."
+          "description": "Existing research Node for this calculation."
         },
         "request_id": {
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
-          "description": "Direct submission idempotency identity. Normally omit; the adapter supplies it. Reusing it replays the same request, not a new calculation. Prepared requests own this field."
+          "description": "Direct submission idempotency identity."
         },
         "validator_id": {
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
-          "description": "Registered validator identifier; pair with its exact validator_version and input_artifact_ids. Consult the validator input contract for input count, order, roles and allowed provenance."
+          "description": "Registered validator identifier; pair with its exact validator_version and input_artifact_ids."
         },
         "validator_version": {
           "type": "string",
@@ -589,13 +589,13 @@
           },
           "minItems": 1,
           "maxItems": 256,
-          "description": "Verified Artifact IDs/references actually staged as inputs. For validators, order and count must match the declared roles; collected_output roles require Artifacts in the producing Job current collection receipt. For prepared requests pass these through preparer --input-artifact, not as top-level overrides."
+          "description": "Verified art_* IDs staged as inputs."
         },
         "work_id": {
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
-          "description": "Direct submission logical work identity. Retain it when retrying the same failed work so its retry allowance remains meaningful. Prepared requests own this field; do not override it alongside request_file/prepared_ref."
+          "description": "Logical work ID (retain when retrying the same failed work)."
         },
         "repeat": {
           "type": "object",
@@ -620,30 +620,30 @@
             }
           },
           "additionalProperties": false,
-          "description": "Explicitly authorize another identical execution after its predecessor has settled: identify predecessor_job_id and explain reason and budget. Direct submissions use a new request_id while retaining work_id for retries. Prepared submissions derive an idempotent attempt identity from repeat without editing the request file or work_id. Replaying the same request/repeat reuses its Job. On duplicate_execution normally use the returned job_id with job_status/job_collect."
+          "description": "Authorize an identical rerun after predecessor settled (predecessor_job_id + reason)."
         },
         "request_file": {
           "type": "string",
           "minLength": 1,
           "maxLength": 4096,
-          "description": "Path returned by the executor preparer --output. Pair with its exact request_sha256. This file describes a calculation to submit, not a calculation result. Do not combine with prepared_ref or override command, inputs, outputs, execution_target, metadata, request_id or work_id; rerun preparation to change those fields. New requests belong under the Node work_dir, or research/work/ before association. Historical request paths remain readable; do not move a submitted request."
+          "description": "Prepared request JSON path; pair with request_sha256 (mutually exclusive with direct command)."
         },
         "prepared_ref": {
           "type": "string",
           "pattern": "^prepared_[1-9][0-9]*$",
-          "description": "Previously returned prepared request reference. Alternative to request_file plus request_sha256, not a Job or Artifact reference. Execution fields are fixed; supply only node_id and optional timeout_seconds, repeat or root alongside it."
+          "description": "Existing prepared_* ref (alternative to request_file+request_sha256)."
         },
         "request_sha256": {
           "type": "string",
           "pattern": "^[a-f0-9]{64}$",
-          "description": "Exact 64-character SHA-256 returned with request_file. Both fields are required together; regenerate the request if its contents change. Omit when using prepared_ref."
+          "description": "Exact 64-character SHA-256 returned with request_file."
         },
         "metadata": {
           "type": "object",
           "patternProperties": {
             "^.*$": {}
           },
-          "description": "Direct submission execution metadata. Reserved provenance and binding fields are runtime-verified; do not fabricate them. Prepared requests own this field."
+          "description": "Direct submission execution metadata."
         },
         "command": {
           "type": "array",
@@ -654,13 +654,13 @@
           },
           "minItems": 1,
           "maxItems": 256,
-          "description": "Direct submission only: executable and arguments as an argv array, not a shell command string. Declare staged inputs and outputs. Omit with request_file or prepared_ref; submit their pinned command unchanged. Direct commands do not select a scientific Python/backend automatically. For a scientific Python script, prepare with executors --script <file.py> --backend <binding> and submit the returned request file/digest."
+          "description": "Direct submission only: executable argv array (not a shell string)."
         },
         "cwd": {
           "type": "string",
           "minLength": 1,
           "maxLength": 4096,
-          "description": "Relative subdirectory of the isolated runs/jobs/<job_id> directory; omit for its root. Absolute workspace paths are invalid."
+          "description": "Relative subdirectory of the isolated runs/jobs/<job_id> directory; omit for its root."
         },
         "environment": {
           "type": "object",
@@ -704,7 +704,7 @@
             ]
           },
           "maxItems": 256,
-          "description": "Direct submission only: files to stage before execution, using source paths and relative Job destinations. These are file staging declarations, not research_result.inputs references. Prepared requests already contain this field."
+          "description": "Direct submission only: files to stage (source + relative destination)."
         },
         "outputs": {
           "type": "array",
@@ -739,13 +739,13 @@
             "additionalProperties": false
           },
           "maxItems": 256,
-          "description": "Direct submission only: files/directories the command will produce, relative to Job cwd. job_collect registers available declared outputs with producer provenance. Prepared requests already contain this field. Declarations do not create files or redirect stdout. print() goes to logs/stdout.log; write a result file explicitly before declaring it."
+          "description": "Direct submission only: relative output paths/directories to collect."
         },
         "timeout_seconds": {
           "type": "integer",
           "minimum": 1,
           "maximum": 9007199254740991,
-          "description": "Execution time limit in seconds for the submitted Job, not the bash preparation timeout. May accompany either a direct or prepared submission. Omit for no application execution deadline unless submission.resources.walltime supplies one; if both are set, the shorter duration applies. Scheduler policies still apply."
+          "description": "Job execution timeout in seconds."
         },
         "execution_target": {
           "$ref": "shared.json#/definitions/execution_target"
@@ -816,7 +816,7 @@
             }
           },
           "additionalProperties": false,
-          "description": "Direct Job or validator only: per-job resource request. Defaults are not limits. memory_mb is total MiB including program overhead. For prepared requests use preparer --cpus/--job-memory-mb/--walltime and re-prepare; never override a pinned request."
+          "description": "Direct submission only: per-job queue/resources/site overrides."
         }
       },
       "additionalProperties": false,
@@ -853,19 +853,19 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 256,
-          "description": "Exact Job ID returned by job_start or research context; not a node_id, request_file, prepared_ref or collection receipt. Use job_id or event_id; if both are supplied they must resolve to the same Job."
+          "description": "Exact Job ID returned by job_start or research context; not a node_id, request_file, prepared_ref or collection receipt."
         },
         "event_id": {
           "type": "string",
           "minLength": 1,
           "maxLength": 256,
-          "description": "Exact existing Job monitor event ID from research context. Alternative selector for its Job; do not invent an event ID or pass a research record reference."
+          "description": "Exact existing Job monitor event ID from research context."
         },
         "wait_seconds": {
           "type": "number",
           "minimum": 0,
           "maximum": 30,
-          "description": "Optional bounded short wait (0-30 seconds) for fast local Jobs to settle before returning. For longer Jobs omit this and use task_update action=wait."
+          "description": "Optional bounded short wait (0-30 seconds) for fast local Jobs to settle before returning."
         },
         "root": {
           "type": "string"
@@ -892,7 +892,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 256,
-          "description": "Exact Job ID returned by job_start or research context. Use job_id or event_id; if both are supplied they must resolve to the same Job."
+          "description": "Exact Job ID returned by job_start or research context."
         },
         "event_id": {
           "type": "string",
@@ -912,7 +912,7 @@
         "offset": {
           "type": "integer",
           "minimum": 0,
-          "description": "Starting byte offset. Omit to read the trailing slice up to limit bytes; pass the returned offset to read appended output incrementally."
+          "description": "Starting byte offset."
         },
         "limit": {
           "type": "integer",
@@ -950,13 +950,13 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 256,
-          "description": "Exact Job ID returned by job_start or research context; not a node_id, request_file, prepared_ref or collection receipt. Use job_id or event_id; if both are supplied they must resolve to the same Job."
+          "description": "Exact Job ID returned by job_start or research context; not a node_id, request_file, prepared_ref or collection receipt."
         },
         "event_id": {
           "type": "string",
           "minLength": 1,
           "maxLength": 256,
-          "description": "Exact existing Job monitor event ID from research context. Alternative selector for its Job; do not invent an event ID or pass a research record reference."
+          "description": "Exact existing Job monitor event ID from research context."
         },
         "root": {
           "type": "string"
@@ -983,13 +983,13 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 256,
-          "description": "Exact Job ID returned by job_start or research context; not a node_id, request_file, prepared_ref or collection receipt. Use job_id or event_id; if both are supplied they must resolve to the same Job."
+          "description": "Exact Job ID returned by job_start or research context; not a node_id, request_file, prepared_ref or collection receipt."
         },
         "event_id": {
           "type": "string",
           "minLength": 1,
           "maxLength": 256,
-          "description": "Exact existing Job monitor event ID from research context. Alternative selector for its Job; do not invent an event ID or pass a research record reference."
+          "description": "Exact existing Job monitor event ID from research context."
         },
         "root": {
           "type": "string"
@@ -1028,13 +1028,13 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 256,
-          "description": "Exact Job ID returned by job_start or research context; not a node_id, request_file, prepared_ref or collection receipt. Use job_id or event_id; if both are supplied they must resolve to the same Job."
+          "description": "Exact Job ID returned by job_start or research context; not a node_id, request_file, prepared_ref or collection receipt."
         },
         "event_id": {
           "type": "string",
           "minLength": 1,
           "maxLength": 256,
-          "description": "Exact existing Job monitor event ID from research context. Alternative selector for its Job; do not invent an event ID or pass a research record reference."
+          "description": "Exact existing Job monitor event ID from research context."
         },
         "root": {
           "type": "string"
@@ -1064,13 +1064,13 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 4096,
-          "description": "Existing file inside the current workspace, as an absolute or workspace-relative path. Imports its current bytes into a fixed Artifact; use the returned artifact_id in research_result. Read an existing workspace file; this does not grant permission to edit the source or write directly into artifact storage."
+          "description": "Existing workspace file path (absolute or workspace-relative)."
         },
         "job_id": {
           "type": "string",
           "minLength": 1,
           "maxLength": 256,
-          "description": "Optional actual producing Job. The path must be its declared output or stdout/stderr log inside its own Job directory. Prefer job_collect for scientific outputs; do not assign an unrelated Job to a file."
+          "description": "Optional actual producing Job."
         },
         "media_type": {
           "type": "string",
@@ -1093,7 +1093,7 @@
         "content": {
           "type": "string",
           "maxLength": 4000000,
-          "description": "Actual UTF-8 text to store, not a filesystem path. Use artifact_register to import existing files and job_collect to preserve raw calculation outputs."
+          "description": "Actual UTF-8 text to store, not a filesystem path."
         },
         "name": {
           "type": "string",
@@ -1125,13 +1125,13 @@
         "offset": {
           "type": "integer",
           "minimum": 0,
-          "description": "Starting byte offset (default 0). For the next page, use next_offset from the prior response; null means the end."
+          "description": "Starting byte offset (default 0)."
         },
         "limit": {
           "type": "integer",
           "minimum": 1,
           "maximum": 1000000,
-          "description": "Maximum bytes to read (default 16000, maximum 1000000). The selected bytes are decoded as UTF-8 with replacement for invalid sequences."
+          "description": "Maximum bytes to read (default 16000, maximum 1000000)."
         },
         "root": {
           "type": "string"
@@ -1166,7 +1166,7 @@
           "minItems": 1,
           "uniqueItems": true,
           "maxItems": 32,
-          "description": "Actual user submission IDs from this conversation, represented as decimal strings. These are not research user_* message references or task IDs."
+          "description": "Actual user submission IDs from this conversation, represented as decimal strings."
         },
         "criteria": {
           "type": "array",
@@ -1192,7 +1192,7 @@
             "additionalProperties": false
           },
           "maxItems": 32,
-          "description": "Concrete delivery criteria with distinct stable IDs. Completion must provide fixed Result/Artifact evidence for every criterion. Preserve the user-requested deliverables. Do not replace unfinished calculations or validation with an unsolicited alternative to explain limitations."
+          "description": "Delivery criteria with distinct stable IDs."
         },
         "next_action": {
           "type": "string",
@@ -1203,7 +1203,7 @@
         },
         "execution_target": {
           "$ref": "shared.json#/definitions/execution_target",
-          "description": "Bind a calculation destination only when computation is part of the current request. Omit execution fields for ordinary research tasks; they remain unbound until bind_execution or set_execution_plan."
+          "description": "Bind a calculation destination only when computation is part of the current request."
         },
         "execution_intent": {
           "type": "object",
@@ -1249,7 +1249,7 @@
         "field": {
           "type": "string",
           "minLength": 1,
-          "description": "Optional top-level task field to read as paginated JSON text, including fields listed in read_more. Omit for current task facts."
+          "description": "Optional top-level task field to read as paginated JSON text, including fields listed in read_more."
         },
         "offset": {
           "type": "integer",
@@ -1276,7 +1276,7 @@
         "expected_revision": {
           "type": "integer",
           "minimum": 1,
-          "description": "Current task revision returned by task_read, task_begin or task_update; not a research Node revision. On conflict read the task and reconsider the update."
+          "description": "Current task revision returned by task_read, task_begin or task_update; not a research Node revision."
         },
         "action": {
           "enum": [
@@ -1294,13 +1294,13 @@
             "complete_execution_item",
             "set_execution_limits"
           ],
-          "description": "refine requires source_submission_ids; progress requires evidence_refs; wait requires wait and next_action; block requires reason, block_kind and resume_when; all kinds except missing_user_input also require evidence_refs; propose_completion requires completion; set_research requires research. Send only the fields for the selected action. apply_user_control applies an explicit user pause/resume/cancel instruction with control and source_submission_ids; cancel also requires jobs. correct_execution fixes an incorrect target interpretation using an original task source, execution_intent and reason; it does not authorize a new destination. bind_execution fixes the first calculation destination using the existing task sources; call it before preparation or direct job_start. With no target it resolves the configured default subject to the original user constraints. set_execution_plan also binds an unbound task. select_execution_item activates a specific execution_item_id from the current execution plan before preparation or job_start. complete_execution_item marks an execution_item_id complete using owned evidence_refs (or artifact_ids for artifact_integrity mode). Once bound, destination changes still require refine or correct_execution. set_execution_limits adjusts only numeric limits, including for an existing plan; cite new user source_submission_ids and a reason. Null removes a limit. It preserves placements, Jobs and artifacts."
+          "description": "refine(+source_submission_ids); bind_execution/correct_execution(+execution_target|policy); set_execution_plan(+execution_plan; preserve submitted/completed items verbatim); select_execution_item(+execution_item_id); complete_execution_item(+execution_item_id,evidence_refs|artifact_ids); set_execution_limits(+execution_limits,source_submission_ids,reason); progress(+evidence_refs); set_research(+research); wait(+wait,next_action); block(+block_kind,reason,resume_when,evidence_refs); apply_user_control(+control,source_submission_ids,jobs?); propose_completion(+completion,completion_outcome,stop_basis?)."
         },
         "reason": {
           "type": "string",
           "minLength": 1,
           "maxLength": 2000,
-          "description": "Progress summary, audit explanation or blocker description. Required and nonempty for block. For block: identify the concrete unmet prerequisite or exhausted budget, the change needed to resume, and why no independent authorized work remains. Missing results or an unfinished turn alone are not blockers.",
+          "description": "Concise summary/explanation (required for block, correct_execution, set_execution_limits).",
           "pattern": "\\S"
         },
         "block_kind": {
@@ -1311,7 +1311,7 @@
             "budget_exhausted",
             "scientific_dead_end"
           ],
-          "description": "block only: classify the concrete reason work cannot continue. Use resource_unavailable when an external Agent/runtime dependency such as a model-provider quota prevents continuation; reserve execution_failure for an accepted Job or scientific program that actually failed."
+          "description": "block only: missing_user_input, resource_unavailable, execution_failure, budget_exhausted, or scientific_dead_end."
         },
         "resume_when": {
           "type": "string",
@@ -1363,7 +1363,7 @@
           "minItems": 1,
           "uniqueItems": true,
           "maxItems": 32,
-          "description": "refine or apply_user_control: actual user submission IDs as decimal strings, from runtime_control. For task control, cite the latest actual user instruction consumed by the current run; internal continuations, quotations and historical sources are not new authorization. For refine, a new instruction resolving a blocker reactivates work; a question alone does not. set_execution_limits also requires new user instructions authorizing the adjustment."
+          "description": "Actual user submission IDs as decimal strings from runtime_control."
         },
         "evidence_refs": {
           "type": "array",
@@ -1375,13 +1375,13 @@
           "minItems": 1,
           "uniqueItems": true,
           "maxItems": 64,
-          "description": "progress, block, or complete_execution_item: existing Result/Artifact references or Jobs owned by this task. Node/note/user references can provide context but do not establish new substantive progress. job_result_* collection receipts are not accepted here; cite the Job ID or its collected Artifact references. For block, all kinds except missing_user_input require verified Result, Artifact or owned Job evidence; plans and notes alone are insufficient."
+          "description": "Existing art_*, result_*, or owned job_* references."
         },
         "next_action": {
           "type": "string",
           "minLength": 1,
           "maxLength": 2000,
-          "description": "progress, refine or wait: the next concrete evidence-producing action. Required for wait; state how to inspect and use the awaited Job results. Saved atomically with the wait, replacing the previous action.",
+          "description": "progress, refine or wait: the next concrete evidence-producing action.",
           "pattern": "\\S"
         },
         "wait": {
@@ -1410,7 +1410,7 @@
             "mode"
           ],
           "additionalProperties": false,
-          "description": "wait only: nonempty job_ids must belong to the current task. all waits for every listed Job, any for at least one; an unknown outcome wakes the task for reconciliation, not as scientific success. Use only when no independent work remains. Completed Jobs release this wait without requiring the current model run to end."
+          "description": "wait only: owned job_ids and mode (all|any); pair with next_action."
         },
         "completion": {
           "type": "array",
@@ -1444,7 +1444,7 @@
               "assessment_ref": {
                 "type": "string",
                 "pattern": "^art_[1-9][0-9]*$",
-                "description": "Fixed task-assessment/1 JSON Artifact with current task/workspace/criterion scope, requirements_revision, status, reason, checks and conflicts. See research-workflow completion reference."
+                "description": "Fixed task-assessment/1 JSON Artifact with current task/workspace/criterion scope, requirements_revision, status, reason, checks and conflicts."
               }
             },
             "required": [
@@ -1456,7 +1456,7 @@
             "additionalProperties": false
           },
           "maxItems": 32,
-          "description": "Assess each current criterion exactly once with status, fixed evidence and a scoped task-assessment/1 Artifact. A failure report is evidence of an unmet requirement, not successful validation. The final response must still be delivered."
+          "description": "Assess every current criterion once: criterion_id, status, assessment_ref (task-assessment/1 art_*), evidence_refs (art_*/result_*; check.evidence_refs must be a subset and never assessment_ref)."
         },
         "research": {
           "type": "object",
@@ -1485,7 +1485,7 @@
             "focus_node_ids"
           ],
           "additionalProperties": false,
-          "description": "set_research only: replace both entry_node_ids and focus_node_ids with complete lists of existing Nodes; [] clears a list. Does not start Jobs or provide completion evidence."
+          "description": "set_research only: replace both entry_node_ids and focus_node_ids with complete lists of existing Nodes; [] clears a list."
         },
         "control": {
           "enum": [
@@ -1493,14 +1493,14 @@
             "resume",
             "cancel"
           ],
-          "description": "apply_user_control only: follow the explicit latest actual user instruction in this run. Never choose a stop merely because a search is difficult. Pause/resume changes task scheduling; cancel terminates the task."
+          "description": "apply_user_control only: pause, resume, or cancel per latest user instruction."
         },
         "jobs": {
           "enum": [
             "keep",
             "cancel"
           ],
-          "description": "apply_user_control with control=cancel only: keep existing Jobs or request cancellation of all Jobs owned by this task, according to the user instruction. Cancellation failures remain pending; verify receipts before claiming Jobs stopped."
+          "description": "apply_user_control(cancel) only: keep or cancel owned Jobs."
         },
         "execution_target": {
           "$ref": "shared.json#/definitions/execution_target"
@@ -1535,7 +1535,7 @@
             "full",
             "partial"
           ],
-          "description": "full requires all criteria met; partial retains at least one unmet/undetermined criterion and requires an evidenced stop_basis."
+          "description": "full (all criteria met) or partial (requires stop_basis)."
         },
         "stop_basis": {
           "type": "object",
@@ -1588,7 +1588,7 @@
             "reason"
           ],
           "additionalProperties": false,
-          "description": "Why this round can end partially. user_requested quotes a cited actual user instruction; exhausted budget/search cites fixed evidence. Ordinary progress or a retryable failure is not a stopping basis.",
+          "description": "partial completion only: user_requested (with source_submission_ids/source_text) or budget_exhausted/search_exhausted (with evidence_refs).",
           "allOf": [
             {
               "if": {
@@ -1643,7 +1643,10 @@
                     "properties": {
                       "mode": {
                         "type": "string",
-                        "enum": ["scientific_result", "artifact_integrity"]
+                        "enum": [
+                          "scientific_result",
+                          "artifact_integrity"
+                        ]
                       },
                       "reason": {
                         "type": "string",
@@ -1651,9 +1654,12 @@
                         "pattern": "\\S"
                       }
                     },
-                    "required": ["mode", "reason"],
+                    "required": [
+                      "mode",
+                      "reason"
+                    ],
                     "additionalProperties": false,
-                    "description": "Declare the dependency handoff gate before submitting this item. Omission preserves an existing item's gate or defaults to scientific_result for a new item. scientific_result requires a current Result citing every handoff Artifact; artifact_integrity requires every handoff Artifact as evidence and verifies readable, fixed collected outputs without a scientific claim. Explain why the gate fits this step. Both require a successful collected Job; submitted/completed items cannot change their gate. Task completion criteria and assessments remain mandatory."
+                    "description": "Handoff gate before submitting: scientific_result (Result citing handoff Artifacts) or artifact_integrity (collected handoff Artifacts). Cannot change after submission."
                   },
                   "target": {
                     "$ref": "shared.json#/definitions/execution_target"
@@ -1732,7 +1738,7 @@
         "execution_item_id": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
-          "description": "select_execution_item or complete_execution_item: identifier of the target item in the task's active execution plan."
+          "description": "Target item ID in the active execution_plan."
         },
         "artifact_ids": {
           "type": "array",
@@ -1741,7 +1747,7 @@
             "pattern": "^art_[1-9][0-9]*$"
           },
           "minItems": 1,
-          "description": "complete_execution_item (artifact_integrity acceptance mode): collected Artifact IDs proving the item's required outputs exist and pass integrity checks."
+          "description": "complete_execution_item (artifact_integrity): collected art_* IDs."
         },
         "execution_limits": {
           "$ref": "shared.json#/definitions/execution_limits"
@@ -2419,7 +2425,7 @@
           ],
           "minimum": 1,
           "maximum": 9007199254740991,
-          "description": "Optional task concurrency cap. Omitted/null delegates concurrency to configured entries and schedulers. Unknown/conflicting Jobs retain their slot."
+          "description": "Optional task concurrency cap."
         },
         "max_attempts": {
           "type": [
@@ -2427,7 +2433,7 @@
             "null"
           ],
           "minimum": 1,
-          "description": "Legacy field name for an optional cumulative Job creation cap, including successful Jobs. Omitted/null means no task total cap. This is not a retry limit.",
+          "description": "Legacy field name for an optional cumulative Job creation cap, including successful Jobs.",
           "maximum": 9007199254740991
         },
         "automatic_placement": {
@@ -2440,7 +2446,7 @@
             "null"
           ],
           "minimum": 0,
-          "description": "Optional retries per stable work_id after its initial Job. Zero permits only the initial Job; omitted/null imposes no retry cap. Distinct work does not consume this allowance.",
+          "description": "Optional retries per stable work_id after its initial Job.",
           "maximum": 9007199254740991
         }
       },
@@ -2479,7 +2485,7 @@
               ],
               "minimum": 1,
               "maximum": 9007199254740991,
-              "description": "Optional task concurrency cap. Omitted/null delegates concurrency to configured entries and schedulers. Unknown/conflicting Jobs retain their slot."
+              "description": "Optional task concurrency cap."
             },
             "max_attempts": {
               "type": [
@@ -2487,7 +2493,7 @@
                 "null"
               ],
               "minimum": 1,
-              "description": "Legacy field name for an optional cumulative Job creation cap, including successful Jobs. Omitted/null means no task total cap. This is not a retry limit.",
+              "description": "Legacy field name for an optional cumulative Job creation cap, including successful Jobs.",
               "maximum": 9007199254740991
             },
             "max_retries_per_work": {
@@ -2496,7 +2502,7 @@
                 "null"
               ],
               "minimum": 0,
-              "description": "Optional retries per stable work_id after its initial Job. Zero permits only the initial Job; omitted/null imposes no retry cap. Distinct work does not consume this allowance.",
+              "description": "Optional retries per stable work_id after its initial Job.",
               "maximum": 9007199254740991
             }
           },
@@ -2586,7 +2592,7 @@
           ],
           "minimum": 1,
           "maximum": 9007199254740991,
-          "description": "Optional task concurrency cap. Omitted/null delegates concurrency to configured entries and schedulers. Unknown/conflicting Jobs retain their slot."
+          "description": "Optional task concurrency cap."
         },
         "max_attempts": {
           "type": [
@@ -2594,7 +2600,7 @@
             "null"
           ],
           "minimum": 1,
-          "description": "Legacy field name for an optional cumulative Job creation cap, including successful Jobs. Omitted/null means no task total cap. This is not a retry limit.",
+          "description": "Legacy field name for an optional cumulative Job creation cap, including successful Jobs.",
           "maximum": 9007199254740991
         },
         "max_retries_per_work": {
@@ -2603,7 +2609,7 @@
             "null"
           ],
           "minimum": 0,
-          "description": "Optional retries per stable work_id after its initial Job. Zero permits only the initial Job; omitted/null imposes no retry cap. Distinct work does not consume this allowance.",
+          "description": "Optional retries per stable work_id after its initial Job.",
           "maximum": 9007199254740991
         }
       },

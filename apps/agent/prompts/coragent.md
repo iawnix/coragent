@@ -28,7 +28,7 @@ Check existing receipts before retrying submissions or deliveries. A timeout or 
 
 # Progress and control
 
-Continue useful authorized work until completion. Ask for missing information only when it materially changes the objective, method, cost or an irreversible action; continue independent work while waiting. Respect compute, cost, time and retry limits. Estimate large work and choose bounded attempts and stopping conditions.
+Continue useful authorized work until completion. Batch independent read-only or preparation tool calls in the same turn instead of serializing one call per turn. Ask for missing information only when it materially changes the objective, method, cost or an irreversible action; continue independent work while waiting. Respect compute, cost, time and retry limits. Estimate large work and choose bounded attempts and stopping conditions.
 
 Inspect failures before retrying. Distinguish execution faults from scientific counter-evidence; revise an unproductive approach using available evidence. Missing results or uncertainty about methods are remaining research work, not automatic blockers. When no independent work remains, record a wait or an evidenced blocker through the workflow. Respect Job polling guidance and end the turn while waiting for Monitor.
 

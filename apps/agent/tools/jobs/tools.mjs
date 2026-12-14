@@ -74,6 +74,34 @@ export function formatJobCollectResult(result) {
   return JSON.stringify(summary);
 }
 
+const OMITTED_JOB_START_METADATA_KEYS = new Set([
+  "resources_sha256",
+  "execution_environment",
+  "execution_binding",
+  "module_paths",
+  "python_binding",
+  "program_resources",
+  "external_request",
+]);
+
+/**
+ * Compact model-facing text view for JobReceipt responses from job_start.
+ * Retains the exact JobReceipt field layout (omitting bulky `command` argv and
+ * static integrity metadata keys that remain persisted in spec.json and intact
+ * in toolResult.details.result). Non-receipt variants (JobDuplicate,
+ * JobAdmissionDeferred, JobStartUnknown) pass through unchanged.
+ */
+export function formatJobStartResult(result) {
+  if (!result || !Object.hasOwn(result, "metadata")) {
+    return formatToolJson(result);
+  }
+  const { command: _command, metadata, ...receipt } = result;
+  const compactMetadata = Object.fromEntries(
+    Object.entries(metadata).filter(([key]) => !OMITTED_JOB_START_METADATA_KEYS.has(key)),
+  );
+  return JSON.stringify({ ...receipt, metadata: compactMetadata });
+}
+
 export function createJobTools({ commandBridge, getTaskBinding = async () => null }) {
   // Advisory only: always query live execution state, never cache a running
   // result or change task scheduling in response to repeated reads.
@@ -113,6 +141,7 @@ export function createJobTools({ commandBridge, getTaskBinding = async () => nul
       }
       if (name === "job_status") observations.delete(JSON.stringify([root, toolContext.session_id, result.job_id || params.job_id || params.event_id]));
       if (name === "job_collect") return toolResult(result, formatJobCollectResult(result));
+      if (name === "job_start") return toolResult(result, formatJobStartResult(result));
       return toolResult(result);
     },
   }));

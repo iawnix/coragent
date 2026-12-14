@@ -58,6 +58,17 @@ const controlMatches = (anchor, view, state, messages = view?.messages) => ancho
   && anchor.control_digest === hash(controlMessage(state, readingAdvisory(messagesForAdvisory(messages, anchor))));
 const controlVisible = (anchor, messages = []) => anchor && messages.some(message => isControlMessage(anchor, message));
 
+/** True when the latest research context anchor is still a direct pi.context entry
+ * (not carried solely across a compaction summary). */
+function hasDirectContextAnchor(entries = []) {
+  let direct = false;
+  for (const entry of entries) {
+    if (entry.kind === "pi.context" && entry.data?.key === KEY) direct = true;
+    else if (entry.kind === "pi.compaction") direct = false;
+  }
+  return direct;
+}
+
 /** Only runtime-owned entry metadata establishes coverage. Message text and model
  * summaries cannot forge a scope, input identity, or a research read receipt. */
 export function contextAnchor(entries) {
@@ -176,16 +187,23 @@ export function createContextManager({ bridge, coordinator, sessionId, estimateC
         throw new Error("invalid_job_events: research context requires authenticated event references");
       }
       const inputKey = hash(input_ids);
+      const directAnchor = hasDirectContextAnchor(view.entries);
       // A failed local read is retried on a new admitted input, not on every tool turn.
       if (previous?.scope_id === scopeId && previous.availability === "unavailable" && previous.input_key === inputKey) return;
+      // Within the same admitted input run (same input_ids and unchanged scope),
+      // the tool results that mutated workspace state are already at the tail of
+      // the visible transcript; avoid re-appending a full 6KB brief on every tool turn.
+      if (input_ids.length > 0 && directAnchor && previous?.scope_id === scopeId
+        && previous.availability === "available" && previous.input_key === inputKey) return;
       const boundary = view.entries.at(-1)?.id ?? null;
       const memoKey = `${KEY}:${hash({ scopeId, boundary, input_ids, eventIds })}`;
       const pinned = await api.memo(memoKey, context);
       if (pinned) return pinned.prepared ?? undefined;
       let brief;
       try {
-        // Local deterministic read: every generation checks scoped facts, regardless
-        // of who submitted its input. A repeated fact version adds no history entry.
+        // Local deterministic read: checks scoped facts on new inputs, scope changes,
+        // or post-compaction boundaries, regardless of who submitted the input.
+        // A repeated fact version adds no history entry.
         brief = await projection(task, scope, eventIds);
       } catch (error) {
         brief = { schema_version: "research-brief/1", brief_id: null, state_digest: null, brief_digest: null,

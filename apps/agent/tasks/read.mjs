@@ -41,6 +41,42 @@ export function readTask(task, { field, offset = 0, limit = 8000, expected_diges
     if (bytes(view) <= MAX_BYTES - 1000) break;
     omit(key);
   }
-  view.read_guidance = "read_more lists omitted fields, not missing requirements. Use task_read with field, offset and expected_digest to retrieve needed details. Read omitted requirements before changing scope or assessing completion; audit and progress identities do not need routine rereading. Reuse this revision within a stable analysis step; refresh on task changes or revision conflicts, not before each file page.";
+  view.read_guidance = "Use task_read(field, offset, expected_digest) to inspect omitted fields in read_more; reuse this revision during stable analysis.";
   return view;
+}
+
+/** Canonical subset of UserTask fields for task_update model text. Uses exact
+ * UserTask field names and shapes (never inventing alternate DTO keys). Full
+ * task remains in durable storage, task_read, Monitor, and details.result. */
+function compactTaskFields(task, action) {
+  return {
+    user_task_id: task.user_task_id,
+    revision: task.revision,
+    state: task.state,
+    ...(task.requirements_revision !== undefined ? { requirements_revision: task.requirements_revision } : {}),
+    ...(task.execution_target ? { execution_target: task.execution_target } : {}),
+    ...(task.execution_selection && ["bind_execution", "correct_execution", "set_execution_plan"].includes(action)
+      ? { execution_selection: task.execution_selection } : {}),
+    ...(task.execution_policy && action === "set_execution_limits"
+      ? { execution_policy: task.execution_policy } : {}),
+    ...(task.active_execution_item !== undefined ? { active_execution_item: task.active_execution_item } : {}),
+    ...(task.next_action ? { next_action: task.next_action } : {}),
+    ...(task.wait ? { wait: task.wait } : {}),
+    ...(task.reason ? { reason: task.reason } : {}),
+    ...(task.block_details ? { block_details: task.block_details } : {}),
+    ...(task.completion_outcome ? { completion_outcome: task.completion_outcome } : {}),
+    ...(task.research?.entry_node_ids?.length || task.research?.focus_node_ids?.length ? { research: task.research } : {}),
+  };
+}
+
+export function formatTaskMutationResult(result, action) {
+  if (!result) return JSON.stringify(result ?? null);
+  if (action === "apply_user_control") {
+    return JSON.stringify({
+      task: compactTaskFields(result.task, action),
+      jobs_policy: result.jobs_policy,
+      ...(result.job_cancellations ? { job_cancellations: result.job_cancellations } : {}),
+    });
+  }
+  return JSON.stringify(compactTaskFields(result, action));
 }

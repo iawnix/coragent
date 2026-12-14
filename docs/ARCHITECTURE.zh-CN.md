@@ -62,7 +62,7 @@ uses / cites 必须来自确证材料输入或明确结果引用。文件名相�
 
 上下文预算先保留原始要求与认证触发原因，再按事件归属、明确焦点、待处理执行事实和研究关系选择 Node，并补充必要的结果及直接依赖。省略内容提供读取/检索入口，不视为完成。普通用户文本不能冒充 Monitor 元数据。
 
-Research Context 是 Agent Runtime 内部的上下文准备模块。每个 generation 边界通过 `research_read view=brief` 读取本地确定性概览，比较当前范围和相关事实指纹；首次进入、范围变化或事实变化才追加 pi.context，并与请求截止位置原子提交。无关研究变化和重复事件不重复注入。输入来自哪个组件不决定刷新。读取和无变化判断通过 memo 固定，失败在新输入边界重试。
+Research Context 是 Agent Runtime 内部的上下文准备模块。在新输入到达、范围变化或压缩边界通过 `research_read view=brief` 读取本地确定性概览，比较当前范围和相关事实指纹；首次进入、范围变化或事实变化才追加 pi.context，并与请求截止位置原子提交。在同一已接纳输入 run 内（`input_ids` 与范围均未变化，且上一条 `pi.context` 仍直接可见未压缩），跳过每轮工具调用后的重复概览注入，因为刚刚修改状态的工具结果已位于可见对话尾部。无关研究变化和重复事件不重复注入。输入来自哪个组件不决定刷新。读取和无变化判断通过 memo 固定，失败在新输入边界重试。
 
 Research Brief（research-brief/1）整理范围内事实、近期研究 note、计数、矛盾、未知项、限制和原始引用，指纹包含因大小限制而省略的相关候选记录与 note，不以全局 journal 序号判定变化。通常以 2,000 tokens 为目标，出现矛盾可扩至 4,000。确定性 Brief 优先提供已选当前判断，将结论、限制和引用作为完整单元保留；放不下时明确标记未读并提供准确读取入口，不再使用第二个模型综合残缺投影。最近一次明确选定判断之后的新证据要求复核，不自动判定旧判断无效。派生阅读视图不发布 Result、不选定综合判断、不授予写权限，也不证明科学有效性。完整证据通过 research_read、job_status 等工具读取。详见[研究上下文](RESEARCH_CONTEXT.zh-CN.md)。
 
@@ -105,7 +105,7 @@ Result 引用每个交接 Artifact；`artifact_integrity` 用于格式转换等�
 本次不扩展仅支持 Job 的等待、阻塞任务恢复及未结束 Job 的处置；这些是后续需明确的政策边界。
 回退版本不会将产物完整性交接转换为科学验证；使用新方式的会话需要兼容 Worker，应保留本版本完成已有工作。
 
-请求阶段的任务事实与研究内容共用预算；有界浏览投影仍将省略详情指向 `task_read`。用户任务跨越多个 Pi run 和计算 Job。`task_begin`、`task_read`、`task_update` 保存已授权目标、用户提交来源、交付条件、下一步、执行计划、进展证据和具体等待/阻塞；科学假设和计划属于 Node，Task 不另存初始科学计划。现有工具向任务跟踪提供已发布证据和 Job 里程碑，下一步、等待和控制仍由 Agent 按需明确变更。普通问答不自动建立任务；每个 session 最多一个非终态用户任务。任务控制状态只存在 Pi durable 文档中，Host 不另存任务状态机或控制回执。
+请求阶段的任务事实与研究内容共用预算；有界浏览投影仍将省略详情指向 `task_read`。写工具（`task_update`、`job_start`、`job_collect`、`research_create`、`research_update`、`research_result`）向模型返回与正式协议同构的紧凑字段子集文本，完整结构化回执保留在 `details.result` 与持久存储中（可通过 `task_read`、`job_status`、`research_read` 完整读取）。用户任务跨越多个 Pi run 和计算 Job。`task_begin`、`task_read`、`task_update` 保存已授权目标、用户提交来源、交付条件、下一步、执行计划、进展证据和具体等待/阻塞；科学假设和计划属于 Node，Task 不另存初始科学计划。现有工具向任务跟踪提供已发布证据和 Job 里程碑，下一步、等待和控制仍由 Agent 按需明确变更。普通问答不自动建立任务；每个 session 最多一个非终态用户任务。任务控制状态只存在 Pi durable 文档中，Host 不另存任务状态机或控制回执。
 
 Workspace、Research Memory、Task 与上下文管理保留完整研究核心的内聚。普通 Task 的计算目标、
 选择与策略初始均为 null，不解析平台。实际需要计算时，task_update action=bind_execution 与明确

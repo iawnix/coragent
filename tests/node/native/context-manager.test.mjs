@@ -627,3 +627,46 @@ test('a background summary never overwrites a newer scope or duplicates an admit
   const all=await fixture.conversation.entries({},100,undefined,context);
   assert.equal(all.items.filter(e=>e.kind==='pi.context'&&e.data.key==='coragent.research-context/2').length,2);
 });
+
+test('mid-run tool turns do not duplicate research_context while new inputs and new compaction heads refresh', async () => {
+  let version = 1, reads = 0;
+  const manager = fixtureManager({
+    bridge: { async execute_command() { reads++; return { ...snapshot(), state_digest: `sha256:v${version}` }; } },
+  });
+  const task = fullTask();
+  const state = { task, input_ids: [10], actual_user_submission_ids: ['10'], automatic_continuation_enabled: true };
+  const ctrl1 = await manager.prepareControl({ head: null, entries: [], messages: [] }, memoApi(), context, state);
+  assert.ok(ctrl1);
+  const rctx1 = await manager.prepare({ head: null, entries: [], messages: [] }, memoApi(), context, { task, input_ids: [10] });
+  assert.ok(rctx1);
+  assert.equal(reads, 1);
+
+  // Within the same compaction head (head=null) and same input_ids=[10]:
+  // neither runtime_control nor research_context is re-injected mid-run.
+  version = 2;
+  const toolEntry = { id: 9, kind: 'pi.tool', model: [{ role: 'toolResult', toolName: 'job_start', content: [{ type: 'text', text: '{}' }] }] };
+  const midView = {
+    head: null,
+    entries: [committed(rctx1, 2), committed(ctrl1, 3), toolEntry],
+    messages: [...rctx1.messages, ...ctrl1.messages, ...toolEntry.model],
+  };
+  assert.equal(await manager.prepareControl(midView, memoApi(), context, state), undefined);
+  assert.equal(await manager.prepare(midView, memoApi(), context, { task, input_ids: [10] }), undefined);
+  assert.equal(reads, 1, 'mid-run skip avoids redundant research_read brief call too');
+
+  // New submission (e.g., Monitor wakeup input_ids=[11]) refreshes research_context when state_digest changed.
+  const rctx2 = await manager.prepare(midView, memoApi(), context, { task, input_ids: [11] });
+  assert.ok(rctx2);
+  assert.equal(reads, 2);
+  assert.equal(rctx2.data.refresh_reason, 'facts_changed');
+  assert.equal(decode(rctx2.messages[0]).task.sources[0].text, task.sources[0].text);
+
+  // A new compaction head still injects a fresh runtime_control even if ctrl1 stayed in the kept tail.
+  const compactedHead = { id: 12, kind: 'pi.compaction', data: { metadata: [] } };
+  const compactedView = {
+    head: compactedHead,
+    entries: [compactedHead, committed(ctrl1, 3)],
+    messages: [{ role: 'user', content: 'Summary', timestamp: 0 }, ...ctrl1.messages],
+  };
+  assert.ok(await manager.prepareControl(compactedView, memoApi(), context, state));
+});

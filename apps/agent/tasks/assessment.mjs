@@ -27,9 +27,19 @@ export async function verifyAssessment(kernel, task, item, verifyEvidence, ctx) 
   for (const check of assessment.checks) {
     requireAssessment(check && statuses.has(check.status) && typeof check.reason === "string" && check.reason.trim()
       && ["programmatic", "reasoned"].includes(check.method), "Each check needs status, method and reason");
-    requireAssessment(Array.isArray(check.evidence_refs) && check.evidence_refs.length > 0
-      && check.evidence_refs.every(ref => typeof ref === "string" && /^(art|result)_[1-9][0-9]*$/.test(ref)
-        && item.evidence_refs?.includes(ref) && ref !== item.assessment_ref), "Check evidence must be listed fixed Results/Artifacts, not the assessment itself");
+    requireAssessment(Array.isArray(check.evidence_refs) && check.evidence_refs.length > 0,
+      `Check evidence must be listed fixed Results/Artifacts, not the assessment itself (criterion ${item.criterion_id}: check.evidence_refs is empty)`);
+    for (const ref of check.evidence_refs) {
+      if (typeof ref !== "string" || !/^(art|result)_[1-9][0-9]*$/.test(ref)) {
+        requireAssessment(false, `Check evidence must be listed fixed Results/Artifacts, not the assessment itself (invalid ref ${JSON.stringify(ref)}; use art_<n> or result_<n>)`);
+      }
+      if (ref === item.assessment_ref) {
+        requireAssessment(false, `Check evidence must be listed fixed Results/Artifacts, not the assessment itself (${ref} is assessment_ref for criterion ${item.criterion_id})`);
+      }
+      if (!item.evidence_refs?.includes(ref)) {
+        requireAssessment(false, `Check evidence must be listed fixed Results/Artifacts, not the assessment itself (${ref} is missing from completion[].evidence_refs for criterion ${item.criterion_id})`);
+      }
+    }
   }
   const aggregate = assessment.conflicts.length ? "undetermined"
     : assessment.checks.some(c => c.status === "unmet") ? "unmet"

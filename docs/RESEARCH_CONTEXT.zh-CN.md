@@ -47,7 +47,7 @@ Brief 分别提供当前问题、显式 assessment、近期过程 notes 和待�
 `part_of`、`requires`、`alternative_to` 以及选定结论的引用关系。未绑定范围时最多选择
 本会话创建的节点中最近活动的一个节点。完整证据仍通过 research_read、research_search 和 job_status 获取。
 
-每次 generation 准备时，运行本地确定性读取，并比较范围和相关事实的指纹。
+每次新输入到达、范围变化或压缩边界的 generation 准备时，运行本地确定性读取，并比较范围和相关事实的指纹。
 入口是 `apps/agent/runtime/setup.mjs` 的 `prepareContext` hook；已认证的输入事件引用
 也会在没有顶层 Task 时传入选择器。筛选和摘取由 Python 完成，不调用模型决定读哪些记录。
 范围包括任务身份、要求版本、入口、焦点、要求来源和等待 Job；事实包括候选节点与结果、
@@ -56,6 +56,9 @@ note 的内容指纹。不会为了计算版本而加载全部历史 note 正文
 追加范围内普通 note 即使不改变 Node revision，也会刷新概览；无关 Node 的 note 不改变
 显式范围的版本。受显示预算省略的候选记录同样参与版本判断。
 首次进入、范围变化或相关事实变化才追加新的 pi.context，相同事实不重复注入。
+在同一已接纳输入 run 内（`input_ids` 与范围均未变化，且上一条 `pi.context` 仍直接可见未压缩），
+由于刚刚修改状态的工具结果本身已位于当前可见对话尾部，运行时不再在每轮工具调用后重复注入整份
+研究概览；一旦出现新输入（用户输入、Job 唤醒、任务续接）、范围变化或压缩边界，仍按事实指纹刷新。
 输入来自用户、Job Manager 或 Task Controller 不影响这个判断。
 
 自动注入的模型背景不包含 `brief_id`、`state_digest`、`brief_digest` 或 `read_basis`。

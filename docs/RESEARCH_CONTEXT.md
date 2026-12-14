@@ -65,19 +65,26 @@ Task entries. It includes direct `part_of`, `requires`, `alternative_to`, and
 selected-assessment citation relations. An unbound session receives at most one
 recent Node created by that session as a navigation hint.
 
-`GenerationTask.prepareContext` performs a local deterministic read for each
-generation. Python selects facts without asking a model what to retrieve. The
-scope includes task identity, requirements revision, entries, focus, user sources,
-and waited Jobs. The state digest includes scoped Nodes, Results, relations,
-diagnostics, Job observations, all scoped ordinary-note identities and sequences,
-and the content digests of their three most recent notes. Older note bodies are
-not loaded merely to compute this digest.
+`GenerationTask.prepareContext` performs a local deterministic read on each new
+admitted input, scope change, or post-compaction check. Python selects facts
+without asking a model what to retrieve. The scope includes task identity,
+requirements revision, entries, focus, user sources, and waited Jobs. The state
+digest includes scoped Nodes, Results, relations, diagnostics, Job observations,
+all scoped ordinary-note identities and sequences, and the content digests of
+their three most recent notes. Older note bodies are not loaded merely to
+compute this digest.
 
 Appending an ordinary note in the selected scope refreshes the Brief even when
 the Node revision does not change. Notes on unrelated Nodes do not change an
 explicitly scoped digest. Scoped candidates omitted by the display budget still
 participate in refresh decisions. The next generation appends new `pi.context`
 only when scope or relevant facts change; identical facts are not reinjected.
+Within the same admitted input run (`input_ids` unchanged), if the prior
+`pi.context` is still directly visible (uncompacted) and the scope has not
+changed, the runtime skips redundant mid-run Brief reinjection because the tool
+results that mutated state are already at the tail of the visible transcript;
+new inputs (user messages, Job wakeups, continuations), scope changes, or
+post-compaction boundaries still check and refresh when facts change.
 
 Automatically injected model background omits `brief_id`, `state_digest`,
 `brief_digest`, and `read_basis`. Brief identity and version fingerprints remain

@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { TOOL_CONTRACTS, formatToolJson, toolResult } from "../../../apps/agent/tools/shared.mjs";
 import { wrapToolForHarness } from "../../../apps/agent/tools/envelope.mjs";
-import { formatJobCollectResult } from "../../../apps/agent/tools/jobs/tools.mjs";
+import { formatJobCollectResult, formatJobStartResult } from "../../../apps/agent/tools/jobs/tools.mjs";
+import { formatTaskMutationResult } from "../../../apps/agent/tasks/read.mjs";
+import { createResearchTools } from "../../../apps/agent/tools/research/tools.mjs";
 import { contextPolicy } from "../../../apps/agent/context/manager.mjs";
 
 test("formatToolJson keeps small payloads readable and compacts large payloads", () => {
@@ -104,4 +106,106 @@ test("contextPolicy tightens keepRecentTokens on low budgets while preserving st
   const normal = contextPolicy({}, "60000");
   assert.equal(normal.compaction.maxInputTokens, 60000);
   assert.equal(normal.compaction.keepRecentTokens, 20000);
+});
+
+test("formatTaskMutationResult and formatJobStartResult retain canonical field shapes while stripping bulky metadata", () => {
+  const bigTask = {
+    user_task_id: "task_1",
+    revision: 5,
+    state: "active",
+    requirements_revision: 1,
+    next_action: "Run TS opt",
+    execution_target: { platform: "Com30", scheduler_entry: "qrun" },
+    execution_selection: { target: { platform: "Com30", scheduler_entry: "qrun" }, executor: "qrun", selection_mode: "explicit" },
+    execution_plan: { revision: 2, items: Array.from({ length: 10 }, (_, i) => ({ id: `it_${i}`, title: "x".repeat(400), completion: i < 3 ? {} : null })) },
+    sources: [{ submission_id: "1", text: "y".repeat(2000) }],
+    audit: Array.from({ length: 30 }, (_, i) => ({ action: "progress", reason: "z".repeat(200), revision: i })),
+  };
+  const compactTaskText = formatTaskMutationResult(bigTask, "select_execution_item");
+  assert.ok(compactTaskText.length < 500, `expected compact task receipt, got ${compactTaskText.length}`);
+  const parsedTask = JSON.parse(compactTaskText);
+  assert.equal(parsedTask.user_task_id, "task_1");
+  assert.equal(parsedTask.revision, 5);
+  assert.equal(parsedTask.execution_plan, undefined);
+  assert.equal(parsedTask.audit, undefined);
+  assert.equal(parsedTask.sources, undefined);
+  assert.equal(parsedTask.action, undefined);
+
+  // apply_user_control preserves { task, jobs_policy } canonical shape without leaking audit[]
+  const wrappedText = formatTaskMutationResult({ task: { ...bigTask, state: "paused" }, jobs_policy: "keep" }, "apply_user_control");
+  const parsedWrapped = JSON.parse(wrappedText);
+  assert.equal(parsedWrapped.task.state, "paused");
+  assert.equal(parsedWrapped.jobs_policy, "keep");
+  assert.equal(parsedWrapped.task.audit, undefined);
+
+  const bigJob = {
+    job_id: "job_7",
+    platform: "Com30/qrun",
+    prepared_ref: "prepared_7",
+    cwd: "/ws/runs/jobs/job_7",
+    submitted_at: "2026-12-13T00:00:00Z",
+    pid: null,
+    workspace_id: "ws_1",
+    command: ["/bin/bash", "-c", "x".repeat(4000)],
+    metadata: {
+      work_id: "ts_opt_1",
+      scheduler_id: "42",
+      resources_sha256: Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`file_${i}`, "a".repeat(64)])),
+      execution_environment: { PATH: "p".repeat(1500) },
+      execution_binding: { bin: "b".repeat(1000) },
+    },
+  };
+  const compactJobText = formatJobStartResult(bigJob);
+  assert.ok(compactJobText.length < 500, `expected compact job_start receipt, got ${compactJobText.length}`);
+  const parsedJob = JSON.parse(compactJobText);
+  assert.equal(parsedJob.job_id, "job_7");
+  assert.equal(parsedJob.metadata.scheduler_id, "42");
+  assert.equal(parsedJob.metadata.work_id, "ts_opt_1");
+  assert.equal(parsedJob.metadata.resources_sha256, undefined);
+  assert.equal(parsedJob.metadata.execution_environment, undefined);
+  assert.equal(parsedJob.command, undefined);
+
+  // JobAdmissionDeferred and JobDuplicate (non-receipt variants) pass through intact
+  const deferred = {
+    accepted: false,
+    code: "execution_task_capacity_reached",
+    scope: "task",
+    used: 4,
+    limit: 4,
+    job_ids: ["job_1", "job_2", "job_3", "job_4"],
+    retryable: true,
+    recovery: "Wait for an active Job to finish.",
+  };
+  assert.deepEqual(JSON.parse(formatJobStartResult(deferred)), deferred);
+
+  const duplicate = {
+    accepted: false,
+    code: "duplicate_execution",
+    job_id: "job_1",
+    execution_fingerprint: "sha256:abc",
+    recovery: "Inspect job_1 or pass repeat.",
+  };
+  assert.deepEqual(JSON.parse(formatJobStartResult(duplicate)), duplicate);
+});
+
+test("research write tools omit bulky workspace relations from model text while preserving details.result", async () => {
+  const raw = {
+    accepted: true,
+    ref: "rec_5",
+    read_basis: "read_" + "a".repeat(64),
+    node: { id: "node_1", revision: 2, status: "open" },
+    relations: Array.from({ length: 40 }, (_, i) => ({ id: `link_${i}`, source: "node_1", target: `node_${i + 2}`, kind: "part_of" })),
+  };
+  const tools = createResearchTools({
+    commandBridge: { async execute_command(cmd) { return cmd === "research_observe" ? { ok: true } : raw; } },
+  });
+  const updateTool = tools.find(t => t.name === "research_update");
+  const out = await updateTool.execute(
+    { node_id: "node_1", note: "Observed convergence" },
+    { callId: "c1", coragent: { workspace_root: "/tmp/ws", session_id: "s1", operation_id: "op1", principal: "root_agent" } },
+  );
+  const textParsed = JSON.parse(out.content[0].text);
+  assert.equal(textParsed.relations, undefined);
+  assert.equal(textParsed.relations_omitted, 40);
+  assert.equal(out.details.result.relations.length, 40);
 });
