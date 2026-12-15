@@ -8,7 +8,7 @@ If the recipe id is unknown, `executors --list --skill <name>` or `--list --back
 
 Preserve the prepared request_id when recovering the same submission. A lost tool response does not authorize a new ID; intentional recalculation uses a new request.
 
-For XYZ calculations use `chemical.cf22d`, `chemical.xtb` or `chemical.gaussian`, version `1`, with `--input geometry=<file>`. For explicit Gaussian input use `chemical.gaussian-input`, version `1`, with `--input input=<file>`.
+For XYZ calculations use `chemical.pyscf`, `chemical.cf22d`, `chemical.xtb` or `chemical.gaussian`, version `1`, with `--input geometry=<file>`. For explicit Gaussian input use `chemical.gaussian-input`, version `1`, with `--input input=<file>`.
 Use `--dependency /absolute/source.chk=previous.chk` for each input checkpoint or
 included file; the destination must match the relative reference in the `.gjf`.
 Use `--collect results/ts.chk` to require a reusable checkpoint in the collected results.

@@ -2786,7 +2786,7 @@ def main(argv=None):
                     print(service_command(root, 'show' if args.operation == 'status' else args.operation, record['unit']))
         elif args.action == 'unit':
             if json.loads((root / 'config.json').read_text()).get('runtime') == 'portable':
-                raise ValueError('portable Qrun uses user cron; manage it with the service command')
+                raise ValueError('portable Qrun does not use a systemd unit; manage it with the service command')
             print(unit_text(root, Path(__file__).resolve()), end='')
         elif args.action == 'serve':
             serve(args.state_dir)

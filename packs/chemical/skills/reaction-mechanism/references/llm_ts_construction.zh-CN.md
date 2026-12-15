@@ -35,7 +35,7 @@
   - `kabsch_align(mobile_coords, anchor_indices, target_points)`：多锚点刚体对齐，将片段同时拟合到 2 个及以上成键目标位点（适用于 Diels–Alder、1,3-偶极环加成、双齿配位和多点氢键 TS），并返回锚点 RMSD。
   - `pyramidalize_center(coords, center_idx, neighbor_indices, apex_direction, out_of_plane_deg, neighbor_groups=None)`：将 SN2 中心碳平面化（`0°`）或将羰基碳略微锥化（`12–20°`），同时刚性带动各取代基。
   - `connected_mobile_group(num_atoms, edges, fixed_idx, mobile_seed_idx)`：按分子键图自动推导非环移动取代基索引，避免手工列原子 ID 时漏原子或误扯断环。
-- 每个脚本生成的候选都必须先经 `structure-prep`（`chemical.geometry-safety@1`，`profile: "ts_candidate"`，显式给出 `reaction_pairs` / `bonded_pairs` / `reference_coordinates`），再交给 `chemical.qst-prepare@1`（作为 QST3 `guess`）、`chemical.scan-xtb@1`（短程受限预松弛）、`chemical.neb-xtb@2`（自定义 `images`）或直接 TS 优化（`chemical.gaussian-input@1` / `chemical.cf22d@1`）。
+- 每个脚本生成的候选都必须先经 `structure-prep`（`chemical.geometry-safety@1`，`profile: "ts_candidate"`，显式给出 `reaction_pairs` / `bonded_pairs` / `reference_coordinates`），再交给 `chemical.qst-prepare@1`（作为 QST3 `guess`）、`chemical.scan-xtb@1`（短程受限预松弛）、`chemical.neb-xtb@2`（自定义 `images`）或直接 TS 优化（`chemical.gaussian-input@1` / `chemical.pyscf@1` / `chemical.cf22d@1`）。
 
 ## 计算前化学自审与视觉空间审查
 

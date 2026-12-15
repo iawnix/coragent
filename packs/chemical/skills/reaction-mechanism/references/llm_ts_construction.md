@@ -35,7 +35,7 @@ Do **not** ask yourself to type raw 3D Cartesian `(x, y, z)` coordinates for a p
   - `kabsch_align(mobile_coords, anchor_indices, target_points)`: rigidly dock a fragment onto 2+ simultaneous forming-bond targets (ideal for Diels–Alder, 1,3-dipolar cycloadditions, bidentate coordination, and multi-point H-bonded TS guesses) and inspect the anchor RMSD.
   - `pyramidalize_center(coords, center_idx, neighbor_indices, apex_direction, out_of_plane_deg, neighbor_groups=None)`: planarize an SN2 carbon (`0°`) or pyramidalize a carbonyl carbon (`12–20°`) while carrying attached substituent groups rigidly.
   - `connected_mobile_group(num_atoms, edges, fixed_idx, mobile_seed_idx)`: derive non-ring mobile substituent indices automatically from the bond graph so scripts do not miss atoms or tear rings.
-- Always run `structure-prep` (`chemical.geometry-safety@1` with `profile: "ts_candidate"` and explicit `reaction_pairs` / `bonded_pairs` / `reference_coordinates`) on every scripted candidate before handing it to `chemical.qst-prepare@1` (as QST3 `guess`), `chemical.scan-xtb@1` (short restrained preoptimization), `chemical.neb-xtb@2` (custom `images`), or direct TS optimization (`chemical.gaussian-input@1` / `chemical.cf22d@1`).
+- Always run `structure-prep` (`chemical.geometry-safety@1` with `profile: "ts_candidate"` and explicit `reaction_pairs` / `bonded_pairs` / `reference_coordinates`) on every scripted candidate before handing it to `chemical.qst-prepare@1` (as QST3 `guess`), `chemical.scan-xtb@1` (short restrained preoptimization), `chemical.neb-xtb@2` (custom `images`), or direct TS optimization (`chemical.gaussian-input@1` / `chemical.pyscf@1` / `chemical.cf22d@1`).
 
 ## Pre-compute self-critique and visual inspection
 

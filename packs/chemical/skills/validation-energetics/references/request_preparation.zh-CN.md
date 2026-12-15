@@ -17,7 +17,7 @@ helper 只封装当前计算，计算顺序由 Agent 决定，数值检查须结
 
 选择方法或准备已指定方法的执行时都使用本 Skill。从列出的路径读取具体方法 Skill。读取安装配置、检查方法可用性属于 Agent 的工作，尚未验证不应自动变成用户输入门槛。
 
-科学 Conda 环境在执行机器上独立准备，再配置到主配置的 `execution.platforms.<platform>.bindings`，需要时由调度入口覆盖。生效绑定的 `python` 优先，否则继承平台/入口共享的 `python`。用 "$CORAGENT_PYTHON" 执行本地准备 helper；远程 runner 使用配置的 Conda prefix，不猜 python3、不用 --python 覆盖。CF22D 使用 `bindings.pyscf.python`，不同时指定 Python command。缺失环境按[环境维护说明](../../../environments/README.zh-CN.md)处理，不在研究回合临时 pip install。
+科学 Conda 环境在执行机器上独立准备，再配置到主配置的 `execution.platforms.<platform>.bindings`，需要时由调度入口覆盖。生效绑定的 `python` 优先，否则继承平台/入口共享的 `python`。用 "$CORAGENT_PYTHON" 执行本地准备 helper；远程 runner 使用配置的 Conda prefix，不猜 python3、不用 --python 覆盖。PySCF / CF22D 使用 `bindings.pyscf.python`，不同时指定 Python command。缺失环境按[环境维护说明](../../../environments/README.zh-CN.md)处理，不在研究回合临时 pip install。
 
 
 任务脚本与准备请求放在研究 Node 返回的 `work_dir` 下。
