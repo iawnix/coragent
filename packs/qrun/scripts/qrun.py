@@ -225,7 +225,10 @@ class Systemd:
             if self.pin_cpus:
                 raise RuntimeError('Qrun with pin_cpus requires cgroup v2 cpu, memory, and cpuset controllers')
             raise RuntimeError('Qrun requires cgroup v2 CPU and memory controllers')
-        result = self.command(['systemctl', '--user', 'show-environment'])
+        try:
+            result = self.command(['systemctl', '--user', 'show-environment'])
+        except FileNotFoundError:
+            raise RuntimeError('user systemd manager unavailable') from None
         if result.returncode:
             raise RuntimeError('user systemd manager unavailable')
 
@@ -816,9 +819,19 @@ def runtime_for(root, config):
     return runtime
 
 
-def select_runtime(value='auto'):
+def _systemd_available(*, pin_cpus=False):
+    runtime = Systemd(Path('/'))
+    runtime.pin_cpus = bool(pin_cpus)
+    try:
+        runtime.probe()
+        return True
+    except (OSError, RuntimeError, subprocess.SubprocessError):
+        return False
+
+
+def select_runtime(value='auto', *, pin_cpus=False):
     if value == 'auto':
-        return 'systemd' if Path('/sys/fs/cgroup/cgroup.controllers').is_file() else 'portable'
+        return 'systemd' if _systemd_available(pin_cpus=pin_cpus) else 'portable'
     if value not in {'systemd', 'portable'}:
         raise ValueError('Qrun runtime must be auto, systemd or portable')
     return value
@@ -1568,7 +1581,7 @@ def initialize(root, cpus, memory_mb, work_roots, *, locked=False, runtime=None,
     root = private_root(root)
     config = {'schema_version': 'qrun-pool/1', 'cpus': cpus, 'memory_mb': memory_mb, 'work_roots': work_roots}
     if runtime is not None:
-        config['runtime'] = select_runtime(runtime)
+        config['runtime'] = select_runtime(runtime, pin_cpus=pin_cpus)
     if gpus:
         config['gpus'] = gpus
         config['gpu_ids'] = list(gpu_ids) if gpu_ids is not None else [str(i) for i in range(gpus)]
@@ -1640,11 +1653,12 @@ def _prune_old_programs(root, current_program):
 def install(root, cpus, memory_mb, work_roots, *, start=True, runtime=None,
             gpus=0, gpu_ids=None, scheduling_policy=None, reserve_after_seconds=0, pin_cpus=False):
     root = private_root(root)
-    mode = select_runtime(runtime) if runtime is not None else 'systemd'
+    mode = select_runtime(runtime, pin_cpus=pin_cpus) if runtime is not None else 'systemd'
     with lock(root / 'daemon.lock', nonblocking=True):
         if start:
             check_service_manager(root, mode, pin_cpus=pin_cpus)
-        record = _install_locked(root, cpus, memory_mb, work_roots, start=False, runtime=runtime,
+        record = _install_locked(root, cpus, memory_mb, work_roots, start=False,
+                                 runtime=mode if runtime is not None else None,
                                  gpus=gpus, gpu_ids=gpu_ids, scheduling_policy=scheduling_policy,
                                  reserve_after_seconds=reserve_after_seconds, pin_cpus=pin_cpus)
     if start:
@@ -1747,7 +1761,8 @@ def upgrade(root, *, start=True):
 def migrate_runtime(root, target_runtime, *, start=True):
     """Switch a drained standalone Qrun pool between portable and systemd."""
     root = private_root(root)
-    target_mode = select_runtime(target_runtime)
+    if target_runtime not in {'auto', 'systemd', 'portable'}:
+        raise ValueError('Qrun runtime must be auto, systemd or portable')
     manifest = root / 'installation.json'
     if not manifest.exists() or not (root / 'config.json').exists():
         raise ValueError('no existing Qrun installation found at ' + str(root))
@@ -1756,6 +1771,7 @@ def migrate_runtime(root, target_runtime, *, start=True):
         raise ValueError('managed Qrun runtime migration must be run after removing or re-provisioning the managed pool')
     config = json.loads((root / 'config.json').read_text())
     validate_pool(config)
+    target_mode = select_runtime(target_runtime, pin_cpus=bool(config.get('pin_cpus', False)))
     current_mode = config.get('runtime', 'systemd')
     if current_mode == target_mode:
         return previous
@@ -1795,14 +1811,15 @@ def service_command(root, *arguments):
 def check_service_manager(root, mode='systemd', *, pin_cpus=False):
     if mode == 'portable':
         Portable(root).probe()
-        result = cron_command(['-l'])
-        if result.returncode and 'no crontab for' not in result.stderr.lower():
-            raise RuntimeError('portable Qrun requires an accessible user crontab')
+        _cron_probe()
         return
     runtime = Systemd(root)
     runtime.pin_cpus = bool(pin_cpus)
     runtime.probe()
-    linger = runtime.command(['loginctl', 'show-user', str(os.getuid()), '--property=Linger', '--value'])
+    try:
+        linger = runtime.command(['loginctl', 'show-user', str(os.getuid()), '--property=Linger', '--value'])
+    except FileNotFoundError:
+        linger = subprocess.CompletedProcess(['loginctl'], 1, '', '')
     if linger.returncode or linger.stdout.strip() != 'yes':
         raise ValueError('enable user lingering before installing Qrun: loginctl enable-linger ' + pwd.getpwuid(os.getuid()).pw_name)
 
@@ -1827,10 +1844,24 @@ def cron_command(arguments, *, content=None):
                           capture_output=True, text=True, timeout=15)
 
 
+def _cron_probe():
+    """Probe user crontab access; treat a missing crontab binary as no-watchdog mode."""
+    try:
+        result = cron_command(['-l'])
+    except FileNotFoundError:
+        return None
+    if result.returncode and 'no crontab for' not in result.stderr.lower():
+        raise RuntimeError('portable Qrun requires an accessible user crontab')
+    return result
+
+
 def portable_enabled(root, enabled=None):
     """Change only this pool's cron lines; retain other user entries."""
     marker = '# coragent-qrun-' + hashlib.sha256(str(root).encode()).hexdigest()[:20]
-    old = cron_command(['-l'])
+    try:
+        old = cron_command(['-l'])
+    except FileNotFoundError:
+        return False
     if old.returncode and 'no crontab for' not in old.stderr.lower():
         raise RuntimeError('cannot read user crontab')
     lines = old.stdout.splitlines() if old.returncode == 0 else []
@@ -2009,11 +2040,14 @@ def maintain(root, request):
             (root / 'maintenance-snapshot.json').unlink(missing_ok=True)
             return {'committed': True}
         previous_config = json.loads((root / 'config.json').read_text()) if old else None
-        mode = select_runtime(request.get('runtime', previous_config.get('runtime', 'systemd') if old else 'auto'))
+        want_pin_cpus = bool(request.get('pin_cpus', (previous_config or {}).get('pin_cpus', False)))
+        mode = select_runtime(
+            request.get('runtime', previous_config.get('runtime', 'systemd') if old else 'auto'),
+            pin_cpus=want_pin_cpus,
+        )
         if old and mode != previous_config.get('runtime', 'systemd'):
             raise ValueError('Qrun runtime cannot change for an existing pool')
         if operation == 'install' and request.get('start'):
-            want_pin_cpus = bool(request.get('pin_cpus', (previous_config or {}).get('pin_cpus', False)))
             check_service_manager(root, mode, pin_cpus=want_pin_cpus)
         registered = bool(old and old.get('registered') and not old.get('removed'))
         active = enabled = False

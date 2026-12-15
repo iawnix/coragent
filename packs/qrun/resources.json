@@ -3,7 +3,7 @@
   "files": {
     "plugin.json": "sha256:d247d4fad860a8baccdf1523390f48638911d70a97a780c4105be9a8a471d0e8",
     "scripts/provider.py": "sha256:06febb196729d8d8f10433a58c6f12de60ae7478fb19aa1c6aa635b687210022",
-    "scripts/qrun.py": "sha256:488cee3c180c9101a3a03317de6be704fa54f8daf3105beafae82dc310af34d8",
+    "scripts/qrun.py": "sha256:cf5af71fed5939fd8136ebc156ff6e92507e24fbe9152e94b1fd94c6bf08f2a3",
     "skills/qrun/SKILL.md": "sha256:a7126b565b7124af2b8b3ec9eaed268761398a0b1f7938fbbcca82c5cac86f49",
     "skills/qrun/SKILL.zh-CN.md": "sha256:2477ae65290a84176fddaee1962541191f18de85d4af7900a07f8d9c8cca819c"
   }

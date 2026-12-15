@@ -86,8 +86,12 @@ Portable is internal to Qrun: the executor remains `qrun`, independently of loca
 or SSH transport. Linux child subreapers, process identity records and durable
 cancellation fences manage Jobs. The detached daemon survives SSH disconnects.
 Installation adds owned user crontab entries for reboot and a once-per-minute
-daemon restart check, preserving unrelated entries. User crontab access and an
-active system cron daemon are required; uninstall removes only this pool's entries.
+daemon restart check when `crontab` is available, preserving unrelated entries;
+uninstall removes only this pool's entries. On minimal containers without a
+`crontab` binary (such as Docker or Colab), portable runs the detached daemon
+without a cron watchdog (`UnitFileState=disabled`). `--runtime auto` probes user
+systemd and required cgroup v2 controllers and falls back to `portable` whenever
+they are unavailable.
 
 Both runtimes provide FIFO admission, CPU/memory reservations, timeouts, cancellation,
 durable results and recovery. Portable assigns distinct CPU affinity sets to concurrent

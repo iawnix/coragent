@@ -272,3 +272,86 @@ def test_query_transport_limit_is_not_replaced_by_a_sqlite_read(tmp_path, monkey
     monkeypatch.setattr(qrun, 'client', fail)
     with pytest.raises(ValueError, match='Qrun response too large'):
         qrun.query(tmp_path, {'action': 'jobs'})
+
+
+def test_select_runtime_auto_falls_back_to_portable_when_user_systemd_unavailable(tmp_path, monkeypatch):
+    def fail_systemctl(self, argv):
+        return subprocess.CompletedProcess(argv, 1, '', 'Failed to connect to bus')
+
+    monkeypatch.setattr(qrun.Systemd, 'command', fail_systemctl)
+    assert qrun.select_runtime('auto') == 'portable'
+
+    def missing_systemctl(self, argv):
+        raise FileNotFoundError(2, 'No such file or directory', argv[0])
+
+    monkeypatch.setattr(qrun.Systemd, 'command', missing_systemctl)
+    assert qrun.select_runtime('auto') == 'portable'
+    if Path('/sys/fs/cgroup/cgroup.controllers').is_file():
+        with pytest.raises(RuntimeError, match='user systemd manager unavailable'):
+            qrun.Systemd(tmp_path).probe()
+
+    def probe_without_cpuset(self):
+        if self.pin_cpus:
+            raise RuntimeError('Qrun with pin_cpus requires cgroup v2 cpu, memory, and cpuset controllers')
+
+    monkeypatch.setattr(qrun.Systemd, 'probe', probe_without_cpuset)
+    assert qrun.select_runtime('auto', pin_cpus=False) == 'systemd'
+    assert qrun.select_runtime('auto', pin_cpus=True) == 'portable'
+
+
+def test_standalone_auto_install_works_without_systemd_or_crontab(tmp_path, monkeypatch):
+    def fail_systemctl(self, argv):
+        return subprocess.CompletedProcess(argv, 1, '', 'Failed to connect to bus')
+
+    def missing_crontab(args, *, content=None):
+        raise FileNotFoundError(2, 'No such file or directory', 'crontab')
+
+    monkeypatch.setattr(qrun.Systemd, 'command', fail_systemctl)
+    monkeypatch.setattr(qrun, 'cron_command', missing_crontab)
+    root, work = tmp_path / 'pool', tmp_path / 'work'
+    try:
+        record = qrun.install(root, 1, 128, [str(work)], runtime='auto', start=True)
+        assert record['runtime'] == 'portable'
+        probe = qrun.client(root, {'schema_version': qrun.PROTOCOL, 'action': 'probe'})
+        assert probe['runtime'] == 'portable' and probe['memory_enforcement'] == 'sampled-rss'
+        assert qrun.service_command(root, 'show', record['unit']) == 'ActiveState=active\nUnitFileState=disabled'
+        qrun.service_command(root, 'stop', record['unit'])
+        assert qrun.service_command(root, 'show', record['unit']) == 'ActiveState=inactive\nUnitFileState=disabled'
+        qrun.service_command(root, 'start', record['unit'])
+        assert qrun.daemon_locked(root)
+    finally:
+        if (root / 'config.json').exists() and qrun.daemon_locked(root):
+            qrun.service_command(root, 'stop')
+
+
+def test_owned_auto_install_and_remove_without_systemd_or_crontab(tmp_path, monkeypatch):
+    def fail_systemctl(self, argv):
+        return subprocess.CompletedProcess(argv, 1, '', 'Failed to connect to bus')
+
+    def missing_crontab(args, *, content=None):
+        raise FileNotFoundError(2, 'No such file or directory', 'crontab')
+
+    monkeypatch.setattr(qrun.Systemd, 'command', fail_systemctl)
+    monkeypatch.setattr(qrun, 'cron_command', missing_crontab)
+    root, work = tmp_path / 'pool', tmp_path / 'work'
+    owner = _plugin_resources.owner(tmp_path / 'app')
+
+    def lifecycle(operation, **fields):
+        return qrun.maintain(root, {'owner': owner, 'operation': operation, **fields})
+
+    try:
+        installed = lifecycle('install', cpus=1, memory_mb=128, work_roots=[str(work)], runtime='auto', start=True)
+        lifecycle('commit')
+        assert installed['runtime'] == 'portable'
+        probe = qrun.client(root, {'schema_version': qrun.PROTOCOL, 'action': 'probe'})
+        assert probe['runtime'] == 'portable' and probe['memory_enforcement'] == 'sampled-rss'
+        updated = lifecycle('install', cpus=1, memory_mb=256, work_roots=[str(work)], runtime='auto', start=True)
+        lifecycle('commit')
+        assert updated['runtime'] == 'portable' and updated['handler'] == installed['handler']
+        removed = lifecycle('remove')
+        assert removed['state_retained'] and not qrun.daemon_locked(root)
+        lifecycle('remove', purge=True)
+        assert not root.exists()
+    finally:
+        if root.exists():
+            lifecycle('remove', cancel_jobs=True, purge=True)

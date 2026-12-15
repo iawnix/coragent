@@ -73,9 +73,11 @@ systemd 方式事先启用 lingering。执行入口的 handler 设置为 apply �
 
 portable 是 Qrun 内部的运行方式，执行器仍为 `qrun`，与 `transport = local/ssh`
 独立。它使用 Linux 子进程收养机制（subreaper）、进程身份记录和取消标记管理作业，
-不要求 systemd 用户服务或可写 cgroup。后台队列脱离 SSH 会话；安装器为当前用户
-添加带归属标记的 crontab 条目：开机启动，以及每分钟检查并启动已退出的队列。
-用户 crontab 和系统 cron 服务必须可用；卸载只移除该资源池的条目。
+不要求 systemd 用户服务或可写 cgroup。后台队列脱离 SSH 会话；当主机存在 `crontab`
+时，安装器为当前用户添加带归属标记的 crontab 条目（开机启动与每分钟保活检查），卸载
+只移除该资源池的条目。在未安装 `crontab` 的极简容器（如 Docker / Colab）中，portable
+会直接运行后台守护进程而不启用 cron 看门狗（`UnitFileState=disabled`）。`--runtime auto`
+会实际探测用户 systemd 与所需 cgroup v2 控制器，不可用时自动回退到 `portable`。
 
 两种运行方式都提供持久化 FIFO、CPU／内存预算、超时、取消、结果记录和队列恢复。
 portable 对并发作业分配不重叠的 CPU 核心集合，子进程继承 CPU affinity；
