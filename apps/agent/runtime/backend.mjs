@@ -219,6 +219,7 @@ export async function createCoRAgentHarnessBackend(options = {}) {
         model: model || options.model, onView: update, onExit: () => restart(binding),
         onHostRequest: (method, params) => {
           if (method === "model_gate/acquire") return modelGate.acquire({ ...params, sessionKey: key });
+          if (method === "model_gate/cancel") return modelGate.cancel({ ...params, sessionKey: key });
           if (method === "model_gate/release") return modelGate.release(params);
           throw error("method_not_found", `Unsupported host request: ${method}`);
         } });

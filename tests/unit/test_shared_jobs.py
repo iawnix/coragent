@@ -244,15 +244,16 @@ def test_shared_config_schema_and_runtime_agree(queue, mode):
 def test_shared_acceptance_retains_failed_or_interrupted_workspace(queue, tmp_path, monkeypatch, interrupted):
     from coragent_packaging.installer import _job_acceptance as acceptance
     from coragent_packaging.installer._job_install import toml_bytes
+    from research_agent.application import environment_check, executors
     config, _ = queue
     target = {**config, 'file_mode':'shared', 'bindings':{'shell':{'command':'/bin/true'}}}
     path = tmp_path / 'job.toml'
     path.write_bytes(toml_bytes({'execution':execution_config('compute', {'compute':target})}))
-    monkeypatch.setattr(acceptance, 'check_environments', lambda _, *, targets: {'compute/main':{}})
+    monkeypatch.setattr(environment_check, 'check_environments', lambda _, *, targets: {'compute/main':{}})
     monkeypatch.setattr(acceptance, 'profiles', lambda _: {'check':{'root':str(tmp_path),
         'checks':[{'backend':'shell','script':'example.py'}]}})
     (tmp_path / 'example.py').write_text('print("acceptance fixture")\n')
-    monkeypatch.setattr(acceptance, 'prepare_script', lambda *args, **kwargs: {})
+    monkeypatch.setattr(executors, 'prepare_script', lambda *args, **kwargs: {})
     def pending(root, request, timeout):
         (root / 'pending-job').write_text('retain for recovery')
         if interrupted:

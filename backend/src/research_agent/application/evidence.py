@@ -63,13 +63,18 @@ def _dispatch(root, request):
             path = candidate.resolve()
             if not path.is_relative_to(root.resolve()): raise ValueError("artifact path escapes workspace")
             try:
-                fd = os.open(candidate, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+                fd = os.open(
+                    candidate,
+                    os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0),
+                )
             except FileNotFoundError as exc:
                 raise FileNotFoundError(f"artifact source missing: {candidate}") from exc
             try:
                 st = os.fstat(fd)
                 if not stat.S_ISREG(st.st_mode):
                     raise ValueError("artifact source must be a regular file")
+                if hasattr(os, "set_blocking"):
+                    os.set_blocking(fd, True)
                 if job_id:
                     job_root = lexical_path(job.cwd)
                     if has_symlink_component(job_root, candidate) or not path.is_relative_to(job_root.resolve()):
@@ -84,26 +89,44 @@ def _dispatch(root, request):
                             allowed.add(log_path)
                     if candidate not in allowed:
                         raise ValueError("artifact_source_mismatch: path is not a declared collected Job output")
+                provenance["source_path"] = str(candidate.relative_to(root))
                 with os.fdopen(fd, "rb") as stream:
                     fd = -1
-                    payload = stream.read()
+                    hasher = hashlib.sha256()
+                    while chunk := stream.read(1024 * 1024):
+                        hasher.update(chunk)
+                    digest_hex = hasher.hexdigest()
+                    expected = params.get("sha256")
+                    if expected and expected.removeprefix("sha256:") != digest_hex:
+                        raise ValueError("artifact digest does not match expected sha256")
+                    from research_agent.research.operational_ids import allocate_id
+                    artifact_id = allocate_id(root, "art", [provenance, digest_hex])
+                    stream.seek(0)
+                    receipt = store.put_stream(
+                        artifact_id,
+                        stream,
+                        media_type=params.get("media_type", "application/octet-stream"),
+                        expected_sha256=f"sha256:{digest_hex}",
+                        source_name=candidate,
+                    )
             finally:
                 if fd >= 0:
                     os.close(fd)
-            provenance["source_path"] = str(candidate.relative_to(root))
+            result = {**receipt.as_dict(), "provenance": provenance}
         else:
             if job_id:
                 raise ValueError("artifact_source_mismatch: agent-created text is not raw Job output")
             value = params.get("content", "")
-            payload = value.encode("utf-8") if isinstance(value,str) else bytes(value)
+            payload = value.encode("utf-8") if isinstance(value, str) else bytes(value)
             provenance["name"] = params.get("name")
-        expected = params.get("sha256")
-        if expected and expected.removeprefix("sha256:") != hashlib.sha256(payload).hexdigest():
-            raise ValueError("artifact digest does not match expected sha256")
-        from research_agent.research.operational_ids import allocate_id
-        artifact_id = allocate_id(root, "art", [provenance, hashlib.sha256(payload).hexdigest()])
-        result = {**store.put_bytes(artifact_id,payload,media_type=params.get("media_type","application/octet-stream")).as_dict(),
-                  "provenance":provenance}
+            digest_hex = hashlib.sha256(payload).hexdigest()
+            expected = params.get("sha256")
+            if expected and expected.removeprefix("sha256:") != digest_hex:
+                raise ValueError("artifact digest does not match expected sha256")
+            from research_agent.research.operational_ids import allocate_id
+            artifact_id = allocate_id(root, "art", [provenance, digest_hex])
+            result = {**store.put_bytes(artifact_id, payload, media_type=params.get("media_type", "application/octet-stream")).as_dict(),
+                      "provenance": provenance}
         from research_agent.artifacts.registry import register_manifest
         from .job_state import persist_event
         register_manifest(root, {**result, "input_artifact_ids": input_artifact_ids})
@@ -122,18 +145,16 @@ def _dispatch(root, request):
             manifest = read_manifest(root, artifact_id)
         except FileNotFoundError as error:
             raise ValueError("artifact_not_found: no registered artifact in this workspace") from error
-        payload = store.read_bytes(artifact_id)
-        actual_sha = f"sha256:{hashlib.sha256(payload).hexdigest()}"
-        if manifest.get("sha256") != actual_sha or manifest.get("size_bytes") != len(payload):
+        view, actual_sha, total_size = store.read_slice(artifact_id, offset=offset, limit=limit)
+        if manifest.get("sha256") != actual_sha or manifest.get("size_bytes") != total_size:
             raise ValueError("artifact_integrity_mismatch: payload does not match manifest")
-        view = payload[offset:offset + limit]
         return {
             "artifact_id": artifact_id,
             "location": manifest.get("location", str(root / "artifacts" / artifact_id / "payload")),
             "sha256": actual_sha,
-            "size_bytes": len(payload),
+            "size_bytes": total_size,
             "media_type": manifest.get("media_type", "application/octet-stream"),
             "content": view.decode("utf-8", errors="replace"),
-            "next_offset": offset + len(view) if offset + len(view) < len(payload) else None,
+            "next_offset": offset + len(view) if offset + len(view) < total_size else None,
         }
     raise ValueError("unsupported artifact operation: " + operation)

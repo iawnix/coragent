@@ -10,6 +10,7 @@ from .outputs import collect_outputs
 import json
 import re
 import shlex
+import shutil
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -57,6 +58,98 @@ class StagedJobPlatform(ExecutionPlatform):
 
     def _pull_path(self, remote_path: str, local_path: Path, *, recursive: bool = False, root_dir: str | None = None):
         return self.transport.pull(remote_path, local_path, recursive=recursive, root_dir=root_dir)
+
+    @staticmethod
+    def _assert_no_symlink_components(root: Path, local_path: Path) -> None:
+        raw_root = Path(os.path.abspath(root))
+        raw_candidate = Path(os.path.abspath(local_path))
+        try:
+            relative = raw_candidate.relative_to(raw_root)
+        except ValueError as exc:
+            raise ValueError("collected output escapes job cwd") from exc
+        current = root.resolve()
+        for part in relative.parts:
+            current = current / part
+            try:
+                mode = current.lstat().st_mode
+            except FileNotFoundError:
+                return
+            if stat.S_ISLNK(mode):
+                raise ValueError("collected output contains a symlink")
+
+    @staticmethod
+    def _sync_pulled_file(root: Path, source: Path, relative: Path) -> None:
+        StagedJobPlatform._assert_no_symlink_components(root, root / relative)
+        destination = root / relative
+        try:
+            st = destination.lstat()
+        except FileNotFoundError:
+            st = None
+        if st is not None:
+            if stat.S_ISLNK(st.st_mode):
+                raise ValueError("collected output contains a symlink")
+            if stat.S_ISDIR(st.st_mode):
+                shutil.rmtree(destination)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, destination, follow_symlinks=False)
+
+    @staticmethod
+    def _sync_pulled_directory(root: Path, source: Path, relative: Path) -> None:
+        StagedJobPlatform._assert_no_symlink_components(root, root / relative)
+        destination = root / relative
+        try:
+            st = destination.lstat()
+        except FileNotFoundError:
+            st = None
+        if st is not None:
+            if stat.S_ISLNK(st.st_mode):
+                raise ValueError("collected output contains a symlink")
+            if not stat.S_ISDIR(st.st_mode):
+                destination.unlink()
+        destination.mkdir(parents=True, exist_ok=True)
+        for current, dirs, files in os.walk(destination, topdown=False, followlinks=False):
+            cur_path = Path(current)
+            rel_dir = cur_path.relative_to(destination)
+            src_dir = source / rel_dir
+            for name in files:
+                dst_file = cur_path / name
+                if dst_file.is_symlink():
+                    raise ValueError("collected output directory contains a symlink")
+                if not (src_dir / name).is_file():
+                    dst_file.unlink()
+            for name in dirs:
+                dst_sub = cur_path / name
+                if dst_sub.is_symlink():
+                    raise ValueError("collected output directory contains a symlink")
+                if not (src_dir / name).is_dir():
+                    shutil.rmtree(dst_sub)
+        for current, _dirs, files in os.walk(source, followlinks=False):
+            cur_path = Path(current)
+            rel_dir = cur_path.relative_to(source)
+            dst_dir = destination / rel_dir
+            dst_dir.mkdir(parents=True, exist_ok=True)
+            for name in files:
+                dst_file = dst_dir / name
+                if dst_file.is_symlink():
+                    raise ValueError("collected output directory contains a symlink")
+                if dst_file.exists() and dst_file.is_dir():
+                    shutil.rmtree(dst_file)
+                shutil.copy2(cur_path / name, dst_file, follow_symlinks=False)
+
+    @staticmethod
+    def _remove_missing_output(root: Path, relative: Path) -> None:
+        StagedJobPlatform._assert_no_symlink_components(root, root / relative)
+        target = root / relative
+        try:
+            st = target.lstat()
+        except FileNotFoundError:
+            return
+        if stat.S_ISLNK(st.st_mode):
+            raise ValueError("collected output contains a symlink")
+        if stat.S_ISDIR(st.st_mode):
+            shutil.rmtree(target)
+        else:
+            target.unlink()
 
     @staticmethod
     def _verify_pulled_path(root: Path, local_path: Path, *, recursive: bool = False) -> None:
@@ -219,15 +312,11 @@ class StagedJobPlatform(ExecutionPlatform):
         # Pull only the declared result surface and bounded diagnostics. The
         # remote work directory may contain large scratch files or untrusted
         # calculation intermediates that do not belong in the local receipt.
-        for relative in ("logs/stdout.log", "logs/stderr.log", "logs/scheduler.stdout", "logs/scheduler.stderr",
-                         "scheduler.json"):
-            if not (root / relative).resolve().is_relative_to(root.resolve()):
-                raise ValueError("log destination escapes job cwd")
-            if self.shared:
-                self.shared.check_path(root, root / relative)
-            else:
-                self._pull_path(remote_dir + "/" + relative, root / relative, root_dir=remote_dir)
-                self._verify_pulled_path(root, root / relative, recursive=False)
+        diagnostic_paths = (
+            "logs/stdout.log", "logs/stderr.log",
+            "logs/scheduler.stdout", "logs/scheduler.stderr", "scheduler.json",
+        )
+        validated_outputs: list[tuple[Path, bool]] = []
         for output in declared:
             relative = output.get("path") if isinstance(output, dict) else None
             if not isinstance(relative, str):
@@ -239,14 +328,56 @@ class StagedJobPlatform(ExecutionPlatform):
                 raise ValueError("output path overlaps Job control files or escapes job cwd")
             if not (root / output_path).resolve().is_relative_to(root.resolve()):
                 raise ValueError("output destination escapes job cwd")
-            recursive = bool(output.get("recursive", False))
-            if self.shared:
+            validated_outputs.append((output_path, bool(output.get("recursive", False))))
+        if self.shared:
+            for relative in diagnostic_paths:
+                if not (root / relative).resolve().is_relative_to(root.resolve()):
+                    raise ValueError("log destination escapes job cwd")
+                self.shared.check_path(root, root / relative)
+            for output_path, recursive in validated_outputs:
                 self.shared.check_path(root, root / output_path, recursive=recursive)
-            else:
-                self._pull_path(remote_dir + "/" + output_path.as_posix(), root / output_path,
-                                recursive=recursive, root_dir=remote_dir)
-                self._verify_pulled_path(root, root / output_path, recursive=recursive)
-        outputs, validation = collect_outputs(root, declared)
+            outputs, validation = collect_outputs(root, declared)
+        else:
+            staging_dir = Path(tempfile.mkdtemp(prefix=".collect-staging-", dir=root))
+            try:
+                pulled_logs: list[Path] = []
+                for relative in diagnostic_paths:
+                    rel_path = Path(relative)
+                    if not (root / rel_path).resolve().is_relative_to(root.resolve()):
+                        raise ValueError("log destination escapes job cwd")
+                    self._assert_no_symlink_components(root, root / rel_path)
+                    if self._pull_path(remote_dir + "/" + relative, staging_dir / rel_path, root_dir=remote_dir):
+                        self._verify_pulled_path(staging_dir, staging_dir / rel_path, recursive=False)
+                        pulled_logs.append(rel_path)
+                pulled_outputs: list[tuple[Path, bool, bool]] = []
+                for output_path, recursive in validated_outputs:
+                    self._assert_no_symlink_components(root, root / output_path)
+                    pulled = bool(self._pull_path(
+                        remote_dir + "/" + output_path.as_posix(),
+                        staging_dir / output_path,
+                        recursive=recursive,
+                        root_dir=remote_dir,
+                    ))
+                    if pulled:
+                        self._verify_pulled_path(staging_dir, staging_dir / output_path, recursive=recursive)
+                    pulled_outputs.append((output_path, recursive, pulled))
+                # Evaluate declared outputs strictly against what was actually
+                # pulled from the execution host, never against pre-existing
+                # controller inputs or stale files from earlier collections.
+                outputs, validation = collect_outputs(staging_dir, declared)
+                for rel_path in pulled_logs:
+                    self._sync_pulled_file(root, staging_dir / rel_path, rel_path)
+                for output_path, recursive, pulled in pulled_outputs:
+                    if recursive and pulled:
+                        self._sync_pulled_directory(root, staging_dir / output_path, output_path)
+                for output_path, recursive, pulled in pulled_outputs:
+                    if not recursive and pulled:
+                        self._sync_pulled_file(root, staging_dir / output_path, output_path)
+                for output_path, _recursive, pulled in pulled_outputs:
+                    if not pulled and not (staging_dir / output_path).exists():
+                        self._remove_missing_output(root, output_path)
+            finally:
+                shutil.rmtree(staging_dir, ignore_errors=True)
         return {
             "job_id": receipt.job_id, "status": status.__dict__, "outputs": outputs, "output_validation": validation,
             "stdout": str(root / "logs" / "stdout.log"), "stderr": str(root / "logs" / "stderr.log"),

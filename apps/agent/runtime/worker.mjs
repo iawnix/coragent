@@ -31,6 +31,7 @@ function hostRequest(method, params = {}) {
 }
 const modelGate = {
   acquire: params => hostRequest("model_gate/acquire", params),
+  cancel: params => hostRequest("model_gate/cancel", params),
   release: params => hostRequest("model_gate/release", params),
 };
 

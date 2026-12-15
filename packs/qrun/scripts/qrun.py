@@ -1932,26 +1932,41 @@ def portable_service(root, *arguments):
                     env=clean_environment(), stdin=subprocess.DEVNULL, stdout=output, stderr=output, start_new_session=True)
             DAEMON_CHILDREN[str(root)] = child
             deadline = time.monotonic() + 10
-            while not daemon_locked(root):
+            while True:
+                if daemon_locked(root):
+                    try:
+                        if client(root, {'schema_version': PROTOCOL, 'action': 'probe'}, timeout=.5).get('available'):
+                            break
+                    except (OSError, ValueError, QueryError):
+                        pass
                 if child.poll() is not None or time.monotonic() >= deadline:
                     raise RuntimeError('portable Qrun daemon did not start')
                 time.sleep(.05)
         return ''
     if operation == 'stop':
         if daemon_locked(root):
-            try:
-                client(root, {'schema_version': PROTOCOL, 'action': '_shutdown'}, timeout=5)
-            except (OSError, ValueError, QueryError):
-                saved = read_json(root / 'daemon.pid')
-                if saved and saved.get('boot') == boot_id():
-                    observed = process_info(saved['pid'])
-                    if observed and observed['start'] == saved['start']:
-                        try:
-                            os.kill(saved['pid'], signal.SIGTERM)
-                        except ProcessLookupError:
-                            pass
             deadline = time.monotonic() + 10
+            signaled_pid = None
             while daemon_locked(root):
+                try:
+                    client(root, {'schema_version': PROTOCOL, 'action': '_shutdown'}, timeout=1)
+                except (OSError, ValueError, QueryError):
+                    saved = read_json(root / 'daemon.pid')
+                    if saved and saved.get('boot') == boot_id():
+                        observed = process_info(saved['pid'])
+                        if observed and observed['start'] == saved['start'] and signaled_pid != saved['pid']:
+                            try:
+                                os.kill(saved['pid'], signal.SIGTERM)
+                                signaled_pid = saved['pid']
+                            except ProcessLookupError:
+                                pass
+                    else:
+                        child = DAEMON_CHILDREN.get(str(root))
+                        if child and child.poll() is None and signaled_pid != child.pid:
+                            child.terminate()
+                            signaled_pid = child.pid
+                if not daemon_locked(root):
+                    break
                 if time.monotonic() >= deadline:
                     raise RuntimeError('portable Qrun daemon did not stop')
                 time.sleep(.05)

@@ -627,7 +627,7 @@ def test_prepare_app_server_runtime_uses_installed_release_script(
 
     monkeypatch.setattr(wizard.subprocess, "run", run)
     assert wizard.prepare_app_server_runtime(root) == runtime
-    assert commands == [[wizard.sys.executable, str(installer), "--install", str(root)]]
+    assert commands == [[wizard.sys.executable, "-B", str(installer), "--install", str(root)]]
 
 
 def test_prepare_app_server_runtime_reports_installer_failure(
@@ -669,7 +669,7 @@ def test_prepare_app_server_runtime_prefers_stable_current_release(
 
     monkeypatch.setattr(wizard.subprocess, "run", run)
     assert wizard.prepare_app_server_runtime(root) == runtime
-    assert commands == [[wizard.sys.executable, str(installer), "--install", str(root)]]
+    assert commands == [[wizard.sys.executable, "-B", str(installer), "--install", str(root)]]
 
 
 def test_configure_services_installs_and_starts_host_and_web(
