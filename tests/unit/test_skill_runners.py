@@ -69,6 +69,24 @@ def test_pyscf_entrypoint_requires_explicit_xc_and_supports_general_functionals(
     assert missing_xc.returncode == 2
     assert '--xc' in missing_xc.stderr
 
+    # Launch through a staged copy of python_entrypoint.py to catch sys.path shadowing
+    # between scripts/pyscf/cli.py and scripts/cf22d/cli.py and verify arbitrary --xc passes validation.
+    entrypoint_src = Path(__file__).resolve().parents[2] / 'backend/src/research_agent/jobs/python_entrypoint.py'
+    staged_ep = installed / '.coragent' / 'python_entrypoint.py'
+    staged_ep.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(entrypoint_src, staged_ep)
+    staged_run = subprocess.run(
+        [
+            sys.executable, str(staged_ep), '["_shared"]',
+            'scripts/pyscf/run.py', '--xyz', str(xyz), '--task', 'sp', '--xc', 'b3lyp',
+            '--output-dir', str(tmp_path / 'staged-out'),
+        ],
+        cwd=installed, env={**os.environ, 'PYTHONPATH': ''}, capture_output=True, text=True,
+    )
+    assert 'entrypoint-error/1' not in staged_run.stderr, staged_run.stderr
+    assert 'TypeError' not in staged_run.stderr, staged_run.stderr
+    assert 'only permits xc=CF22D' not in staged_run.stderr, staged_run.stderr
+
     # Verify general functional + density_fit + disp flow cleanly through shared CLI and runner config.
     for extra in (SKILLS / '_shared', SKILLS / 'scripts/cf22d'):
         if str(extra) not in sys.path:

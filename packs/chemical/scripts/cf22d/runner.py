@@ -892,7 +892,7 @@ def _validate_config(config: PyscfRunConfig) -> None:
         raise ValueError(f"unsupported PySCF task_type: {config.task_type}")
     if config.output_dir.is_symlink() or (config.output_dir.exists() and not config.output_dir.is_dir()):
         raise ValueError("PySCF output directory must be a physical directory")
-    normalize_pyscf_settings(_settings_as_strings(config), config.task_type)
+    normalize_pyscf_settings(_settings_as_strings(config), config.task_type, allow_any_xc=True)
 
 
 def _settings_as_strings(config: PyscfRunConfig) -> dict[str, str]:

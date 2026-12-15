@@ -6,8 +6,10 @@ from pathlib import Path
 import sys
 
 _CF22D_DIR = Path(__file__).resolve().parents[1] / "cf22d"
-if str(_CF22D_DIR) not in sys.path:
-    sys.path.insert(0, str(_CF22D_DIR))
+_cf22d_str = str(_CF22D_DIR)
+if _cf22d_str in sys.path:
+    sys.path.remove(_cf22d_str)
+sys.path.insert(0, _cf22d_str)
 
 
 def _load_shared_run():

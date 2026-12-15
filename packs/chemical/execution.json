@@ -65,7 +65,7 @@
         "scripts/cf22d/cli.py": "sha256:a85c457654637952746dcc820e1ff213c7e76fabcb80ba8cab936ce5762cd579",
         "scripts/cf22d/doctor.py": "sha256:4455e8f7c09390d2575fc3a186170421a8da4d54570556c8565d726c12d5ddb6",
         "scripts/cf22d/run.py": "sha256:240865c8ffd51026f6e86209b812fb71b3d0d956a3db1f87f1cf87afddf36412",
-        "scripts/cf22d/runner.py": "sha256:5c6252e4b83f64cd0da8f821bc208a5fa7852f0ca9ca94ea71893d8a91e8bcde",
+        "scripts/cf22d/runner.py": "sha256:9bd8f1e88cdb598eb0d4ada2af49eeac8f333aa24bcd6aec9a76ff881058f9c0",
         "scripts/cf22d/settings.py": "sha256:921423d5749715a11a1c1d6fd8ac1304f421d41986a563a1154af91ba43d2501"
       },
       "module_paths": [
@@ -135,14 +135,13 @@
         "_shared/xyz.py": "sha256:40144fd8c30dac3b650a89064b49821f22a90e06f2063e5e27f1a49e3df7b1a9",
         "scripts/cf22d/cli.py": "sha256:a85c457654637952746dcc820e1ff213c7e76fabcb80ba8cab936ce5762cd579",
         "scripts/cf22d/run.py": "sha256:240865c8ffd51026f6e86209b812fb71b3d0d956a3db1f87f1cf87afddf36412",
-        "scripts/cf22d/runner.py": "sha256:5c6252e4b83f64cd0da8f821bc208a5fa7852f0ca9ca94ea71893d8a91e8bcde",
+        "scripts/cf22d/runner.py": "sha256:9bd8f1e88cdb598eb0d4ada2af49eeac8f333aa24bcd6aec9a76ff881058f9c0",
         "scripts/cf22d/settings.py": "sha256:921423d5749715a11a1c1d6fd8ac1304f421d41986a563a1154af91ba43d2501",
         "scripts/pyscf/cli.py": "sha256:ce730f83f5b9cd08d09c5c0b4d89238194507ca0cf889c047e5d7afc980a6f8c",
-        "scripts/pyscf/run.py": "sha256:93cacbf19f3512604edb615bee0306bd7b18c56ba09a133b311a741cec5fb93d"
+        "scripts/pyscf/run.py": "sha256:6031a8c44ad70a04d6c1b20f55fe7a3066a43f49dd8af601238389925cc13bcb"
       },
       "module_paths": [
-        "_shared",
-        "scripts/cf22d"
+        "_shared"
       ],
       "resource_contract": "_shared/job_resources.py"
     },
@@ -1152,7 +1151,7 @@
         "scripts/cf22d/cli.py": "sha256:a85c457654637952746dcc820e1ff213c7e76fabcb80ba8cab936ce5762cd579",
         "scripts/cf22d/doctor.py": "sha256:4455e8f7c09390d2575fc3a186170421a8da4d54570556c8565d726c12d5ddb6",
         "scripts/cf22d/run.py": "sha256:240865c8ffd51026f6e86209b812fb71b3d0d956a3db1f87f1cf87afddf36412",
-        "scripts/cf22d/runner.py": "sha256:5c6252e4b83f64cd0da8f821bc208a5fa7852f0ca9ca94ea71893d8a91e8bcde",
+        "scripts/cf22d/runner.py": "sha256:9bd8f1e88cdb598eb0d4ada2af49eeac8f333aa24bcd6aec9a76ff881058f9c0",
         "scripts/cf22d/settings.py": "sha256:921423d5749715a11a1c1d6fd8ac1304f421d41986a563a1154af91ba43d2501"
       },
       "module_paths": [
