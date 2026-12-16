@@ -18,6 +18,7 @@ export const UserTasks = defineDoc({
     automatic_suppressed: false,
     user_epoch: 0,
     latest_user_submission_id: null,
+    resolved_initial_submission_id: null,
   }),
 });
 

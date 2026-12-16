@@ -63,12 +63,33 @@ export async function resolveExecutionPlan(kernel, draft, policy, previous, jobs
     if (requestedGpus > 0 && !(freeGpus !== null && freeGpus >= requestedGpus)) return null;
     return { free_cpus: freeCpus, free_gpus: freeGpus ?? 0 };
   };
+  // Pre-account unsubmitted explicit-target items so auto-placement is invariant
+  // to item ordering, while never double-counting completed or already-submitted
+  // items whose resource usage is already reflected (or released) by the scheduler.
+  const isCommittedItem = item => Boolean(previousItems.get(item.id)?.completion)
+    || jobs.some(job => job.execution_item?.id === item.id);
+  const resolvedFixedSelections = new Map();
+  for (const item of draft.items) {
+    if (item.candidates) continue;
+    const selection = item.target
+      ? await kernel.execute_command("job_resolve_target", { target: item.target }) : policy.selections[0];
+    resolvedFixedSelections.set(item.id, selection);
+    if (!isCommittedItem(item)) {
+      const targetKey = key(selection.target);
+      const allocated = assigned.get(targetKey) || { cpus: 0, memory_mb: 0, gpus: 0 };
+      assigned.set(targetKey, {
+        cpus: allocated.cpus + item.resources.cpus,
+        memory_mb: allocated.memory_mb + item.resources.memory_mb,
+        gpus: allocated.gpus + (item.resources.gpus || 0),
+      });
+    }
+  }
   for (const item of draft.items) {
     const old = previousItems.get(item.id);
+    const committed = isCommittedItem(item);
     const acceptance = executionAcceptance(item.acceptance === undefined
       ? old ? old.acceptance : newExecutionAcceptance(task) : item.acceptance);
-    let selection = item.target
-      ? await kernel.execute_command("job_resolve_target", { target: item.target }) : policy.selections[0];
+    let selection = resolvedFixedSelections.get(item.id) ?? policy.selections[0];
     let placement_reason = "Explicit placement or policy default";
     let selectedNodeKey = null;
     if (item.candidates) {
@@ -134,15 +155,17 @@ export async function resolveExecutionPlan(kernel, draft, policy, previous, jobs
     }
     if (!policy.selections.some(allowed => key(allowed.target) === key(selection.target)
       && allowed.route_digest === selection.route_digest)) fail("Item placement is outside the pinned policy");
-    const allocated = assigned.get(key(selection.target)) || { cpus: 0, memory_mb: 0, gpus: 0 };
-    assigned.set(key(selection.target), { cpus: allocated.cpus + item.resources.cpus,
-      memory_mb: allocated.memory_mb + item.resources.memory_mb,
-      gpus: allocated.gpus + (item.resources.gpus || 0) });
-    if (selectedNodeKey) {
-      const nodeAllocated = assignedNodes.get(selectedNodeKey) || { cpus: 0, memory_mb: 0, gpus: 0 };
-      assignedNodes.set(selectedNodeKey, { cpus: nodeAllocated.cpus + item.resources.cpus,
-        memory_mb: nodeAllocated.memory_mb + item.resources.memory_mb,
-        gpus: nodeAllocated.gpus + (item.resources.gpus || 0) });
+    if (item.candidates && !committed) {
+      const allocated = assigned.get(key(selection.target)) || { cpus: 0, memory_mb: 0, gpus: 0 };
+      assigned.set(key(selection.target), { cpus: allocated.cpus + item.resources.cpus,
+        memory_mb: allocated.memory_mb + item.resources.memory_mb,
+        gpus: allocated.gpus + (item.resources.gpus || 0) });
+      if (selectedNodeKey) {
+        const nodeAllocated = assignedNodes.get(selectedNodeKey) || { cpus: 0, memory_mb: 0, gpus: 0 };
+        assignedNodes.set(selectedNodeKey, { cpus: nodeAllocated.cpus + item.resources.cpus,
+          memory_mb: nodeAllocated.memory_mb + item.resources.memory_mb,
+          gpus: nodeAllocated.gpus + (item.resources.gpus || 0) });
+      }
     }
     items.push({ id: item.id, work_id: item.work_id, selection, depends_on: item.depends_on || [],
       input_artifact_ids: item.input_artifact_ids || [], resources: item.resources,

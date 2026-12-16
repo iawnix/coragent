@@ -171,7 +171,7 @@ export function createTaskMutations({
           }
         }
         if (action === "cancel") {
-          task.cancel_jobs = { policy: jobs, discovery_pending: jobs === "cancel", pending: [], receipts: {}, uncertain: [], errors: {} };
+          task.cancel_jobs = { policy: jobs, discovery_pending: jobs === "cancel", pending: [], receipts: {}, uncertain: [], acknowledged: [], errors: {} };
           if (jobs === "cancel") index.cancellation_tasks.push(task.user_task_id);
           if (live.run && !userInstruction) {
             const runTask = await tx.task(live.run.taskId);

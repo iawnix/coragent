@@ -97,21 +97,57 @@ export function createTaskReconciler({
     }
     for (const jobId of [...task.cancel_jobs.pending, ...task.cancel_jobs.uncertain]) {
       const observing = task.cancel_jobs.uncertain.includes(jobId);
+      let acknowledged = (task.cancel_jobs.acknowledged || []).includes(jobId)
+        || task.cancel_jobs.receipts?.[jobId]?.diagnostics?.cancellation_acknowledged === true;
       let result, error;
-      try { result = await kernel.execute_command(observing ? "job_status" : "job_cancel", { job_id: jobId }); }
-      catch (failure) { error = { code: failure.code || "job_cancellation_failed", message: failure.message }; }
+      let retryNeeded = false;
+      try {
+        result = await kernel.execute_command(observing ? "job_status" : "job_cancel", { job_id: jobId });
+        if (result?.diagnostics?.cancellation_acknowledged === true) {
+          acknowledged = true;
+        } else if (!observing && result?.diagnostics?.cancellation_acknowledged !== false && result?.state !== "unknown") {
+          acknowledged = true;
+        }
+        // If an unacknowledged uncertain Job is observed back in a live
+        // non-terminal state after recovery, the earlier cancellation did not
+        // take effect; issue an idempotent job_cancel retry immediately.
+        if (observing && !acknowledged && !jobFinished.has(result.state) && result.state !== "unknown") {
+          retryNeeded = true;
+          result = await kernel.execute_command("job_cancel", { job_id: jobId });
+          if (result?.diagnostics?.cancellation_acknowledged === true
+            || (result?.diagnostics?.cancellation_acknowledged !== false && result?.state !== "unknown")) {
+            acknowledged = true;
+          }
+        }
+      } catch (failure) {
+        error = { code: failure.code || "job_cancellation_failed", message: failure.message };
+      }
       await conversation.commit(async tx => {
         const current = await tx.doc(UserTask, conversation.id, task.user_task_id, null);
+        current.cancel_jobs.acknowledged ||= [];
         if (error) {
           current.cancel_jobs.errors[jobId] = error;
+          if (retryNeeded) {
+            current.cancel_jobs.uncertain = current.cancel_jobs.uncertain.filter(id => id !== jobId);
+            if (!current.cancel_jobs.pending.includes(jobId)) current.cancel_jobs.pending.push(jobId);
+          }
           changed(current, "job_cancel_error", "runtime", error.code);
           return;
         }
         delete current.cancel_jobs.errors[jobId];
         current.cancel_jobs.receipts[jobId] = result;
+        if (acknowledged && !current.cancel_jobs.acknowledged.includes(jobId)) {
+          current.cancel_jobs.acknowledged.push(jobId);
+        }
         current.cancel_jobs.pending = current.cancel_jobs.pending.filter(id => id !== jobId);
         current.cancel_jobs.uncertain = current.cancel_jobs.uncertain.filter(id => id !== jobId);
-        if (!jobFinished.has(result.state) || result.state === "unknown") current.cancel_jobs.uncertain.push(jobId);
+        if (!jobFinished.has(result.state) || result.state === "unknown") {
+          if (!acknowledged && result.state !== "unknown") {
+            current.cancel_jobs.pending.push(jobId);
+          } else {
+            current.cancel_jobs.uncertain.push(jobId);
+          }
+        }
         changed(current, "job_cancel_receipt", "runtime", result.state);
         if (!current.cancel_jobs.pending.length && !current.cancel_jobs.uncertain.length) {
           const index = await tx.doc(UserTasks, conversation.id);
@@ -140,6 +176,7 @@ export function createTaskReconciler({
       if (producer === "user") {
         index.user_epoch += 1;
         index.initial_recovery = null;
+        index.resolved_initial_submission_id = null;
         if (task && !terminal.has(task.state)) {
           task.control_epoch += 1;
           if (task.execution_recovery) {
@@ -371,6 +408,7 @@ export function createTaskReconciler({
     if (live?.run || hasPendingInput(inbox?.items)) return;
     const userRecord = await (await harness.submission(Number(index.latest_user_submission_id), ctx)).status(ctx);
     if (!userRecord || userRecord.status !== "unanswered" || !retryableSubmission(userRecord)) return;
+    if (index.resolved_initial_submission_id === String(userRecord.id)) return;
     let recovery = index.initial_recovery;
     if (recovery?.submission_id === String(userRecord.id) && recovery.retry_submission_id) {
       const retryRecord = await (await harness.submission(Number(recovery.retry_submission_id), ctx)).status(ctx);
@@ -378,7 +416,10 @@ export function createTaskReconciler({
       if (retryRecord.status === "done") {
         await conversation.commit(async tx => {
           const current = await tx.doc(UserTasks, conversation.id);
-          if (current.initial_recovery?.retry_submission_id === recovery.retry_submission_id) current.initial_recovery = null;
+          if (current.initial_recovery?.retry_submission_id === recovery.retry_submission_id) {
+            current.initial_recovery = null;
+            current.resolved_initial_submission_id = String(userRecord.id);
+          }
         }, ctx);
         return;
       }

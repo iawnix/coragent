@@ -201,3 +201,133 @@ def test_r07_artifact_register_and_paginated_read_stream_without_full_read_bytes
     Path(created["location"]).write_bytes(b"corrupted")
     with pytest.raises(ValueError, match="artifact_integrity_mismatch"):
         artifact_dispatch("read", {"workspace_root": str(workspace), "artifact_id": created["artifact_id"], "offset": 0, "limit": 4})
+
+
+def _write_synthetic_plugin(base: Path, plugin_id: str, execution_doc: dict) -> Path:
+    root = base / plugin_id
+    root.mkdir(parents=True)
+    manifest = {
+        "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+        "name": plugin_id,
+        "version": "1.0.0",
+        "description": f"Synthetic test plugin {plugin_id}",
+        "extensions": {
+            "org.coragent": {
+                "api": 1,
+                "display_name": plugin_id,
+                "execution": ["execution.json"],
+                "resources": "resources.json",
+            }
+        },
+    }
+    (root / "plugin.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    (root / "execution.json").write_text(json.dumps(execution_doc, indent=2) + "\n", encoding="utf-8")
+    files = {}
+    for item in sorted(root.rglob("*")):
+        if item.is_file() and item.name != "resources.json":
+            rel = item.relative_to(root).as_posix()
+            files[rel] = "sha256:" + hashlib.sha256(item.read_bytes()).hexdigest()
+    (root / "resources.json").write_text(
+        json.dumps({"schema_version": "coragent-resources/1", "files": files}, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    return root
+
+
+def test_l04_optional_plugin_schema_validation_error_is_isolated_when_non_strict(tmp_path: Path) -> None:
+    from jsonschema import ValidationError
+    from research_agent.application.execution_catalog import installed_catalogs
+
+    plugins_dir = tmp_path / "plugins"
+    _write_synthetic_plugin(
+        plugins_dir,
+        "goodpack",
+        {
+            "schema_version": "coragent-execution/1",
+            "name": "goodpack",
+            "version": "1.0.0",
+            "executors": [],
+            "validators": [],
+            "acceptance_profiles": [],
+        },
+    )
+    _write_synthetic_plugin(
+        plugins_dir,
+        "badpack",
+        {
+            "schema_version": "coragent-execution/1",
+            "name": "badpack",
+            "version": "1.0.0",
+            "executors": "not-a-list",
+            "validators": [],
+            "acceptance_profiles": [],
+        },
+    )
+
+    diagnostics: list[dict] = []
+    catalogs = installed_catalogs(plugin_dirs=[plugins_dir], strict=False, diagnostics=diagnostics)
+    names = {c["name"] for c in catalogs}
+    assert "goodpack" in names
+    assert "badpack" not in names
+    bad_diag = [d for d in diagnostics if d.get("id") == "badpack"]
+    assert len(bad_diag) == 1 and bad_diag[0]["state"] == "unavailable"
+
+    with pytest.raises(ValidationError):
+        installed_catalogs(plugin_dirs=[plugins_dir], strict=True)
+
+
+def test_l01_external_platform_cancel_reports_explicit_cancellation_acknowledged(tmp_path: Path) -> None:
+    from research_agent.jobs.external import ExternalJobPlatform
+
+    work_root = tmp_path / "work"
+    work_root.mkdir()
+    cwd = tmp_path / "job_cwd"
+    cwd.mkdir()
+    platform = ExternalJobPlatform(
+        {"transport": "local", "executor": "qrun", "handler": ["/bin/true"], "work_root": str(work_root)},
+        platform_name="local/main",
+    )
+    receipt = JobReceipt(
+        job_id="job_1",
+        platform="local/main",
+        submitted_at="2026-12-16T00:00:00Z",
+        command=("/bin/true",),
+        cwd=str(cwd),
+        metadata={
+            "scheduler_id": "42",
+            "remote_dir": str(work_root / "job_1"),
+            "external_request": {"schema_version": "coragent-external-job/1", "request_id": "req-1", "job_id": "job_1"},
+        },
+    )
+
+    calls: list[str] = []
+
+    def fake_invoke(req):
+        action = req["action"]
+        calls.append(action)
+        if action == "status":
+            return {"scheduler_id": "42", "state": "running", "execution_finished": False}
+        if len([c for c in calls if c == "cancel"]) == 1:
+            raise RuntimeError("transient ssh disconnect")
+        return {"scheduler_id": "42", "accepted": True}
+
+    platform._invoke = fake_invoke
+
+    # First cancel fails -> unknown with explicit cancellation_acknowledged=False and no cancel.request.
+    first = platform.cancel(receipt)
+    assert first.state == JobState.UNKNOWN
+    assert first.diagnostics.get("cancellation_acknowledged") is False
+    assert not (cwd / "cancel.request").exists()
+
+    # Second cancel succeeds -> writes cancel.request and reports cancellation_acknowledged=True.
+    second = platform.cancel(receipt)
+    assert second.state == JobState.RUNNING
+    assert second.diagnostics.get("cancellation_acknowledged") is True
+    assert (cwd / "cancel.request").is_file()
+
+    # Subsequent status() also exposes cancellation_acknowledged=True, and cancel() does not re-send cancel.
+    st = platform.status(receipt)
+    assert st.diagnostics.get("cancellation_acknowledged") is True
+    before_cancels = len([c for c in calls if c == "cancel"])
+    platform.cancel(receipt)
+    assert len([c for c in calls if c == "cancel"]) == before_cancels

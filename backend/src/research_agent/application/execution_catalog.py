@@ -11,7 +11,7 @@ from importlib.resources import files
 import json
 from pathlib import Path, PurePosixPath
 
-from jsonschema import Draft202012Validator
+from jsonschema import Draft202012Validator, ValidationError
 
 from research_agent.foundation.plugins import discover_plugins
 from research_agent.foundation.path_safety import resolve_package_root
@@ -164,7 +164,7 @@ def installed_catalogs(package_root=None, *, plugin_dirs=None, install_root=None
                             if len({check['id'] for check in checks}) != len(checks):
                                 raise ValueError('acceptance_check_duplicate')
                 pending.append({**catalog, 'root': str(root), **({'plugin_id': plugin_id} if plugin_id else {})})
-        except (OSError, ValueError) as error:
+        except (OSError, ValueError, ValidationError) as error:
             if strict or plugin_id is None:
                 raise
             if diagnostics is not None:

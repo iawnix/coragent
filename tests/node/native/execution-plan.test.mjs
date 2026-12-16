@@ -209,3 +209,46 @@ test("automatic placement enforces per-node capacity for multi-node schedulers l
   ] };
   await assert.rejects(resolveExecutionPlan(resources, mixedOverflow, automatic, null, []), /No permitted candidate/);
 });
+
+test("L02: completed and already-submitted items do not reduce scheduler free capacity regardless of item order", async () => {
+  const automatic = { ...policy, automatic_placement: true };
+  const free = { Com30: { cpus: 2, memory_mb: 1024, gpus: 1 } };
+  const resources = { async execute_command(command, params) {
+    if (command === "job_resolve_target") return selection(params.target.platform);
+    if (command === "job_platforms") return { platforms: { Com30: { schedulers: { main: { software: ["solver"] } } } } };
+    assert.equal(command, "job_resources");
+    return { available: true, free: free[params.execution_target.platform], observed_at: "fixture" };
+  } };
+  const itemSpec = id => ({
+    id,
+    work_id: id,
+    backend: "solver",
+    candidates: [{ platform: "Com30" }],
+    resources: { cpus: 2, memory_mb: 1024, gpus: 1 },
+  });
+
+  // Initial plan with item A, then mark A completed; scheduler now reports full 2 CPU / 1024 MiB / 1 GPU free.
+  const initial = await resolveExecutionPlan(resources, { items: [itemSpec("a")] }, automatic, null, []);
+  initial.items[0].completion = { artifact_ids: ["art_1"], evidence_refs: ["res_1"] };
+
+  // Appending B must succeed in BOTH [a, b] and [b, a] order!
+  const ab = await resolveExecutionPlan(resources, { items: [itemSpec("a"), itemSpec("b")] }, automatic, initial, []);
+  assert.deepEqual(ab.items.map(row => row.selection.target.platform), ["Com30", "Com30"]);
+  const ba = await resolveExecutionPlan(resources, { items: [itemSpec("b"), itemSpec("a")] }, automatic, initial, []);
+  assert.deepEqual(ba.items.map(row => row.selection.target.platform), ["Com30", "Com30"]);
+
+  // Running item A already reflected in scheduler free (e.g. Com30 has 2 CPU / 1024 MiB / 1 GPU STILL free for B):
+  // appending B must NOT double-deduct A!
+  const runningPlan = await resolveExecutionPlan(resources, { items: [itemSpec("a")] }, automatic, null, []);
+  const runningJobs = [{ job_id: "job_1", execution_item: { id: "a" }, state: "running" }];
+  const withRunningAB = await resolveExecutionPlan(resources, { items: [itemSpec("a"), itemSpec("b")] }, automatic, runningPlan, runningJobs);
+  assert.deepEqual(withRunningAB.items.map(row => row.selection.target.platform), ["Com30", "Com30"]);
+  const withRunningBA = await resolveExecutionPlan(resources, { items: [itemSpec("b"), itemSpec("a")] }, automatic, runningPlan, runningJobs);
+  assert.deepEqual(withRunningBA.items.map(row => row.selection.target.platform), ["Com30", "Com30"]);
+
+  // Two brand-new unsubmitted items in the same plan still cannot oversubscribe Com30.
+  await assert.rejects(
+    resolveExecutionPlan(resources, { items: [itemSpec("a"), itemSpec("b"), itemSpec("c")] }, automatic, initial, []),
+    /No permitted candidate/,
+  );
+});

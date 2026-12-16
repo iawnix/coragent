@@ -332,9 +332,12 @@ class ExternalJobPlatform(StagedJobPlatform):
                 raise ValueError("external success requires exit code zero")
             if self.shared and state == JobState.SUCCEEDED:
                 self.shared.check_receipt(receipt, success=True)
+            diagnostics = dict(value.get("diagnostics", {}))
+            if self._cancellation_acknowledged(receipt):
+                diagnostics["cancellation_acknowledged"] = True
             status = JobStatus(receipt.job_id, state, self.name, exit_code=code,
                                started_at=value.get("started_at"), finished_at=value.get("finished_at"),
-                               error=value.get("error"), diagnostics=value.get("diagnostics", {}))
+                               error=value.get("error"), diagnostics=diagnostics)
             if state in TERMINAL:
                 self._persist(receipt, status)
             return status
@@ -357,10 +360,17 @@ class ExternalJobPlatform(StagedJobPlatform):
                             "scheduler_id": receipt.metadata["scheduler_id"], "acknowledged_at": _now()})
             except ExternalHandlerError as exc:
                 return JobStatus(receipt.job_id, JobState.UNKNOWN, self.name, error=str(exc),
-                                 diagnostics={'handler_error': exc.details})
+                                 diagnostics={'handler_error': exc.details, 'cancellation_acknowledged': False})
             except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
-                return JobStatus(receipt.job_id, JobState.UNKNOWN, self.name, error=str(exc))
-        return self.status(receipt)
+                return JobStatus(receipt.job_id, JobState.UNKNOWN, self.name, error=str(exc),
+                                 diagnostics={'cancellation_acknowledged': False})
+        status = self.status(receipt)
+        return JobStatus(
+            status.job_id, status.state, status.platform,
+            exit_code=status.exit_code, started_at=status.started_at, finished_at=status.finished_at,
+            error=status.error,
+            diagnostics={**dict(status.diagnostics), 'cancellation_acknowledged': True},
+        )
 
     def collect(self, receipt):
         # Even a cached terminal status must collect from its original target.

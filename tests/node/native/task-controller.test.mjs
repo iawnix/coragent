@@ -192,6 +192,37 @@ test('transient model failure on initial submission before task_begin retries au
   await f.controller.reconcile();
   const indexAfter = await f.harness.snapshot(UserTasks, f.conversation.id, context);
   assert.equal(indexAfter.initial_recovery, null);
+
+  // L03: subsequent reconcile rounds after a task-less initial recovery must NOT re-enter recovery.
+  clock += 5000;
+  await f.controller.reconcile();
+  await f.controller.reconcile();
+  const indexStable = await f.harness.snapshot(UserTasks, f.conversation.id, context);
+  assert.equal(indexStable.initial_recovery, null);
+  assert.equal(indexStable.resolved_initial_submission_id, indexStable.latest_user_submission_id);
+
+  // A subsequent new user submission with a transient failure still recovers cleanly (even on retry #2).
+  f.faux.setResponses([
+    () => { throw new Error("429 Too Many Requests"); },
+    () => { throw new Error("503 Service Unavailable"); },
+    fauxAssistantMessage("Second user question answered on second retry"),
+  ]);
+  await f.admission.submitUser({ requestId: "initial-2", content: "Second question", whenBusy: "followUp" }, context);
+  await f.conversation.waitForIdle(context);
+  await f.controller.reconcile();
+  clock += 2000;
+  await f.controller.reconcile();
+  await f.conversation.waitForIdle(context);
+  await f.controller.reconcile();
+  clock += 4000;
+  await f.controller.reconcile();
+  await f.conversation.waitForIdle(context);
+  await f.controller.reconcile();
+  const indexSecond = await f.harness.snapshot(UserTasks, f.conversation.id, context);
+  assert.equal(indexSecond.initial_recovery, null);
+  clock += 5000;
+  await f.controller.reconcile();
+  assert.equal((await f.harness.snapshot(UserTasks, f.conversation.id, context)).initial_recovery, null);
 });
 
 test("model task tools bound long histories while preserving durable control and field access", async t => {

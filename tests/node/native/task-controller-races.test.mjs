@@ -468,3 +468,69 @@ test("single-Job cancellation identity cannot be reused for another target", asy
   assert.equal(reused.error.code, "request_id_reused");
   assert.equal(env.jobs.get("job_b"), "running");
 });
+
+test("L01: unacknowledged unknown cancellation retries job_cancel once job is observed running after recovery", async t => {
+  const env = await fixture(t);
+  env.jobs.set("job_a", "running");
+  env.cancelOutcomes.set("job_a", "unknown");
+  const task = await env.controller.current(context);
+
+  const response = await env.controller.control(
+    { user_task_id: task.user_task_id, action: "cancel", request_id: "cancel-unack", expected_revision: task.revision, jobs: "cancel" },
+    context,
+  );
+  assert.deepEqual(response.task.cancel_jobs.uncertain, ["job_a"]);
+  assert.equal(response.task.cancel_jobs.receipts.job_a.state, "unknown");
+  assert.equal(env.cancellations.length, 1);
+
+  // Network recovers, job_status reports job_a is still running, and a second job_cancel now succeeds.
+  env.cancelOutcomes.delete("job_a");
+  env.jobs.set("job_a", "running");
+  await env.reopen();
+  await env.controller.reconcile(context);
+  const recovered = await env.controller.current(context);
+  assert.deepEqual(recovered.cancel_jobs.pending, []);
+  assert.deepEqual(recovered.cancel_jobs.uncertain, []);
+  assert.equal(recovered.cancel_jobs.receipts.job_a.state, "cancelled");
+  assert.equal(env.cancellations.length, 2, "unacknowledged live job retries job_cancel after recovery");
+});
+
+test("L01: acknowledged non-terminal cancellation observes via job_status without re-sending job_cancel", async t => {
+  const env = await fixture(t);
+  env.jobs.set("job_a", "running");
+  const origExecute = env.kernel.execute_command;
+  let statusChecks = 0;
+  let cancelCalls = 0;
+  env.kernel.execute_command = async (method, params) => {
+    if (method === "job_cancel" && params.job_id === "job_a") {
+      cancelCalls += 1;
+      return { job_id: "job_a", state: "running", diagnostics: { cancellation_acknowledged: true } };
+    }
+    if (method === "job_status" && params.job_id === "job_a") {
+      statusChecks += 1;
+      return { job_id: "job_a", state: env.jobs.get("job_a"), diagnostics: {} };
+    }
+    return origExecute(method, params);
+  };
+  const task = await env.controller.current(context);
+  const response = await env.controller.control(
+    { user_task_id: task.user_task_id, action: "cancel", request_id: "cancel-ack-running", expected_revision: task.revision, jobs: "cancel" },
+    context,
+  );
+  assert.deepEqual(response.task.cancel_jobs.uncertain, ["job_a"]);
+  assert.deepEqual(response.task.cancel_jobs.acknowledged, ["job_a"]);
+  assert.equal(cancelCalls, 1);
+
+  // While winding down, repeated reconcile only calls job_status and never re-sends job_cancel.
+  await env.controller.reconcile(context);
+  await env.controller.reconcile(context);
+  assert.equal(cancelCalls, 1);
+  assert.equal(statusChecks, 2);
+
+  env.jobs.set("job_a", "cancelled");
+  await env.controller.reconcile(context);
+  const settled = await env.controller.current(context);
+  assert.deepEqual(settled.cancel_jobs.uncertain, []);
+  assert.equal(settled.cancel_jobs.receipts.job_a.state, "cancelled");
+  assert.equal(cancelCalls, 1);
+});
