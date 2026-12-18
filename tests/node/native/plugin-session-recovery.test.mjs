@@ -110,9 +110,12 @@ test('real Worker restores original plugin code after update/removal and isolate
     const binding=JSON.parse(await readFile(join(sessionPath(old),'extensions.json'),'utf8'));
     await writeFile(join(binding.plugins[0].root,'extension.mjs'),'damaged');
     await start();
-    await assert.rejects(backend.readSession('fixture',old),{code:'session_extensions_unavailable'});
+    await assert.rejects(backend.resumeSession({workspace_id:'fixture',session_id:old}),{code:'session_extensions_unavailable'});
+    const history=await backend.readSession('fixture',old);
+    assert.equal(history.session.online,false);
+    assert.ok(history.snapshot.messages.length>0,'persisted history remains readable without loading damaged plugins');
     await inspect(updated,'2.0.0');
-    assert.equal((await backend.readSession('fixture',empty)).session.online,true);
+    assert.equal((await backend.resumeSession({workspace_id:'fixture',session_id:empty})).session.online,true);
     assert.ok(resultReferences.length>=5);
     const ref=resultReferences[0];
     assert.ok(ref.size_bytes>1000000);

@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 import { ConversationBusy, defineDoc, defineDocFamily } from "@earendil-works/pi-durable";
+import { hasPendingInput } from "../pending-input.mjs";
+export { hasPendingInput } from "../pending-input.mjs";
 
 export const INPUT_ADMISSION_SERVICE_ID = "coragent.input-admission";
 
@@ -37,9 +39,6 @@ export function markInternalInput(content, producer) {
   if (content.startsWith(RUNTIME_TASK_CONTINUATION_START)) return content;
   return `${RUNTIME_TASK_CONTINUATION_START}\n${content}\n${RUNTIME_TASK_CONTINUATION_END}`;
 }
-/** Compaction writes can be flushed at the next idle boundary; only queued
- * user inputs make an internal wake unsafe to admit. */
-export const hasPendingInput = items => Array.isArray(items) && items.some(item => item?.mode !== "write");
 function fail(code, message) { return Object.assign(new Error(message), { code }); }
 function requireRequestId(value) {
   if (typeof value !== "string" || !value || value.length > 512) {

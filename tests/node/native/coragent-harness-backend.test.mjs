@@ -126,7 +126,7 @@ test("an empty active workspace catalog does not recover archived sessions", asy
   assert.deepEqual(result, { state: "ready", recovered: 0, failures: [] });
 });
 
-test("idle SessionWorker hibernates cleanly, overviewBatch reads cached summary without waking, and readSession wakes on demand", async t => {
+test("idle SessionWorker hibernates, queries stay offline, and explicit resume wakes on demand", async t => {
   const { mkdtemp, mkdir, rm } = await import("node:fs/promises");
   const { join } = await import("node:path");
   const { TEST_ROOT, pinnedPiSource } = await import("./test-environment.mjs");
@@ -176,12 +176,65 @@ test("idle SessionWorker hibernates cleanly, overviewBatch reads cached summary 
     assert.equal(batch.workspaces[0].sessions[0].overview.workspace_id, "ws_alpha");
     assert.equal(batch.model_gate.in_flight, 0);
 
-    // On-demand access wakes the SessionWorker transparently.
-    const woken = await backend.readSession("ws_alpha", sessionId);
+    const sleeping = await backend.readSession("ws_alpha", sessionId);
+    assert.equal(sleeping.session.online, false);
+    assert.equal(sleeping.snapshot.online, false);
+    const scope = { workspace_id: "ws_alpha", session_id: sessionId };
+    for (let i = 0; i < 10; i++) {
+      assert.equal((await backend.inputStatus({ ...scope, client_message_id: "unknown" })).state, "not_found");
+      assert.equal((await backend.monitor("monitor/overview", scope)).workspace_id, "ws_alpha");
+      assert.deepEqual((await backend.query({ ...scope, query: "messages" })).messages, []);
+      assert.equal((await backend.overviewBatch()).workers.online, 0);
+    }
+    assert.equal((await backend.monitor("monitor/health", scope)).task_controller.state, "hibernated");
+    // Only the explicit command starts execution again.
+    const woken = await backend.resumeSession(scope);
     assert.equal(woken.session.online, true);
     const afterBatch = await backend.overviewBatch({ workspaceIds: ["ws_alpha"] });
     assert.equal(afterBatch.workers.online, 1);
     assert.equal(afterBatch.workers.hibernated, 0);
+
+    // Polling an online session must not renew its execution idle lease.
+    t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+    for (let i = 0; i < 3; i++) {
+      t.mock.timers.tick(25_000);
+      await backend.monitor("monitor/overview", scope);
+      await backend.monitor("monitor/tasks", scope);
+      await backend.inputStatus({ ...scope, client_message_id: "missing" });
+      await backend.readSession("ws_alpha", sessionId);
+    }
+    assert.equal(await backend.hibernateIdleWorkers(), 1);
+    assert.equal((await backend.overviewBatch()).workers.online, 0);
+    t.mock.timers.reset();
+
+    // One damaged/unsupported store must not hide other fleet members or wake either.
+    const healthy = await backend.createSession({ workspace_id: "ws_alpha" });
+    await backend.hibernateIdleWorkers({ force: true });
+    const { DatabaseSync } = await import("node:sqlite");
+    const db = new DatabaseSync(join(sessionDir, "ws_alpha", sessionId, "session.sqlite"));
+    try { db.exec("DELETE FROM durable_schema WHERE version = 2"); } finally { db.close(); }
+    const partialBatch = await backend.overviewBatch();
+    assert.equal(partialBatch.workers.online, 0);
+    const rows = partialBatch.workspaces[0].sessions;
+    assert.equal(rows.find(row => row.session_id === sessionId).overview, null);
+    assert.equal(rows.find(row => row.session_id === sessionId).error.code, "session_schema_unsupported");
+    assert.equal(rows.find(row => row.session_id === healthy.session.session_id).overview.workspace_id, "ws_alpha");
+
+    // Shutdown drains in-flight offline queries before closing their shared bridge.
+    const query = backend.workspaceCatalog.query.bind(backend.workspaceCatalog);
+    let release, reached;
+    const barrier = new Promise(resolve => { release = resolve; });
+    const entered = new Promise(resolve => { reached = resolve; });
+    backend.workspaceCatalog.query = async (...args) => { reached(); await barrier; return query(...args); };
+    const reading = backend.monitor("monitor/overview", { workspace_id: "ws_alpha", session_id: healthy.session.session_id });
+    await entered;
+    let closed = false;
+    const closing = backend.close().then(() => { closed = true; });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(closed, false);
+    release();
+    await Promise.all([reading, closing]);
+    await assert.rejects(backend.readSession("ws_alpha", healthy.session.session_id), { code: "backend_closed" });
   } finally {
     await backend.close();
   }

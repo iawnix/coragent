@@ -1,8 +1,9 @@
 import { integerPolicy } from "../platform/runtime-policy.mjs";
 import { createWorkerRecovery } from "./recovery.mjs";
 import { createGlobalModelGate } from "./model-gate.mjs";
-import { hasPendingInput } from "./admission/input.mjs";
-import { MONITOR_SERVICE_ID } from "../contracts/monitor.mjs";
+import { hasPendingInput } from "./pending-input.mjs";
+import { MONITOR_SERVICE_ID, MONITOR_MUTATIONS } from "../contracts/monitor.mjs";
+import { createSessionReadModel } from "./read-model.mjs";
 import { JOB_ADMISSION_SERVICE_ID } from "./admission/jobs.mjs";
 import { SESSION_ADMISSION_SERVICE_ID } from "./admission/session.mjs";
 import { CLIENT_QUERIES_SERVICE_ID } from "./services/queries.mjs";
@@ -27,9 +28,12 @@ export async function createCoRAgentHarnessBackend(options = {}) {
   const stateRoot = absolute(options.stateRoot || join(serverDirectory, ".."), "stateRoot");
   const producerToken = await internalProducerToken(stateRoot);
   const workspaceCatalog = options.workspaceCatalog || createWorkspaceCatalog(workspaceRoot);
+  const readModel = createSessionReadModel({ sourceRoot,
+    queryWorkspace: (workspaceId, command, params) => workspaceCatalog.query(workspaceId, command, params) });
   const catalog = createSessionCatalog(sessionDir);
   const summaries = new Map((await catalog.list()).map(item => [`${item.workspaceId}/${item.id}`, item]));
   const bindings = new Map(), pending = new Map(), removals = new Map(), hibernations = new Map(), cachedOverviews = new Map();
+  const readers = new Map();
   const timers = new Set();
   const modelGate = options.modelGate || createGlobalModelGate();
   const ownsModelGate = !options.modelGate;
@@ -68,14 +72,44 @@ export async function createCoRAgentHarnessBackend(options = {}) {
       session: summaryFor(binding.summary, binding), getSnapshot: () => hostSnapshot(lane),
       failure, view: binding.view, event: null });
   }
-  async function withBinding(binding, action) {
+  async function withBinding(binding, action, { activity = true } = {}) {
     binding.inFlight += 1;
-    binding.lastActivityAt = Date.now();
+    if (activity) { binding.activity++; binding.lastActivityAt = Date.now(); }
     try { return await action(); }
-    finally { binding.inFlight -= 1; binding.lastActivityAt = Date.now(); }
+    finally { binding.inFlight -= 1; if (activity) binding.lastActivityAt = Date.now(); }
   }
   async function serviceCall(binding, service, method, ...args) {
-    return withBinding(binding, () => binding.worker.request("service", { service, method, hasArgs: args.length > 0, ...(args.length > 0 ? { args: args[0] } : {}) }));
+    const query = service === MONITOR_SERVICE_ID && !MONITOR_MUTATIONS.includes(args[0]?.method)
+      || service === INPUT_SERVICE && ["status", "latest"].includes(method) || service === CLIENT_QUERIES_SERVICE_ID;
+    return withBinding(binding, () => binding.worker.request("service", { service, method, hasArgs: args.length > 0, ...(args.length > 0 ? { args: args[0] } : {}) }), { activity: !query });
+  }
+  /** Reads may join an already requested startup, but never initiate one. */
+  function querySession(workspaceId, sessionId, online, offline) {
+    const key = `${workspaceId}/${sessionId}`;
+    if (closed) return Promise.reject(error("backend_closed", "Harness backend is closed"));
+    if (removals.has(key)) return Promise.reject(error("session_removing", "Session is being removed"));
+    const operation = runQuerySession(workspaceId, sessionId, online, offline);
+    const active = readers.get(key) ?? new Set();
+    readers.set(key, active); active.add(operation);
+    return operation.finally(() => {
+      active.delete(operation);
+      if (!active.size) readers.delete(key);
+    });
+  }
+  async function runQuerySession(workspaceId, sessionId, online, offline) {
+    const key = `${workspaceId}/${sessionId}`;
+    const root = await workspace(workspaceId);
+    const summary = findSummary(workspaceId, sessionId);
+    const [cwd, resolvedRoot] = await Promise.all([realpath(summary.cwd), realpath(root)]);
+    if (cwd !== resolvedRoot) throw error("workspace_mismatch", "Session directory does not match its workspace");
+    if (pending.has(key)) await pending.get(key).catch(() => {});
+    while (hibernations.has(key)) await hibernations.get(key);
+    if (closed) throw error("backend_closed", "Harness backend is closed");
+    if (removals.has(key)) throw error("session_removing", "Session is being removed");
+    findSummary(workspaceId, sessionId);
+    const binding = bindings.get(key);
+    if (binding && !binding.closed && !binding.worker.isClosed()) return withBinding(binding, () => online(binding), { activity: false });
+    return offline(summary);
   }
   async function captureOverview(binding) {
     if (binding.closed || binding.worker.isClosed()) return cachedOverviews.get(binding.key)?.overview ?? null;
@@ -104,6 +138,11 @@ export async function createCoRAgentHarnessBackend(options = {}) {
     if (closed || binding.closed || binding.hibernating || removals.has(binding.key) || hibernations.has(binding.key)) return false;
     const snapshotOverview = overview ?? await captureOverview(binding);
     if (!isHibernatable(binding, snapshotOverview)) return false;
+    const sequence = binding.sequence;
+    const activity = binding.activity;
+    if ((await readModel.work(binding.summary)).length) return false;
+    if (sequence !== binding.sequence || activity !== binding.activity || !isHibernatable(binding, snapshotOverview)
+      || closed || removals.has(binding.key) || hibernations.has(binding.key)) return false;
     cachedOverviews.set(binding.key, {
       sequence: binding.sequence,
       summary: { ...summaryFor(binding.summary, binding), online: false, hibernated: true, client: null },
@@ -180,6 +219,7 @@ export async function createCoRAgentHarnessBackend(options = {}) {
     if (removals.has(key)) throw error("session_removing", "Session is being removed");
     const existing = bindings.get(key);
     if (existing && !existing.closed && !existing.hibernating && !existing.worker.isClosed()) {
+      existing.activity++;
       existing.lastActivityAt = Date.now();
       if (!forRecovery) existing.touchedByClient = true;
       return existing;
@@ -203,7 +243,7 @@ export async function createCoRAgentHarnessBackend(options = {}) {
           `Session directory does not match its workspace (session cwd: ${resolvedCwd}, workspace root: ${resolvedRoot}; run coragent migrate rebind if this workspace moved)`,
         );
       }
-      const binding = { key, summary, snapshot: normalizeLane(null), sequence: 0, closed: false, hibernating: false, touchedByClient: !forRecovery, inFlight: 0, lastActivityAt: Date.now(), view: null };
+      const binding = { key, summary, snapshot: normalizeLane(null), sequence: 0, activity: 0, closed: false, hibernating: false, touchedByClient: !forRecovery, inFlight: 0, lastActivityAt: Date.now(), view: null };
       const update = view => {
         if (binding.closed || closed) return;
         binding.lastActivityAt = Date.now();
@@ -297,7 +337,18 @@ export async function createCoRAgentHarnessBackend(options = {}) {
         .map(item => summaryFor(item, bindings.get(`${workspaceId}/${item.id}`)))
         .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
     },
-    async readSession(workspaceId, sessionId) { return resultFor(await openBinding(workspaceId, sessionId)); },
+    async readSession(workspaceId, sessionId) {
+      return querySession(workspaceId, sessionId, resultFor, async summary => {
+        const { view, latest } = await readModel.view(summary);
+        const lane = normalizeLane(view);
+        lane.lastResult = submissionOutcome(latest);
+        lane.faulted = latest?.status === "unanswered" && latest.reason === "faulted";
+        const snapshot = { ...hostSnapshot(lane), online: false, hibernated: true };
+        return { session: { ...summaryFor(summary), online: false, hibernated: true,
+          updated_at: sessionActivityAt(summary.createdAt, lane), model: normalizeModelIdentity(lane.configuration.model) },
+          snapshot, view: { ...view, failure: snapshot.runtime_error }, client: null };
+      });
+    },
     async createSession({ workspace_id: workspaceId, session_id: sessionId, model }) {
       const cwd = await workspace(workspaceId);
       const summary = await catalog.create({ workspaceId, sessionId, cwd });
@@ -326,9 +377,11 @@ export async function createCoRAgentHarnessBackend(options = {}) {
         await workspace(workspaceId, { attach: true }); findSummary(workspaceId, sessionId);
         await pending.get(key)?.catch(() => {});
         while (hibernations.has(key)) await hibernations.get(key);
+        await Promise.allSettled([...(readers.get(key) ?? [])]);
         const binding = bindings.get(key);
         if (binding) { binding.closed = true; modelGate.releaseSession(key); await binding.worker.close(); bindings.delete(key); }
         cachedOverviews.delete(key);
+        readModel.clear();
         await catalog.remove(workspaceId, sessionId); summaries.delete(key); workerRecovery.reset(key);
         return { accepted: true, recoverable: false };
       })();
@@ -364,24 +417,26 @@ export async function createCoRAgentHarnessBackend(options = {}) {
       if (response.error) return { client_message_id: requestId, state: "rejected", accepted: false, error: response.error };
       return inputStatus(binding, requestId);
     },
-    async inputStatus(params) { return inputStatus(await openBinding(params.workspace_id, params.session_id), params.client_message_id); },
+    async inputStatus(params) {
+      return querySession(params.workspace_id, params.session_id,
+        binding => inputStatus(binding, params.client_message_id),
+        async summary => submissionReceipt(await readModel.submission(summary, params.client_message_id), params.client_message_id));
+    },
     async monitor(method, params) {
-      const binding = await openBinding(params.workspace_id, params.session_id);
-      const response = await serviceCall(binding, MONITOR_SERVICE_ID, "handle", { method, params });
-      if (response.error) throw error(response.error.code, response.error.message);
-      if (method === "monitor/overview") {
-        cachedOverviews.set(binding.key, {
-          sequence: binding.sequence,
-          summary: summaryFor(binding.summary, binding),
-          overview: response.result,
-          updatedAt: new Date().toISOString(),
-        });
-      }
+      const online = async binding => {
+        if (method === "monitor/overview") return captureOverview(binding);
+        const response = await serviceCall(binding, MONITOR_SERVICE_ID, "handle", { method, params });
+        if (response.error) throw error(response.error.code, response.error.message);
+        return response.result;
+      };
+      const result = MONITOR_MUTATIONS.includes(method)
+        ? await online(await openBinding(params.workspace_id, params.session_id))
+        : await querySession(params.workspace_id, params.session_id, online, summary => readModel.monitor(summary, method, params));
       return method === "monitor/health"
-        ? { ...response.result, recovery: { ...structuredClone(recoveryHealth), scheduling: workerRecovery.metrics() },
+        ? { ...result, recovery: { ...structuredClone(recoveryHealth), scheduling: workerRecovery.metrics() },
           workers: { online: bindings.size, hibernated: [...summaries.keys()].filter(k => !bindings.has(k) && cachedOverviews.has(k)).length, total: summaries.size, max_active: maxActiveWorkers },
           model_gate: modelGate.metrics() }
-        : response.result;
+        : result;
     },
     async overviewBatch({ workspaceIds } = {}) {
       await recovery;
@@ -396,21 +451,22 @@ export async function createCoRAgentHarnessBackend(options = {}) {
         const sessions = [];
         for (const item of sessionItems) {
           const key = `${item.workspaceId}/${item.id}`;
+          let overview = null, readError;
+          try {
+            overview = await querySession(item.workspaceId, item.id, captureOverview,
+              summary => readModel.monitor(summary, "monitor/overview"));
+          } catch (cause) {
+            readError = { code: cause.code || "session_read_failed", message: cause.message };
+          }
           const binding = bindings.get(key);
           const online = Boolean(binding && !binding.closed && !binding.worker.isClosed());
-          let overview = cachedOverviews.get(key)?.overview ?? null;
-          if (online) {
-            const cached = cachedOverviews.get(key);
-            if (!cached || cached.sequence !== binding.sequence || binding.snapshot.operation !== null) {
-              try { overview = await captureOverview(binding); } catch { /* Retain last cached overview. */ }
-            }
-          }
           sessions.push({
             session_id: item.id,
             online,
             hibernated: !online && cachedOverviews.has(key),
             is_streaming: online ? Boolean(binding.snapshot.operation) : false,
             overview,
+            ...(readError ? { error: readError } : {}),
             updated_at: overview?.updated_at ?? cachedOverviews.get(key)?.updatedAt ?? new Date(item.createdAt).toISOString(),
           });
         }
@@ -436,13 +492,28 @@ export async function createCoRAgentHarnessBackend(options = {}) {
       return { accepted: true, model: params.model };
     },
     async query(params) {
-      const binding = await openBinding(params.workspace_id, params.session_id);
-      if (params.query === "messages") return binding.worker.request("messages", params.args);
-      if (params.query === "view") {
-        if (params.args !== undefined) throw error("invalid_query", "View query does not accept arguments");
-        const result = await resultFor(binding);
-        return { ...binding.view, failure: result.snapshot.runtime_error };
+      if (params.query === "research" && params.args !== undefined && (typeof params.args !== "string" || params.args.length > 16_384)) {
+        throw error("invalid_query", "Research query arguments must be text");
       }
+      if (["messages", "view", "research"].includes(params.query)) {
+        return querySession(params.workspace_id, params.session_id, async binding => {
+          if (params.query === "messages") return binding.worker.request("messages", params.args);
+          if (params.query === "view") {
+            if (params.args !== undefined) throw error("invalid_query", "View query does not accept arguments");
+            return (await resultFor(binding)).view;
+          }
+          return serviceCall(binding, CLIENT_QUERIES_SERVICE_ID, "research", params.args ?? "");
+        }, async summary => {
+          if (params.query === "messages") return readModel.messages(summary, params.args);
+          if (params.query === "view") {
+            if (params.args !== undefined) throw error("invalid_query", "View query does not accept arguments");
+            const { view, latest } = await readModel.view(summary);
+            return { ...view, failure: normalizeOperationFailure(submissionOutcome(latest)) };
+          }
+          return readModel.research(summary, params.args ?? "");
+        });
+      }
+      const binding = await openBinding(params.workspace_id, params.session_id);
       if (params.query === "compaction") {
         if (typeof params.args !== "string" || !/^[1-9]\d*$/u.test(params.args) || !Number.isSafeInteger(Number(params.args))) {
           throw error("invalid_query", "Compaction query requires a task ID");
@@ -452,12 +523,6 @@ export async function createCoRAgentHarnessBackend(options = {}) {
       if (params.query === "runtime") {
         if (params.args !== undefined) throw error("invalid_query", "Runtime query does not accept arguments");
         return binding.worker.request("runtime/status");
-      }
-      if (params.query === "research") {
-        if (params.args !== undefined && (typeof params.args !== "string" || params.args.length > 16_384)) {
-          throw error("invalid_query", "Research query arguments must be text");
-        }
-        return serviceCall(binding, CLIENT_QUERIES_SERVICE_ID, "research", params.args ?? "");
       }
       if (params.query === "telemetry" || params.query === "systemPrompt" || params.query === "plugins") {
         if (params.args !== undefined) throw error("invalid_query", `${params.query} query does not accept arguments`);
@@ -482,8 +547,10 @@ export async function createCoRAgentHarnessBackend(options = {}) {
         await Promise.allSettled([...pending.values()]);
         await Promise.allSettled([...hibernations.values()]);
         await Promise.allSettled([...removals.values()]);
+        await Promise.allSettled([...readers.values()].flatMap(active => [...active]));
         await Promise.allSettled([...bindings.values()].map(async binding => { binding.closed = true; await binding.worker.close(); }));
         bindings.clear();
+        readModel.clear();
         if (!options.workspaceCatalog) await workspaceCatalog.close();
       })();
       return closePromise;

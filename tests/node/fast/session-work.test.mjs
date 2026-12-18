@@ -1,0 +1,28 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { sessionWorkReasons } from "../../../apps/agent/runtime/session-work.mjs";
+
+test("hibernation retains durable finalization and cancellation work regardless of task terminal state", () => {
+  assert.deepEqual(sessionWorkReasons({ task: { state: "completing" } }), ["finalization"]);
+  for (const state of ["completed", "partial", "cancelled", "paused", "blocked", "waiting"]) {
+    assert.deepEqual(sessionWorkReasons({ task: { state }, index: { job_cancellations: ["request"] } }), ["cancellation"]);
+    assert.deepEqual(sessionWorkReasons({ task: { state }, index: { cancellation_tasks: ["old-task"] } }), ["cancellation"]);
+    assert.deepEqual(sessionWorkReasons({ task: { state } }), []);
+  }
+});
+
+test("initial provider failure must recover even before an initial_recovery record exists", () => {
+  const state = { index: { latest_user_submission_id: "4", ids: [] }, latestUserSubmission: { id: 4, status: "unanswered", reason: "model_error", detail: "503 service unavailable" } };
+  assert.deepEqual(sessionWorkReasons(state), ["initial_recovery"]);
+  assert.deepEqual(sessionWorkReasons({ ...state, index: { ...state.index, resolved_initial_submission_id: "4" } }), []);
+  assert.deepEqual(sessionWorkReasons({ ...state, index: { ...state.index, automatic_suppressed: true } }), []);
+  assert.deepEqual(sessionWorkReasons({ ...state, index: { ...state.index, initial_recovery: { submission_id: "4", exhausted: true } } }), []);
+});
+
+test("queued execution and waiting recovery cannot hibernate, attention required can", () => {
+  assert.deepEqual(sessionWorkReasons({ inbox: { items: [{ mode: "followUp" }] } }), ["queued_input"]);
+  assert.deepEqual(sessionWorkReasons({ inbox: { items: [{ mode: "write" }] } }), []);
+  assert.deepEqual(sessionWorkReasons({ pendingExecution: true }), ["execution"]);
+  assert.deepEqual(sessionWorkReasons({ task: { state: "waiting", execution_recovery: { state: "retrying" } } }), ["input_recovery"]);
+  assert.deepEqual(sessionWorkReasons({ task: { state: "active", execution_recovery: { state: "attention_required" } } }), []);
+});

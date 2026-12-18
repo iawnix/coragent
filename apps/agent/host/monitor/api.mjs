@@ -4,7 +4,8 @@ import { MONITOR_MUTATIONS } from "../../contracts/monitor.mjs";
 import { protocolError } from "../../transport/host-client.mjs";
 import { validateId } from "../validation.mjs";
 
-/** Monitor state and control receipts belong exclusively to the SessionWorker. */
+/** Queries project durable state without waking a Worker; mutations and their
+ * receipts remain owned by the SessionWorker. */
 export function createHostMonitor({ sessionBackend, workspace, stateRoot }) {
   return async function handle(method, params) {
     if (method === "monitor/overview-batch") {

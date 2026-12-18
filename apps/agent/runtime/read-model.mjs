@@ -1,0 +1,213 @@
+import { DatabaseSync } from "node:sqlite";
+import { lstat } from "node:fs/promises";
+import { join } from "node:path";
+import { createHash } from "node:crypto";
+import { loadPi } from "./source.mjs";
+import { messagePage } from "./message-page.mjs";
+import { createMonitorQueries, decodeRunCursor } from "../tasks/monitor-queries.mjs";
+import { taskRecord } from "../tasks/record.mjs";
+import { projectExecutionPlan, projectExecutionUsage } from "../tasks/execution-plan.mjs";
+import { createClientQueries } from "./services/queries.mjs";
+import { sessionWorkReasons } from "./session-work.mjs";
+
+const fail = (code, message) => Object.assign(new Error(message), { code });
+const parse = row => row ? JSON.parse(row.record) : null;
+const hash = value => createHash("sha256").update(value).digest("hex");
+const mounted = ["pi.agent", "pi.live", "pi.inbox", "pi.provider", "pi.usage"];
+const versions = { ...Object.fromEntries(mounted.map(kind => [kind, 1])),
+  "coragent.user-tasks": 1, "coragent.user-task": 6, "coragent.run-index": 1,
+  "coragent.input-provenance": 1, "coragent.input-head": 1 };
+
+export const hibernatedHealth = () => ({ state: "hibernated", automatic_continuation_enabled: null,
+  error: null, checking: false, last_checked_at: null, check_interval_ms: null, recovery_policy: null });
+
+/** Pi 1.4 / durable schema 2 read adapter. Never opens a Harness or runs migrations.
+ * One short SQLite transaction captures every requested session fact. Python
+ * queries happen after it closes and retain their own workspace transaction.
+ * Cache only document decoding, bounded by bytes and entries; SQLite next_seq,
+ * read in the transaction, invalidates it even on WAL reuse/checkpoint.
+ */
+export function createSessionReadModel({ sourceRoot, queryWorkspace, maxCacheBytes = 16 * 1024 * 1024, maxCacheEntries = 512 }) {
+  const cache = new Map();
+  let bytes = 0, delta;
+  function remember(key, value) {
+    const size = Buffer.byteLength(JSON.stringify(value));
+    if (size > maxCacheBytes) return;
+    const old = cache.get(key);
+    if (old) { bytes -= old.size; cache.delete(key); }
+    cache.set(key, { value, size }); bytes += size;
+    while (bytes > maxCacheBytes || cache.size > maxCacheEntries) {
+      const first = cache.keys().next().value;
+      bytes -= cache.get(first).size; cache.delete(first);
+    }
+  }
+  async function read(summary, select) {
+    const path = join(summary.path, "session.sqlite");
+    for (const suffix of ["", "-wal", "-shm"]) {
+      const info = await lstat(path + suffix).catch(cause => {
+        if (cause.code === "ENOENT" && suffix) return null;
+        if (cause.code === "ENOENT") throw fail("session_storage_missing", "Session database is not initialized");
+        throw cause;
+      });
+      if (info && (!info.isFile() || info.isSymbolicLink())) throw fail("invalid_session_storage", "Session storage must be a regular file");
+    }
+    const { apply } = await (delta ??= loadPi("delta", sourceRoot));
+    const db = new DatabaseSync(path, { readOnly: true });
+    try {
+      db.exec("PRAGMA query_only = ON; PRAGMA busy_timeout = 100; BEGIN");
+      const schema = db.prepare("SELECT name FROM sqlite_master WHERE name = 'durable_schema'").get();
+      if (!schema || db.prepare("SELECT MAX(version) AS version FROM durable_schema").get().version !== 2) {
+        throw fail("session_schema_unsupported", "Read-only queries require Pi 1.4 durable schema 2; resume the session to migrate it");
+      }
+      // ROOT_CONVERSATION_ID is 1 in the pinned Pi storage protocol. Detached
+      // conversations may also have no owner and must not become the root.
+      const conversation = parse(db.prepare("SELECT record FROM conversations WHERE id = 1 AND owner_conversation_id IS NULL").get());
+      if (!conversation || conversation.parent) throw fail("session_schema_unsupported", "Session root conversation is unavailable or ambiguous");
+      const id = conversation.id;
+      const seq = db.prepare("SELECT next_seq FROM durable_metadata WHERE singleton = 1").get().next_seq;
+      // Cache entries are per document; entries and tool results are never retained.
+      const identity = db.prepare("PRAGMA database_list").get().file;
+      const doc = (kind, key) => {
+        const row = db.prepare("SELECT record FROM documents WHERE kind = ? AND scope_kind = 'conversation' AND owner_id = ? AND family = ? AND key_value = ? AND retired_at IS NULL ORDER BY created_at DESC LIMIT 1")
+          .get(JSON.stringify(kind), id, key === undefined ? 0 : 1, JSON.stringify(key ?? ""));
+        const record = parse(row);
+        if (!record) return null;
+        const cacheKey = JSON.stringify([identity, seq, record]);
+        // Validate the stored revision before reuse; document seq protects against
+        // file replacement with the same session/commit identities.
+        const base = db.prepare("SELECT seq, version, content FROM document_revisions WHERE document_id = ? AND kind = 'base' ORDER BY seq DESC LIMIT 1").get(record.id);
+        if (!base || base.version !== versions[kind]) throw fail("session_document_unsupported", `Unsupported document version: ${kind}`);
+        const revisions = db.prepare("SELECT seq, kind, version, content FROM document_revisions WHERE document_id = ? AND seq > ? ORDER BY seq").all(record.id, base.seq);
+        const signature = hash(JSON.stringify([cacheKey, base, revisions]));
+        const cached = cache.get(signature);
+        if (cached) { cache.delete(signature); cache.set(signature, cached); return structuredClone(cached.value); }
+        let value = JSON.parse(base.content);
+        for (const revision of revisions) {
+          if (revision.kind !== "delta" || revision.version !== base.version) throw fail("session_document_unsupported", `Invalid document revision: ${kind}`);
+          value = apply(value, JSON.parse(revision.content));
+        }
+        remember(signature, value);
+        return structuredClone(value);
+      };
+      const submission = submissionId => parse(db.prepare("SELECT record FROM submissions WHERE conversation_id = ? AND id = ?").get(id, submissionId));
+      const entries = () => {
+        const head = parse(db.prepare("SELECT record FROM entries WHERE conversation_id = ? AND head IS NOT NULL ORDER BY id DESC LIMIT 1").get(id));
+        const rows = db.prepare("SELECT record FROM entries WHERE conversation_id = ? AND head IS NULL AND id >= ? ORDER BY id").all(id, head?.head ?? 0).map(parse);
+        return head ? [head, ...rows] : rows;
+      };
+      return select({ conversation, doc, submission, entries,
+        pendingExecution: () => Boolean(db.prepare("SELECT id FROM tasks WHERE conversation_id = ? AND status != 'terminal' LIMIT 1").get(id)
+          || db.prepare("SELECT id FROM submissions WHERE conversation_id = ? AND status IN ('queued', 'placed') AND json_extract(record, '$.type') = 'input' LIMIT 1").get(id)),
+        byRequest: requestId => parse(db.prepare("SELECT record FROM submissions WHERE conversation_id = ? AND request_id = ?").get(id, JSON.stringify(requestId))),
+        entry: entryId => parse(db.prepare("SELECT record FROM entries WHERE conversation_id = ? AND id = ?").get(id, entryId)),
+        tasks: (limit, cursor) => {
+          const descending = cursor?.order === "descending";
+          const rows = db.prepare(`SELECT record FROM tasks WHERE conversation_id = ? AND id ${descending ? "<" : ">"} ? ORDER BY id ${descending ? "DESC" : "ASC"} LIMIT ?`)
+            .all(id, cursor?.after ?? (descending ? Number.MAX_SAFE_INTEGER : -1), limit + 1).map(parse);
+          return { items: rows.slice(0, limit), ...(rows.length > limit ? { next: { after: rows[limit - 1].id, order: descending ? "descending" : "ascending" } } : {}) };
+        },
+      });
+    } finally { db.close(); }
+  }
+  const queryKernel = summary => ({ execute_command: (command, params) => queryWorkspace(summary.workspaceId, command, params) });
+  async function projectTask(task, summary) {
+    task = taskRecord(task);
+    if (!task) return null;
+    let jobs = [];
+    try {
+      if (task.execution_selection) {
+        let cursor;
+        do {
+          const page = await queryKernel(summary).execute_command("job_list", { session_id: summary.id, user_task_id: task.user_task_id, limit: 100, ...(cursor ? { cursor } : {}) });
+          jobs.push(...page.jobs); cursor = page.next_cursor;
+        } while (cursor);
+      }
+    } catch { return { ...task, execution_progress: null, execution_usage: null, execution_usage_error: "execution_usage_unavailable" }; }
+    return { ...task, execution_progress: projectExecutionPlan(task, jobs), ...(task.execution_selection ? { execution_usage: projectExecutionUsage(task, jobs) } : {}) };
+  }
+  return {
+    clear() { cache.clear(); bytes = 0; },
+    work: summary => read(summary, store => {
+      const index = store.doc("coragent.user-tasks");
+      return sessionWorkReasons({ index,
+        task: index?.current ? taskRecord(store.doc("coragent.user-task", index.current)) : null,
+        live: store.doc("pi.live"), inbox: store.doc("pi.inbox"), pendingExecution: store.pendingExecution(),
+        latestUserSubmission: index?.latest_user_submission_id ? store.submission(Number(index.latest_user_submission_id)) : null });
+    }),
+    submission: (summary, requestId) => read(summary, store => store.byRequest(requestId)),
+    async view(summary) {
+      return read(summary, store => {
+        const docs = Object.fromEntries(mounted.map(kind => [kind, store.doc(kind)]).filter(([, value]) => value !== null));
+        const head = store.doc("coragent.input-head");
+        return { view: { conversation: store.conversation, entries: store.entries(), docs }, latest: head?.id ? store.submission(head.id) : null };
+      });
+    },
+    messages: (summary, args) => read(summary, store => messagePage(store.entries(), args, JSON.stringify([summary.workspaceId, summary.id]))),
+    async research(summary, input) {
+      const task = await read(summary, store => {
+        const index = store.doc("coragent.user-tasks");
+        return index?.current ? taskRecord(store.doc("coragent.user-task", index.current)) : null;
+      });
+      return createClientQueries({ workspaceId: summary.workspaceId, sessionId: summary.id,
+        queryBridge: queryKernel(summary), currentTask: () => projectTask(task, summary) }).research(input);
+    },
+    async monitor(summary, method, params = {}) {
+      const state = await read(summary, store => {
+        const index = store.doc("coragent.user-tasks");
+        const task = index?.current ? taskRecord(store.doc("coragent.user-task", index.current)) : null;
+        const result = { conversationId: store.conversation.id, index, task, live: store.doc("pi.live"), tasks: new Map(), submissions: new Map(), origins: new Map(), entries: new Map() };
+        if (method === "monitor/tasks") {
+          const offset = params.cursor === undefined ? 0 : Number(params.cursor), limit = params.limit || 25;
+          if (!Number.isSafeInteger(offset) || offset < 0) throw fail("invalid_cursor", "Task cursor must be a nonnegative integer");
+          const ids = [...(index?.ids || [])].reverse();
+          result.page = { items: ids.slice(offset, offset + limit).map(key => {
+            const value = store.doc("coragent.user-task", key);
+            if (!value?.user_task_id) throw fail("task_not_found", "User task does not exist in this conversation");
+            return taskRecord(value);
+          }), next_cursor: offset + limit < ids.length ? String(offset + limit) : null };
+        }
+        if (method === "monitor/task/read") {
+          const selected = store.doc("coragent.user-task", params.user_task_id);
+          if (!selected?.user_task_id) throw fail("task_not_found", "User task does not exist in this conversation");
+          result.tasks.set(params.user_task_id, taskRecord(selected));
+        }
+        if (method === "monitor/runs" || method === "monitor/run/read") {
+          result.runIndex = store.doc("coragent.run-index");
+          if (method === "monitor/runs") {
+            const offset = params.cursor ? Number(params.cursor) : 0, limit = params.limit || 25;
+            if (!Number.isSafeInteger(offset) || offset < 0) throw fail("invalid_cursor", "Run cursor must be a nonnegative integer");
+            for (const run of (result.runIndex?.runs || []).filter(run => !params.user_task_id || run.user_task_id === params.user_task_id).toReversed().slice(offset, offset + limit)) {
+              const record = store.submission(Number(run.run_id));
+              result.submissions.set(Number(run.run_id), record);
+              if (record?.requestId) result.origins.set(record.requestId, store.doc("coragent.input-provenance", hash(record.requestId)));
+            }
+          } else {
+            if (!result.runIndex?.runs?.some(run => run.run_id === params.run_id)) throw fail("run_not_found", "Execution run does not exist in this session");
+            const cursor = decodeRunCursor(params.cursor);
+            result.taskPage = store.tasks(params.limit || 25, cursor);
+            for (const task of result.taskPage.items) {
+              const id = task.state.outcome?.result?.entryId;
+              if (id) result.entries.set(id, store.entry(id));
+            }
+          }
+        }
+        return result;
+      });
+      const controller = {
+        current: async () => state.task,
+        list: async () => state.page,
+        read: params => projectTask(state.tasks.get(params.user_task_id), summary),
+        inputOrigin: record => state.origins.get(record?.requestId),
+        health: hibernatedHealth,
+      };
+      const docs = { "pi.live": state.live, "coragent.user-tasks": state.index, "coragent.run-index": state.runIndex };
+      const { handlers } = createMonitorQueries({ controller, workspaceId: summary.workspaceId, sessionId: summary.id,
+        LiveDoc: "pi.live", UserTasks: "coragent.user-tasks", RunIndex: "coragent.run-index", queryKernel: queryKernel(summary),
+        harness: { snapshot: kind => docs[kind], submission: id => ({ status: () => state.submissions.get(id) }) },
+        conversation: { id: state.conversationId, commit: action => action({ scanTasks: () => state.taskPage, entry: id => state.entries.get(id) }) },
+      });
+      if (!handlers[method]) throw fail("method_not_found", "Unknown Monitor query");
+      return handlers[method](params);
+    },
+  };
+}

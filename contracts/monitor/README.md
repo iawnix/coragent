@@ -8,12 +8,21 @@ Monitor uses the existing `coragent-host/4` RPC envelope and authentication.
 by Host (`MONITOR_METHODS`) and browser transports (`SESSION_MONITOR_METHODS`,
 which omits Host-wide `monitor/overview-batch`). All session-scoped methods are
 scoped to `workspace_id` and `session_id`; there is no workspace-wide task
-mutation or alternate protocol. Host forwards session-scoped `{method, params}`
-unchanged to the owning SessionWorker's `coragent.monitor.handle` (enriching
-`monitor/health` with Host recovery, worker capacity, model gate, and job-worker
-health). `monitor/overview-batch` is aggregated by Host across workspaces without
-waking hibernated SessionWorkers. The Worker returns `{result, error}` internally;
-Host exposes the result directly through its normal RPC result envelope.
+mutation or alternate protocol. Host forwards mutations to the owning
+SessionWorker's `coragent.monitor.handle`. Queries use an existing Worker or the
+Host's read-only session projection without opening a Worker. Both paths use the
+same Monitor query projections. Host enriches `monitor/health` with recovery,
+worker capacity, model gate, and job-worker health. `monitor/overview-batch` reads
+current session and Job facts across workspaces without waking hibernated
+SessionWorkers. Host exposes results through its normal RPC result envelope.
+
+Queries hold an in-flight read lease while using a Worker, but do not reset its
+execution idle timer. The offline reader supports pinned Pi 1.4 durable schema 2
+and never migrates storage. Missing or unsupported storage returns an explicit
+error (`session_storage_missing`, `session_schema_unsupported`, or
+`session_document_unsupported`), never an empty successful projection or an
+implicit Worker startup. SQLite facts are captured in a short read transaction;
+Job and Research queries use the shared Python control bridge after it closes.
 
 ## Requests
 
@@ -220,7 +229,7 @@ type TaskSummary = TaskListItem & {
 };
 type ContinuationState = "idle" | "paused" | "blocked" | "error"
   | "attention_required" | "disabled" | "checking" | "overdue"
-  | "retrying" | "waiting" | "pending" | "ready";
+  | "retrying" | "waiting" | "pending" | "ready" | "hibernated";
 type Overview = {
   schema_version: "coragent-monitor/2";
   workspace_id: string;
@@ -271,6 +280,14 @@ type ControllerHealth = {
   last_checked_at: string | null;
   check_interval_ms: number;
   recovery_policy: { maxRetries: number | null; baseDelayMs: number; maxDelayMs: number };
+} | {
+  state: "hibernated";
+  automatic_continuation_enabled: null;
+  error: null;
+  checking: false;
+  last_checked_at: null;
+  check_interval_ms: null;
+  recovery_policy: null;
 };
 type WorkerCapacity = {
   online: number;
@@ -299,6 +316,7 @@ type OverviewBatch = {
       hibernated: boolean;
       is_streaming: boolean;
       overview: Overview | null;
+      error?: { code: string; message: string }; // This session could not be read; overview is null.
       updated_at: string;
     }[];
   }[];
@@ -330,6 +348,17 @@ type Health = {
 
 Overview contains bounded task and Job summaries. Read task or Job detail endpoints
 for complete records; controller health belongs to the health response.
+
+Business fields have the same meaning online and offline. `updated_at` on Overview
+is the observation time, while a task's `updated_at` is its persisted update time.
+Offline controller health cannot claim a live check, current error or configured
+retry policy. Continuation retains persisted terminal, paused, blocked, waiting
+and attention-required states; other offline cases report `hibernated`, not
+`disabled` or a fabricated successful check. Equivalence tests compare business
+facts separately from observation timestamps and controller availability.
+Batch reads isolate session failures: an unreadable session has `overview: null`
+and an `error`, while other sessions remain readable. A cached overview is never
+presented as fresh after a failed read.
 
 Task lists retain only identity, revision, title, lifecycle state, update time,
 and truncation status. Overview adds the latest progress, next action, reason,

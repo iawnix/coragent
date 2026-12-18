@@ -8,21 +8,29 @@ import { create_jsonl_subprocess_transport } from "../bridge/transport.mjs";
 /** Host-owned catalog uses the same implementation as Web and Monitor. */
 export function createWorkspaceCatalog(workspaceRoot, { python } = {}) {
   let bridge;
-  const request = async (operation, params = {}) => {
+  const control = async (method, params) => {
     if (!bridge || bridge.isClosed?.()) {
       bridge = create_jsonl_subprocess_transport({ ...(python ? { command: python } : {}) });
     }
     try {
-      return await bridge.request("workspace_catalog", { ...params, workspace_root: workspaceRoot, operation });
+      return await bridge.request(method, params);
     } catch (error) {
       if (bridge?.isClosed?.()) bridge = undefined;
       throw error;
     }
   };
+  const request = (operation, params = {}) => control("workspace_catalog", { ...params, workspace_root: workspaceRoot, operation });
   return {
     list: async () => (await request("list")).workspaces,
     resolve: (workspace_id, options = {}) => request("resolve", { workspace_id, ...options }),
     register: (source_roots, labels) => request("register", { source_roots, labels }),
+    async query(workspace_id, command, params = {}) {
+      if (!["job_list", "research_read", "research_search"].includes(command)) {
+        throw protocolError("invalid_query", "Unsupported Host workspace query");
+      }
+      const { source_root } = await request("resolve", { workspace_id });
+      return control("execute_command", { workspace_root: source_root, workspace_id, command, params });
+    },
     close: async () => { await bridge?.close(); bridge = undefined; },
   };
 }

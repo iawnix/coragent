@@ -46,6 +46,7 @@ export function continuationDetail(response) {
     case 'blocked': return 'Research is blocked. Resolve the reason below before continuing.';
     case 'disabled': return 'Automatic continuation is off. Inspect /monitor health before resuming.';
     case 'checking': return 'Waiting for the first continuation check.';
+    case 'hibernated': return 'The session is hibernated. Inspect /monitor health before resuming execution.';
     case 'overdue': return 'Continuation checks are overdue. Inspect /monitor health.';
     case 'error': return 'Automatic continuation check failed. Inspect /monitor health and the task execution records.';
     case 'attention_required': return 'Execution recovery needs attention. Inspect the task execution records before resuming.';

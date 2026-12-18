@@ -192,7 +192,11 @@ export function createHostSessions({ sessionBackend, workspace, deduplicate, cli
           updatedAt: new Date().toISOString(), history: [] };
         live.set(sessionKey, liveRecord);
       }
-      if (!liveRecord.view && result.view) {
+      // An offline read has no Worker publication to refresh this record. Use
+      // the durable view rather than replaying the last online generation.
+      if ((!liveRecord.view || result.session.online === false) && result.view) {
+        liveRecord.session = result.session;
+        liveRecord.snapshot = result.snapshot;
         liveRecord.view = result.view;
         liveRecord.viewStream = createViewStream();
         liveRecord.viewStream.next(result.view, liveRecord.sequence);
