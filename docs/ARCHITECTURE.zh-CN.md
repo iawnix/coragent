@@ -129,7 +129,7 @@ Monitor 连接、持久化的 Task 状态和运行中／排队中的 Job 数量�
 
 Host 的 Monitor、回执、消息及研究查询优先使用在线 Worker；休眠时直接只读投影持久化状态，不启动 Worker。查询不续期执行空闲时间；休眠前检查持久化执行、取消和收尾待办。实现边界与后续阶段见[控制面](CONTROL_PLANE.zh-CN.md)。
 
-Host 重启从 CoRAgent 会话目录（`runtime/session-catalog.mjs`）发现会话，最多并行恢复四个 Worker；每个 Worker 核对自身 durable 任务。恢复失败通过 `monitor/health` 展示。只有 SessionWorker 写会话 SQLite；聚合视图来自 Task、Pi、Job 各自事实源，不声称跨系统原子快照。
+Host 重启从 CoRAgent 会话目录（`runtime/session-catalog.mjs`）发现会话，默认以四路并发检查持久化待办，仅为需要执行或恢复的会话打开 Worker；空闲历史和已核实唤醒归属的 Job 等待保持休眠。已打开的 Worker 核对自身 durable 任务。恢复失败通过 `monitor/health` 展示。只有 SessionWorker 写会话 SQLite；聚合视图来自 Task、Pi、Job 各自事实源，不声称跨系统原子快照。
 
 `/monitor` 统一展示任务、作业和执行详情。Host 与浏览器共用 `apps/agent/contracts/monitor.mjs` 的唯一方法目录，请求与返回见 [Monitor 合同](../contracts/monitor/README.md)。Pi generation/tool Task 位于 run 的诊断详情中，不列入用户任务。任务/作业变化与重连沿用现有通知读取最新快照。
 

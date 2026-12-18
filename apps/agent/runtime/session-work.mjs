@@ -1,10 +1,8 @@
 import { hasPendingInput } from "./pending-input.mjs";
 import { retryableSubmission } from "../tasks/recovery.mjs";
 
-/** Durable work that must not be stranded by hibernation. Startup selection
- * will use this policy once waiting/outbox recovery has its own acceptance gate.
- */
-export function sessionWorkReasons({ index, task, live, inbox, latestUserSubmission, pendingExecution = false }) {
+/** Durable work shared by startup selection and idle hibernation. */
+export function sessionWorkReasons({ index, task, live, inbox, latestUserSubmission, userRecoveryAttempt, pendingExecution = false }) {
   const reasons = [];
   if (live?.run || pendingExecution) reasons.push("execution");
   if (hasPendingInput(inbox?.items)) reasons.push("queued_input");
@@ -12,6 +10,11 @@ export function sessionWorkReasons({ index, task, live, inbox, latestUserSubmiss
   if (task?.state === "completing" && task.execution_recovery?.state !== "attention_required") reasons.push("finalization");
   if (task?.state === "active" && task.execution_recovery?.state !== "attention_required") reasons.push("continuation");
   if (task?.state === "waiting" && task.execution_recovery && task.execution_recovery.state !== "attention_required") reasons.push("input_recovery");
+  if (["active", "waiting"].includes(task?.state)) {
+    if (task.continuation?.reservation) reasons.push("continuation_settlement");
+    if (userRecoveryAttempt?.submission_id && userRecoveryAttempt.control_epoch === task.control_epoch
+      && userRecoveryAttempt.recovery_submission_id === task.execution_recovery?.submission_id) reasons.push("input_settlement");
+  }
   if (!task && !index?.automatic_suppressed && !index?.ids?.length) {
     const recovery = index?.initial_recovery;
     const latest = latestUserSubmission;

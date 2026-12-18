@@ -64,13 +64,13 @@ test("input status is a projection of Pi submission, including durable failure",
   assert.equal(submissionReceipt(null, "unknown").state, "not_found");
 });
 
-test("catalog recovery opens idle sessions without clients, bounds startup, and reports failed sessions", async () => {
+test("catalog recovery selects durable work, bounds startup, and reports failed sessions", async () => {
   const { recoverSessionCatalog } = await import("../../../apps/agent/runtime/backend.mjs");
   const sessions = Array.from({ length: 11 }, (_, index) => ({ workspaceId: "workspace-a", id: `session-${index}` }));
   let concurrent = 0, peak = 0;
   const visited = [];
   const result = await recoverSessionCatalog({ sessions, workspaceCatalog: workspaceCatalog("workspace-a"),
-    isClosed: () => false, openSession: async summary => {
+    isClosed: () => false, readWork: async () => ["execution"], openSession: async summary => {
     concurrent++;
     peak = Math.max(peak, concurrent);
     visited.push(summary.id);
@@ -81,7 +81,7 @@ test("catalog recovery opens idle sessions without clients, bounds startup, and 
   assert.equal(peak, 4);
   assert.equal(visited.length, 11);
   assert.equal(new Set(visited).size, 11);
-  assert.deepEqual(result, { state: "degraded", recovered: 10, failures: [{ workspace_id: "workspace-a", session_id: "session-2", code: "session_unavailable", message: "Fixture session unavailable" }] });
+  assert.deepEqual(result, { state: "degraded", scanned: 11, skipped: 0, recovered: 10, failures: [{ workspace_id: "workspace-a", session_id: "session-2", code: "session_unavailable", message: "Fixture session unavailable" }] });
 });
 
 test("catalog recovery stops opening workers during backend shutdown", async () => {
@@ -90,7 +90,7 @@ test("catalog recovery stops opening workers during backend shutdown", async () 
   const sessions = Array.from({ length: 20 }, (_, index) => ({ workspaceId: "workspace-a", id: `session-${index}` }));
   const opened = [];
   const result = await recoverSessionCatalog({ sessions, workspaceCatalog: workspaceCatalog("workspace-a"),
-    isClosed: () => closed, openSession: async summary => {
+    isClosed: () => closed, readWork: async () => ["execution"], openSession: async summary => {
     opened.push(summary.id);
     closed = true;
   } });
@@ -106,12 +106,12 @@ test("changing the active workspace catalog retains old sessions without reopeni
   ]);
   const opened = [];
   const result = await recoverSessionCatalog({ sessions, workspaceCatalog: workspaceCatalog("recovered-research"),
-    isClosed: () => false, openSession: async summary => {
+    isClosed: () => false, readWork: async () => ["execution"], openSession: async summary => {
       if (summary.workspaceId === "old-research") throw new Error("Old session protocol must not be read");
       opened.push(summary.id);
     } });
   assert.deepEqual(opened, ["current-session"]);
-  assert.deepEqual(result, { state: "ready", recovered: 1, failures: [] });
+  assert.deepEqual(result, { state: "ready", scanned: 1, skipped: 0, recovered: 1, failures: [] });
   assert.equal(sessions.length, 2);
   assert.equal(sessions[0].id, "old-protocol-session");
 });
@@ -123,7 +123,31 @@ test("an empty active workspace catalog does not recover archived sessions", asy
     workspaceCatalog: workspaceCatalog(), isClosed: () => false,
     openSession: async () => assert.fail("No active workspace owns this session"),
   });
-  assert.deepEqual(result, { state: "ready", recovered: 0, failures: [] });
+  assert.deepEqual(result, { state: "ready", scanned: 0, skipped: 0, recovered: 0, failures: [] });
+});
+
+test("startup skips idle history, isolates inspection errors, and stops after a pending read", async () => {
+  const { recoverSessionCatalog } = await import("../../../apps/agent/runtime/backend.mjs");
+  const sessions = Array.from({ length: 100 }, (_, i) => ({ workspaceId: "workspace-a", id: String(i) }));
+  const opened = [];
+  const result = await recoverSessionCatalog({ sessions, workspaceCatalog: workspaceCatalog("workspace-a"),
+    isClosed: () => false,
+    readWork: async summary => {
+      if (summary.id === "7") throw Object.assign(new Error("Unreadable store"), { code: "session_schema_unsupported" });
+      return ["3", "8"].includes(summary.id) ? ["cancellation"] : [];
+    }, openSession: async summary => { opened.push(summary.id); } });
+  assert.deepEqual(opened.sort(), ["3", "8"]);
+  assert.equal(result.scanned, 100);
+  assert.equal(result.skipped, 97);
+  assert.equal(result.recovered, 2);
+  assert.equal(result.state, "degraded");
+  assert.equal(result.failures[0].session_id, "7");
+  let closed = false;
+  const stopped = await recoverSessionCatalog({ sessions, workspaceCatalog: workspaceCatalog("workspace-a"),
+    isClosed: () => closed, readWork: async () => { closed = true; return ["execution"]; },
+    openSession: async () => assert.fail("Shutdown during inspection must not start a Worker") });
+  assert.equal(stopped.state, "stopped");
+  assert.equal(stopped.recovered, 0);
 });
 
 test("idle SessionWorker hibernates, queries stay offline, and explicit resume wakes on demand", async t => {

@@ -230,6 +230,7 @@ for (const scenario of ["single", "branches", "block-resume", "execution-recover
         assert.ok(detail.items.every(item => item.error === null));
       }
       await backend.close(); backend = await createCoRAgentHarnessBackend(options);
+      assert.equal((await backend.listSessions("task-flow"))[0].online, false);
       assert.equal((await backend.monitor("monitor/overview", scope)).task.state, "blocked");
       await new Promise(done => setTimeout(done, 150));
       assert.equal(requests, 7, "restart must not resume a blocked task");
@@ -243,6 +244,7 @@ for (const scenario of ["single", "branches", "block-resume", "execution-recover
         assert.equal((await backend.monitor("monitor/task/read", { ...scope, user_task_id: overview.task.user_task_id })).task.execution_recovery.failures, 1);
         assert.equal(overview.task.state, scenario === "delivery-recovery" ? "completing" : "active");
         await backend.close(); backend = await createCoRAgentHarnessBackend(options); recoveryRestarted = true;
+        assert.equal((await backend.listSessions("task-flow"))[0].online, true, "unfinished execution and delivery must recover at startup");
       }
       if (overview.task?.state === "completed") break;
       if (scenario === "user-stop" && overview.task?.state === "cancelled" && requests === 10) {
@@ -325,8 +327,35 @@ for (const scenario of ["single", "branches", "block-resume", "execution-recover
       assert.equal(research.research.research.nodes.find(node => node.title === "Derivation A").status, "closed");
       assert.equal(research.research.research.nodes.find(node => node.title === "Approximation bounds").status, "open", "completing a task leaves shared research open");
     }
-    await backend.close(); backend = await createCoRAgentHarnessBackend(options);
-    const restored = await backend.monitor("monitor/overview", scope);
+    await backend.close();
+    if (scenario === "single") {
+      // Reproduce the crash window after the final response commits but before
+      // the controller commits the terminal state; keep all real acceptance evidence.
+      const { Harness, createRegistry } = await import("@earendil-works/pi-durable");
+      const { openNodeSqliteStorage } = await import("@earendil-works/pi-durable/storage/sqlite/node");
+      const { createModels } = await import("@earendil-works/pi-ai");
+      const { TODO_CONTEXT: context } = await import("@earendil-works/chord/context");
+      const { UserTask } = await import(pathToFileURL(join(packageRoot, "apps/agent/tasks/controller.mjs")));
+      const harness = await Harness.open(await openNodeSqliteStorage(join(root, "sessions", "task-flow", scope.session_id, "session.sqlite")),
+        { models: createModels(), registry: createRegistry(), settings: {} }, context);
+      try {
+        const conversation = await harness.root(context);
+        await conversation.commit(async tx => {
+          (await tx.doc(UserTask, conversation.id, overview.task.user_task_id, null)).state = "completing";
+        }, context);
+      } finally { await harness.close(context); }
+    }
+    backend = await createCoRAgentHarnessBackend(options);
+    await backend.listSessions("task-flow");
+    const recovery = (await backend.monitor("monitor/health", scope)).recovery;
+    assert.equal(recovery.recovered, scenario === "single" ? 1 : 0);
+    assert.equal(recovery.skipped, scenario === "single" ? 0 : 1);
+    let restored;
+    for (let attempt = 0; attempt < 100; attempt++) {
+      restored = await backend.monitor("monitor/overview", scope);
+      if (restored.task.state === "completed") break;
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
     assert.equal(restored.task.state, "completed");
     assert.equal(restored.task.user_task_id, overview.task.user_task_id);
     assert.deepEqual((await backend.monitor("monitor/task/read", { ...scope, user_task_id: restored.task.user_task_id })).task.research, research.task.research, "restart retains the same research identities");

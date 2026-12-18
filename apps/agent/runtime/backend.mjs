@@ -29,11 +29,12 @@ export async function createCoRAgentHarnessBackend(options = {}) {
   const producerToken = await internalProducerToken(stateRoot);
   const workspaceCatalog = options.workspaceCatalog || createWorkspaceCatalog(workspaceRoot);
   const readModel = createSessionReadModel({ sourceRoot,
-    queryWorkspace: (workspaceId, command, params) => workspaceCatalog.query(workspaceId, command, params) });
+    queryWorkspace: (workspaceId, command, params) => workspaceCatalog.query(workspaceId, command, params),
+    jobMonitors: workspaceId => workspaceCatalog.jobMonitors(workspaceId) });
   const catalog = createSessionCatalog(sessionDir);
   const summaries = new Map((await catalog.list()).map(item => [`${item.workspaceId}/${item.id}`, item]));
   const bindings = new Map(), pending = new Map(), removals = new Map(), hibernations = new Map(), cachedOverviews = new Map();
-  const readers = new Map();
+  const readers = new Map(), dormant = new Map();
   const timers = new Set();
   const modelGate = options.modelGate || createGlobalModelGate();
   const ownsModelGate = !options.modelGate;
@@ -42,18 +43,23 @@ export async function createCoRAgentHarnessBackend(options = {}) {
   const serverId = options.serverId || "local";
   let socketPath = options.socketPath || join(serverDirectory, `${serverId}.sock`);
   let eventHandler = () => {}, hasActiveSubscribers = () => false, closed = false, closePromise;
-  const recoveryHealth = { state: "recovering", recovered: 0, failures: [] };
+  const recoveryHealth = { state: "recovering", scanned: 0, skipped: 0, recovered: 0, failures: [] };
+  function clearRecoveryFailure(summary) {
+    recoveryHealth.failures = recoveryHealth.failures.filter(item =>
+      item.workspace_id !== summary.workspaceId || item.session_id !== summary.id);
+    if (recoveryHealth.state !== "recovering" && !recoveryHealth.failures.length) recoveryHealth.state = closed ? "stopped" : "ready";
+  }
   const workspace = async (id, extra = {}) => (await workspaceCatalog.resolve(id, extra)).source_root;
   const clientDescriptor = sessionId => ({ transport: "unix", server_id: serverId,
     socket_path: socketPath, server_directory: serverDirectory, session_id: sessionId });
   function summaryFor(summary, binding) {
     const key = `${summary.workspaceId}/${summary.id}`;
-    const cached = !binding ? cachedOverviews.get(key)?.summary : null;
+    const cached = !binding ? dormant.get(key) : null;
     if (cached) return { ...cached, online: false, hibernated: true, is_streaming: false, turn_id: null, client: null };
     const raw = binding?.snapshot || normalizeLane(null);
     const created = new Date(summary.createdAt).toISOString();
     return { workspace_id: summary.workspaceId, session_id: summary.id, cwd: summary.cwd,
-      online: Boolean(binding && !binding.worker.isClosed()), hibernated: Boolean(!binding && cachedOverviews.has(key)),
+      online: Boolean(binding && !binding.worker.isClosed()), hibernated: Boolean(!binding && dormant.has(key)),
       is_streaming: Boolean(raw.operation),
       turn_id: raw.operation?.operationId || null, name: null, created_at: created,
       updated_at: sessionActivityAt(summary.createdAt, raw), model: normalizeModelIdentity(raw.configuration?.model),
@@ -88,7 +94,9 @@ export async function createCoRAgentHarnessBackend(options = {}) {
     const key = `${workspaceId}/${sessionId}`;
     if (closed) return Promise.reject(error("backend_closed", "Harness backend is closed"));
     if (removals.has(key)) return Promise.reject(error("session_removing", "Session is being removed"));
-    const operation = runQuerySession(workspaceId, sessionId, online, offline);
+    return trackReader(key, runQuerySession(workspaceId, sessionId, online, offline));
+  }
+  function trackReader(key, operation) {
     const active = readers.get(key) ?? new Set();
     readers.set(key, active); active.add(operation);
     return operation.finally(() => {
@@ -137,10 +145,10 @@ export async function createCoRAgentHarnessBackend(options = {}) {
   async function hibernateBinding(binding, overview) {
     if (closed || binding.closed || binding.hibernating || removals.has(binding.key) || hibernations.has(binding.key)) return false;
     const snapshotOverview = overview ?? await captureOverview(binding);
-    if (!isHibernatable(binding, snapshotOverview)) return false;
+    if (closed || !isHibernatable(binding, snapshotOverview)) return false;
     const sequence = binding.sequence;
     const activity = binding.activity;
-    if ((await readModel.work(binding.summary)).length) return false;
+    if ((await trackReader(binding.key, readModel.work(binding.summary))).length) return false;
     if (sequence !== binding.sequence || activity !== binding.activity || !isHibernatable(binding, snapshotOverview)
       || closed || removals.has(binding.key) || hibernations.has(binding.key)) return false;
     cachedOverviews.set(binding.key, {
@@ -149,6 +157,7 @@ export async function createCoRAgentHarnessBackend(options = {}) {
       overview: snapshotOverview,
       updatedAt: new Date().toISOString(),
     });
+    dormant.set(binding.key, cachedOverviews.get(binding.key).summary);
     binding.hibernating = true;
     binding.closed = true;
     bindings.delete(binding.key);
@@ -198,11 +207,7 @@ export async function createCoRAgentHarnessBackend(options = {}) {
       recoveryHealth.failures.push({ workspace_id: summary.workspaceId, session_id: summary.id,
         code: cause.code || "worker_restart_failed", message: cause.message });
     },
-    onSuccess(summary) {
-      recoveryHealth.failures = recoveryHealth.failures.filter(item =>
-        item.workspace_id !== summary.workspaceId || item.session_id !== summary.id);
-      if (!recoveryHealth.failures.length) recoveryHealth.state = "ready";
-    },
+    onSuccess: clearRecoveryFailure,
   });
   function restart(binding) {
     modelGate.releaseSession(binding.key);
@@ -267,7 +272,8 @@ export async function createCoRAgentHarnessBackend(options = {}) {
         const view = await binding.worker.startup;
         if (closed) throw error("backend_closed", "Harness backend is closed");
         if (binding.worker.isClosed()) throw error("worker_unavailable", "Session worker exited during startup");
-        bindings.set(key, binding); update(view);
+        bindings.set(key, binding); dormant.delete(key); update(view);
+        clearRecoveryFailure(summary);
         const stable = setTimeout(() => { timers.delete(stable); if (!binding.closed) workerRecovery.reset(key); }, 60_000);
         stable.unref(); timers.add(stable);
         return binding;
@@ -294,6 +300,15 @@ export async function createCoRAgentHarnessBackend(options = {}) {
       client: clientDescriptor(binding.summary.id) };
   }
   const recovery = recoverSessionCatalog({ sessions: [...summaries.values()], workspaceCatalog,
+    readWork: summary => querySession(summary.workspaceId, summary.id,
+      async () => ["already_online"], async () => {
+        const state = await readModel.recovery(summary);
+        if (!state.reasons.length && !closed && !bindings.has(`${summary.workspaceId}/${summary.id}`)) {
+          dormant.set(`${summary.workspaceId}/${summary.id}`, { ...summaryFor(summary),
+            updated_at: state.updated_at, model: normalizeModelIdentity(state.model) });
+        }
+        return state.reasons;
+      }),
     openSession: async summary => {
       try {
         const binding = await openBinding(summary.workspaceId, summary.id, undefined, { forRecovery: true });
@@ -307,6 +322,8 @@ export async function createCoRAgentHarnessBackend(options = {}) {
       } catch (cause) { workerRecovery.schedule(summary); throw cause; }
     }, isClosed: () => closed,
   }).then(result => {
+    recoveryHealth.scanned = result.scanned;
+    recoveryHealth.skipped = result.skipped;
     recoveryHealth.recovered = result.recovered;
     recoveryHealth.failures = [...new Map([...result.failures, ...recoveryHealth.failures]
       .filter(item => !bindings.has(`${item.workspace_id}/${item.session_id}`) && !cachedOverviews.has(`${item.workspace_id}/${item.session_id}`))
@@ -380,9 +397,10 @@ export async function createCoRAgentHarnessBackend(options = {}) {
         await Promise.allSettled([...(readers.get(key) ?? [])]);
         const binding = bindings.get(key);
         if (binding) { binding.closed = true; modelGate.releaseSession(key); await binding.worker.close(); bindings.delete(key); }
-        cachedOverviews.delete(key);
+        cachedOverviews.delete(key); dormant.delete(key);
         readModel.clear();
         await catalog.remove(workspaceId, sessionId); summaries.delete(key); workerRecovery.reset(key);
+        clearRecoveryFailure({ workspaceId, id: sessionId });
         return { accepted: true, recoverable: false };
       })();
       removals.set(key, removing);
@@ -434,7 +452,7 @@ export async function createCoRAgentHarnessBackend(options = {}) {
         : await querySession(params.workspace_id, params.session_id, online, summary => readModel.monitor(summary, method, params));
       return method === "monitor/health"
         ? { ...result, recovery: { ...structuredClone(recoveryHealth), scheduling: workerRecovery.metrics() },
-          workers: { online: bindings.size, hibernated: [...summaries.keys()].filter(k => !bindings.has(k) && cachedOverviews.has(k)).length, total: summaries.size, max_active: maxActiveWorkers },
+          workers: { online: bindings.size, hibernated: [...summaries.keys()].filter(k => !bindings.has(k) && dormant.has(k)).length, total: summaries.size, max_active: maxActiveWorkers },
           model_gate: modelGate.metrics() }
         : result;
     },
@@ -463,7 +481,7 @@ export async function createCoRAgentHarnessBackend(options = {}) {
           sessions.push({
             session_id: item.id,
             online,
-            hibernated: !online && cachedOverviews.has(key),
+            hibernated: !online && dormant.has(key),
             is_streaming: online ? Boolean(binding.snapshot.operation) : false,
             overview,
             ...(readError ? { error: readError } : {}),
@@ -472,7 +490,7 @@ export async function createCoRAgentHarnessBackend(options = {}) {
         }
         workspaces.push({ workspace_id: row.workspace_id, label: row.label, sessions });
       }
-      const hibernatedCount = [...summaries.keys()].filter(k => !bindings.has(k) && cachedOverviews.has(k)).length;
+      const hibernatedCount = [...summaries.keys()].filter(k => !bindings.has(k) && dormant.has(k)).length;
       return {
         schema_version: "coragent-monitor-batch/1",
         workspaces,
@@ -544,6 +562,7 @@ export async function createCoRAgentHarnessBackend(options = {}) {
       closePromise = (async () => {
         for (const timer of timers) clearTimeout(timer);
         timers.clear();
+        await recovery;
         await Promise.allSettled([...pending.values()]);
         await Promise.allSettled([...hibernations.values()]);
         await Promise.allSettled([...removals.values()]);
@@ -558,9 +577,9 @@ export async function createCoRAgentHarnessBackend(options = {}) {
   };
 }
 
-/** Recover only sessions owned by the current workspace catalog. */
-export async function recoverSessionCatalog({ sessions, workspaceCatalog, openSession, isClosed }) {
-  const result = { state: "recovering", recovered: 0, failures: [] };
+/** Inspect owned sessions with bounded concurrency; only durable work starts a Worker. */
+export async function recoverSessionCatalog({ sessions, workspaceCatalog, readWork, openSession, isClosed }) {
+  const result = { state: "recovering", scanned: 0, skipped: 0, recovered: 0, failures: [] };
   let workspaces;
   try {
     workspaces = new Set((await workspaceCatalog.list()).map(row => row.workspace_id));
@@ -576,6 +595,10 @@ export async function recoverSessionCatalog({ sessions, workspaceCatalog, openSe
     while (!isClosed() && next < selected.length) {
       const summary = selected[next++];
       try {
+        result.scanned += 1;
+        const reasons = await readWork(summary);
+        if (isClosed()) break;
+        if (!reasons.length) { result.skipped += 1; continue; }
         await openSession(summary);
         result.recovered += 1;
       } catch (cause) {

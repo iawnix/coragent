@@ -19,8 +19,8 @@ SessionWorkers. Host exposes results through its normal RPC result envelope.
 Queries hold an in-flight read lease while using a Worker, but do not reset its
 execution idle timer. The offline reader supports pinned Pi 1.4 durable schema 2
 and never migrates storage. Missing or unsupported storage returns an explicit
-error (`session_storage_missing`, `session_schema_unsupported`, or
-`session_document_unsupported`), never an empty successful projection or an
+error (`session_storage_missing`, `session_schema_unsupported`,
+`session_document_unsupported`, or `session_storage_incomplete`), never an empty successful projection or an
 implicit Worker startup. SQLite facts are captured in a short read transaction;
 Job and Research queries use the shared Python control bridge after it closes.
 
@@ -330,7 +330,9 @@ type Health = {
   task_controller: ControllerHealth;
   recovery: {
     state: "recovering" | "ready" | "degraded" | "stopped";
-    recovered: number;
+    scanned: number; // Owned sessions inspected during startup, including failed reads.
+    skipped: number; // Inspected sessions with no work requiring a Worker.
+    recovered: number; // Selected sessions whose Worker startup completed.
     failures: { workspace_id: string | null; session_id: string | null; code: string; message: string }[];
     scheduling: {
       pending: number;

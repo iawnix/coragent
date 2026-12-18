@@ -11,6 +11,7 @@ import { TEST_ROOT, pinnedPiSource } from "./test-environment.mjs";
 import { loadPi } from "../../../apps/agent/runtime/source.mjs";
 import { createInputAdmission } from "../../../apps/agent/runtime/admission/input.mjs";
 import { createTaskController, UserTask, UserTasks } from "../../../apps/agent/tasks/controller.mjs";
+import { UserRecoveryAttempt } from "../../../apps/agent/tasks/controller-store.mjs";
 import { createMonitorService, RunIndex } from "../../../apps/agent/tasks/service.mjs";
 import { createSessionReadModel } from "../../../apps/agent/runtime/read-model.mjs";
 import { messagePage } from "../../../apps/agent/runtime/message-page.mjs";
@@ -33,7 +34,9 @@ async function fixture(t) {
   const controller = createTaskController({ harness, conversation, admission, LiveDoc, InboxDoc,
     kernel: queryKernel, queryKernel, workspaceId: "workspace", sessionId: "session", context });
   const monitor = createMonitorService({ controller, harness, conversation, LiveDoc, queryKernel, workspaceId: "workspace", sessionId: "session" });
-  const reader = createSessionReadModel({ sourceRoot: pinnedPiSource(), queryWorkspace: (_id, command, params) => queryKernel.execute_command(command, params) });
+  const monitors = [];
+  const reader = createSessionReadModel({ sourceRoot: pinnedPiSource(), queryWorkspace: (_id, command, params) => queryKernel.execute_command(command, params),
+    jobMonitors: async () => ({ monitors }) });
   const summary = { path: root, workspaceId: "workspace", id: "session" };
   t.after(async () => { reader.clear(); await controller.close(); await harness.close(context); await rm(root, { recursive: true, force: true }); });
   const online = async (method, params = {}) => {
@@ -53,7 +56,7 @@ async function fixture(t) {
     }, context);
     return { task, source };
   };
-  return { root, path, harness, conversation, admission, controller, reader, summary, online, begin, jobs };
+  return { root, path, harness, conversation, admission, controller, reader, summary, online, begin, jobs, monitors };
 }
 
 test("real Pi WAL task, run, submission and research projections agree without opening a Worker", async t => {
@@ -171,4 +174,45 @@ test("queued compaction writes do not pin a Worker, while unplaced user input do
   assert.deepEqual(await f.reader.work(f.summary), []);
   await f.conversation.commit(tx => tx.createSubmission({ conversationId: f.conversation.id, type: "input", status: "queued", requestId: "queued-user" }), context);
   assert.ok((await f.reader.work(f.summary)).includes("execution"));
+});
+
+test("startup and hibernation verify waiting Job ownership and recover already satisfied waits", async t => {
+  const f = await fixture(t);
+  const { task } = await f.begin();
+  await f.conversation.commit(async tx => {
+    const value = await tx.doc(UserTask, f.conversation.id, task.user_task_id, null);
+    value.state = "waiting"; value.wait = { mode: "all", job_ids: ["job_1"] };
+  }, context);
+  assert.deepEqual(await f.reader.work(f.summary), ["wait_unowned"]);
+  f.monitors.push({ workspace_id: "workspace", session_id: "other", user_task_id: task.user_task_id, job_id: "job_1", wake_policy: "next_run" });
+  assert.deepEqual(await f.reader.work(f.summary), ["wait_unowned"]);
+  f.monitors[0].session_id = "session";
+  assert.deepEqual(await f.reader.work(f.summary), []);
+  f.jobs[0].state = "succeeded";
+  assert.deepEqual(await f.reader.work(f.summary), ["wait_ready"]);
+  await f.conversation.commit(async tx => {
+    const value = await tx.doc(UserTask, f.conversation.id, task.user_task_id, null);
+    value.wait.job_ids.push("job_2");
+  }, context);
+  f.jobs.push({ job_id: "job_2", state: "running" });
+  f.monitors.push({ ...f.monitors[0], job_id: "job_2" });
+  assert.deepEqual(await f.reader.work(f.summary), []);
+  await f.conversation.commit(async tx => {
+    (await tx.doc(UserTask, f.conversation.id, task.user_task_id, null)).wait.mode = "any";
+  }, context);
+  assert.deepEqual(await f.reader.work(f.summary), ["wait_ready"]);
+});
+
+test("finished user recovery and continuation reservations remain startup work before reconciliation", async t => {
+  const f = await fixture(t);
+  const { task, source } = await f.begin();
+  await f.conversation.commit(async tx => {
+    const value = await tx.doc(UserTask, f.conversation.id, task.user_task_id, null);
+    value.state = "waiting";
+    value.execution_recovery = { state: "attention_required", submission_id: source.id };
+    value.continuation.reservation = { submission_id: source.id };
+    Object.assign(await tx.doc(UserRecoveryAttempt, f.conversation.id, task.user_task_id, null), {
+      submission_id: source.id, control_epoch: value.control_epoch, recovery_submission_id: source.id, progressed: true });
+  }, context);
+  assert.deepEqual(await f.reader.work(f.summary), ["continuation_settlement", "input_settlement"]);
 });
