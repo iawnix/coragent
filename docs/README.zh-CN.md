@@ -24,6 +24,7 @@
 | 需求 | 文档 |
 | --- | --- |
 | 运行时和存储职责 | [架构](ARCHITECTURE.zh-CN.md)、[执行边界（英文）](ARCHITECTURE_BOUNDARIES.md) |
+| Host 查询、只读投影和休眠准入 | [控制面](CONTROL_PLANE.zh-CN.md) |
 | 源码目录、依赖与发行归属 | [目录与职责](SOURCE_LAYOUT.zh-CN.md) |
 | Task Controller、Job Manager 和输入接纳 | [任务与作业架构](TASK_JOB_ARCHITECTURE.zh-CN.md) |
 | Research Memory 的选择、注入和模型摘要 | [研究上下文](RESEARCH_CONTEXT.zh-CN.md) |

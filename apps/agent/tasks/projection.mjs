@@ -50,6 +50,7 @@ export function projectMonitorContinuation(task, health = {}, now = Date.now(), 
   if (["paused", "blocked"].includes(task.state)) return { state: task.state };
   if (health.error) return { state: "error" };
   if (task.execution_recovery?.state === "attention_required") return { state: "attention_required" };
+  if (health.state === "hibernated") return { state: task.state === "waiting" ? "waiting" : "hibernated" };
   if (!health.automatic_continuation_enabled) return { state: "disabled" };
   if (!health.last_checked_at) return { state: "checking" };
   if (!Number.isFinite(Date.parse(health.last_checked_at))
