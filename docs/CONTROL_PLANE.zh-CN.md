@@ -2,7 +2,7 @@
 
 [English](CONTROL_PLANE.md) | 简体中文
 
-控制面阶段 0–3 覆盖共享查询投影、空闲休眠和启动时选择性恢复。SessionWorker 仍是会话 SQLite 的唯一写入者，
+控制面阶段 0–4 覆盖共享查询投影、空闲休眠、选择性启动恢复和持久 Job 事件准入。SessionWorker 仍是会话 SQLite 的唯一写入者，
 Python 仍负责工作区事务；Host 不建立第二套可写任务库。
 
 ## 查询契约
@@ -50,40 +50,31 @@ Worker 序列。下列事实要求继续保留 Worker：
 | 不处于 attention_required 的 `completing` | 最终回复核验或交付重试 |
 | 不处于 attention_required 的 `active` | 任务继续执行 |
 | 存在非 attention_required 执行恢复的 waiting 任务 | 恢复输入后再进入作业等待 |
-| 未结清的续接 reservation 或匹配的用户恢复尝试 | 结清已结束的输入，即使恢复标签为 attention_required |
-| 已满足的 Job 等待，或缺少匹配的 Job Manager 归属 | 完成等待状态转换，或保留控制器直到唤醒归属完整 |
 | 未耗尽初始重试，或尚未解决的可重试初始失败 | 初始恢复，包括尚未创建重试记录的崩溃窗口 |
 
 终态、暂停、阻塞和 attention_required 标签不能覆盖未完成的执行或取消操作。
 普通 Job 等待可以在所属 outbox 负责唤醒时休眠；无法读取存储时保留 Worker，不将缺失事实当成空闲。
 
-## 启动时选择性恢复
+## Job 事件准入
 
-Host 只扫描当前工作区目录所拥有的会话，以有界并发（默认 4，
-`CORAGENT_WORKER_RECOVERY_CONCURRENCY`）读取同一套持久化待办规则，再决定是否打开 Worker。
-没有待办的历史会话保持休眠，即使周期性空闲休眠已关闭。列表保留持久化模型和有效消息的
-最近活动时间，无需把消息正文加载进 Host 内存。
+`next_run` 投递从 Job Manager claim 到 Pi 准入和首次消费，始终携带不可变的 request ID、
+排序后的事件批次和每个事件的 delivery token。重复 request 复用原有 Pi submission。
+并发批次会在 Task Controller 准入策略中再次检查，较早批次尚未消费时，后续批次保持 pending，
+不会创建第二个模型输入。
 
-没有会话内待办的 waiting 任务，还会通过共享 Python 桥检查属于该会话和任务的 Job 记录及
-Job Manager 绑定。满足 `any` 或 `all` 的等待需要 Worker 结清，即使相应事件已确认。
-未满足的等待，只有每个 Job 都具备匹配的工作区、会话、任务及 `next_run` 绑定才可休眠。
-归属缺失时保留控制器，查询失败则明确报告。启动查询不领取或确认 outbox 事件；Job Manager
-仍通过正常 Worker 准入投递，直至取得消费证据。
+首次模型请求前，Worker 重新评估全部事件，并逐项比较 token 与准入证据。事件发生变化或已被
+取代时，submission 保持 unanswered，outbox 可重试。暂停、取消、任务替换和 Job 等待未完成时，
+都保持相同的 pending 结果。只有持久化消费证据，或明确记录事件已过期并跳过，Job Manager 才能
+完成 outbox claim；`accepted` 或 `pending` 本身都不是投递成功回执。重试消费可以清理过时的
+Task 事件指针，但不会重放已经消费的模型请求。
 
-`monitor/health.recovery` 提供 `scanned`、`skipped`、`recovered` 和逐会话失败信息。
-缺失或不兼容的存储、断裂的恢复引用都属于失败，不算空闲。检查不会创建或迁移数据库，
-也不会通过盲目启动 Worker 重试；修复存储后显式 resume，或重启 Host 重新检查。
-需要恢复但 Worker 启动失败时，保留原有重试策略。关闭前会等待检查和休眠读取结束，再关闭共享桥。
-
-确定性验收覆盖 37 个休眠会话与 2 个恢复会话混合启动、带真实验收证据的回复结束但终态未提交、
-取消发现未完成、初始失败尚未建立重试记录、等待归属以及重启后的 outbox 投递。
-混合会话测试在本地记录启动时间和 Host 进程树 RSS；这些是测试场景观测，不是生产容量保证。
+测试覆盖重复和并发批次、token 变化、评估期间暂停、消费中断、后继恢复、部分批次和 Host 返回
+uncertain。事件准入不会从只读模型直接确认终态 Job 事实。
 
 ## 后续交付门槛
 
-事件准入改造须先验证持久化批次身份、消费证据、恢复与重试、并发变化，才允许不经 Worker
-永久确认终态事件。之后扩展批量过滤、CLI list、usage 和轻量订阅。资源预算分别测量冷读、
-缓存命中、空闲轮询，并区分常驻 Job Manager 和 SessionWorker。
+之后扩展批量过滤、CLI list、usage 和轻量订阅。资源预算分别测量冷读、缓存命中、空闲轮询，
+并区分常驻 Job Manager 和 SessionWorker。
 
 孤儿结清与目录输出另行修复。结清必须建立远端隔离或明确的人工审计依据，保留所有权及
 outbox 历史，定义幂等以及后续 status/reconcile 语义。输出诊断须统一 shared、local、SSH

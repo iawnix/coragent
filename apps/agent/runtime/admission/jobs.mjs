@@ -31,6 +31,17 @@ export function createJobAdmission({ admission, queryKernel, sessionId, producer
     for (const id of ids) events.push(await assess(id));
     return events;
   }
+  function verifyEventBasis(origin, events) {
+    const expected = origin?.admission_basis?.events;
+    const actual = Object.fromEntries(events.map(event => [event.event_id, event.delivery_token]));
+    const expectedKeys = expected && Object.keys(expected).sort();
+    const actualKeys = Object.keys(actual).sort();
+    if (!expected || expectedKeys.length !== actualKeys.length
+      || expectedKeys.some((id, index) => id !== actualKeys[index] || expected[id] !== actual[id])) {
+      throw fail("job_event_identity_changed", "Job event delivery identity changed after admission; keep the outbox pending and reassess");
+    }
+    return actual;
+  }
   function eventIdentity(ids) {
     if (!Array.isArray(ids) || !ids.length || ids.length > JOB_EVENT_IDS_LIMIT || ids.some(id => typeof id !== "string" || !/^event_[1-9][0-9]*$/u.test(id))) {
       throw fail("invalid_job_events", "Job Manager input requires structured eventIds");
@@ -94,12 +105,13 @@ export function createJobAdmission({ admission, queryKernel, sessionId, producer
       let basis;
       if (origin.producer === "job_manager") {
         const events = await assessEvents(origin.identity.event_ids);
+        const eventBasis = verifyEventBasis(origin, events);
         const active = events.filter(event => !event.obsolete);
         if (active.some(event => !event.admitted)) throw fail("job_events_paused", "Automatic event delivery was paused");
         if (!active.length) {
           throw fail("job_event_superseded", "Job Manager input is no longer eligible in the delivery outbox");
         }
-        basis = Object.fromEntries(events.map(event => [event.event_id, event.delivery_token]));
+        basis = eventBasis;
       } else { throw fail("invalid_producer", "This route accepts only Job Manager inputs"); }
       await taskController.validateConsumption(record, origin, context, basis);
       await taskController.completeJobEventConsumption(record, context);
