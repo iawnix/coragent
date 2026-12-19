@@ -8,7 +8,7 @@ import test from "node:test";
 import { startCoRAgentHost } from "../../../apps/agent/host/server.mjs";
 import { connectHost, HOST_PROTOCOL } from "../../../apps/agent/transport/host-client.mjs";
 import { create_workspace_initializer } from "../../../apps/agent/host/workspace.mjs";
-import { MONITOR_METHODS } from "../../../apps/agent/contracts/monitor.mjs";
+import { MONITOR_METHODS, MONITOR_SUBSCRIPTION_METHODS } from "../../../apps/agent/contracts/monitor.mjs";
 
 const TARGET = { workspace_id: "project-a", session_id: "session-a" };
 
@@ -436,7 +436,7 @@ test("Monitor exposes one session-scoped API and leaves control idempotency to t
     received.push({ method, params });
     return { user_task_id: params.user_task_id, state: "paused", revision: 4 };
   };
-  assert.deepEqual(client.hello.capabilities.filter(method => method.startsWith("monitor/")), [...MONITOR_METHODS]);
+  assert.deepEqual(client.hello.capabilities.filter(method => method.startsWith("monitor/")), [...MONITOR_METHODS, ...MONITOR_SUBSCRIPTION_METHODS]);
   for (const method of ["monitor/list", "monitor/status", "monitor/enable", "monitor/disable"]) {
     await assert.rejects(client.request(method, TARGET), { code: "method_not_found" });
   }
@@ -454,6 +454,19 @@ test("Monitor exposes one session-scoped API and leaves control idempotency to t
   assert.equal(received.at(-1).params.jobs, "keep");
   await client.request("monitor/task/cancel", { ...params, jobs: "cancel" });
   assert.equal(received.at(-1).params.jobs, "cancel");
+});
+
+test("Host monitor subscriptions return a cursor and compact change contract", async t => {
+  const { client } = await fixture(t);
+  const hello = await client.request("initialize", { protocol: HOST_PROTOCOL });
+  assert.ok(hello.capabilities.includes("monitor/subscribe"));
+  const subscribed = await client.request("monitor/subscribe", { workspace_ids: [TARGET.workspace_id] });
+  assert.deepEqual(subscribed.subscribed_workspace_ids, [TARGET.workspace_id]);
+  assert.equal(subscribed.schema_version, "coragent-monitor-subscription/1");
+  assert.equal(typeof subscribed.cursor.sequence, "number");
+  await assert.rejects(client.request("monitor/subscribe", { workspace_ids: [] }), { code: "invalid_params" });
+  const removed = await client.request("monitor/unsubscribe", { workspace_ids: [TARGET.workspace_id] });
+  assert.deepEqual(removed.subscribed_workspace_ids, []);
 });
 
 test("Monitor forwards queries without input admission and propagates authoritative control conflicts", async t => {

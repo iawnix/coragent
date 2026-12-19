@@ -9,6 +9,10 @@ export const MONITOR_METHODS = Object.freeze([
   "monitor/job/cancel", "monitor/runs", "monitor/run/read", "monitor/health",
 ]);
 
+/** Host-only notifications carry a compact change marker. They are hints to
+ * refresh an authoritative overview, never a replay log or a second state. */
+export const MONITOR_SUBSCRIPTION_METHODS = Object.freeze(["monitor/subscribe", "monitor/unsubscribe"]);
+
 export const SESSION_MONITOR_METHODS = Object.freeze(
   MONITOR_METHODS.filter(method => method !== "monitor/overview-batch"),
 );

@@ -4,7 +4,7 @@ import { hostIdentity } from "../platform/environment.mjs";
 import { createJobEvents } from "./jobs/events.mjs";
 import { createHostSessions } from "./sessions.mjs";
 import { createRequestStore } from "./requests.mjs";
-import { MONITOR_METHODS } from "../contracts/monitor.mjs";
+import { MONITOR_METHODS, MONITOR_SUBSCRIPTION_METHODS } from "../contracts/monitor.mjs";
 import { createHostMonitor } from "./monitor/api.mjs";
 import { createServer, createConnection } from "node:net";
 import { chmod, lstat, mkdir, realpath, unlink } from "node:fs/promises";
@@ -41,7 +41,7 @@ export async function startCoRAgentHost(options) {
   if ((await lstat(workspaceRoot)).isSymbolicLink()) throw protocolError("invalid_workspace_root", "Workspace container must not be a symlink");
   const physicalRoot = await realpath(workspaceRoot);
   const epoch = randomUUID();
-  const capabilities = [...BASE_CAPABILITIES, ...MONITOR_METHODS, ...FILE_METHODS];
+  const capabilities = [...BASE_CAPABILITIES, ...MONITOR_METHODS, ...MONITOR_SUBSCRIPTION_METHODS, ...FILE_METHODS];
   const clients = new Set();
   for (const marker of [
     join(physicalRoot, "workspace_manifest.json"),
@@ -58,6 +58,7 @@ export async function startCoRAgentHost(options) {
     }
   }
   let closed = false;
+  let monitorSequence = 0;
 
   const workspaceCatalog = options.workspaceCatalog || sessionBackend.workspaceCatalog || createWorkspaceCatalog(physicalRoot, { python });
   const ownsCatalog = !options.workspaceCatalog && !sessionBackend.workspaceCatalog;
@@ -89,6 +90,24 @@ export async function startCoRAgentHost(options) {
     if (!client.initialized) throw protocolError("not_initialized", "Send initialize before session requests");
     if (FILE_METHODS.includes(method)) return files.handle(method, params);
     if (method.startsWith("workspace/")) return workspaces.handle(method, params, deduplicate);
+    if (MONITOR_SUBSCRIPTION_METHODS.includes(method)) {
+      if (params.workspace_ids !== undefined && (!Array.isArray(params.workspace_ids) || params.workspace_ids.length === 0)) {
+        throw protocolError("invalid_params", "workspace_ids must be a non-empty array");
+      }
+      const workspaceIds = params.workspace_ids || [params.workspace_id];
+      if (workspaceIds.some(value => typeof value !== "string" || !value)) {
+        throw protocolError("invalid_params", "workspace_ids must contain non-empty workspace IDs");
+      }
+      if (Object.keys(params).some(key => !["workspace_id", "workspace_ids"].includes(key))) {
+        throw protocolError("invalid_params", "Unsupported Monitor subscription parameter");
+      }
+      if (method === "monitor/subscribe") {
+        for (const workspaceId of workspaceIds) client.monitorSubscriptions.add(workspaceId);
+      } else {
+        for (const workspaceId of workspaceIds) client.monitorSubscriptions.delete(workspaceId);
+      }
+      return { schema_version: "coragent-monitor-subscription/1", subscribed_workspace_ids: [...client.monitorSubscriptions], cursor: { epoch, sequence: monitorSequence } };
+    }
     if (/^(session|input|turn|model|models)\//u.test(method) || method === "internal/job-event") {
       return sessions.handle(client, method, params);
     }
@@ -106,7 +125,7 @@ export async function startCoRAgentHost(options) {
   }
 
   const server = createServer((socket) => {
-    const client = { initialized: false, subscriptions: new Set(), monitorWorkspaces: new Set(), peer: null };
+    const client = { initialized: false, subscriptions: new Set(), monitorWorkspaces: new Set(), monitorSubscriptions: new Set(), peer: null };
     client.peer = createRpcPeer(socket, { onRequest: (method, params) => handle(client, method, params) });
     clients.add(client);
     client.peer.on("close", () => {
@@ -140,7 +159,7 @@ export async function startCoRAgentHost(options) {
   }
 
   const { scanMonitorFiles, pollMonitors, stop: stopMonitorEvents } = createJobEvents({
-    listWorkspaces, clients, epoch,
+    listWorkspaces, clients, epoch, onSequence(sequence) { monitorSequence = sequence; },
   });
 
   try {
