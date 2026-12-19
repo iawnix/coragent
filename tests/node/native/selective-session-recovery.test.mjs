@@ -120,6 +120,15 @@ test("startup opens only unfinished work in a durable fleet and settles interrup
   backend = await createCoRAgentHarnessBackend(options);
   const sessions = await backend.listSessions("fleet");
   const elapsed = performance.now() - started;
+  const coldReadStarted = performance.now();
+  const coldRead = await backend.overviewBatch();
+  const coldReadMs = performance.now() - coldReadStarted;
+  const warmReadStarted = performance.now();
+  const warmRead = await backend.overviewBatch();
+  const warmReadMs = performance.now() - warmReadStarted;
+  for (let poll = 0; poll < 10; poll++) await backend.overviewBatch();
+  assert.equal(coldRead.workers.online, 2);
+  assert.equal(warmRead.workers.online, 2);
   assert.deepEqual(sessions.filter(row => row.online).map(row => row.session_id).sort(), ["cancellation", "initial-failure"]);
   const health = await backend.monitor("monitor/health", { workspace_id: "fleet", session_id: "completed" });
   assert.equal(health.recovery.state, "ready");
@@ -138,7 +147,8 @@ test("startup opens only unfinished work in a durable fleet and settles interrup
   }
   assert.equal((await backend.overviewBatch()).workers.online, 0, "recovered cancellation and retry records must settle");
   await writeFile(join(TEST_ROOT, "selective-startup-measurements.json"), JSON.stringify({ sessions: sessions.length, recovered: 2,
-    startup_ms: elapsed, baseline_rss_kib: baselineRss, startup_rss_kib: startupRss, settled_rss_kib: await treeRss() }));
+    startup_ms: elapsed, cold_read_ms: coldReadMs, warm_read_ms: warmReadMs, idle_poll_count: 10,
+    baseline_rss_kib: baselineRss, startup_rss_kib: startupRss, settled_rss_kib: await treeRss() }));
   await backend.close(); backend = await createCoRAgentHarnessBackend(options);
   assert.ok((await backend.listSessions("fleet")).every(row => !row.online));
   assert.equal(requests, 1, "settled retries and final responses must not replay on the next restart");

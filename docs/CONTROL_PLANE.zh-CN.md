@@ -105,6 +105,13 @@ submission 保持 `unanswered` 且 outbox 可重试：过期事件重试返回 `
 
 ## 后续交付门槛
 
+Host 客户端可以使用 `monitor/subscribe` 接收轻量 `monitor/change` 提示。
+每条提示包含单调游标和身份字段，客户端发现游标跳跃后重新读取权威概览。
+订阅只在当前连接内有效，不会阻止 Worker 休眠。
+
+Native 恢复夹具会在测试运行器的私有 evidence 根目录记录冷读、热读、空闲轮询、
+启动延迟、Worker 数量和进程树 RSS；这些数据只描述夹具，不代表生产容量承诺。
+
 之后扩展批量过滤、CLI list、usage 和轻量订阅。资源预算分别测量冷读、缓存命中、空闲轮询，
 并区分常驻 Job Manager 和 SessionWorker。
 

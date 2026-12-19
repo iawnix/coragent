@@ -14,6 +14,10 @@ export const FLEET_TASK_STATES = Object.freeze([
   "attention_required",
 ]);
 
+/** Host-only notifications carry a compact change marker. They are hints to
+ * refresh an authoritative overview, never a replay log or a second state. */
+export const MONITOR_SUBSCRIPTION_METHODS = Object.freeze(["monitor/subscribe", "monitor/unsubscribe"]);
+
 export const SESSION_MONITOR_METHODS = Object.freeze(
   MONITOR_METHODS.filter(method => method !== "monitor/overview-batch"),
 );

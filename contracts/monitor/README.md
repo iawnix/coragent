@@ -16,6 +16,13 @@ worker capacity, model gate, and job-worker health. `monitor/overview-batch` rea
 current session and Job facts across workspaces without waking hibernated
 SessionWorkers. Host exposes results through its normal RPC result envelope.
 
+Host-only `monitor/subscribe` and `monitor/unsubscribe` register workspace
+notification hints. A `monitor/change` notification contains only workspace,
+session/Job identity, state, timestamp and a monotonic Host cursor. It is not a
+replay log and does not replace an authoritative `monitor/overview` read;
+clients detect cursor gaps and refresh. Subscription cleanup is tied to the RPC
+connection and never pins a SessionWorker.
+
 Queries hold an in-flight read lease while using a Worker, but do not reset its
 execution idle timer. The offline reader supports pinned Pi 1.4 durable schema 2
 and never migrates storage. Missing or unsupported storage returns an explicit
@@ -30,6 +37,8 @@ Job and Research queries use the shared Python control bridge after it closes.
 | --- | --- | --- |
 | `monitor/overview` | none | Overview |
 | `monitor/overview-batch` | `workspace_ids?`, `states?`, `include_usage?`, `limit?`, `cursor?` (no `workspace_id`/`session_id`) | OverviewBatch |
+| `monitor/subscribe` | `workspace_ids[]` | Subscription cursor and subscribed workspaces |
+| `monitor/unsubscribe` | `workspace_ids[]` | Subscription cursor and remaining workspaces |
 | `monitor/tasks` | `limit?`, `cursor?` | Page of TaskListItem |
 | `monitor/task/read` | `user_task_id` | `{task: UserTask, research: ResearchSnapshot, session_job_ids: string[]}` |
 | `monitor/task/pause` | task control fields | TaskControl |
