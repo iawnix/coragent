@@ -93,3 +93,51 @@ def test_local_and_ssh_transports_share_directory_diagnostic(tmp_path, monkeypat
     with pytest.raises(ValueError, match="output_is_directory"):
         ssh.pull("/remote/job/results", tmp_path / "copy", root_dir="/remote/job")
 
+    monkeypatch.setattr(ssh, "run", lambda *args, **kwargs: subprocess.CompletedProcess([], 6, "", ""))
+    with pytest.raises(PermissionError):
+        ssh.pull("/remote/job/results", tmp_path / "copy", root_dir="/remote/job")
+
+    monkeypatch.setattr(ssh, "run", lambda *args, **kwargs: subprocess.CompletedProcess([], 255, "", "connection lost"))
+    with pytest.raises(subprocess.CalledProcessError):
+        ssh.pull("/remote/job/results", tmp_path / "copy", root_dir="/remote/job")
+
+
+def test_ssh_symlink_violation_is_not_swallowed_as_output_is_directory(tmp_path, monkeypatch):
+    platform, receipt, _controller, remote = _fixture(tmp_path, {"path": "result.txt", "required": True})
+    (remote / "result.txt").write_text("ok")
+
+    def symlink_violation(source, destination, *, recursive=False, root_dir=None):
+        if source.endswith("/result.txt"):
+            raise ValueError("remote output transfer escapes execution storage, contains a symlink, or is not a regular file")
+        return False
+
+    monkeypatch.setattr(platform.transport, "pull", symlink_violation)
+    with pytest.raises(ValueError, match="symlink"):
+        platform.collect(receipt)
+
+
+def test_shared_collect_reports_output_is_directory_without_silent_recursion(tmp_path):
+    (tmp_path / "results").mkdir()
+    (tmp_path / "results" / "a.txt").write_text("hello")
+    rows, validation = collect_outputs(tmp_path, [{"path": "results", "required": True}])
+    assert validation["complete"] is False
+    assert [e["error"] for e in validation["errors"]] == ["output_is_directory"]
+    assert rows == [{"path": "results", "required": True, "exists": False}]
+
+
+def test_trailing_slash_recursive_error_is_not_duplicated(tmp_path, monkeypatch):
+    platform, receipt, _controller, remote = _fixture(tmp_path, {"path": "results/", "required": True, "recursive": True})
+    (remote / "results").mkdir()
+
+    def perm_error(source, destination, *, recursive=False, root_dir=None):
+        if source.endswith("/results"):
+            raise PermissionError("denied")
+        return False
+
+    monkeypatch.setattr(platform.transport, "pull", perm_error)
+    result = platform.collect(receipt)
+    assert result["output_validation"]["complete"] is False
+    assert len(result["output_validation"]["errors"]) == 1
+    assert result["output_validation"]["errors"][0]["path"] == "results/"
+    assert result["output_validation"]["errors"][0]["error"] == "permission"
+

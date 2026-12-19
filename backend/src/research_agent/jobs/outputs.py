@@ -55,23 +55,30 @@ def collect_outputs(root, declarations):
             rows.append({'path': item['path'], 'required': item.get('required', False), 'exists': False})
             errors.append({'path': item['path'], 'error': 'permission'})
             continue
-        if item.get('recursive') or (st is not None and stat.S_ISDIR(st.st_mode)):
+        if item.get('recursive'):
             files = []
             if st is not None and stat.S_ISDIR(st.st_mode):
-                for current, dirs, filenames in os.walk(candidate, followlinks=False):
-                    current_path = Path(current)
-                    for name in dirs:
-                        entry = current_path / name
-                        if entry.is_symlink():
-                            raise ValueError('output directory contains a symlink')
-                    for name in filenames:
-                        entry = current_path / name
-                        entry_st = entry.lstat()
-                        if stat.S_ISLNK(entry_st.st_mode):
-                            raise ValueError('output directory contains a symlink')
-                        if not stat.S_ISREG(entry_st.st_mode):
-                            raise ValueError('output directory contains a non-regular file')
-                        files.append(entry)
+                def _raise_walk(exc):
+                    raise exc
+                try:
+                    for current, dirs, filenames in os.walk(candidate, followlinks=False, onerror=_raise_walk):
+                        current_path = Path(current)
+                        for name in dirs:
+                            entry = current_path / name
+                            if entry.is_symlink():
+                                raise ValueError('output directory contains a symlink')
+                        for name in filenames:
+                            entry = current_path / name
+                            entry_st = entry.lstat()
+                            if stat.S_ISLNK(entry_st.st_mode):
+                                raise ValueError('output directory contains a symlink')
+                            if not stat.S_ISREG(entry_st.st_mode):
+                                raise ValueError('output directory contains a non-regular file')
+                            files.append(entry)
+                except PermissionError:
+                    rows.append({'path': item['path'], 'required': item.get('required', False), 'exists': False})
+                    errors.append({'path': item['path'], 'error': 'permission'})
+                    continue
                 files.sort()
             elif st is not None and not stat.S_ISDIR(st.st_mode):
                 raise ValueError('recursive output path is not a directory')
@@ -84,6 +91,14 @@ def collect_outputs(root, declarations):
             child_rows, validation = collect_outputs(root, children)
             rows.extend(child_rows)
             errors.extend(validation['errors'])
+            continue
+        if st is not None and stat.S_ISDIR(st.st_mode):
+            rows.append({'path': item['path'], 'required': item.get('required', False), 'exists': False})
+            errors.append({
+                'path': item['path'],
+                'error': 'output_is_directory',
+                'detail': 'output_is_directory: declared file path is a directory, not a regular file; use recursive=true or declare a file inside it',
+            })
             continue
         is_regular = st is not None and stat.S_ISREG(st.st_mode)
         if st is not None and not is_regular:

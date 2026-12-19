@@ -29,6 +29,10 @@ def _has_symlink_below(boundary: Path, target: Path) -> bool:
     return False
 
 
+def _raise_walk_error(exc):
+    raise exc
+
+
 class LocalTransport:
     name = "local"
 
@@ -82,7 +86,7 @@ class LocalTransport:
         if recursive:
             if not stat.S_ISDIR(st.st_mode):
                 raise ValueError("local recursive output is not a directory")
-            for current, dirs, filenames in os.walk(path, followlinks=False):
+            for current, dirs, filenames in os.walk(path, followlinks=False, onerror=_raise_walk_error):
                 current_path = Path(current)
                 for name in dirs:
                     child = current_path / name
@@ -102,7 +106,12 @@ class LocalTransport:
                     if target.is_symlink():
                         raise ValueError("local output destination contains a symlink")
             destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copytree(path, destination, dirs_exist_ok=True, symlinks=False)
+            try:
+                shutil.copytree(path, destination, dirs_exist_ok=True, symlinks=False)
+            except shutil.Error as exc:
+                if "Permission denied" in str(exc) or "Operation not permitted" in str(exc):
+                    raise PermissionError(str(exc)) from exc
+                raise OSError(str(exc)) from exc
             return True
         if stat.S_ISDIR(st.st_mode):
             raise ValueError("output_is_directory: declared file path is a directory, not a regular file; use recursive=true or declare a file inside it")
@@ -147,8 +156,11 @@ class SSHTransport:
         src_path = PurePosixPath(source)
         if ".." in src_path.parts:
             raise ValueError("remote output path escapes execution storage")
+        parent_dir = str(src_path.parent)
         checks = [
             f"src={shlex.quote(source)}",
+            f"parent={shlex.quote(parent_dir)}",
+            'if [ -d "$parent" ] && { [ ! -r "$parent" ] || [ ! -x "$parent" ]; }; then exit 6; fi',
             'if [ ! -e "$src" ] && [ ! -L "$src" ]; then exit 3; fi',
         ]
         if root_dir is not None:
@@ -166,18 +178,24 @@ class SSHTransport:
             checks.append('if [ -L "$src" ]; then exit 4; fi')
         if recursive:
             checks.append('[ -d "$src" ] && [ ! -L "$src" ] || exit 4')
+            checks.append('[ -r "$src" ] && [ -x "$src" ] || exit 6')
             checks.append('bad=$(find "$src" \\( -type l -o \\( ! -type f -a ! -type d \\) \\) -print -quit)')
             checks.append('[ -z "$bad" ] || exit 4')
         else:
             checks.append('if [ -d "$src" ] && [ ! -L "$src" ]; then exit 5; fi')
             checks.append('[ -f "$src" ] && [ ! -L "$src" ] || exit 4')
+            checks.append('[ -r "$src" ] || exit 6')
         probe = self.run("; ".join(checks), check=False)
         if probe.returncode == 3:
             return False
         if probe.returncode == 5:
             raise ValueError("output_is_directory: declared file path is a directory, not a regular file; use recursive=true or declare a file inside it")
-        if probe.returncode != 0:
+        if probe.returncode == 6:
+            raise PermissionError(f"remote output is not readable: {source}")
+        if probe.returncode == 4:
             raise ValueError("remote output transfer escapes execution storage, contains a symlink, or is not a regular file")
+        if probe.returncode != 0:
+            probe.check_returncode()
         destination.parent.mkdir(parents=True, exist_ok=True)
         flags = ["-r", "-t"] if recursive else ["-t"]
         command = ["rsync", *flags, "--checksum", "--partial-dir=.coragent-transfer", "--delay-updates", "--protect-args", "-e", shlex.join(self.argv()[:-1]),

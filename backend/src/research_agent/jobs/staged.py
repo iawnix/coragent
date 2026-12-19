@@ -317,7 +317,7 @@ class StagedJobPlatform(ExecutionPlatform):
             "logs/stdout.log", "logs/stderr.log",
             "logs/scheduler.stdout", "logs/scheduler.stderr", "scheduler.json",
         )
-        validated_outputs: list[tuple[Path, bool]] = []
+        validated_outputs: list[tuple[str, Path, bool]] = []
         for output in declared:
             relative = output.get("path") if isinstance(output, dict) else None
             if not isinstance(relative, str):
@@ -329,13 +329,13 @@ class StagedJobPlatform(ExecutionPlatform):
                 raise ValueError("output path overlaps Job control files or escapes job cwd")
             if not (root / output_path).resolve().is_relative_to(root.resolve()):
                 raise ValueError("output destination escapes job cwd")
-            validated_outputs.append((output_path, bool(output.get("recursive", False))))
+            validated_outputs.append((relative, output_path, bool(output.get("recursive", False))))
         if self.shared:
             for relative in diagnostic_paths:
                 if not (root / relative).resolve().is_relative_to(root.resolve()):
                     raise ValueError("log destination escapes job cwd")
                 self.shared.check_path(root, root / relative)
-            for output_path, recursive in validated_outputs:
+            for _declared_path, output_path, recursive in validated_outputs:
                 self.shared.check_path(root, root / output_path, recursive=recursive)
             outputs, validation = collect_outputs(root, declared)
         else:
@@ -351,7 +351,7 @@ class StagedJobPlatform(ExecutionPlatform):
                         self._verify_pulled_path(staging_dir, staging_dir / rel_path, recursive=False)
                         pulled_logs.append(rel_path)
                 pulled_outputs: list[tuple[Path, bool, bool, dict[str, str] | None]] = []
-                for output_path, recursive in validated_outputs:
+                for declared_path, output_path, recursive in validated_outputs:
                     self._assert_no_symlink_components(root, root / output_path)
                     diagnostic = None
                     try:
@@ -363,15 +363,15 @@ class StagedJobPlatform(ExecutionPlatform):
                         ))
                     except PermissionError as exc:
                         pulled = False
-                        diagnostic = {"path": str(output_path), "error": "permission", "detail": str(exc)}
+                        diagnostic = {"path": declared_path, "error": "permission", "detail": str(exc)}
                     except (OSError, subprocess.SubprocessError) as exc:
                         pulled = False
-                        diagnostic = {"path": str(output_path), "error": "transport", "detail": str(exc)}
+                        diagnostic = {"path": declared_path, "error": "transport", "detail": str(exc)}
                     except ValueError as exc:
                         message = str(exc)
-                        if "output_is_directory" in message or ("not a regular file" in message and not recursive):
+                        if message.startswith("output_is_directory:"):
                             pulled = False
-                            diagnostic = {"path": str(output_path), "error": "output_is_directory", "detail": message}
+                            diagnostic = {"path": declared_path, "error": "output_is_directory", "detail": message}
                         else:
                             raise
                     if pulled:
