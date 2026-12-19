@@ -58,16 +58,40 @@ export function createJobAdmission({ admission, queryKernel, sessionId, producer
     }
   };
   const accepted = record => ({ accepted: true, operation_id: String(record.id) });
-  async function jobEventResult(record, identity, context) {
+  const MAX_PRECONSUMPTION_RETRIES = 3;
+  const attemptRequestId = (requestId, attempt) => attempt === 0 ? requestId : `${requestId}:retry:${attempt}`;
+  const retryablePreConsumption = record => record?.status === "unanswered"
+    && typeof record.detail === "string"
+    && (record.detail.includes("job_event_identity_changed") || record.detail.includes("job_events_paused"));
+
+  async function submitBatch(submitRequestId, identity, events, prepared, context) {
+    const active = prepared.events;
+    const basis = { events: Object.fromEntries(events.map(event => [event.event_id, event.delivery_token])),
+      task_owners: active.map(event => event.event.user_task_id ?? null), ...prepared.basis };
+    await admission.submitInternal({ requestId: submitRequestId, producer: "job_manager", identity, basis,
+      content: active.map(event => wakeMessage(event.event)).join("\n\n"), whenBusy: "reject" }, context);
+    return admission.status(submitRequestId, context);
+  }
+
+  async function jobEventResult(requestId, record, attempt, identity, context) {
     const origin = await admission.origin(record, context);
     if (origin?.consumption || origin?.successor_consumption) {
       await taskController.completeJobEventConsumption(record, context);
       return { ...accepted(record), consumed: true };
     }
     if (record.status === "unanswered") {
-      const prepared = await taskController.prepareJobEvents(await assessEvents(identity.event_ids), context);
+      const events = await assessEvents(identity.event_ids);
+      if (events.some(event => !event.obsolete && !event.admitted)) {
+        return { accepted: false, pending: true, assessments: events,
+          error: { code: "job_events_paused", message: "Automatic delivery is paused; events remain pending" } };
+      }
+      const prepared = await taskController.prepareJobEvents(events.filter(event => event.admitted), context);
       if (prepared.deferred) return { ...accepted(record), pending: true, deferred: prepared.deferred };
       if (!prepared.events.length) return { accepted: true, skipped: true };
+      if (retryablePreConsumption(record) && attempt < MAX_PRECONSUMPTION_RETRIES) {
+        const nextRecord = await submitBatch(attemptRequestId(requestId, attempt + 1), identity, events, prepared, context);
+        return jobEventResult(requestId, nextRecord, attempt + 1, identity, context);
+      }
       return { ...accepted(record), pending: true };
     }
     return { ...accepted(record), pending: true };
@@ -78,7 +102,19 @@ export function createJobAdmission({ admission, queryKernel, sessionId, producer
       if (mode !== "next_run") throw fail("invalid_job_event_mode", "Job Manager admission requires mode=next_run");
       const identity = eventIdentity(eventIds);
       const existing = await admission.recoverInternal(requestId, "job_manager", identity, context);
-      if (existing) return jobEventResult(existing, identity, context);
+      if (existing) {
+        let latest = existing;
+        let attempt = 0;
+        while (attempt < MAX_PRECONSUMPTION_RETRIES) {
+          const origin = await admission.origin(latest, context);
+          if (origin?.consumption || origin?.successor_consumption) break;
+          const next = await admission.recoverInternal(attemptRequestId(requestId, attempt + 1), "job_manager", identity, context);
+          if (!next) break;
+          latest = next;
+          attempt += 1;
+        }
+        return jobEventResult(requestId, latest, attempt, identity, context);
+      }
       const events = await assessEvents(identity.event_ids);
       if (events.some(event => !event.obsolete && !event.admitted)) {
         return { accepted: false, pending: true, assessments: events,
@@ -86,13 +122,9 @@ export function createJobAdmission({ admission, queryKernel, sessionId, producer
       }
       const prepared = await taskController.prepareJobEvents(events.filter(event => event.admitted), context);
       if (prepared.deferred) return { accepted: true, pending: true, deferred: prepared.deferred };
-      const active = prepared.events;
-      if (!active.length) return { accepted: true, skipped: true };
-      const basis = { events: Object.fromEntries(events.map(event => [event.event_id, event.delivery_token])),
-        task_owners: active.map(event => event.event.user_task_id ?? null), ...prepared.basis };
-      await admission.submitInternal({ requestId, producer: "job_manager", identity, basis,
-        content: active.map(event => wakeMessage(event.event)).join("\n\n"), whenBusy: "reject" }, context);
-      return jobEventResult(await admission.status(requestId, context), identity, context);
+      if (!prepared.events.length) return { accepted: true, skipped: true };
+      const record = await submitBatch(requestId, identity, events, prepared, context);
+      return jobEventResult(requestId, record, 0, identity, context);
     }),
     // Called before first model consumption. The evidence belongs to the
     // submission and survives generation-task changes and Worker recovery.
@@ -105,13 +137,12 @@ export function createJobAdmission({ admission, queryKernel, sessionId, producer
       let basis;
       if (origin.producer === "job_manager") {
         const events = await assessEvents(origin.identity.event_ids);
-        const eventBasis = verifyEventBasis(origin, events);
         const active = events.filter(event => !event.obsolete);
         if (active.some(event => !event.admitted)) throw fail("job_events_paused", "Automatic event delivery was paused");
         if (!active.length) {
           throw fail("job_event_superseded", "Job Manager input is no longer eligible in the delivery outbox");
         }
-        basis = eventBasis;
+        basis = verifyEventBasis(origin, events);
       } else { throw fail("invalid_producer", "This route accepts only Job Manager inputs"); }
       await taskController.validateConsumption(record, origin, context, basis);
       await taskController.completeJobEventConsumption(record, context);

@@ -443,9 +443,7 @@ export async function runJobWorkerLoops(options, signal, { listWorkspaces, runJs
             deliveryBackoff.delete(batchKey);
           } else if (!options.once) {
             const failures = (deliveryBackoff.get(batchKey)?.failures ?? 0) + 1;
-            const waitMs = errors.length
-              ? Math.min(policy.backoffMaxMs, Math.max(options.intervalMs, options.intervalMs * 2 ** Math.min(failures, 10)))
-              : Math.min(policy.backoffMaxMs, options.intervalMs * 2);
+            const waitMs = Math.min(policy.backoffMaxMs, Math.max(options.intervalMs, options.intervalMs * 2 ** Math.min(failures, 10)));
             deliveryBackoff.set(batchKey, { failures, due: now() + waitMs });
           }
           recordErrors(deliveryErrors, workspace, `session:${deliveries[0].session_id}`, errors);

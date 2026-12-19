@@ -9,9 +9,14 @@ import { taskRecord, jobFinished } from "../tasks/record.mjs";
 import { projectExecutionPlan, projectExecutionUsage } from "../tasks/execution-plan.mjs";
 import { createClientQueries } from "./services/queries.mjs";
 import { sessionWorkReasons } from "./session-work.mjs";
+import { hasPendingInput } from "./pending-input.mjs";
 import { sessionActivityAt } from "../host/session-selection.mjs";
 
 const fail = (code, message) => Object.assign(new Error(message), { code });
+const isReadonlyWalRecovery = (cause, hasWal) => Boolean(hasWal) && (
+  cause?.errcode === 1288
+  || /SQLITE_READONLY_RECOVERY|attempt to write a readonly database/i.test(`${cause?.errstr || ""} ${cause?.message || ""}`)
+);
 const parse = row => row ? JSON.parse(row.record) : null;
 const hash = value => createHash("sha256").update(value).digest("hex");
 const mounted = ["pi.agent", "pi.live", "pi.inbox", "pi.provider", "pi.usage"];
@@ -44,6 +49,7 @@ export function createSessionReadModel({ sourceRoot, queryWorkspace, jobMonitors
   }
   async function read(summary, select) {
     const path = join(summary.path, "session.sqlite");
+    let hasWal = false;
     for (const suffix of ["", "-wal", "-shm"]) {
       const info = await lstat(path + suffix).catch(cause => {
         if (cause.code === "ENOENT" && suffix) return null;
@@ -51,10 +57,12 @@ export function createSessionReadModel({ sourceRoot, queryWorkspace, jobMonitors
         throw cause;
       });
       if (info && (!info.isFile() || info.isSymbolicLink())) throw fail("invalid_session_storage", "Session storage must be a regular file");
+      if (suffix === "-wal" && info && info.size > 0) hasWal = true;
     }
     const { apply } = await (delta ??= loadPi("delta", sourceRoot));
-    const db = new DatabaseSync(path, { readOnly: true });
+    let db;
     try {
+      db = new DatabaseSync(path, { readOnly: true });
       db.exec("PRAGMA query_only = ON; PRAGMA busy_timeout = 100; BEGIN");
       const schema = db.prepare("SELECT name FROM sqlite_master WHERE name = 'durable_schema'").get();
       if (!schema || db.prepare("SELECT MAX(version) AS version FROM durable_schema").get().version !== 2) {
@@ -96,7 +104,7 @@ export function createSessionReadModel({ sourceRoot, queryWorkspace, jobMonitors
         const rows = db.prepare("SELECT record FROM entries WHERE conversation_id = ? AND head IS NULL AND id >= ? ORDER BY id").all(id, head?.head ?? 0).map(parse);
         return head ? [head, ...rows] : rows;
       };
-      return select({ conversation, doc, submission, entries,
+      return select({ conversation, doc, submission, entries, seq,
         activity: () => sessionActivityAt(summary.createdAt, { transcript: db.prepare(`
           SELECT json_extract(message.value, '$.timestamp') AS timestamp
           FROM entries, json_each(entries.record, '$.model') AS message
@@ -114,23 +122,38 @@ export function createSessionReadModel({ sourceRoot, queryWorkspace, jobMonitors
           return { items: rows.slice(0, limit), ...(rows.length > limit ? { next: { after: rows[limit - 1].id, order: descending ? "descending" : "ascending" } } : {}) };
         },
       });
-    } finally { db.close(); }
+    } catch (cause) {
+      if (isReadonlyWalRecovery(cause, hasWal)) {
+        throw fail("session_wal_recovery_required", "Session SQLite WAL has uncheckpointed frames and requires writer recovery");
+      }
+      throw cause;
+    } finally { db?.close(); }
   }
   const queryKernel = summary => ({ execute_command: (command, params) => queryWorkspace(summary.workspaceId, command, params) });
   async function inspect(summary, metadata = false) {
-    const state = await read(summary, store => {
-      const index = store.doc("coragent.user-tasks");
-      const task = index?.current ? taskRecord(store.doc("coragent.user-task", index.current)) : null;
-      const latest = index?.latest_user_submission_id ? store.submission(Number(index.latest_user_submission_id)) : null;
-      if (index?.current && !task || index?.latest_user_submission_id && !latest) {
-        throw fail("session_storage_incomplete", "Session recovery references missing durable records");
+    let state;
+    try {
+      state = await read(summary, store => {
+        const index = store.doc("coragent.user-tasks");
+        const task = index?.current ? taskRecord(store.doc("coragent.user-task", index.current)) : null;
+        const latest = index?.latest_user_submission_id ? store.submission(Number(index.latest_user_submission_id)) : null;
+        if (index?.current && !task || index?.latest_user_submission_id && !latest) {
+          throw fail("session_storage_incomplete", "Session recovery references missing durable records");
+        }
+        const completionSubmission = task?.state === "completing" && task.completion_submission_id
+          ? store.submission(Number(task.completion_submission_id)) : null;
+        return { task, seq: store.seq, reasons: sessionWorkReasons({ index, task,
+          live: store.doc("pi.live"), inbox: store.doc("pi.inbox"), pendingExecution: store.pendingExecution(),
+          latestUserSubmission: latest, completionSubmission,
+          userRecoveryAttempt: task?.execution_recovery ? store.doc("coragent.task-user-recovery", task.user_task_id) : null }),
+          ...(metadata ? { updated_at: store.activity(), model: store.doc("pi.agent")?.model ?? null } : {}) };
+      });
+    } catch (cause) {
+      if (cause?.code === "session_wal_recovery_required") {
+        return { reasons: ["wal_recovery"], ...(metadata ? { updated_at: new Date(summary.createdAt).toISOString(), model: null } : {}) };
       }
-      return { task, reasons: sessionWorkReasons({ index, task,
-        live: store.doc("pi.live"), inbox: store.doc("pi.inbox"), pendingExecution: store.pendingExecution(),
-        latestUserSubmission: latest,
-        userRecoveryAttempt: task?.execution_recovery ? store.doc("coragent.task-user-recovery", task.user_task_id) : null }),
-        ...(metadata ? { updated_at: store.activity(), model: store.doc("pi.agent")?.model ?? null } : {}) };
-    });
+      throw cause;
+    }
     // A settled wait may sleep only when Job Manager owns every wake. Already
     // completed waits still need reconciliation, even if an event was acknowledged.
     if (state.task?.state === "waiting" && !state.reasons.length) {
@@ -174,10 +197,59 @@ export function createSessionReadModel({ sourceRoot, queryWorkspace, jobMonitors
     } catch { return { ...task, execution_progress: null, execution_usage: null, execution_usage_error: "execution_usage_unavailable" }; }
     return { ...task, execution_progress: projectExecutionPlan(task, jobs), ...(task.execution_selection ? { execution_usage: projectExecutionUsage(task, jobs) } : {}) };
   }
+  async function wakePreflight(summary) {
+    let state;
+    try {
+      state = await read(summary, store => {
+        const index = store.doc("coragent.user-tasks");
+        const task = index?.current ? taskRecord(store.doc("coragent.user-task", index.current)) : null;
+        return {
+          index,
+          task,
+          live: store.doc("pi.live"),
+          inbox: store.doc("pi.inbox"),
+          pendingExecution: store.pendingExecution(),
+        };
+      });
+    } catch (cause) {
+      if (cause?.code === "session_wal_recovery_required") return { action: "wake" };
+      throw cause;
+    }
+    if (state.live?.run || state.pendingExecution || hasPendingInput(state.inbox?.items)) return { action: "wake" };
+    if (state.index?.automatic_suppressed || state.task?.state === "paused") {
+      return { action: "defer", code: "task_paused", message: "Task is paused; Job wake deferred without opening Worker" };
+    }
+    if (state.task?.state === "blocked") {
+      return { action: "defer", code: "task_blocked", message: "Task is blocked; Job wake deferred without opening Worker" };
+    }
+    if (state.task?.execution_recovery?.state === "attention_required") {
+      return { action: "defer", code: "task_execution_recovery", message: "Execution recovery needs attention; Job wake deferred without opening Worker" };
+    }
+    if (state.task?.state === "waiting" && state.task.wait?.job_ids?.length && ["all", "any"].includes(state.task.wait.mode)) {
+      const jobs = new Map();
+      let cursor;
+      do {
+        const page = await queryWorkspace(summary.workspaceId, "job_list", {
+          session_id: summary.id, user_task_id: state.task.user_task_id, limit: 100, ...(cursor ? { cursor } : {}) });
+        for (const job of page.jobs) jobs.set(job.job_id, job);
+        cursor = page.next_cursor;
+      } while (cursor);
+      const ready = jobId => jobFinished.has(jobs.get(jobId)?.state);
+      const satisfied = state.task.wait.mode === "any"
+        ? state.task.wait.job_ids.some(ready)
+        : state.task.wait.job_ids.every(ready);
+      if (!satisfied) {
+        return { action: "defer", code: "task_waiting", message: "Waiting task has unfinished Job dependencies; wake deferred" };
+      }
+    }
+    return { action: "wake" };
+  }
   return {
     clear() { cache.clear(); bytes = 0; },
     work: async summary => (await inspect(summary)).reasons,
+    workWithSeq: summary => inspect(summary, false),
     recovery: summary => inspect(summary, true),
+    wakePreflight,
     submission: (summary, requestId) => read(summary, store => store.byRequest(requestId)),
     async view(summary) {
       return read(summary, store => {
@@ -198,7 +270,7 @@ export function createSessionReadModel({ sourceRoot, queryWorkspace, jobMonitors
     async monitor(summary, method, params = {}) {
       const state = await read(summary, store => {
         const index = store.doc("coragent.user-tasks");
-        const task = index?.current ? taskRecord(store.doc("coragent.user-task", index.current)) : null;
+        const task = method === "monitor/overview" && index?.current ? taskRecord(store.doc("coragent.user-task", index.current)) : null;
         const result = { conversationId: store.conversation.id, index, task, live: store.doc("pi.live"), tasks: new Map(), submissions: new Map(), origins: new Map(), entries: new Map() };
         if (method === "monitor/tasks") {
           const offset = params.cursor === undefined ? 0 : Number(params.cursor), limit = params.limit || 25;

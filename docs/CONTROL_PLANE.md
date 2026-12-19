@@ -58,9 +58,12 @@ retain the Worker:
 | Live run, queued/placed input submission or nonterminal Pi Task | Pi execution and recovery |
 | Pending user/steering input | Input consumption |
 | `job_cancellations` or `cancellation_tasks` | Job cancellation completion, including historical cancelled tasks |
-| `completing` without attention-required recovery | Final reply verification or delivery retry |
+| `completing` without attention-required recovery, or with committed final delivery | Final reply verification or delivery retry |
 | `active` without attention-required recovery | Task continuation |
 | Waiting task with non-attention execution recovery | Input recovery before returning to the Job wait |
+| Unsettled continuation reservation or matching user-recovery attempt (including `completing`) | Reconcile the finished input even when its recovery label requires attention |
+| Satisfied Job wait or missing matching Job Manager ownership | Reconcile completed waits or retain the controller until wake ownership is established |
+| Uncheckpointed SQLite WAL requiring writer recovery (`wal_recovery`) | Open the sole SessionWorker writer to recover after an unclean crash |
 | Unexhausted initial retry or unresolved retryable initial failure | Initial recovery, even before its retry record was created |
 
 Terminal, paused, blocked and attention-required labels alone never override
@@ -68,26 +71,52 @@ outstanding execution or cancellation. Ordinary Job waits can hibernate when the
 owning outbox is responsible for waking them. Storage read failures retain the
 Worker rather than treating missing facts as idle.
 
+## Selective startup recovery
+
+Host scans sessions owned by the active workspace catalog with bounded concurrency
+(default 4, `CORAGENT_WORKER_RECOVERY_CONCURRENCY`). It reads the same durable-work
+policy before opening a Worker. Idle history stays hibernated even when periodic
+idle hibernation is disabled. Listing preserves the persisted model and the latest
+active-message timestamp without loading transcript content into Host memory.
+
+A waiting task with no session-local work also checks persisted, session/task-owned
+Jobs and Job Manager bindings through the shared Python bridge. A satisfied `any`
+or `all` wait requires a Worker to reconcile, including when its event has already
+been acknowledged. An unsatisfied wait sleeps only when every Job has a matching
+workspace, session, task and `next_run` binding. Missing ownership conservatively
+keeps the controller; query failures remain explicit. Sessions with an uncheckpointed
+SQLite WAL (`SQLITE_READONLY_RECOVERY`) are selected for writer recovery so crashed
+Workers are not abandoned. No startup query claims or acknowledges an outbox event.
+
+`monitor/health.recovery` reports `scanned`, `skipped`, `recovered` and per-session
+failures. Missing/incompatible storage and broken recovery references are failures,
+not idle sessions. Inspection does not migrate or create storage and does not retry
+by blindly opening a Worker; restore the store and explicitly resume, or restart
+Host to inspect again. Worker startup failures retain the existing retry policy.
+Shutdown drains inspection and hibernation reads before closing shared bridges.
+
 ## Job-event admission
 
 `next_run` delivery carries one immutable request ID, sorted event batch and
 per-event delivery token from Job Manager claim through Pi admission and first
-consumption. A duplicate request reuses the original Pi submission. A concurrent
-batch is checked again inside Task Controller policy, so an earlier unconsumed
-batch blocks a later batch without creating a second model input.
+consumption. Before opening a hibernated Worker for `job_manager` delivery, Host
+checks durable wake eligibility from the read model and defers wakes (`pending: true`)
+without spawning a Worker when the task is `paused`, `blocked`, `attention_required`,
+or an unsatisfied Job wait; deferred wakes back off exponentially in Job Manager.
 
-Before the first model request, Worker admission re-assesses every event and
-compares its tokens with the admission evidence. A changed or superseded event
-leaves the submission unanswered and the outbox retryable. Pause, cancellation,
-task replacement and an incomplete Job wait produce the same pending result.
-Only durable consumption evidence, or an explicit obsolete-event skip, allows
-Job Manager to complete the outbox claim. `accepted` or `pending` alone is never
-a delivery receipt. Retried consumption can clear stale Task event pointers
-without replaying a consumed model request.
+A duplicate request reuses the original Pi submission. A concurrent batch is checked
+again inside Task Controller policy, so an earlier unconsumed batch blocks a later
+batch without creating a second model input.
 
-The tests cover duplicate and concurrent batches, token changes, pause during
-assessment, interrupted consumption, successor recovery, partial batches and
-uncertain Host responses. Event admission does not acknowledge terminal Job
+Before the first model request, Worker admission re-assesses every event: paused
+delivery throws `job_events_paused`, obsolete batches throw `job_event_superseded`,
+and changed delivery tokens throw `job_event_identity_changed`. An unanswered
+pre-consumption rejection leaves the outbox retryable: obsolete events return
+`skipped: true`, paused or incomplete Job waits return `pending: true`, and a
+reassessed batch whose token changed retries cleanly under a bounded retry attempt.
+Only durable consumption evidence, or an explicit Worker-verified obsolete-event
+skip, allows Job Manager to complete the outbox claim. `accepted` or `pending` alone
+is never a delivery receipt, and event admission never acknowledges terminal Job
 facts from the read model.
 
 ## Subsequent delivery gates

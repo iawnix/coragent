@@ -216,3 +216,33 @@ test("finished user recovery and continuation reservations remain startup work b
   }, context);
   assert.deepEqual(await f.reader.work(f.summary), ["continuation_settlement", "input_settlement"]);
 });
+
+test("wakePreflight defers paused, blocked, attention_required and unsatisfied waiting tasks without waking workers", async t => {
+  const f = await fixture(t);
+  const { task } = await f.begin();
+  assert.equal((await f.reader.wakePreflight(f.summary)).action, "wake");
+  for (const [state, code] of [["paused", "task_paused"], ["blocked", "task_blocked"]]) {
+    await f.conversation.commit(async tx => {
+      const value = await tx.doc(UserTask, f.conversation.id, task.user_task_id, null);
+      value.state = state; value.execution_recovery = null;
+    }, context);
+    const res = await f.reader.wakePreflight(f.summary);
+    assert.equal(res.action, "defer");
+    assert.equal(res.code, code);
+  }
+  await f.conversation.commit(async tx => {
+    const value = await tx.doc(UserTask, f.conversation.id, task.user_task_id, null);
+    value.state = "active"; value.execution_recovery = { state: "attention_required" };
+  }, context);
+  assert.equal((await f.reader.wakePreflight(f.summary)).code, "task_execution_recovery");
+  await f.conversation.commit(async tx => {
+    const value = await tx.doc(UserTask, f.conversation.id, task.user_task_id, null);
+    value.state = "waiting"; value.execution_recovery = null;
+    value.wait = { mode: "all", job_ids: ["job_1", "job_2"] };
+  }, context);
+  f.jobs[0].state = "succeeded";
+  f.jobs.push({ job_id: "job_2", state: "running" });
+  assert.equal((await f.reader.wakePreflight(f.summary)).code, "task_waiting");
+  f.jobs[1].state = "succeeded";
+  assert.equal((await f.reader.wakePreflight(f.summary)).action, "wake");
+});

@@ -182,6 +182,15 @@ export function createHostSessions({ sessionBackend, workspace, deduplicate, cli
       const afterSequence = sameEpoch ? requestedCursor.sequence : 0;
       const result = await readSession(params.workspace_id, params.session_id);
       const sessionKey = keyFor(params.workspace_id, params.session_id);
+      if (method === "session/read" && result.session.online === false) {
+        const cursorSequence = live.get(sessionKey)?.sequence ?? sessionSequences.get(sessionKey) ?? 0;
+        const { view, ...publicResult } = result;
+        return sanitizeClientResult({
+          ...publicResult,
+          ...(view ? { view_frame: { sequence: cursorSequence, view } } : {}),
+          cursor: { epoch, sequence: cursorSequence },
+        }, params.presentation === "terminal");
+      }
       if (method === "session/attach") {
         addEventConsumer(sessionKey, client);
         client.subscriptions.add(sessionKey);
@@ -189,12 +198,17 @@ export function createHostSessions({ sessionBackend, workspace, deduplicate, cli
       let liveRecord = live.get(sessionKey);
       if (!liveRecord) {
         liveRecord = { session: result.session, snapshot: result.snapshot, sequence: sessionSequences.get(sessionKey) || 0,
-          updatedAt: new Date().toISOString(), history: [] };
+          updatedAt: new Date().toISOString(), history: [], historyBytes: 0 };
         live.set(sessionKey, liveRecord);
       }
       // An offline read has no Worker publication to refresh this record. Use
-      // the durable view rather than replaying the last online generation.
+      // the durable view and clear pre-hibernation history so attach never
+      // replays stale online: true frames alongside an offline snapshot.
       if ((!liveRecord.view || result.session.online === false) && result.view) {
+        if (result.session.online === false) {
+          liveRecord.history = [];
+          liveRecord.historyBytes = 0;
+        }
         liveRecord.session = result.session;
         liveRecord.snapshot = result.snapshot;
         liveRecord.view = result.view;
@@ -220,6 +234,10 @@ export function createHostSessions({ sessionBackend, workspace, deduplicate, cli
       const sessionKey = keyFor(params.workspace_id, params.session_id);
       client.subscriptions.delete(sessionKey);
       removeEventConsumer(sessionKey, client);
+      const record = live.get(sessionKey);
+      if (record && record.session?.online === false && !hasEventSubscribers(sessionKey) && !eventConsumers.has(sessionKey)) {
+        live.delete(sessionKey);
+      }
       return { accepted: true };
     }
     if (method === "session/create" || method === "session/resume") {

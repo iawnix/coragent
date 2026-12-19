@@ -25,4 +25,11 @@ test("queued execution and waiting recovery cannot hibernate, attention required
   assert.deepEqual(sessionWorkReasons({ pendingExecution: true }), ["execution"]);
   assert.deepEqual(sessionWorkReasons({ task: { state: "waiting", execution_recovery: { state: "retrying" } } }), ["input_recovery"]);
   assert.deepEqual(sessionWorkReasons({ task: { state: "active", execution_recovery: { state: "attention_required" } } }), []);
+  assert.deepEqual(sessionWorkReasons({
+    task: { state: "completing", execution_recovery: { state: "attention_required" } },
+    completionSubmission: { id: 9, status: "done" },
+  }), ["finalization"]);
+  assert.deepEqual(sessionWorkReasons({
+    task: { state: "completing", execution_recovery: { state: "attention_required" }, continuation: { reservation: { request_id: "r1" } } },
+  }), ["continuation_settlement"]);
 });

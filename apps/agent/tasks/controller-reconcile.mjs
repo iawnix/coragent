@@ -378,8 +378,18 @@ export function createTaskReconciler({
   async function validateConsumption(record, origin, ctx, consumptionBasis = origin.admission_basis) {
     const inherited = origin.producer === "task_controller" ? origin.admission_basis.event_inputs : [];
     const inheritedEvents = [];
-    for (const input of inherited || []) for (const event_id of input.event_ids) {
-      inheritedEvents.push(await queryKernel.execute_command("job_manager_assess", { event_id, session_id: sessionId }));
+    for (const input of inherited || []) {
+      const predecessorOrigin = input.request_id ? await admission.origin({ requestId: input.request_id }, ctx) : null;
+      const expectedTokens = predecessorOrigin?.admission_basis?.events;
+      for (const event_id of input.event_ids) {
+        const assessed = await queryKernel.execute_command("job_manager_assess", { event_id, session_id: sessionId });
+        requireValue(typeof assessed?.admitted === "boolean" && Boolean(assessed.delivery_token),
+          "invalid_job_event_assessment", "Invalid Job Manager assessment");
+        if (!assessed.obsolete && expectedTokens && expectedTokens[event_id] !== assessed.delivery_token) {
+          throw taskError("job_event_identity_changed", "Inherited Job event delivery identity changed before successor consumption");
+        }
+        inheritedEvents.push(assessed);
+      }
     }
     requireValue(inheritedEvents.every(event => event.obsolete || event.admitted), "job_events_paused", "Deferred event delivery is paused");
     const consumedIds = new Set([record.id, ...(inherited || []).map(input => input.submission_id)]);

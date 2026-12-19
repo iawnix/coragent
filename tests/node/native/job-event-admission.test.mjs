@@ -50,7 +50,7 @@ async function setup(t, { validate = false } = {}) {
         state.assessments++;
         await state.wait();
         return { event_id: params.event_id, admitted: !state.obsolete && !state.paused, reason: state.paused ? "paused" : "attention_required",
-          obsolete: state.obsolete, delivery_token: state.deliveryToken || "delivery_identity_1", event: { event_id: params.event_id, state: "failed" } };
+          obsolete: state.obsolete, delivery_token: state.deliveryToken || (state.obsolete ? "delivery_identity_obsolete" : "delivery_identity_1"), event: { event_id: params.event_id, state: "failed" } };
       },
     } });
   return { harness, conversation, admission, monitor, faux, state };
@@ -165,6 +165,8 @@ test("Monitor is reassessed before the first provider request", async t => {
   assert.equal(record.status, "unanswered");
   assert.match(record.detail, /job_event_superseded/);
   assert.equal(calls, 0);
+  // Retrying an unanswered superseded batch must skip rather than livelock pending.
+  assert.deepEqual(await f.monitor.admit(request(), context), { accepted: true, skipped: true });
 });
 
  test("Monitor requires next_run; user follow-up modes cannot enter internal scheduling", async t => {
@@ -195,7 +197,10 @@ test("paused delivery makes no model input and resumes the original request", as
 
 test("first consumption rejects a changed delivery token and keeps the outbox retryable", async t => {
   const f = await setup(t, { validate: true });
-  f.faux.setResponses([fauxAssistantMessage("must not consume changed event")]);
+  f.faux.setResponses([
+    fauxAssistantMessage("must not consume changed event"),
+    fauxAssistantMessage("consumed reassessed batch"),
+  ]);
   const resume = f.harness.resume.bind(f.harness);
   f.harness.resume = () => {};
   const responsePromise = f.monitor.admit(request("changed-token"), context);
@@ -209,6 +214,12 @@ test("first consumption rejects a changed delivery token and keeps the outbox re
   assert.equal(record.status, "unanswered");
   assert.match(record.detail, /job_event_identity_changed/);
   assert.equal((await f.admission.origin(record, context)).consumption, undefined);
+  // Retrying with the reassessed delivery token submits a bounded retry attempt and consumes cleanly.
+  const retried = await f.monitor.admit(request("changed-token"), context);
+  assert.equal(retried.accepted, true);
+  await f.conversation.waitForIdle(context);
+  const settled = await f.monitor.admit(request("changed-token"), context);
+  assert.equal(settled.consumed, true);
 });
 
 test("concurrent duplicate delivery reuses one Pi submission and one model request", async t => {
