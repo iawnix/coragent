@@ -50,7 +50,7 @@ async function setup(t, { validate = false } = {}) {
         state.assessments++;
         await state.wait();
         return { event_id: params.event_id, admitted: !state.obsolete && !state.paused, reason: state.paused ? "paused" : "attention_required",
-          obsolete: state.obsolete, delivery_token: "delivery_identity_1", event: { event_id: params.event_id, state: "failed" } };
+          obsolete: state.obsolete, delivery_token: state.deliveryToken || "delivery_identity_1", event: { event_id: params.event_id, state: "failed" } };
       },
     } });
   return { harness, conversation, admission, monitor, faux, state };
@@ -191,4 +191,36 @@ test("paused delivery makes no model input and resumes the original request", as
   await f.conversation.waitForIdle(context);
   assert.equal(calls, 1);
   assert.equal((await f.monitor.admit(request(), context)).operation_id, resumed.operation_id);
+});
+
+test("first consumption rejects a changed delivery token and keeps the outbox retryable", async t => {
+  const f = await setup(t, { validate: true });
+  f.faux.setResponses([fauxAssistantMessage("must not consume changed event")]);
+  const resume = f.harness.resume.bind(f.harness);
+  f.harness.resume = () => {};
+  const responsePromise = f.monitor.admit(request("changed-token"), context);
+  const response = await responsePromise;
+  f.state.deliveryToken = "delivery_identity_changed";
+  f.harness.resume = resume;
+  resume();
+  await f.conversation.waitForIdle(context);
+  const record = await f.admission.status("changed-token", context);
+  assert.equal(response.accepted, true);
+  assert.equal(record.status, "unanswered");
+  assert.match(record.detail, /job_event_identity_changed/);
+  assert.equal((await f.admission.origin(record, context)).consumption, undefined);
+});
+
+test("concurrent duplicate delivery reuses one Pi submission and one model request", async t => {
+  const f = await setup(t, { validate: true });
+  f.faux.setResponses([fauxAssistantMessage("consume duplicate batch once")]);
+  const [first, second] = await Promise.all([
+    f.monitor.admit(request("duplicate-batch"), context),
+    f.monitor.admit(request("duplicate-batch"), context),
+  ]);
+  await f.conversation.waitForIdle(context);
+  assert.equal(first.operation_id, second.operation_id);
+  assert.ok(f.state.assessments >= 4, "each concurrent path must reassess the immutable event batch");
+  assert.equal(await f.admission.status("duplicate-batch", context).then(record => record.status), "done");
+  assert.equal((await f.monitor.admit(request("duplicate-batch"), context)).consumed, true);
 });

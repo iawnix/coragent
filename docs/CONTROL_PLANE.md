@@ -2,8 +2,8 @@
 
 [English](CONTROL_PLANE.md) | [简体中文](CONTROL_PLANE.zh-CN.md)
 
-Control-plane stages 0–3 cover shared query projections, safe idle hibernation
-and selective startup recovery. SessionWorker remains the sole session SQLite writer. Python remains
+Control-plane stages 0–4 cover shared query projections, safe idle hibernation,
+selective startup recovery and durable Job-event admission. SessionWorker remains the sole session SQLite writer. Python remains
 the workspace transaction owner. Host stores no second writable task database.
 
 ## Query contract
@@ -61,8 +61,6 @@ retain the Worker:
 | `completing` without attention-required recovery | Final reply verification or delivery retry |
 | `active` without attention-required recovery | Task continuation |
 | Waiting task with non-attention execution recovery | Input recovery before returning to the Job wait |
-| Unsettled continuation reservation or matching user-recovery attempt | Reconcile the finished input even when its recovery label requires attention |
-| Satisfied Job wait or missing matching Job Manager ownership | Reconcile completed waits or retain the controller until wake ownership is established |
 | Unexhausted initial retry or unresolved retryable initial failure | Initial recovery, even before its retry record was created |
 
 Terminal, paused, blocked and attention-required labels alone never override
@@ -70,43 +68,33 @@ outstanding execution or cancellation. Ordinary Job waits can hibernate when the
 owning outbox is responsible for waking them. Storage read failures retain the
 Worker rather than treating missing facts as idle.
 
-## Selective startup recovery
+## Job-event admission
 
-Host scans sessions owned by the active workspace catalog with bounded concurrency
-(default 4, `CORAGENT_WORKER_RECOVERY_CONCURRENCY`). It reads the same durable-work
-policy before opening a Worker. Idle history stays hibernated even when periodic
-idle hibernation is disabled. Listing preserves the persisted model and the latest
-active-message timestamp without loading transcript content into Host memory.
+`next_run` delivery carries one immutable request ID, sorted event batch and
+per-event delivery token from Job Manager claim through Pi admission and first
+consumption. A duplicate request reuses the original Pi submission. A concurrent
+batch is checked again inside Task Controller policy, so an earlier unconsumed
+batch blocks a later batch without creating a second model input.
 
-A waiting task with no session-local work also checks persisted, session/task-owned
-Jobs and Job Manager bindings through the shared Python bridge. A satisfied `any`
-or `all` wait requires a Worker to reconcile, including when its event has already
-been acknowledged. An unsatisfied wait sleeps only when every Job has a matching
-workspace, session, task and `next_run` binding. Missing ownership conservatively
-keeps the controller; query failures remain explicit. No startup query claims or
-acknowledges an outbox event. Job Manager still delivers through normal Worker
-admission and retries until consumption is proven.
+Before the first model request, Worker admission re-assesses every event and
+compares its tokens with the admission evidence. A changed or superseded event
+leaves the submission unanswered and the outbox retryable. Pause, cancellation,
+task replacement and an incomplete Job wait produce the same pending result.
+Only durable consumption evidence, or an explicit obsolete-event skip, allows
+Job Manager to complete the outbox claim. `accepted` or `pending` alone is never
+a delivery receipt. Retried consumption can clear stale Task event pointers
+without replaying a consumed model request.
 
-`monitor/health.recovery` reports `scanned`, `skipped`, `recovered` and per-session
-failures. Missing/incompatible storage and broken recovery references are failures,
-not idle sessions. Inspection does not migrate or create storage and does not retry
-by blindly opening a Worker; restore the store and explicitly resume, or restart
-Host to inspect again. Worker startup failures retain the existing retry policy.
-Shutdown drains inspection and hibernation reads before closing shared bridges.
-
-Deterministic acceptance covers 37 dormant sessions beside two recoverable sessions,
-post-response/pre-terminal settlement using real acceptance evidence, cancellation
-discovery, initial failure before a retry record exists, wait ownership and durable
-outbox delivery across restart. The fleet fixture records startup time and Host-tree
-RSS locally; these are fixture observations, not production capacity guarantees.
+The tests cover duplicate and concurrent batches, token changes, pause during
+assessment, interrupted consumption, successor recovery, partial batches and
+uncertain Host responses. Event admission does not acknowledge terminal Job
+facts from the read model.
 
 ## Subsequent delivery gates
 
-Event admission changes require durable batch identity, consumption evidence,
-resume/retry behavior and concurrency tests before terminal events can be
-acknowledged without a Worker. Fleet filters, CLI list, usage and lightweight
-subscriptions follow those gates. Resource budgets must distinguish cold reads,
-warm reads, idle polling and the permanent Job Manager process.
+Fleet filters, CLI list, usage and lightweight subscriptions follow the event
+admission gate. Resource budgets must distinguish cold reads, warm reads, idle
+polling and the permanent Job Manager process.
 
 Orphan settlement and directory-output collection are separate fixes. Settlement
 must establish remote fencing or an explicit audited operator basis, preserve
