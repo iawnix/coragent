@@ -456,17 +456,42 @@ test("Monitor exposes one session-scoped API and leaves control idempotency to t
   assert.equal(received.at(-1).params.jobs, "cancel");
 });
 
-test("Host monitor subscriptions return a cursor and compact change contract", async t => {
-  const { client } = await fixture(t);
+test("Host monitor subscriptions emit per-workspace monitor/change hints without leaking legacy monitor/event", async t => {
+  const { client, backend } = await fixture(t);
+  backend.overviewBatch = async () => ({ workspaces: [{ workspace_id: TARGET.workspace_id, sessions: [] }] });
+  backend.monitor = async (method, params) => ({ user_task_id: params.user_task_id, state: "paused", revision: 4 });
   const hello = await client.request("initialize", { protocol: HOST_PROTOCOL });
   assert.ok(hello.capabilities.includes("monitor/subscribe"));
+  const received = [];
+  client.on("notification", note => received.push(note));
   const subscribed = await client.request("monitor/subscribe", { workspace_ids: [TARGET.workspace_id] });
   assert.deepEqual(subscribed.subscribed_workspace_ids, [TARGET.workspace_id]);
   assert.equal(subscribed.schema_version, "coragent-monitor-subscription/1");
   assert.equal(typeof subscribed.cursor.sequence, "number");
+  assert.equal(subscribed.workspace_cursors.workspaces[TARGET.workspace_id], 0);
   await assert.rejects(client.request("monitor/subscribe", { workspace_ids: [] }), { code: "invalid_params" });
+  await assert.rejects(client.request("monitor/subscribe", { workspace_id: TARGET.workspace_id }), { code: "invalid_params" });
+  await assert.rejects(client.request("monitor/subscribe", { workspace_ids: ["../escape"] }), { code: "invalid_identifier" });
+
+  // Calling monitor/overview-batch must not re-enable legacy monitor/event duplication.
+  await client.request("monitor/overview-batch", { workspace_ids: [TARGET.workspace_id] });
+  await client.request("monitor/task/pause", { ...TARGET, user_task_id: "task-1", request_id: "pause-sub-1", expected_revision: 3 });
+  await new Promise(resolve => setTimeout(resolve, 25));
+  const changes = received.filter(note => note.method === "monitor/change");
+  assert.equal(changes.length, 1);
+  assert.equal(changes[0].params.workspace_id, TARGET.workspace_id);
+  assert.equal(changes[0].params.kind, "task");
+  assert.equal(changes[0].params.user_task_id, "task-1");
+  assert.equal(changes[0].params.state, "paused");
+  assert.equal(changes[0].params.cursor.sequence, 1);
+  assert.equal(received.filter(note => note.method === "monitor/event").length, 0);
+
   const removed = await client.request("monitor/unsubscribe", { workspace_ids: [TARGET.workspace_id] });
   assert.deepEqual(removed.subscribed_workspace_ids, []);
+  received.length = 0;
+  await client.request("monitor/task/pause", { ...TARGET, user_task_id: "task-1", request_id: "pause-sub-2", expected_revision: 4 });
+  await new Promise(resolve => setTimeout(resolve, 25));
+  assert.equal(received.length, 0);
 });
 
 test("Monitor forwards queries without input admission and propagates authoritative control conflicts", async t => {

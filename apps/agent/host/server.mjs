@@ -4,7 +4,8 @@ import { hostIdentity } from "../platform/environment.mjs";
 import { createJobEvents } from "./jobs/events.mjs";
 import { createHostSessions } from "./sessions.mjs";
 import { createRequestStore } from "./requests.mjs";
-import { MONITOR_METHODS, MONITOR_SUBSCRIPTION_METHODS } from "../contracts/monitor.mjs";
+import { MONITOR_METHODS, MONITOR_MUTATIONS, MONITOR_SUBSCRIPTION_METHODS } from "../contracts/monitor.mjs";
+import { validateId } from "./validation.mjs";
 import { createHostMonitor } from "./monitor/api.mjs";
 import { createServer, createConnection } from "node:net";
 import { chmod, lstat, mkdir, realpath, unlink } from "node:fs/promises";
@@ -59,6 +60,30 @@ export async function startCoRAgentHost(options) {
   }
   let closed = false;
   let monitorSequence = 0;
+  const workspaceSequences = new Map();
+  const MAX_MONITOR_SUBSCRIPTIONS_PER_CLIENT = 256;
+  const MAX_MONITOR_SUBSCRIPTION_BATCH = 100;
+
+  function emitMonitorChange(workspaceId, detail) {
+    if (closed || !workspaceId) return;
+    const sequence = (workspaceSequences.get(workspaceId) ?? 0) + 1;
+    workspaceSequences.set(workspaceId, sequence);
+    monitorSequence += 1;
+    const change = {
+      workspace_id: workspaceId,
+      cursor: { epoch, sequence },
+      kind: detail.kind || "session",
+      event_id: detail.event_id ?? null,
+      session_id: detail.session_id ?? null,
+      user_task_id: detail.user_task_id ?? null,
+      job_id: detail.job_id ?? null,
+      state: detail.state ?? null,
+      updated_at: detail.updated_at || new Date().toISOString(),
+    };
+    for (const client of clients) if (client.monitorSubscriptions?.has(workspaceId)) {
+      try { client.peer.notify("monitor/change", change); } catch { client.peer.close(); }
+    }
+  }
 
   const workspaceCatalog = options.workspaceCatalog || sessionBackend.workspaceCatalog || createWorkspaceCatalog(physicalRoot, { python });
   const ownsCatalog = !options.workspaceCatalog && !sessionBackend.workspaceCatalog;
@@ -70,7 +95,7 @@ export async function startCoRAgentHost(options) {
   const files = createHostFiles({ workspace, python });
   const runMonitor = createHostMonitor({ sessionBackend, workspace, stateRoot });
 
-  const sessions = createHostSessions({ sessionBackend, workspace, deduplicate, clients, epoch, jobToken });
+  const sessions = createHostSessions({ sessionBackend, workspace, deduplicate, clients, epoch, jobToken, onMonitorChange: emitMonitorChange });
   sessionBackend.setSubscriberCheck?.(sessions.hasActiveSubscribers);
 
   async function handle(client, method, params) {
@@ -91,32 +116,61 @@ export async function startCoRAgentHost(options) {
     if (FILE_METHODS.includes(method)) return files.handle(method, params);
     if (method.startsWith("workspace/")) return workspaces.handle(method, params, deduplicate);
     if (MONITOR_SUBSCRIPTION_METHODS.includes(method)) {
-      if (params.workspace_ids !== undefined && (!Array.isArray(params.workspace_ids) || params.workspace_ids.length === 0)) {
-        throw protocolError("invalid_params", "workspace_ids must be a non-empty array");
-      }
-      const workspaceIds = params.workspace_ids || [params.workspace_id];
-      if (workspaceIds.some(value => typeof value !== "string" || !value)) {
-        throw protocolError("invalid_params", "workspace_ids must contain non-empty workspace IDs");
-      }
-      if (Object.keys(params).some(key => !["workspace_id", "workspace_ids"].includes(key))) {
+      if (Object.keys(params).some(key => key !== "workspace_ids")) {
         throw protocolError("invalid_params", "Unsupported Monitor subscription parameter");
       }
-      if (method === "monitor/subscribe") {
-        for (const workspaceId of workspaceIds) client.monitorSubscriptions.add(workspaceId);
-      } else {
-        for (const workspaceId of workspaceIds) client.monitorSubscriptions.delete(workspaceId);
+      if (!Array.isArray(params.workspace_ids) || params.workspace_ids.length === 0 || params.workspace_ids.length > MAX_MONITOR_SUBSCRIPTION_BATCH) {
+        throw protocolError("invalid_params", `workspace_ids must be an array of 1-${MAX_MONITOR_SUBSCRIPTION_BATCH} workspace IDs`);
       }
-      return { schema_version: "coragent-monitor-subscription/1", subscribed_workspace_ids: [...client.monitorSubscriptions], cursor: { epoch, sequence: monitorSequence } };
+      for (const workspaceId of params.workspace_ids) validateId(workspaceId, "workspace_id");
+      if (method === "monitor/subscribe") {
+        const unique = [...new Set(params.workspace_ids)];
+        let additions = 0;
+        for (const workspaceId of unique) if (!client.monitorSubscriptions.has(workspaceId)) additions += 1;
+        if (client.monitorSubscriptions.size + additions > MAX_MONITOR_SUBSCRIPTIONS_PER_CLIENT) {
+          throw protocolError("invalid_params", `Cannot subscribe to more than ${MAX_MONITOR_SUBSCRIPTIONS_PER_CLIENT} workspaces per connection`);
+        }
+        for (const workspaceId of unique) await workspace(workspaceId);
+        client.explicitMonitorSubscriptions = true;
+        for (const workspaceId of unique) {
+          client.monitorSubscriptions.add(workspaceId);
+          client.monitorWorkspaces.delete(workspaceId);
+        }
+      } else {
+        for (const workspaceId of params.workspace_ids) {
+          client.monitorSubscriptions.delete(workspaceId);
+          client.monitorWorkspaces.delete(workspaceId);
+        }
+      }
+      const subscribed = [...client.monitorSubscriptions];
+      const workspaceCursors = Object.fromEntries(subscribed.map(id => [id, workspaceSequences.get(id) ?? 0]));
+      return {
+        schema_version: "coragent-monitor-subscription/1",
+        subscribed_workspace_ids: subscribed,
+        cursor: { epoch, sequence: monitorSequence },
+        workspace_cursors: { epoch, workspaces: workspaceCursors },
+      };
     }
     if (/^(session|input|turn|model|models)\//u.test(method) || method === "internal/job-event") {
       return sessions.handle(client, method, params);
     }
     if (MONITOR_METHODS.includes(method)) {
       const result = await runMonitor(method, params);
-      if (params.workspace_id) client.monitorWorkspaces.add(params.workspace_id);
-      else if (method === "monitor/overview-batch" && Array.isArray(result?.workspaces)) {
-        for (const ws of result.workspaces) {
-          if (typeof ws?.workspace_id === "string" && ws.workspace_id) client.monitorWorkspaces.add(ws.workspace_id);
+      if (MONITOR_MUTATIONS.includes(method) && params.workspace_id) {
+        emitMonitorChange(params.workspace_id, {
+          kind: method.startsWith("monitor/job/") ? "job" : "task",
+          session_id: params.session_id ?? null,
+          user_task_id: params.user_task_id ?? result?.user_task_id ?? null,
+          job_id: params.job_id ?? result?.job?.job_id ?? null,
+          state: result?.state ?? result?.job?.state ?? null,
+        });
+      }
+      if (!client.explicitMonitorSubscriptions) {
+        if (params.workspace_id) client.monitorWorkspaces.add(params.workspace_id);
+        else if (method === "monitor/overview-batch" && Array.isArray(result?.workspaces)) {
+          for (const ws of result.workspaces) {
+            if (typeof ws?.workspace_id === "string" && ws.workspace_id) client.monitorWorkspaces.add(ws.workspace_id);
+          }
         }
       }
       return result;
@@ -125,7 +179,7 @@ export async function startCoRAgentHost(options) {
   }
 
   const server = createServer((socket) => {
-    const client = { initialized: false, subscriptions: new Set(), monitorWorkspaces: new Set(), monitorSubscriptions: new Set(), peer: null };
+    const client = { initialized: false, explicitMonitorSubscriptions: false, subscriptions: new Set(), monitorWorkspaces: new Set(), monitorSubscriptions: new Set(), peer: null };
     client.peer = createRpcPeer(socket, { onRequest: (method, params) => handle(client, method, params) });
     clients.add(client);
     client.peer.on("close", () => {
@@ -159,7 +213,7 @@ export async function startCoRAgentHost(options) {
   }
 
   const { scanMonitorFiles, pollMonitors, stop: stopMonitorEvents } = createJobEvents({
-    listWorkspaces, clients, epoch, onSequence(sequence) { monitorSequence = sequence; },
+    listWorkspaces, clients, epoch, onMonitorChange: emitMonitorChange,
   });
 
   try {

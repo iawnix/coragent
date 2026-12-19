@@ -9,7 +9,7 @@ const SESSION_EVENT_HISTORY_LIMIT = 256;
 const SESSION_EVENT_HISTORY_BYTES = MAX_FRAME_BYTES / 4;
 const JOB_EVENT_ID = /^event_[1-9][0-9]*$/u;
 
-export function createHostSessions({ sessionBackend, workspace, deduplicate, clients, epoch, jobToken }) {
+export function createHostSessions({ sessionBackend, workspace, deduplicate, clients, epoch, jobToken, onMonitorChange = () => {} }) {
   const live = new Map();
   const messageSizes = new WeakMap();
   // Sequence identity survives reconnecting the same backend within a Host epoch.
@@ -121,6 +121,8 @@ export function createHostSessions({ sessionBackend, workspace, deduplicate, cli
     const snapshot = wantsSnapshot
       ? sanitizeSnapshot(value.snapshot !== undefined ? value.snapshot : value.getSnapshot?.())
       : null;
+    const previousStreaming = record?.snapshot?.is_streaming === true;
+    const previousOnline = record?.session?.online === true;
     if (!record) {
       record = {
         peer: { isClosed: () => false },
@@ -134,6 +136,14 @@ export function createHostSessions({ sessionBackend, workspace, deduplicate, cli
     } else {
       if (snapshot !== null) record.snapshot = snapshot;
       record.session = { ...record.session, ...(value.session || {}), workspace_id: workspaceId, session_id: sessionId, online: true };
+    }
+    const nextStreaming = record.snapshot?.is_streaming === true;
+    if (!previousOnline || previousStreaming !== nextStreaming) {
+      onMonitorChange(workspaceId, {
+        kind: "session",
+        session_id: sessionId,
+        state: nextStreaming ? "running" : "idle",
+      });
     }
     const failure = "failure" in value ? (value.failure ?? null) : (record.snapshot?.runtime_error ?? null);
     if (value.view) record.view = { ...value.view, failure };
@@ -268,6 +278,7 @@ export function createHostSessions({ sessionBackend, workspace, deduplicate, cli
         for (const peerClient of clients) {
           peerClient.subscriptions.delete(key);
         }
+        onMonitorChange(params.workspace_id, { kind: "session", session_id: params.session_id, state: "removed" });
         return removed;
       });
     }
