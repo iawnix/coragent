@@ -8,7 +8,7 @@ import test from "node:test";
 import { startCoRAgentHost } from "../../../apps/agent/host/server.mjs";
 import { connectHost, HOST_PROTOCOL } from "../../../apps/agent/transport/host-client.mjs";
 import { create_workspace_initializer } from "../../../apps/agent/host/workspace.mjs";
-import { MONITOR_METHODS, MONITOR_SUBSCRIPTION_METHODS } from "../../../apps/agent/contracts/monitor.mjs";
+import { MONITOR_METHODS, MONITOR_OPERATOR_METHODS, MONITOR_SUBSCRIPTION_METHODS } from "../../../apps/agent/contracts/monitor.mjs";
 
 const TARGET = { workspace_id: "project-a", session_id: "session-a" };
 
@@ -436,7 +436,7 @@ test("Monitor exposes one session-scoped API and leaves control idempotency to t
     received.push({ method, params });
     return { user_task_id: params.user_task_id, state: "paused", revision: 4 };
   };
-  assert.deepEqual(client.hello.capabilities.filter(method => method.startsWith("monitor/")), [...MONITOR_METHODS, ...MONITOR_SUBSCRIPTION_METHODS]);
+  assert.deepEqual(client.hello.capabilities.filter(method => method.startsWith("monitor/")), [...MONITOR_METHODS, ...MONITOR_SUBSCRIPTION_METHODS, ...MONITOR_OPERATOR_METHODS]);
   for (const method of ["monitor/list", "monitor/status", "monitor/enable", "monitor/disable"]) {
     await assert.rejects(client.request(method, TARGET), { code: "method_not_found" });
   }

@@ -12,12 +12,16 @@ export function createHostMonitor({ sessionBackend, workspace, workspaceCatalog,
       const allowed = new Set(["workspace_id", "job_id", "request_id", "reason"]);
       if (Object.keys(params).some(key => !allowed.has(key))) throw protocolError("invalid_params", "Unsupported Operator parameter");
       validateId(params.workspace_id, "workspace_id");
-      validateId(params.job_id, "job_id");
+      if (typeof params.job_id !== "string" || !/^job_[1-9][0-9]*$/u.test(params.job_id)) {
+        throw protocolError("invalid_identifier", "job_id must match job_<n>");
+      }
       validateId(params.request_id, "request_id");
       if (typeof params.reason !== "string" || !params.reason.trim() || params.reason.length > 4000) {
         throw protocolError("invalid_params", "reason must contain 1–4000 non-whitespace characters");
       }
-      await workspace(params.workspace_id);
+      if (typeof workspaceCatalog?.settleOrphan !== "function") {
+        throw protocolError("method_not_found", "Operator orphan settlement is unavailable");
+      }
       return workspaceCatalog.settleOrphan(params.workspace_id, {
         job_id: params.job_id, request_id: params.request_id, reason: params.reason,
       });

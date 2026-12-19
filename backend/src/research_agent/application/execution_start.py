@@ -75,6 +75,15 @@ def _admit_start(root, params):
         path = _receipt_path(root, job_id)
         if path.is_file():
             return _start_result(_receipt(root, params), old)
+        from .execution import _operator_settled_execution
+        settled = _operator_settled_execution(root, job_id)
+        if settled is not None:
+            return {
+                "job_id": job_id,
+                "state": "failed",
+                "error": settled.get("error", "dispatch abandoned by operator"),
+                "error_code": "dispatch_abandoned_by_operator",
+            }
         return {"job_id": job_id, "state": "unknown", "error": "dispatch already attempted; reconcile before resubmitting"}
 
 

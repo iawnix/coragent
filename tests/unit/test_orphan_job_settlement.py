@@ -59,10 +59,28 @@ def test_settle_orphan_records_audited_failure_and_keeps_outbox(tmp_path, monkey
     binding = json.loads((tmp_path / "operations/monitors/monitor_1/binding.json").read_text())
     delivery = json.loads((tmp_path / "operations/monitors/monitor_1/deliveries/event_1.json").read_text())
     assert binding["last_state"] == "failed"
+    assert binding["sequence"] >= 1
     assert delivery["delivered"] is True
     assert delivery["error"] == "dispatch_abandoned_by_operator"
     assert (tmp_path / "operations/jobs/job_1.json").is_file()
-    assert (tmp_path / "operations/events").glob("*.json")
+    assert list((tmp_path / "operations/events").glob("*.json"))
+
+    # Monitor must be retired from observations and tick must not overwrite with unknown/conflict.
+    assert command(tmp_path, "observations", {})["observations"] == []
+    monkeypatch.setattr("research_agent.application.job_manager._recorded_job_manager",
+                        lambda *_: SimpleNamespace(platforms={"local/main": SimpleNamespace()}))
+    ticked = command(tmp_path, "tick", {})
+    assert ticked["registration_errors"] == []
+    assert ticked["monitors"] == [{"monitor_id": "monitor_1", "state": "failed"}]
+
+    # Subsequent job_status and job_reconcile return settled failed state without job_terminal_conflict.
+    for op in ("status", "reconcile"):
+        res = dispatch(op, {"workspace_root": str(tmp_path), "job_id": "job_1"})
+        assert res["state"] == "failed"
+        assert res["error_code"] == "dispatch_abandoned_by_operator"
+    after = json.loads((tmp_path / "operations" / "executions" / "job_1.json").read_text())
+    assert after["state"] == "failed"
+    assert after["execution_conflict"] is None
 
 
 def test_settle_orphan_is_idempotent_and_rejects_receipt_or_recovery(tmp_path, monkeypatch):
@@ -71,11 +89,13 @@ def test_settle_orphan_is_idempotent_and_rejects_receipt_or_recovery(tmp_path, m
                         lambda *_: SimpleNamespace(platforms={"local/main": SimpleNamespace(recover_receipt=lambda *_: None)}))
     first = dispatch("settle_orphan", {"workspace_root": str(tmp_path), "job_id": "job_1",
                                         "reason": "lost owner", "request_id": "op_1"})
+    # Idempotent replay succeeds even if remote recovery is no longer reachable.
+    monkeypatch.setattr("research_agent.application.execution._recorded_job_manager",
+                        lambda *_: (_ for _ in ()).throw(RuntimeError("remote unreachable")))
     second = dispatch("settle_orphan", {"workspace_root": str(tmp_path), "job_id": "job_1",
                                          "reason": "lost owner", "request_id": "op_1"})
-    # The transaction receipt replays the original result for the same
-    # request identity, which is the idempotent guarantee exposed to callers.
-    assert first["settled"] is True and second == first
+    assert first["settled"] is True and second["settled"] is True and second["idempotent"] is True
+    assert second["settled_at"] == first["settled_at"] and second["request_id"] == first["request_id"]
 
     _orphan(tmp_path, job_id="job_2")
     (tmp_path / "runs/jobs/job_2/receipt.json").write_text("{}")
@@ -114,4 +134,22 @@ def test_job_manager_bridge_exposes_settle_orphan(tmp_path, monkeypatch):
         "args": {"job_id": "job_1", "reason": "bridge cleanup", "request_id": "op_bridge"},
     })
     assert result["settled"] is True
+
+
+def test_settle_orphan_accepts_initial_submitted_execution_state(tmp_path, monkeypatch):
+    _orphan(tmp_path, job_id="job_4")
+    (tmp_path / "operations" / "executions").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "operations" / "executions" / "job_4.json").write_text(json.dumps({
+        "schema_version": "job-execution/1",
+        "job_id": "job_4",
+        "platform": "local/main",
+        "state": "submitted",
+        "collection_state": "not_collected",
+    }))
+    monkeypatch.setattr("research_agent.application.execution._recorded_job_manager",
+                        lambda *_: SimpleNamespace(platforms={"local/main": SimpleNamespace(recover_receipt=lambda *_: None)}))
+    result = dispatch("settle_orphan", {"workspace_root": str(tmp_path), "job_id": "job_4",
+                                         "reason": "interrupted during ssh staging", "request_id": "op_4"})
+    assert result["settled"] is True
+    assert result["state"] == "failed"
 

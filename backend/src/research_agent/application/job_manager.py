@@ -146,6 +146,10 @@ def _tick(root, base, args):
             try:
                 receipt = _receipt(root, {'job_id': row['job_id']}, runtime=runtime)
             except FileNotFoundError:
+                from .execution import _operator_settled_execution
+                if _operator_settled_execution(root, row['job_id']) is not None:
+                    observed.append({'monitor_id': row['monitor_id'], 'state': 'failed'})
+                    continue
                 commit(row, None, SimpleNamespace(state=JobState.UNKNOWN, exit_code=None,
                     error='dispatch intent has no receipt; reconcile required'))
                 continue
@@ -182,6 +186,10 @@ def _commit_observation(root, request):
     p=root/'operations/monitors'/request['monitor_id']/'binding.json'
     row=read_binding(p)
     status=SimpleNamespace(**request['status'])
+    if not request['receipt']:
+        from .execution import _operator_settled_execution
+        if _operator_settled_execution(root, row['job_id']) is not None:
+            return {'monitor_id': row['monitor_id'], 'state': 'failed'}
     receipt=SimpleNamespace(**request['receipt']) if request['receipt'] else SimpleNamespace(
         job_id=row['job_id'], workspace_id=row['workspace_id'], metadata={})
     if receipt:

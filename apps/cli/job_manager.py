@@ -13,7 +13,7 @@ from research_agent.jobs.command_scope import cancel_observation_on_signal
 
 def main():
     p=argparse.ArgumentParser()
-    p.add_argument('command',choices=['observations','tick','pending','claim','event','complete','health','list','status','settle_orphan'])
+    p.add_argument('command',choices=['observations','tick','pending','claim','event','complete','health','list','status'])
     p.add_argument('--root',required=True)
     for name in ['monitor-id','event-id','request-id','channel','claim-token','error']:p.add_argument('--'+name)
     p.add_argument('--monitor-ids', type=json.loads)

@@ -3,13 +3,18 @@
 
 import argparse
 import json
+import os
 from pathlib import Path
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 from _bootstrap import bootstrap_python_package
 
-bootstrap_python_package(ROOT, workspace_from_argv=True)
+bootstrap_python_package(
+    ROOT,
+    install_root=os.environ.get("CORAGENT_INSTALL_ROOT"),
+    workspace_from_argv=True,
+)
 
 from research_agent.application.execution import dispatch
 

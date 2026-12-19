@@ -115,7 +115,6 @@ export async function startCoRAgentHost(options) {
     if (!client.initialized) throw protocolError("not_initialized", "Send initialize before session requests");
     if (FILE_METHODS.includes(method)) return files.handle(method, params);
     if (method.startsWith("workspace/")) return workspaces.handle(method, params, deduplicate);
-<<<<<<< HEAD
     if (MONITOR_SUBSCRIPTION_METHODS.includes(method)) {
       if (Object.keys(params).some(key => key !== "workspace_ids")) {
         throw protocolError("invalid_params", "Unsupported Monitor subscription parameter");

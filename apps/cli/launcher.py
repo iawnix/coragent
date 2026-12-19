@@ -45,10 +45,12 @@ def main(argv: list[str] | None = None) -> int:
         app_paths(args.install_root).materialize(strict=True)
         print(json.dumps({"ok": True, "reloaded": True}))
         return 0
-    if forwarded[:2] == ["job", "settle-orphan"]:
+    if forwarded[:1] == ["job"]:
+        import os
         import runpy
+        os.environ.setdefault("CORAGENT_INSTALL_ROOT", str(Path(args.install_root).resolve()))
         job_main = runpy.run_path(str(ROOT / "apps/cli/job.py"))["main"]
-        return job_main(forwarded[2:])
+        return job_main(forwarded[1:])
     from research_agent.bootstrap.launcher import main as launcher_main
 
     return launcher_main(forwarded, package_root=ROOT, install_root=args.install_root)
