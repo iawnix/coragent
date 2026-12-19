@@ -183,6 +183,8 @@ test("Worker reads installed Skills, runs a Job, publishes a Node result after a
       if (!read.session.is_streaming && existsSync(join(workspace, `operations/jobs/${fixtureJobId}.json`)) && !monitorDelivered) {
         if (!restarted) {
           await backend.close(); backend = await createCoRAgentHarnessBackend(backendOptions); restarted=true;
+          assert.equal((await backend.listSessions("flow"))[0].online, false, "persisted Job outbox does not need a startup Worker");
+          assert.equal((await backend.overviewBatch()).workers.hibernated, 1);
           const sendInput = backend.sendInput.bind(backend);
           backend.sendInput = params => {
             if (params.source === 'job_manager') monitorRequest = params;

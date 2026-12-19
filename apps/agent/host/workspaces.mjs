@@ -24,6 +24,10 @@ export function createWorkspaceCatalog(workspaceRoot, { python } = {}) {
     list: async () => (await request("list")).workspaces,
     resolve: (workspace_id, options = {}) => request("resolve", { workspace_id, ...options }),
     register: (source_roots, labels) => request("register", { source_roots, labels }),
+    async jobMonitors(workspace_id) {
+      const { source_root } = await request("resolve", { workspace_id });
+      return control("job_manager", { workspace_root: source_root, action: "list", args: {} });
+    },
     async query(workspace_id, command, params = {}) {
       if (!["job_list", "research_read", "research_search"].includes(command)) {
         throw protocolError("invalid_query", "Unsupported Host workspace query");

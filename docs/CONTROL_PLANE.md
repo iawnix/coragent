@@ -2,8 +2,8 @@
 
 [English](CONTROL_PLANE.md) | [简体中文](CONTROL_PLANE.zh-CN.md)
 
-The first control-plane delivery covers shared query projections and safe idle
-hibernation. SessionWorker remains the sole session SQLite writer. Python remains
+Control-plane stages 0–3 cover shared query projections, safe idle hibernation
+and selective startup recovery. SessionWorker remains the sole session SQLite writer. Python remains
 the workspace transaction owner. Host stores no second writable task database.
 
 ## Query contract
@@ -61,6 +61,8 @@ retain the Worker:
 | `completing` without attention-required recovery | Final reply verification or delivery retry |
 | `active` without attention-required recovery | Task continuation |
 | Waiting task with non-attention execution recovery | Input recovery before returning to the Job wait |
+| Unsettled continuation reservation or matching user-recovery attempt | Reconcile the finished input even when its recovery label requires attention |
+| Satisfied Job wait or missing matching Job Manager ownership | Reconcile completed waits or retain the controller until wake ownership is established |
 | Unexhausted initial retry or unresolved retryable initial failure | Initial recovery, even before its retry record was created |
 
 Terminal, paused, blocked and attention-required labels alone never override
@@ -68,12 +70,37 @@ outstanding execution or cancellation. Ordinary Job waits can hibernate when the
 owning outbox is responsible for waking them. Storage read failures retain the
 Worker rather than treating missing facts as idle.
 
-## Subsequent delivery gates
+## Selective startup recovery
 
-Startup currently retains the existing bounded Worker recovery scan. Selective
-startup requires tests for waiting/outbox ownership, post-reply pre-finalization
-crashes, partially completed cancellation, and failures before initial recovery
-is recorded. Reuse the durable-work policy; do not filter only by task state.
+Host scans sessions owned by the active workspace catalog with bounded concurrency
+(default 4, `CORAGENT_WORKER_RECOVERY_CONCURRENCY`). It reads the same durable-work
+policy before opening a Worker. Idle history stays hibernated even when periodic
+idle hibernation is disabled. Listing preserves the persisted model and the latest
+active-message timestamp without loading transcript content into Host memory.
+
+A waiting task with no session-local work also checks persisted, session/task-owned
+Jobs and Job Manager bindings through the shared Python bridge. A satisfied `any`
+or `all` wait requires a Worker to reconcile, including when its event has already
+been acknowledged. An unsatisfied wait sleeps only when every Job has a matching
+workspace, session, task and `next_run` binding. Missing ownership conservatively
+keeps the controller; query failures remain explicit. No startup query claims or
+acknowledges an outbox event. Job Manager still delivers through normal Worker
+admission and retries until consumption is proven.
+
+`monitor/health.recovery` reports `scanned`, `skipped`, `recovered` and per-session
+failures. Missing/incompatible storage and broken recovery references are failures,
+not idle sessions. Inspection does not migrate or create storage and does not retry
+by blindly opening a Worker; restore the store and explicitly resume, or restart
+Host to inspect again. Worker startup failures retain the existing retry policy.
+Shutdown drains inspection and hibernation reads before closing shared bridges.
+
+Deterministic acceptance covers 37 dormant sessions beside two recoverable sessions,
+post-response/pre-terminal settlement using real acceptance evidence, cancellation
+discovery, initial failure before a retry record exists, wait ownership and durable
+outbox delivery across restart. The fleet fixture records startup time and Host-tree
+RSS locally; these are fixture observations, not production capacity guarantees.
+
+## Subsequent delivery gates
 
 Event admission changes require durable batch identity, consumption evidence,
 resume/retry behavior and concurrency tests before terminal events can be

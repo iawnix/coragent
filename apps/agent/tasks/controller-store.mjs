@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { defineDoc, defineDocFamily } from "@earendil-works/pi-durable";
 import shared from "../tools/tool-schemas.json" with { type: "json" };
 import { taskRecord } from "./record.mjs";
-export { taskRecord } from "./record.mjs";
+export { taskRecord, jobFinished } from "./record.mjs";
 
 export const UserTasks = defineDoc({
   kind: "coragent.user-tasks",
@@ -98,7 +98,6 @@ export const UserRecoveryAttempt = defineDocFamily({
 });
 
 export const terminal = new Set(["completed", "partial", "cancelled"]);
-export const jobFinished = new Set(["succeeded", "failed", "timed_out", "cancelled", "collected", "unknown"]);
 export const hash = value => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 export const copy = value => JSON.parse(JSON.stringify(value));
 

@@ -5,10 +5,11 @@ import { createHash } from "node:crypto";
 import { loadPi } from "./source.mjs";
 import { messagePage } from "./message-page.mjs";
 import { createMonitorQueries, decodeRunCursor } from "../tasks/monitor-queries.mjs";
-import { taskRecord } from "../tasks/record.mjs";
+import { taskRecord, jobFinished } from "../tasks/record.mjs";
 import { projectExecutionPlan, projectExecutionUsage } from "../tasks/execution-plan.mjs";
 import { createClientQueries } from "./services/queries.mjs";
 import { sessionWorkReasons } from "./session-work.mjs";
+import { sessionActivityAt } from "../host/session-selection.mjs";
 
 const fail = (code, message) => Object.assign(new Error(message), { code });
 const parse = row => row ? JSON.parse(row.record) : null;
@@ -16,7 +17,7 @@ const hash = value => createHash("sha256").update(value).digest("hex");
 const mounted = ["pi.agent", "pi.live", "pi.inbox", "pi.provider", "pi.usage"];
 const versions = { ...Object.fromEntries(mounted.map(kind => [kind, 1])),
   "coragent.user-tasks": 1, "coragent.user-task": 6, "coragent.run-index": 1,
-  "coragent.input-provenance": 1, "coragent.input-head": 1 };
+  "coragent.input-provenance": 1, "coragent.input-head": 1, "coragent.task-user-recovery": 1 };
 
 export const hibernatedHealth = () => ({ state: "hibernated", automatic_continuation_enabled: null,
   error: null, checking: false, last_checked_at: null, check_interval_ms: null, recovery_policy: null });
@@ -27,7 +28,7 @@ export const hibernatedHealth = () => ({ state: "hibernated", automatic_continua
  * Cache only document decoding, bounded by bytes and entries; SQLite next_seq,
  * read in the transaction, invalidates it even on WAL reuse/checkpoint.
  */
-export function createSessionReadModel({ sourceRoot, queryWorkspace, maxCacheBytes = 16 * 1024 * 1024, maxCacheEntries = 512 }) {
+export function createSessionReadModel({ sourceRoot, queryWorkspace, jobMonitors, maxCacheBytes = 16 * 1024 * 1024, maxCacheEntries = 512 }) {
   const cache = new Map();
   let bytes = 0, delta;
   function remember(key, value) {
@@ -96,6 +97,12 @@ export function createSessionReadModel({ sourceRoot, queryWorkspace, maxCacheByt
         return head ? [head, ...rows] : rows;
       };
       return select({ conversation, doc, submission, entries,
+        activity: () => sessionActivityAt(summary.createdAt, { transcript: db.prepare(`
+          SELECT json_extract(message.value, '$.timestamp') AS timestamp
+          FROM entries, json_each(entries.record, '$.model') AS message
+          WHERE conversation_id = ? AND (entries.id = (SELECT MAX(id) FROM entries WHERE conversation_id = ? AND head IS NOT NULL)
+            OR (head IS NULL AND entries.id >= COALESCE((SELECT head FROM entries WHERE conversation_id = ? AND head IS NOT NULL ORDER BY id DESC LIMIT 1), 0)))
+        `).all(id, id, id) }),
         pendingExecution: () => Boolean(db.prepare("SELECT id FROM tasks WHERE conversation_id = ? AND status != 'terminal' LIMIT 1").get(id)
           || db.prepare("SELECT id FROM submissions WHERE conversation_id = ? AND status IN ('queued', 'placed') AND json_extract(record, '$.type') = 'input' LIMIT 1").get(id)),
         byRequest: requestId => parse(db.prepare("SELECT record FROM submissions WHERE conversation_id = ? AND request_id = ?").get(id, JSON.stringify(requestId))),
@@ -110,6 +117,48 @@ export function createSessionReadModel({ sourceRoot, queryWorkspace, maxCacheByt
     } finally { db.close(); }
   }
   const queryKernel = summary => ({ execute_command: (command, params) => queryWorkspace(summary.workspaceId, command, params) });
+  async function inspect(summary, metadata = false) {
+    const state = await read(summary, store => {
+      const index = store.doc("coragent.user-tasks");
+      const task = index?.current ? taskRecord(store.doc("coragent.user-task", index.current)) : null;
+      const latest = index?.latest_user_submission_id ? store.submission(Number(index.latest_user_submission_id)) : null;
+      if (index?.current && !task || index?.latest_user_submission_id && !latest) {
+        throw fail("session_storage_incomplete", "Session recovery references missing durable records");
+      }
+      return { task, reasons: sessionWorkReasons({ index, task,
+        live: store.doc("pi.live"), inbox: store.doc("pi.inbox"), pendingExecution: store.pendingExecution(),
+        latestUserSubmission: latest,
+        userRecoveryAttempt: task?.execution_recovery ? store.doc("coragent.task-user-recovery", task.user_task_id) : null }),
+        ...(metadata ? { updated_at: store.activity(), model: store.doc("pi.agent")?.model ?? null } : {}) };
+    });
+    // A settled wait may sleep only when Job Manager owns every wake. Already
+    // completed waits still need reconciliation, even if an event was acknowledged.
+    if (state.task?.state === "waiting" && !state.reasons.length) {
+      const task = state.task;
+      if (!task.wait?.job_ids?.length || !["all", "any"].includes(task.wait.mode)) {
+        throw fail("session_wait_invalid", "Waiting task has no valid Job wait");
+      }
+      const jobs = new Map();
+      let cursor;
+      do {
+        const page = await queryWorkspace(summary.workspaceId, "job_list", {
+          session_id: summary.id, user_task_id: task.user_task_id, limit: 100, ...(cursor ? { cursor } : {}) });
+        for (const job of page.jobs) jobs.set(job.job_id, job);
+        cursor = page.next_cursor;
+      } while (cursor);
+      const ready = jobId => jobFinished.has(jobs.get(jobId)?.state);
+      if (task.wait.mode === "any" ? task.wait.job_ids.some(ready) : task.wait.job_ids.every(ready)) {
+        state.reasons.push("wait_ready");
+      } else {
+        const { monitors } = await jobMonitors(summary.workspaceId);
+        if (task.wait.job_ids.some(jobId => !jobs.has(jobId) || !monitors.some(monitor => monitor.job_id === jobId
+          && monitor.workspace_id === summary.workspaceId && monitor.session_id === summary.id
+          && monitor.user_task_id === task.user_task_id && monitor.wake_policy === "next_run"))) state.reasons.push("wait_unowned");
+      }
+    }
+    const { task, ...result } = state;
+    return result;
+  }
   async function projectTask(task, summary) {
     task = taskRecord(task);
     if (!task) return null;
@@ -127,13 +176,8 @@ export function createSessionReadModel({ sourceRoot, queryWorkspace, maxCacheByt
   }
   return {
     clear() { cache.clear(); bytes = 0; },
-    work: summary => read(summary, store => {
-      const index = store.doc("coragent.user-tasks");
-      return sessionWorkReasons({ index,
-        task: index?.current ? taskRecord(store.doc("coragent.user-task", index.current)) : null,
-        live: store.doc("pi.live"), inbox: store.doc("pi.inbox"), pendingExecution: store.pendingExecution(),
-        latestUserSubmission: index?.latest_user_submission_id ? store.submission(Number(index.latest_user_submission_id)) : null });
-    }),
+    work: async summary => (await inspect(summary)).reasons,
+    recovery: summary => inspect(summary, true),
     submission: (summary, requestId) => read(summary, store => store.byRequest(requestId)),
     async view(summary) {
       return read(summary, store => {
