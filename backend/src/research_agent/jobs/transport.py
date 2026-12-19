@@ -104,6 +104,8 @@ class LocalTransport:
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copytree(path, destination, dirs_exist_ok=True, symlinks=False)
             return True
+        if stat.S_ISDIR(st.st_mode):
+            raise ValueError("output_is_directory: declared file path is a directory; use recursive=true or declare a file inside it")
         if not stat.S_ISREG(st.st_mode):
             raise ValueError("local output is not a regular file")
         destination.parent.mkdir(parents=True, exist_ok=True)
@@ -167,10 +169,13 @@ class SSHTransport:
             checks.append('bad=$(find "$src" \\( -type l -o \\( ! -type f -a ! -type d \\) \\) -print -quit)')
             checks.append('[ -z "$bad" ] || exit 4')
         else:
+            checks.append('if [ -d "$src" ] && [ ! -L "$src" ]; then exit 5; fi')
             checks.append('[ -f "$src" ] && [ ! -L "$src" ] || exit 4')
         probe = self.run("; ".join(checks), check=False)
         if probe.returncode == 3:
             return False
+        if probe.returncode == 5:
+            raise ValueError("output_is_directory: declared file path is a directory; use recursive=true or declare a file inside it")
         if probe.returncode != 0:
             raise ValueError("remote output transfer escapes execution storage, contains a symlink, or is not a regular file")
         destination.parent.mkdir(parents=True, exist_ok=True)

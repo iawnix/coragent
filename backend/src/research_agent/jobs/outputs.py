@@ -5,6 +5,22 @@ import os
 import stat
 
 from research_agent.foundation.path_safety import has_symlink_component, lexical_path
+import hashlib
+import json
+
+
+def output_identity(rows):
+    """Return a stable identity for one collected output projection.
+
+    The identity includes paths and file facts, so a repeated collection of the
+    same bytes is stable while a changed output gets a new digest.
+    """
+    identity = [
+        {key: row.get(key) for key in ("path", "exists", "size", "sha256")}
+        for row in sorted(rows, key=lambda value: value.get("path", ""))
+    ]
+    digest = hashlib.sha256(json.dumps(identity, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    return {"output_identity": identity, "output_digest": "sha256:" + digest}
 
 
 def _check_safe(root: Path, path: Path) -> None:
@@ -35,6 +51,10 @@ def collect_outputs(root, declarations):
             st = candidate.lstat()
         except FileNotFoundError:
             st = None
+        except PermissionError:
+            rows.append({'path': item['path'], 'required': item.get('required', False), 'exists': False})
+            errors.append({'path': item['path'], 'error': 'permission'})
+            continue
         if item.get('recursive') or (st is not None and stat.S_ISDIR(st.st_mode)):
             files = []
             if st is not None and stat.S_ISDIR(st.st_mode):
@@ -71,7 +91,13 @@ def collect_outputs(root, declarations):
         row = {'path': item['path'], 'required': item.get('required', False), 'exists': is_regular}
         if is_regular:
             resolved_candidate = root.resolve() / candidate.relative_to(root)
-            digest, size = file_sha256_and_size(resolved_candidate)
+            try:
+                digest, size = file_sha256_and_size(resolved_candidate)
+            except PermissionError:
+                row['exists'] = False
+                errors.append({'path': item['path'], 'error': 'permission'})
+                rows.append(row)
+                continue
             row.update(size=size, sha256=digest)
             if row['size'] < item.get('min_bytes', 0):
                 errors.append({'path': item['path'], 'error': 'too_small'})

@@ -728,7 +728,7 @@
               },
               "recursive": {
                 "type": "boolean",
-                "description": "Collect every file in this declared output directory, preserving Job provenance."
+                "description": "Set true when path is a directory; collect every file below it. A directory must be explicit; paths ending in / are rejected unless recursive is true."
               },
               "media_type": {
                 "type": "string",
@@ -738,7 +738,7 @@
             "additionalProperties": false
           },
           "maxItems": 256,
-          "description": "Direct submission only: relative output paths/directories to collect."
+          "description": "Direct submission only: relative output files or explicitly recursive output directories to collect."
         },
         "timeout_seconds": {
           "type": "integer",

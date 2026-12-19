@@ -4309,6 +4309,9 @@
                     },
                     "error": {
                       "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
                     }
                   },
                   "required": [
@@ -4329,6 +4332,42 @@
             "type": "string"
           },
           "stderr": {
+            "type": "string"
+          },
+          "output_identity": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "exists": {
+                  "type": "boolean"
+                },
+                "size": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "sha256": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "path",
+                "exists",
+                "size",
+                "sha256"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "output_digest": {
             "type": "string"
           },
           "artifacts": {
