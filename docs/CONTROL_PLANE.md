@@ -102,6 +102,20 @@ ownership/outbox history, and define idempotent subsequent status/reconcile.
 Output diagnostics must agree across shared, local and SSH collection, with an
 explicit policy for recollecting existing results.
 
+An operator can settle an intent that has no receipt only after the adapter's
+last recovery attempt returns no remote receipt:
+
+```text
+coragent job settle-orphan --workspace /absolute/workspace \
+  --job-id job_123 --reason "dispatch owner was retired" --request-id op_456
+```
+
+The command records `dispatch_abandoned_by_operator`, the reason, request
+identity and timestamp in the execution projection. Intent, monitor binding,
+events and delivery history remain available for audit. A receipt that already
+exists, or a remote receipt recovered by the adapter, is rejected and must be
+handled through normal status/reconcile.
+
 All checks use the [isolated test runner](../tools/test/README.md). Local test
 material stays private; production deployment and real Job settlement have their
 own acceptance steps.

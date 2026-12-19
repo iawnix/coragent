@@ -6,8 +6,22 @@ import { validateId } from "../validation.mjs";
 
 /** Queries project durable state without waking a Worker; mutations and their
  * receipts remain owned by the SessionWorker. */
-export function createHostMonitor({ sessionBackend, workspace, stateRoot }) {
+export function createHostMonitor({ sessionBackend, workspace, workspaceCatalog, stateRoot }) {
   return async function handle(method, params) {
+    if (method === "monitor/job/settle-orphan") {
+      const allowed = new Set(["workspace_id", "job_id", "request_id", "reason"]);
+      if (Object.keys(params).some(key => !allowed.has(key))) throw protocolError("invalid_params", "Unsupported Operator parameter");
+      validateId(params.workspace_id, "workspace_id");
+      validateId(params.job_id, "job_id");
+      validateId(params.request_id, "request_id");
+      if (typeof params.reason !== "string" || !params.reason.trim() || params.reason.length > 4000) {
+        throw protocolError("invalid_params", "reason must contain 1–4000 non-whitespace characters");
+      }
+      await workspace(params.workspace_id);
+      return workspaceCatalog.settleOrphan(params.workspace_id, {
+        job_id: params.job_id, request_id: params.request_id, reason: params.reason,
+      });
+    }
     if (method === "monitor/overview-batch") {
       if (Object.keys(params).some(key => key !== "workspace_ids")) {
         throw protocolError("invalid_params", "Unsupported Monitor parameter");

@@ -9,6 +9,9 @@ export const MONITOR_METHODS = Object.freeze([
   "monitor/job/cancel", "monitor/runs", "monitor/run/read", "monitor/health",
 ]);
 
+/** Host-only operator methods; these are audited control-plane actions. */
+export const MONITOR_OPERATOR_METHODS = Object.freeze(["monitor/job/settle-orphan"]);
+
 export const SESSION_MONITOR_METHODS = Object.freeze(
   MONITOR_METHODS.filter(method => method !== "monitor/overview-batch"),
 );
