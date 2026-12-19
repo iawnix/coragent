@@ -382,8 +382,10 @@ class ExternalJobPlatform(StagedJobPlatform):
             outputs = [{'path': item['path'], 'required': item.get('required', False), 'exists': False}
                        for item in declared]
             errors = [{'path': item['path'], 'error': 'not_submitted'} for item in outputs if item['required']]
+            from .outputs import output_identity
             return {'job_id': receipt.job_id, 'status': self.status(receipt).__dict__, 'outputs': outputs,
                     'output_validation': {'complete': not errors, 'errors': errors},
+                    **output_identity(outputs),
                     'stdout': str(Path(receipt.cwd) / 'logs/stdout.log'),
                     'stderr': str(Path(receipt.cwd) / 'logs/stderr.log')}
         return super().collect(receipt)

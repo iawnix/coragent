@@ -803,10 +803,18 @@ export interface CommandResults {
       "errors": Array<{
         "path": string;
         "error": string;
+        "detail"?: string;
       }>;
     };
     "stdout": string;
     "stderr": string;
+    "output_identity"?: Array<{
+      "path": string;
+      "exists": boolean;
+      "size": number | null;
+      "sha256": string | null;
+    }>;
+    "output_digest"?: string;
     "artifacts": Array<{
       "artifact_id": string;
       "location": string;

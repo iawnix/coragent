@@ -6,11 +6,12 @@ import hashlib
 from research_agent.foundation.io import file_sha256
 import os
 import stat
-from .outputs import collect_outputs
+from .outputs import collect_outputs, output_identity
 import json
 import re
 import shlex
 import shutil
+import subprocess
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -349,37 +350,59 @@ class StagedJobPlatform(ExecutionPlatform):
                     if self._pull_path(remote_dir + "/" + relative, staging_dir / rel_path, root_dir=remote_dir):
                         self._verify_pulled_path(staging_dir, staging_dir / rel_path, recursive=False)
                         pulled_logs.append(rel_path)
-                pulled_outputs: list[tuple[Path, bool, bool]] = []
+                pulled_outputs: list[tuple[Path, bool, bool, dict[str, str] | None]] = []
                 for output_path, recursive in validated_outputs:
                     self._assert_no_symlink_components(root, root / output_path)
-                    pulled = bool(self._pull_path(
-                        remote_dir + "/" + output_path.as_posix(),
-                        staging_dir / output_path,
-                        recursive=recursive,
-                        root_dir=remote_dir,
-                    ))
+                    diagnostic = None
+                    try:
+                        pulled = bool(self._pull_path(
+                            remote_dir + "/" + output_path.as_posix(),
+                            staging_dir / output_path,
+                            recursive=recursive,
+                            root_dir=remote_dir,
+                        ))
+                    except PermissionError as exc:
+                        pulled = False
+                        diagnostic = {"path": str(output_path), "error": "permission", "detail": str(exc)}
+                    except (OSError, subprocess.SubprocessError) as exc:
+                        pulled = False
+                        diagnostic = {"path": str(output_path), "error": "transport", "detail": str(exc)}
+                    except ValueError as exc:
+                        message = str(exc)
+                        if "output_is_directory" in message or ("not a regular file" in message and not recursive):
+                            pulled = False
+                            diagnostic = {"path": str(output_path), "error": "output_is_directory", "detail": message}
+                        else:
+                            raise
                     if pulled:
                         self._verify_pulled_path(staging_dir, staging_dir / output_path, recursive=recursive)
-                    pulled_outputs.append((output_path, recursive, pulled))
+                    pulled_outputs.append((output_path, recursive, pulled, diagnostic))
                 # Evaluate declared outputs strictly against what was actually
                 # pulled from the execution host, never against pre-existing
                 # controller inputs or stale files from earlier collections.
                 outputs, validation = collect_outputs(staging_dir, declared)
                 for rel_path in pulled_logs:
                     self._sync_pulled_file(root, staging_dir / rel_path, rel_path)
-                for output_path, recursive, pulled in pulled_outputs:
+                for output_path, recursive, pulled, _diagnostic in pulled_outputs:
                     if recursive and pulled:
                         self._sync_pulled_directory(root, staging_dir / output_path, output_path)
-                for output_path, recursive, pulled in pulled_outputs:
+                for output_path, recursive, pulled, _diagnostic in pulled_outputs:
                     if not recursive and pulled:
                         self._sync_pulled_file(root, staging_dir / output_path, output_path)
-                for output_path, _recursive, pulled in pulled_outputs:
-                    if not pulled and not (staging_dir / output_path).exists():
+                for output_path, _recursive, pulled, diagnostic in pulled_outputs:
+                    if diagnostic:
+                        validation["complete"] = False
+                        validation["errors"] = [
+                            error for error in validation["errors"] if error.get("path") != diagnostic["path"]
+                        ]
+                        validation["errors"].append(diagnostic)
+                    if not pulled and diagnostic is None and not (staging_dir / output_path).exists():
                         self._remove_missing_output(root, output_path)
             finally:
                 shutil.rmtree(staging_dir, ignore_errors=True)
         return {
             "job_id": receipt.job_id, "status": status.__dict__, "outputs": outputs, "output_validation": validation,
+            **output_identity(outputs),
             "stdout": str(root / "logs" / "stdout.log"), "stderr": str(root / "logs" / "stderr.log"),
         }
 
