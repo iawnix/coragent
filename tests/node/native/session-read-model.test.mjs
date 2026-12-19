@@ -254,3 +254,20 @@ test("wakePreflight defers paused, blocked, attention_required and unsatisfied w
   f.jobs[1].state = "succeeded";
   assert.equal((await f.reader.wakePreflight(f.summary)).action, "wake");
 });
+
+test("projectUsage handles empty initialized ledgers, tools buckets, and rejects corrupt counters", async () => {
+  const { projectUsage } = await import("../../../apps/agent/runtime/read-model.mjs");
+  assert.equal(projectUsage(null).reason, "usage_unavailable");
+  const empty = projectUsage({ models: {}, tools: {} });
+  assert.equal(empty.available, true);
+  assert.equal(empty.totals.totalTokens, 0);
+  assert.equal(empty.totals.input, 0);
+  const withTools = projectUsage({
+    models: { "gpt-5": { input: 100, output: 50, cacheRead: 20, cacheWrite: 0, reasoning: null, totalTokens: 170 } },
+    tools: { search: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, reasoning: null, totalTokens: 15 } },
+  });
+  assert.equal(withTools.available, true);
+  assert.equal(withTools.totals.totalTokens, 185);
+  assert.equal(projectUsage({ models: { m: { input: "bad", output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0 } } }).reason, "usage_corrupt");
+  assert.equal(projectUsage({ models: { m: { input: -1, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0 } } }).reason, "usage_corrupt");
+});

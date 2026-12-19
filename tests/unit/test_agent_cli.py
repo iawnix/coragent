@@ -78,3 +78,15 @@ def test_fleet_list_is_read_only_and_forwards_repeatable_filters(monkeypatch):
     assert command[command.index("--states") + 1] == "waiting"
     assert "--include-usage" in command
     assert "--request-id" not in command
+
+
+def test_fleet_list_rejects_invalid_states_and_valued_include_usage():
+    with pytest.raises(launcher.CoRAgentHostError) as err:
+        agent_cli.parse_arguments(["list", "--states", "bogus"])
+    assert err.value.code == "invalid_request"
+    with pytest.raises(launcher.CoRAgentHostError) as err:
+        agent_cli.parse_arguments(["list", "--include-usage=true"])
+    assert err.value.code == "invalid_request"
+    with pytest.raises(launcher.CoRAgentHostError) as err:
+        agent_cli.parse_arguments(["list", "--include-usage", "--include-usage"])
+    assert err.value.code == "invalid_request"

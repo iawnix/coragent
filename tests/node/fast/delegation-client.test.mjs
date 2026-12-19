@@ -151,7 +151,8 @@ test("invalid operations and irrelevant options fail before contacting Host", as
   for (const [operation, params] of [["unknown", identity], ["submit", { ...identity, text: " " }],
     ["status", { ...identity, limit: 101 }], ["result", { ...identity, after_entry: -1 }],
     ["status", { ...identity, text: "must not send" }], ["submit", { ...identity, text: "a", workspace_id: "../escape" }],
-    ["submit", { ...identity, text: "a", workspace_id: "w".repeat(81) }], ["submit", null]]) {
+    ["submit", { ...identity, text: "a", workspace_id: "w".repeat(81) }], ["submit", null],
+    ["list", { workspace_ids: [] }], ["list", { states: ["bogus"] }]]) {
     await assert.rejects(f.client.execute(operation, params), { code: "invalid_request" });
   }
   assert.equal(f.calls.length, 0);

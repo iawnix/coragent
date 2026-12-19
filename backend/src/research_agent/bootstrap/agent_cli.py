@@ -10,6 +10,7 @@ from . import launcher
 from .session_guard import SessionGuardError, require_guarded_installation
 
 _OPERATIONS = ("submit", "status", "reply", "result", "cancel", "list")
+_FLEET_TASK_STATES = ("none", "active", "waiting", "completing", "paused", "blocked", "completed", "partial", "cancelled", "attention_required")
 _WORKSPACE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$")
 _ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 _TASK_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$")
@@ -29,7 +30,7 @@ _OPERATION_VALUE_FLAGS = {
     "status": {"--message-id": "message_id", "--limit": "limit", "--cursor": "cursor"},
     "result": {"--message-id": "message_id", "--task-id": "task_id", "--limit": "limit", "--after-entry": "after_entry", "--cursor": "cursor"},
     "cancel": {"--message-id": "message_id", "--task-id": "task_id", "--expected-revision": "expected_revision", "--jobs": "jobs"},
-    "list": {"--workspace": "workspace", "--states": "states", "--include-usage": "include_usage", "--limit": "limit", "--cursor": "cursor"},
+    "list": {"--workspace": "workspace", "--states": "states", "--limit": "limit", "--cursor": "cursor"},
 }
 _INT_FIELDS = {"timeout_ms", "limit", "after_entry", "expected_revision"}
 
@@ -76,7 +77,7 @@ def _help_parser() -> Parser:
             command.add_argument("--expected-revision", type=int, required=True)
             command.add_argument("--jobs", choices=("keep", "cancel"), required=True)
         if operation == "list":
-            command.add_argument("--states", action="append", choices=("none", "active", "waiting", "completing", "paused", "blocked", "completed", "partial", "cancelled", "attention_required"))
+            command.add_argument("--states", action="append", choices=_FLEET_TASK_STATES)
             command.add_argument("--include-usage", action="store_true")
     return parser
 
@@ -90,8 +91,9 @@ def _validate_arguments(args: argparse.Namespace) -> None:
         for workspace in args.workspace or []:
             if not isinstance(workspace, str) or not _WORKSPACE_ID_RE.fullmatch(workspace):
                 raise _invalid("workspace must be 1–80 ASCII letters, digits, dots, underscores or hyphens, starting with a letter or digit")
-        if args.states is not None and not args.states:
-            raise _invalid("--states must not be empty")
+        if args.states is not None:
+            if not args.states or any(not isinstance(state, str) or state not in _FLEET_TASK_STATES for state in args.states):
+                raise _invalid(f"--states must contain values from {', '.join(_FLEET_TASK_STATES)}")
         if args.limit is not None and not (1 <= args.limit <= 100):
             raise _invalid("--limit must be 1–100")
         if args.cursor is not None and not args.cursor:
@@ -189,8 +191,11 @@ def parse_arguments(argv: list[str]) -> argparse.Namespace:
             index += 1
             continue
         if token == "--include-usage":
-            if operation != "list" or ns.include_usage:
-                raise _invalid(f"unrecognized or repeated option: {token}")
+            if operation != "list":
+                raise _invalid(f"unrecognized arguments: {token}")
+            if "include_usage" in seen:
+                raise _invalid("repeated option: --include-usage")
+            seen.add("include_usage")
             ns.include_usage = True
             index += 1
             continue
@@ -215,11 +220,6 @@ def parse_arguments(argv: list[str]) -> argparse.Namespace:
         if field in seen and not (operation == "list" and field in {"workspace", "states"}):
             raise _invalid(f"repeated option: {flag}")
         seen.add(field)
-        if operation == "list" and field == "include_usage":
-            if value.lower() not in {"true", "1", "yes"}:
-                raise _invalid("--include-usage does not take a value")
-            ns.include_usage = True
-            continue
         if operation == "list" and field in {"workspace", "states"}:
             current = getattr(ns, field) or []
             current.append(value)

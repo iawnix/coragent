@@ -12,7 +12,7 @@ import { startSessionWorker } from "./worker-process.mjs";
 import { realpath, mkdir, open, lstat, link, unlink } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 import { createWorkspaceCatalog } from "../host/workspaces.mjs";
-import { randomBytes } from "node:crypto";
+import { randomBytes, createHash } from "node:crypto";
 import { join, resolve } from "node:path";
 import { sessionActivityAt } from "../host/session-selection.mjs";
 
@@ -491,14 +491,23 @@ export async function createCoRAgentHarnessBackend(options = {}) {
       await recovery;
       const allWorkspaces = await workspaceCatalog.list();
       const filter = Array.isArray(workspaceIds) ? new Set(workspaceIds) : null;
-      const selected = filter ? allWorkspaces.filter(row => filter.has(row.workspace_id)) : allWorkspaces;
+      const selected = (filter ? allWorkspaces.filter(row => filter.has(row.workspace_id)) : [...allWorkspaces])
+        .sort((a, b) => compareCodePoint(a.workspace_id, b.workspace_id));
       const stateFilter = Array.isArray(states) && states.length ? new Set(states) : null;
-      const rows = [];
+      const filterHash = fleetFilterHash(filter, stateFilter);
+      const after = decodeFleetCursor(cursor, filterHash);
+      const pageLimit = limit === undefined ? Infinity : limit;
+      const matched = [];
+      let hasMore = false;
       for (const row of selected) {
         const sessionItems = [...summaries.values()]
           .filter(item => item.workspaceId === row.workspace_id)
-          .sort((a, b) => a.id.localeCompare(b.id));
+          .sort((a, b) => compareCodePoint(a.id, b.id));
         for (const item of sessionItems) {
+          if (after && compareTuple(row.workspace_id, item.id, after[0], after[1]) <= 0) continue;
+          if (matched.length >= pageLimit) {
+            if (!stateFilter) { hasMore = true; break; }
+          }
           const key = `${item.workspaceId}/${item.id}`;
           let overview = null, readError;
           try {
@@ -507,43 +516,62 @@ export async function createCoRAgentHarnessBackend(options = {}) {
           } catch (cause) {
             readError = { code: cause.code || "session_read_failed", message: cause.message };
           }
+          if (!matchesFleetStateFilter(overview, readError, stateFilter)) continue;
+          if (matched.length >= pageLimit) { hasMore = true; break; }
           const binding = bindings.get(key);
           const online = Boolean(binding && !binding.closed && !binding.worker.isClosed());
-          const taskState = overview?.task?.state || "none";
-          if (stateFilter && !stateFilter.has(taskState)) continue;
-          const session = {
-            session_id: item.id,
-            online,
-            hibernated: !online && dormant.has(key),
-            is_streaming: online ? Boolean(binding.snapshot.operation) : false,
-            overview,
-            ...(readError ? { error: readError } : {}),
-            updated_at: overview?.updated_at ?? cachedOverviews.get(key)?.updatedAt ?? new Date(item.createdAt).toISOString(),
-          };
-          if (includeUsage) {
-            try { session.usage = await readModel.usage(item); }
-            catch (cause) {
-              session.usage = { schema_version: "coragent-usage/1", available: false,
-                reason: cause.code === "session_document_unsupported" ? "usage_corrupt" : "usage_unavailable",
-                totals: null, models: {} };
-            }
+          matched.push({
+            workspace_id: row.workspace_id,
+            label: row.label,
+            item,
+            readError,
+            session: {
+              session_id: item.id,
+              online,
+              hibernated: !online && dormant.has(key),
+              is_streaming: online ? Boolean(binding.snapshot.operation) : false,
+              overview,
+              ...(readError ? { error: readError } : {}),
+              updated_at: overview?.updated_at ?? cachedOverviews.get(key)?.updatedAt ?? new Date(item.createdAt).toISOString(),
+            },
+          });
+        }
+        if (hasMore) break;
+      }
+      if (includeUsage) {
+        for (const row of matched) {
+          if (row.readError) {
+            row.session.usage = { schema_version: "coragent-usage/1", available: false,
+              reason: isCorruptUsageError(row.readError) ? "usage_corrupt" : "usage_unavailable",
+              totals: null, models: {} };
+            continue;
           }
-          rows.push({ workspace_id: row.workspace_id, label: row.label, session });
+          try {
+            row.session.usage = await querySession(row.item.workspaceId, row.item.id,
+              binding => readModel.usage(binding.summary), summary => readModel.usage(summary));
+          } catch (cause) {
+            row.session.usage = { schema_version: "coragent-usage/1", available: false,
+              reason: isCorruptUsageError(cause) ? "usage_corrupt" : "usage_unavailable",
+              totals: null, models: {} };
+          }
         }
       }
-      rows.sort((a, b) => `${a.workspace_id}/${a.session.session_id}`.localeCompare(`${b.workspace_id}/${b.session.session_id}`));
-      const start = decodeFleetCursor(cursor);
-      const pageLimit = limit === undefined ? rows.length : limit;
-      const page = rows.slice(start, start + pageLimit);
-      const grouped = (limit === undefined && cursor === undefined ? selected : page)
-        .filter((row, index, values) => values.findIndex(item => item.workspace_id === row.workspace_id) === index)
-        .map(row => ({ workspace_id: row.workspace_id, label: row.label, sessions: [] }));
-      for (const row of page) {
-        const group = grouped.find(item => item.workspace_id === row.workspace_id);
+      const groupedMap = new Map();
+      if (limit === undefined && cursor === undefined && !stateFilter) {
+        for (const row of selected) groupedMap.set(row.workspace_id, { workspace_id: row.workspace_id, label: row.label, sessions: [] });
+      }
+      for (const row of matched) {
+        let group = groupedMap.get(row.workspace_id);
+        if (!group) {
+          group = { workspace_id: row.workspace_id, label: row.label, sessions: [] };
+          groupedMap.set(row.workspace_id, group);
+        }
         group.sessions.push(row.session);
       }
-      const usage = includeUsage ? aggregateFleetUsage(page.map(row => row.session.usage)) : undefined;
+      const grouped = [...groupedMap.values()];
+      const usage = includeUsage ? aggregateFleetUsage(matched.map(row => row.session.usage)) : undefined;
       const hibernatedCount = [...summaries.keys()].filter(k => !bindings.has(k) && dormant.has(k)).length;
+      const last = matched.at(-1);
       return {
         schema_version: "coragent-monitor-batch/1",
         workspaces: grouped,
@@ -551,7 +579,7 @@ export async function createCoRAgentHarnessBackend(options = {}) {
         workers: { online: bindings.size, hibernated: hibernatedCount, total: summaries.size, max_active: maxActiveWorkers },
         model_gate: modelGate.metrics(),
         updated_at: new Date().toISOString(),
-        next_cursor: start + page.length < rows.length ? encodeFleetCursor(start + page.length) : null,
+        next_cursor: hasMore && last ? encodeFleetCursor([last.workspace_id, last.session.session_id], filterHash) : null,
       };
     },
     async interrupt(params) { return serviceCall(await openBinding(params.workspace_id, params.session_id),
@@ -578,7 +606,7 @@ export async function createCoRAgentHarnessBackend(options = {}) {
           }
           if (params.query === "usage") {
             if (params.args !== undefined) throw error("invalid_query", "Usage query does not accept arguments");
-            return readModel.usage(findSummary(params.workspace_id, params.session_id));
+            return readModel.usage(binding.summary);
           }
           return serviceCall(binding, CLIENT_QUERIES_SERVICE_ID, "research", params.args ?? "");
         }, async summary => {
@@ -590,7 +618,10 @@ export async function createCoRAgentHarnessBackend(options = {}) {
             lane.lastResult = submissionOutcome(latest);
             return { ...view, failure: lane.operation === null ? normalizeOperationFailure(lane.lastResult) : null };
           }
-          if (params.query === "usage") return readModel.usage(summary);
+          if (params.query === "usage") {
+            if (params.args !== undefined) throw error("invalid_query", "Usage query does not accept arguments");
+            return readModel.usage(summary);
+          }
           return readModel.research(summary, params.args ?? "");
         });
       }
@@ -889,16 +920,55 @@ function error(code, message, retryable = false, cause) {
   return value;
 }
 
-function encodeFleetCursor(offset) {
-  return Buffer.from(JSON.stringify({ schema: "coragent-fleet-cursor/1", offset }), "utf8").toString("base64url");
+function compareCodePoint(a, b) {
+  return a < b ? -1 : a > b ? 1 : 0;
 }
 
-function decodeFleetCursor(cursor) {
-  if (cursor === undefined) return 0;
+function compareTuple(wsA, sidA, wsB, sidB) {
+  return compareCodePoint(wsA, wsB) || compareCodePoint(sidA, sidB);
+}
+
+function fleetFilterHash(workspaceFilter, stateFilter) {
+  return createHash("sha256").update(JSON.stringify({
+    workspace_ids: workspaceFilter ? [...workspaceFilter].sort(compareCodePoint) : null,
+    states: stateFilter ? [...stateFilter].sort(compareCodePoint) : null,
+  })).digest("hex").slice(0, 16);
+}
+
+function matchesFleetStateFilter(overview, readError, stateFilter) {
+  if (!stateFilter) return true;
+  if (readError || !overview) return false;
+  if (!overview.task) return stateFilter.has("none");
+  if (stateFilter.has(overview.task.state)) return true;
+  if (stateFilter.has("attention_required")
+    && (overview.continuation?.state === "attention_required" || overview.task.execution_recovery?.state === "attention_required")) {
+    return true;
+  }
+  return false;
+}
+
+function isCorruptUsageError(cause) {
+  return cause instanceof SyntaxError
+    || cause?.code === "ERR_SQLITE_ERROR"
+    || cause?.code === "session_document_unsupported"
+    || cause?.code === "invalid_session_storage";
+}
+
+function encodeFleetCursor(after, filter) {
+  return Buffer.from(JSON.stringify({ schema: "coragent-fleet-cursor/2", after, filter }), "utf8").toString("base64url");
+}
+
+function decodeFleetCursor(cursor, expectedFilter) {
+  if (cursor === undefined) return null;
   try {
     const value = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8"));
-    if (value?.schema !== "coragent-fleet-cursor/1" || !Number.isSafeInteger(value.offset) || value.offset < 0) throw new Error();
-    return value.offset;
+    if (value?.schema !== "coragent-fleet-cursor/2"
+      || !Array.isArray(value.after) || value.after.length !== 2
+      || typeof value.after[0] !== "string" || typeof value.after[1] !== "string"
+      || value.filter !== expectedFilter) {
+      throw new Error();
+    }
+    return value.after;
   } catch {
     throw error("invalid_cursor", "Fleet cursor is invalid or expired");
   }
@@ -906,12 +976,16 @@ function decodeFleetCursor(cursor) {
 
 function aggregateFleetUsage(rows) {
   const fields = ["input", "output", "cacheRead", "cacheWrite", "reasoning", "totalTokens"];
+  if (!rows.length) {
+    return { schema_version: "coragent-usage/1", available: true,
+      totals: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: null, totalTokens: 0 } };
+  }
   const unavailable = rows.filter(value => !value?.available).length;
   const totals = Object.fromEntries(fields.map(field => {
     const values = rows.map(value => value?.totals?.[field]);
     return [field, values.length && values.every(value => Number.isFinite(value))
       ? values.reduce((sum, value) => sum + value, 0) : null];
   }));
-  return { schema_version: "coragent-usage/1", available: rows.length > 0 && unavailable === 0,
+  return { schema_version: "coragent-usage/1", available: unavailable === 0,
     ...(unavailable ? { unavailable_sessions: unavailable } : {}), totals };
 }

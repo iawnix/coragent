@@ -28,31 +28,58 @@ export const hibernatedHealth = () => ({ state: "hibernated", automatic_continua
   error: null, checking: false, last_checked_at: null, check_interval_ms: null, recovery_policy: null });
 
 const USAGE_FIELDS = ["input", "output", "cacheRead", "cacheWrite", "reasoning", "totalTokens"];
+const ZERO_USAGE_TOTALS = Object.freeze({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: null, totalTokens: 0 });
 
 /** Project only the durable Pi usage ledger. Missing/corrupt ledgers stay
- * explicitly unavailable so a fleet view never turns unknown usage into zero. */
+ * explicitly unavailable so a fleet view never turns unknown usage into zero.
+ * An initialized empty ledger ({ models: {}, tools: {} }) has 0 recorded spend
+ * and remains available so newly created sessions do not poison fleet totals. */
 export function projectUsage(ledger) {
   if (ledger === null || ledger === undefined) {
     return { schema_version: "coragent-usage/1", available: false, reason: "usage_unavailable", totals: null, models: {} };
   }
   if (!ledger || typeof ledger !== "object" || Array.isArray(ledger)
-      || !ledger.models || typeof ledger.models !== "object" || Array.isArray(ledger.models)) {
+      || !ledger.models || typeof ledger.models !== "object" || Array.isArray(ledger.models)
+      || (ledger.tools !== undefined && (!ledger.tools || typeof ledger.tools !== "object" || Array.isArray(ledger.tools)))) {
     return { schema_version: "coragent-usage/1", available: false, reason: "usage_corrupt", totals: null, models: {} };
   }
-  const models = {};
-  const rows = Object.entries(ledger.models);
-  for (const [model, value] of rows) {
-    if (typeof model !== "string" || !model || !value || typeof value !== "object" || Array.isArray(value)) {
-      return { schema_version: "coragent-usage/1", available: false, reason: "usage_corrupt", totals: null, models: {} };
+  const parseBucket = (bucket) => {
+    const out = Object.create(null);
+    const entries = Object.entries(bucket);
+    for (const [name, value] of entries) {
+      if (typeof name !== "string" || !name || !value || typeof value !== "object" || Array.isArray(value)) {
+        return null;
+      }
+      const projected = {};
+      for (const field of USAGE_FIELDS) {
+        const raw = value[field];
+        if (raw === undefined || raw === null) {
+          projected[field] = null;
+        } else if (typeof raw === "number" && Number.isFinite(raw) && raw >= 0) {
+          projected[field] = raw;
+        } else {
+          return null;
+        }
+      }
+      Object.defineProperty(out, name, { value: projected, enumerable: true, configurable: true, writable: true });
     }
-    models[model] = Object.fromEntries(USAGE_FIELDS.map(field => [field,
-      Number.isFinite(value[field]) ? value[field] : null]));
+    return { map: out, rows: entries.map(([, value]) => value) };
+  };
+  const modelsBucket = parseBucket(ledger.models);
+  const toolsBucket = ledger.tools ? parseBucket(ledger.tools) : { map: Object.create(null), rows: [] };
+  if (!modelsBucket || !toolsBucket) {
+    return { schema_version: "coragent-usage/1", available: false, reason: "usage_corrupt", totals: null, models: {} };
   }
-  if (!rows.length) return { schema_version: "coragent-usage/1", available: false, reason: "usage_unavailable", totals: null, models };
+  const allRows = [...modelsBucket.rows, ...toolsBucket.rows];
+  const models = Object.assign({}, modelsBucket.map);
+  const tools = Object.assign({}, toolsBucket.map);
+  if (!allRows.length) {
+    return { schema_version: "coragent-usage/1", available: true, totals: { ...ZERO_USAGE_TOTALS }, models, ...(Object.keys(tools).length ? { tools } : {}) };
+  }
   const totals = Object.fromEntries(USAGE_FIELDS.map(field => [field,
-    rows.every(([, value]) => Number.isFinite(value[field]))
-      ? rows.reduce((sum, [, value]) => sum + value[field], 0) : null]));
-  return { schema_version: "coragent-usage/1", available: true, totals, models };
+    allRows.every(value => typeof value[field] === "number" && Number.isFinite(value[field]))
+      ? allRows.reduce((sum, value) => sum + value[field], 0) : null]));
+  return { schema_version: "coragent-usage/1", available: true, totals, models, ...(Object.keys(tools).length ? { tools } : {}) };
 }
 
 /** Pi 1.4 / durable schema 2 read adapter. Never opens a Harness or runs migrations.

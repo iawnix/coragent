@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { is_workspace_id } from "../contracts/workspace-id.mjs";
+import { FLEET_TASK_STATES } from "../contracts/monitor.mjs";
 
 export const DELEGATION_SCHEMA = "coragent-delegation/1";
 const OPERATIONS = new Set(["submit", "status", "reply", "result", "cancel", "list"]);
@@ -31,11 +32,12 @@ export function validateDelegationRequest(operation, params) {
   for (const key of extra[operation]) allowed.add(key);
   for (const key of Object.keys(params)) if (!allowed.has(key)) throw fail("invalid_request", `Unsupported ${operation} parameter: ${key}`);
   if (operation === "list") {
-    if (params.workspace_ids !== undefined && (!Array.isArray(params.workspace_ids) || params.workspace_ids.some(value => !is_workspace_id(value)))) {
+    if (params.workspace_ids !== undefined && (!Array.isArray(params.workspace_ids) || params.workspace_ids.length === 0
+      || params.workspace_ids.some(value => !is_workspace_id(value)))) {
       throw fail("invalid_request", "workspace_ids must contain valid workspace IDs");
     }
     if (params.states !== undefined && (!Array.isArray(params.states) || params.states.length === 0
-      || params.states.some(value => !["none", "active", "waiting", "completing", "paused", "blocked", "completed", "partial", "cancelled", "attention_required"].includes(value)))) {
+      || params.states.some(value => !FLEET_TASK_STATES.includes(value)))) {
       throw fail("invalid_request", "states must contain valid task states");
     }
     if (params.include_usage !== undefined && typeof params.include_usage !== "boolean") throw fail("invalid_request", "include_usage must be boolean");
