@@ -7,7 +7,7 @@ import { Value } from "../../runtime/typebox.mjs";
 const MONITOR_ID = /^monitor_[1-9][0-9]*$/u;
 const MONITOR_EVENT_ID = /^event_[1-9][0-9]*$/u;
 
-export function createJobEvents({ listWorkspaces, clients, epoch }) {
+export function createJobEvents({ listWorkspaces, clients, epoch, onSequence = () => {} }) {
   const monitorFiles = new Map();
   let monitorSequence = 0, polling = false, closed = false;
   async function scanMonitorFiles({ notify = true } = {}) {
@@ -68,8 +68,15 @@ export function createJobEvents({ listWorkspaces, clients, epoch }) {
             monitorFiles.set(path, marker);
             if (!notify) continue;
             const params = { workspace_id: project.workspace_id, epoch, sequence: ++monitorSequence, event };
+            onSequence(params.sequence);
             for (const client of clients) if (client.monitorWorkspaces.has(project.workspace_id)) {
               try { client.peer.notify("monitor/event", params); } catch { client.peer.close(); }
+            }
+            const change = { workspace_id: project.workspace_id, epoch, sequence: params.sequence,
+              event_id: event.event_id, session_id: event.session_id, job_id: event.job_id,
+              state: event.state, updated_at: event.observed_at || new Date().toISOString() };
+            for (const client of clients) if (client.monitorSubscriptions?.has(project.workspace_id)) {
+              try { client.peer.notify("monitor/change", change); } catch { client.peer.close(); }
             }
           }
         }

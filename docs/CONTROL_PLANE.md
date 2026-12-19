@@ -92,6 +92,16 @@ facts from the read model.
 
 ## Subsequent delivery gates
 
+Host clients may use `monitor/subscribe` for compact `monitor/change` hints.
+Each hint carries a monotonic cursor and identity fields so a client can detect
+gaps and refresh the authoritative overview. Subscription state is connection
+scoped and does not keep a Worker alive.
+
+The native recovery fixture records cold-read, warm-read, idle-poll, startup
+latency, Worker count and process-tree RSS measurements under the test runner's
+private evidence root. These measurements describe the fixture and do not claim
+production capacity.
+
 Fleet filters, CLI list, usage and lightweight subscriptions follow the event
 admission gate. Resource budgets must distinguish cold reads, warm reads, idle
 polling and the permanent Job Manager process.
