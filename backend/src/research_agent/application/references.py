@@ -139,7 +139,15 @@ def register_prepared_payload(root, payload):
 # Durable receipt identity; not a callable command name. Keep existing digests stable.
 @workspace_transaction("job.prepare")
 def prepare_job(root, params=None):
-    return register_prepared_payload(_workspace(root), read_prepared_file(root, params))
+    payload = read_prepared_file(root, params)
+    for output in payload["request"].get("outputs", []):
+        path = output.get("path") if isinstance(output, dict) else None
+        if isinstance(path, str) and path.endswith(("/", "\\")) and not output.get("recursive", False):
+            raise ReferenceError(
+                "prepared_output_directory_hint",
+                "Job output path ends with a directory separator; set recursive=true or declare a file path",
+            )
+    return register_prepared_payload(_workspace(root), payload)
 
 
 def resolve_prepared_job(root, params):

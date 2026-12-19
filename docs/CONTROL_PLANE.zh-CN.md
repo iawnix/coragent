@@ -104,5 +104,11 @@ submission 保持 `unanswered` 且 outbox 可重试：过期事件重试返回 `
 outbox 历史，定义幂等以及后续 status/reconcile 语义。输出诊断须统一 shared、local、SSH
 收集链路，并明确是否支持重新收集已有产物。
 
+所有收集器返回相同的输出事实，并用声明路径、是否存在、大小和文件 SHA-256
+计算稳定的 `output_digest`。字节未变化的重复收集会保持相同身份，字节变化
+会生成新身份。缺失输出报告为 `missing`，传输失败报告为 `transport`，无权
+访问报告为 `permission`，声明为文件但实际是目录报告为 `output_is_directory`。
+传输错误不会删除控制端已有副本；确认远端确实不存在时才会删除过期副本。
+
 所有验证使用[隔离测试运行器](../tools/test/README.md)，本地测试材料保持私有；生产部署与
 真实 Job 结清各自保留验收步骤。

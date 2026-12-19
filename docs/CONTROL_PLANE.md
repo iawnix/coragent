@@ -131,6 +131,14 @@ ownership/outbox history, and define idempotent subsequent status/reconcile.
 Output diagnostics must agree across shared, local and SSH collection, with an
 explicit policy for recollecting existing results.
 
+Every collector returns the same output facts and a stable `output_digest`
+derived from declared paths, existence, sizes and file SHA-256 values. A
+recollection with unchanged bytes therefore has the same identity; changed
+bytes produce a new one. Missing outputs are reported as `missing`, a failed
+transfer as `transport`, inaccessible paths as `permission`, and a declared
+file that is actually a directory as `output_is_directory`. A transfer error
+does not delete an existing controller copy; a confirmed remote absence does.
+
 All checks use the [isolated test runner](../tools/test/README.md). Local test
 material stays private; production deployment and real Job settlement have their
 own acceptance steps.
