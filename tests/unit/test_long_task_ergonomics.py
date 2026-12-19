@@ -172,7 +172,7 @@ def test_prepare_script_allows_hybrid_binding_and_exposes_backend_command(tmp_pa
     check_binding(prepared, probe=False)
 
 
-def test_collect_outputs_auto_expands_declared_directory_without_recursive_flag(tmp_path: Path) -> None:
+def test_collect_outputs_requires_explicit_recursive_flag_for_declared_directory(tmp_path: Path) -> None:
     from research_agent.jobs.outputs import collect_outputs
 
     res_dir = tmp_path / "results"
@@ -180,7 +180,12 @@ def test_collect_outputs_auto_expands_declared_directory_without_recursive_flag(
     (res_dir / "summary.json").write_text('{"ok": true}\n', encoding="utf-8")
     (res_dir / "nested" / "data.txt").write_text("hello\n", encoding="utf-8")
 
-    rows, validation = collect_outputs(tmp_path, [{"path": "results", "required": True}])
+    bad_rows, bad_validation = collect_outputs(tmp_path, [{"path": "results", "required": True}])
+    assert bad_validation["complete"] is False
+    assert [e["error"] for e in bad_validation["errors"]] == ["output_is_directory"]
+    assert bad_rows == [{"path": "results", "required": True, "exists": False}]
+
+    rows, validation = collect_outputs(tmp_path, [{"path": "results", "required": True, "recursive": True}])
     assert validation["complete"] is True
     paths = sorted(r["path"] for r in rows)
     assert paths == ["results/nested/data.txt", "results/summary.json"]
