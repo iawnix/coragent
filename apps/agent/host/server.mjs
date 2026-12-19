@@ -4,7 +4,7 @@ import { hostIdentity } from "../platform/environment.mjs";
 import { createJobEvents } from "./jobs/events.mjs";
 import { createHostSessions } from "./sessions.mjs";
 import { createRequestStore } from "./requests.mjs";
-import { MONITOR_METHODS } from "../contracts/monitor.mjs";
+import { MONITOR_METHODS, MONITOR_OPERATOR_METHODS } from "../contracts/monitor.mjs";
 import { createHostMonitor } from "./monitor/api.mjs";
 import { createServer, createConnection } from "node:net";
 import { chmod, lstat, mkdir, realpath, unlink } from "node:fs/promises";
@@ -41,7 +41,7 @@ export async function startCoRAgentHost(options) {
   if ((await lstat(workspaceRoot)).isSymbolicLink()) throw protocolError("invalid_workspace_root", "Workspace container must not be a symlink");
   const physicalRoot = await realpath(workspaceRoot);
   const epoch = randomUUID();
-  const capabilities = [...BASE_CAPABILITIES, ...MONITOR_METHODS, ...FILE_METHODS];
+  const capabilities = [...BASE_CAPABILITIES, ...MONITOR_METHODS, ...MONITOR_OPERATOR_METHODS, ...FILE_METHODS];
   const clients = new Set();
   for (const marker of [
     join(physicalRoot, "workspace_manifest.json"),
@@ -67,7 +67,7 @@ export async function startCoRAgentHost(options) {
   const deduplicate = createRequestStore(stateRoot);
 
   const files = createHostFiles({ workspace, python });
-  const runMonitor = createHostMonitor({ sessionBackend, workspace, stateRoot });
+  const runMonitor = createHostMonitor({ sessionBackend, workspace, workspaceCatalog, stateRoot });
 
   const sessions = createHostSessions({ sessionBackend, workspace, deduplicate, clients, epoch, jobToken });
   sessionBackend.setSubscriberCheck?.(sessions.hasActiveSubscribers);
@@ -89,6 +89,7 @@ export async function startCoRAgentHost(options) {
     if (!client.initialized) throw protocolError("not_initialized", "Send initialize before session requests");
     if (FILE_METHODS.includes(method)) return files.handle(method, params);
     if (method.startsWith("workspace/")) return workspaces.handle(method, params, deduplicate);
+    if (MONITOR_OPERATOR_METHODS.includes(method)) return runMonitor(method, params);
     if (/^(session|input|turn|model|models)\//u.test(method) || method === "internal/job-event") {
       return sessions.handle(client, method, params);
     }

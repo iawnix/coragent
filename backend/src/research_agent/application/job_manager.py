@@ -73,6 +73,9 @@ def command(root, action, args):
     root=Path(root).resolve();base=root/'operations/monitors'
     if action == 'tick':
         return _tick(root, base, args)
+    if action == 'settle_orphan':
+        from .execution import settle_orphan
+        return settle_orphan(root, {**args, 'workspace_root': str(root)})
     with TransactionCoordinator(root).locked():
         return _command(root,base,action,args)
 

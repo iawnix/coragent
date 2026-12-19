@@ -80,5 +80,17 @@ uncertain。事件准入不会从只读模型直接确认终态 Job 事实。
 outbox 历史，定义幂等以及后续 status/reconcile 语义。输出诊断须统一 shared、local、SSH
 收集链路，并明确是否支持重新收集已有产物。
 
+当适配器最后一次恢复尝试仍没有 receipt 时，操作员可以结清该 intent：
+
+```text
+coragent job settle-orphan --workspace /absolute/workspace \
+  --job-id job_123 --reason "dispatch owner was retired" --request-id op_456
+```
+
+命令会在执行投影中记录 `dispatch_abandoned_by_operator`、原因、请求身份和
+时间戳，同时保留 intent、Monitor binding、事件与 delivery 历史供审计。若
+receipt 已存在，或适配器恢复出了远端 receipt，命令会拒绝操作，应该改用
+正常的 status/reconcile 流程。
+
 所有验证使用[隔离测试运行器](../tools/test/README.md)，本地测试材料保持私有；生产部署与
 真实 Job 结清各自保留验收步骤。
