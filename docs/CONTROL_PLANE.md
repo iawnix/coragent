@@ -15,6 +15,7 @@ the workspace transaction owner. Host stores no second writable task database.
 | `session/read`, `session/attach`, `session/query(view)` | Current Pi view | Stored Pi view, active transcript and latest outcome |
 | `session/query(messages)` | Active transcript pagination | Same compaction-head selection and pagination |
 | `session/query(research)` | Session-scoped research query | Same query service with stored task scope |
+| `session/query(usage)` | Durable `pi.usage` projection | Same usage projection; missing or corrupt ledgers are unavailable, never zero |
 | Runtime, compaction, telemetry, plugins, system prompt and model inspection | Runtime inspection | May open a Worker; these surfaces still require runtime services |
 | Input, resume and Monitor mutations | Execute command | Open Worker and execute command |
 
@@ -118,6 +119,14 @@ Only durable consumption evidence, or an explicit Worker-verified obsolete-event
 skip, allows Job Manager to complete the outbox claim. `accepted` or `pending` alone
 is never a delivery receipt, and event admission never acknowledges terminal Job
 facts from the read model.
+
+## Fleet listing and usage
+
+`monitor/overview-batch` accepts optional `workspace_ids`, task `states`,
+`include_usage`, `limit` and an opaque cursor. Results use stable
+`workspace_id/session_id` ordering and never open a Worker for a read. Usage is
+projected from the durable `pi.usage` document; `coragent agent list` exposes the
+same batch surface for scripts and dashboards.
 
 ## Subsequent delivery gates
 

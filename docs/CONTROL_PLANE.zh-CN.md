@@ -14,6 +14,7 @@ Python 仍负责工作区事务；Host 不建立第二套可写任务库。
 | `session/read`、`session/attach`、`session/query(view)` | 当前 Pi 视图 | 落盘 Pi 视图、有效消息历史和最新结果 |
 | `session/query(messages)` | 有效消息分页 | 同样的压缩 head 选择与分页 |
 | `session/query(research)` | 会话范围研究查询 | 同一查询服务使用持久化任务范围 |
+| `session/query(usage)` | 持久化 `pi.usage` 投影 | 同一 usage 投影；缺失或损坏明确返回不可用，不当作 0 |
 | runtime、compaction、telemetry、plugins、systemPrompt、模型检查 | 运行时检查 | 这些接口仍需运行时服务，可以打开 Worker |
 | 输入、resume、Monitor 写操作 | 执行命令 | 打开 Worker 后执行 |
 
@@ -94,6 +95,13 @@ submission 保持 `unanswered` 且 outbox 可重试：过期事件重试返回 `
 未满足等待返回 `pending: true`，token 变化在重新评估仍有效时按有界重试尝试继续消费。
 只有持久化消费证据，或经 Worker 核验的过期事件跳过，Job Manager 才能完成 outbox claim；
 `accepted` 或 `pending` 本身都不是投递成功回执，事件准入不会从只读模型直接确认终态 Job 事实。
+
+## Fleet 列表与 usage
+
+`monitor/overview-batch` 支持可选的 `workspace_ids`、任务 `states`、
+`include_usage`、`limit` 和不透明游标。结果按稳定的
+`workspace_id/session_id` 排序，读取时不会打开 Worker。usage 直接投影持久化
+`pi.usage` 文档；脚本和看板可以用 `coragent agent list` 访问同一批量接口。
 
 ## 后续交付门槛
 

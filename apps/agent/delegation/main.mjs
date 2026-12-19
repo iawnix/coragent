@@ -5,7 +5,7 @@ import { connectHost, connectHostSsh } from "../transport/host-client.mjs";
 import { createDelegationClient, DELEGATION_SCHEMA, delegationHandle, validateDelegationRequest } from "./client.mjs";
 
 const invalid = message => Object.assign(new Error(message), { code: "invalid_request" });
-const valueFlags = new Set(["workspace", "request-id", "text", "message-id", "task-id", "expected-revision", "jobs", "limit", "cursor", "after-entry",
+const valueFlags = new Set(["workspace", "request-id", "text", "message-id", "task-id", "expected-revision", "jobs", "limit", "cursor", "after-entry", "states",
   "socket-path", "expected-release-id", "remote-host", "remote-host-socket", "remote-proxy-path", "ssh-config", "ssh-option", "timeout-ms"]);
 const connectionFlags = new Set(["socket-path", "expected-release-id", "remote-host", "remote-host-socket", "remote-proxy-path", "ssh-config", "ssh-option", "timeout-ms"]);
 const numberFlags = new Set(["expected-revision", "limit", "after-entry", "timeout-ms"]);
@@ -22,15 +22,22 @@ export function parseDelegationArguments(argv) {
       stdin = true;
       continue;
     }
+    if (flag === "--include-usage") {
+      if (operation !== "list" || params.include_usage !== undefined) throw invalid(`Unknown or repeated option: ${flag}`);
+      params.include_usage = true;
+      continue;
+    }
     const name = flag.startsWith("--") ? flag.slice(2) : "";
     if (!valueFlags.has(name)) throw invalid(`Unknown option: ${flag}`);
-    if (seen.has(name) && name !== "ssh-option") throw invalid(`Repeated option: ${flag}`);
+    if (seen.has(name) && !["ssh-option", ...(operation === "list" ? ["workspace", "states"] : [])].includes(name)) throw invalid(`Repeated option: ${flag}`);
     seen.add(name);
     const value = args[++index];
     if (value === undefined || value === "") throw invalid(`${flag} requires a value`);
-    const key = name === "workspace" ? "workspace_id" : name.replaceAll("-", "_");
+    const key = name === "workspace" ? (operation === "list" ? "workspace_ids" : "workspace_id") : name.replaceAll("-", "_");
     const target = connectionFlags.has(name) ? connection : params;
     if (name === "ssh-option") (target[key] ??= []).push(value);
+    else if (operation === "list" && name === "workspace") (target[key] ??= []).push(value);
+    else if (operation === "list" && name === "states") (target[key] ??= []).push(value);
     else if (numberFlags.has(name)) {
       if (!/^\d+$/u.test(value) || !Number.isSafeInteger(Number(value))) throw invalid(`${flag} requires an integer`);
       target[key] = Number(value);

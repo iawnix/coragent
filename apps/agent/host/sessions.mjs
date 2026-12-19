@@ -150,7 +150,7 @@ export function createHostSessions({ sessionBackend, workspace, deduplicate, cli
       if (method === "session/query") {
         const query = params.query;
         if (query === "messages") { validateMessagePage(params.args); return sessionBackend.query(params); }
-        const noArgsQuery = ["view", "telemetry", "systemPrompt", "runtime", "plugins"].includes(query);
+        const noArgsQuery = ["view", "telemetry", "systemPrompt", "runtime", "plugins", "usage"].includes(query);
         const validResearch = query === "research"
           && (params.args === undefined || (typeof params.args === "string" && params.args.length <= 16_384));
         const validCompaction = query === "compaction"

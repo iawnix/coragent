@@ -27,6 +27,34 @@ const versions = { ...Object.fromEntries(mounted.map(kind => [kind, 1])),
 export const hibernatedHealth = () => ({ state: "hibernated", automatic_continuation_enabled: null,
   error: null, checking: false, last_checked_at: null, check_interval_ms: null, recovery_policy: null });
 
+const USAGE_FIELDS = ["input", "output", "cacheRead", "cacheWrite", "reasoning", "totalTokens"];
+
+/** Project only the durable Pi usage ledger. Missing/corrupt ledgers stay
+ * explicitly unavailable so a fleet view never turns unknown usage into zero. */
+export function projectUsage(ledger) {
+  if (ledger === null || ledger === undefined) {
+    return { schema_version: "coragent-usage/1", available: false, reason: "usage_unavailable", totals: null, models: {} };
+  }
+  if (!ledger || typeof ledger !== "object" || Array.isArray(ledger)
+      || !ledger.models || typeof ledger.models !== "object" || Array.isArray(ledger.models)) {
+    return { schema_version: "coragent-usage/1", available: false, reason: "usage_corrupt", totals: null, models: {} };
+  }
+  const models = {};
+  const rows = Object.entries(ledger.models);
+  for (const [model, value] of rows) {
+    if (typeof model !== "string" || !model || !value || typeof value !== "object" || Array.isArray(value)) {
+      return { schema_version: "coragent-usage/1", available: false, reason: "usage_corrupt", totals: null, models: {} };
+    }
+    models[model] = Object.fromEntries(USAGE_FIELDS.map(field => [field,
+      Number.isFinite(value[field]) ? value[field] : null]));
+  }
+  if (!rows.length) return { schema_version: "coragent-usage/1", available: false, reason: "usage_unavailable", totals: null, models };
+  const totals = Object.fromEntries(USAGE_FIELDS.map(field => [field,
+    rows.every(([, value]) => Number.isFinite(value[field]))
+      ? rows.reduce((sum, [, value]) => sum + value[field], 0) : null]));
+  return { schema_version: "coragent-usage/1", available: true, totals, models };
+}
+
 /** Pi 1.4 / durable schema 2 read adapter. Never opens a Harness or runs migrations.
  * One short SQLite transaction captures every requested session fact. Python
  * queries happen after it closes and retain their own workspace transaction.
@@ -251,6 +279,7 @@ export function createSessionReadModel({ sourceRoot, queryWorkspace, jobMonitors
     recovery: summary => inspect(summary, true),
     wakePreflight,
     submission: (summary, requestId) => read(summary, store => store.byRequest(requestId)),
+    usage: summary => read(summary, store => projectUsage(store.doc("pi.usage"))),
     async view(summary) {
       return read(summary, store => {
         const docs = Object.fromEntries(mounted.map(kind => [kind, store.doc(kind)]).filter(([, value]) => value !== null));

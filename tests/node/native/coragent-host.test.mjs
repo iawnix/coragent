@@ -501,4 +501,11 @@ test("Monitor forwards queries without input admission and propagates authoritat
   assert.equal(batch.schema_version, "coragent-monitor-batch/1");
   assert.deepEqual(batch.host_worker_health, health);
   assert.equal(batch.workers.hibernated, 1);
+  await client.request("monitor/overview-batch", {
+    workspace_ids: [TARGET.workspace_id], states: ["waiting"], include_usage: true, limit: 10, cursor: "fixture-cursor",
+  });
+  assert.deepEqual(batchArgs, { workspaceIds: [TARGET.workspace_id], states: ["waiting"], includeUsage: true, limit: 10, cursor: "fixture-cursor" });
+  await assert.rejects(client.request("monitor/overview-batch", { states: ["unknown"] }), { code: "invalid_params" });
+  await assert.rejects(client.request("monitor/overview-batch", { include_usage: "yes" }), { code: "invalid_params" });
+  await assert.rejects(client.request("monitor/overview-batch", { limit: 0 }), { code: "invalid_params" });
 });
