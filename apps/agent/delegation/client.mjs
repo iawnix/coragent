@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { is_workspace_id } from "../contracts/workspace-id.mjs";
 
 export const DELEGATION_SCHEMA = "coragent-delegation/1";
-const OPERATIONS = new Set(["submit", "status", "reply", "result", "cancel"]);
+const OPERATIONS = new Set(["submit", "status", "reply", "result", "cancel", "list"]);
 const ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
 const hash = value => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const fail = (code, message) => Object.assign(new Error(message), { code });
@@ -18,17 +18,31 @@ export function delegationHandle(workspaceId, requestId) {
 }
 
 export function validateDelegationRequest(operation, params) {
-  if (!OPERATIONS.has(operation)) throw fail("invalid_request", "Expected submit, status, reply, result or cancel");
+  if (!OPERATIONS.has(operation)) throw fail("invalid_request", "Expected submit, status, reply, result, cancel or list");
   if (!params || typeof params !== "object" || Array.isArray(params)) throw fail("invalid_request", "params must be an object");
-  const allowed = new Set(["workspace_id", "request_id"]);
+  const allowed = new Set(operation === "list" ? ["workspace_ids", "states", "include_usage", "limit", "cursor"] : ["workspace_id", "request_id"]);
   const extra = {
     submit: ["text"], reply: ["text", "message_id"],
     status: ["message_id", "limit", "cursor"],
     result: ["message_id", "task_id", "limit", "after_entry", "cursor"],
     cancel: ["message_id", "task_id", "expected_revision", "jobs"],
+    list: [],
   };
   for (const key of extra[operation]) allowed.add(key);
   for (const key of Object.keys(params)) if (!allowed.has(key)) throw fail("invalid_request", `Unsupported ${operation} parameter: ${key}`);
+  if (operation === "list") {
+    if (params.workspace_ids !== undefined && (!Array.isArray(params.workspace_ids) || params.workspace_ids.some(value => !is_workspace_id(value)))) {
+      throw fail("invalid_request", "workspace_ids must contain valid workspace IDs");
+    }
+    if (params.states !== undefined && (!Array.isArray(params.states) || params.states.length === 0
+      || params.states.some(value => !["none", "active", "waiting", "completing", "paused", "blocked", "completed", "partial", "cancelled", "attention_required"].includes(value)))) {
+      throw fail("invalid_request", "states must contain valid task states");
+    }
+    if (params.include_usage !== undefined && typeof params.include_usage !== "boolean") throw fail("invalid_request", "include_usage must be boolean");
+    if (params.limit !== undefined && (!Number.isSafeInteger(params.limit) || params.limit < 1 || params.limit > 100)) throw fail("invalid_request", "limit must be 1–100");
+    if (params.cursor !== undefined && (typeof params.cursor !== "string" || !params.cursor)) throw fail("invalid_request", "cursor must be nonempty text");
+    return null;
+  }
   const handle = delegationHandle(params.workspace_id, params.request_id);
   if (["submit", "reply"].includes(operation) && (typeof params.text !== "string" || !params.text.trim() || params.text.length > 1_000_000)) {
     throw fail("invalid_request", "text must contain 1–1,000,000 characters");
@@ -52,6 +66,16 @@ export function validateDelegationRequest(operation, params) {
 export function createDelegationClient(request) {
   return {
     async execute(operation, params) {
+      if (operation === "list") {
+        validateDelegationRequest(operation, params);
+        return { ...(await request("monitor/overview-batch", {
+          ...(params.workspace_ids?.length ? { workspace_ids: params.workspace_ids } : {}),
+          ...(params.states?.length ? { states: params.states } : {}),
+          ...(params.include_usage ? { include_usage: true } : {}),
+          ...(params.limit === undefined ? {} : { limit: params.limit }),
+          ...(params.cursor === undefined ? {} : { cursor: params.cursor }),
+        })), schema_version: DELEGATION_SCHEMA, ok: true, operation };
+      }
       const handle = validateDelegationRequest(operation, params);
       const scope = { workspace_id: handle.workspace_id, session_id: handle.session_id };
       const inputId = params.message_id === undefined ? "agent-submit" : `agent-reply-${hash(params.message_id)}`;

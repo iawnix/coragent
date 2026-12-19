@@ -17,6 +17,9 @@ coragent agent submit --workspace reaction-a --request-id study-001 \
   --text 'Study the reaction paths in this workspace; save a report with evidence and limitations.'
 coragent agent status --workspace reaction-a --request-id study-001
 coragent agent result --workspace reaction-a --request-id study-001
+
+# Read the fleet in one Host RPC (optionally filter task state and usage)
+coragent agent list --states waiting --include-usage
 ```
 
 Submit returns after input admission, without waiting for research completion.

@@ -9,7 +9,7 @@ import re
 from . import launcher
 from .session_guard import SessionGuardError, require_guarded_installation
 
-_OPERATIONS = ("submit", "status", "reply", "result", "cancel")
+_OPERATIONS = ("submit", "status", "reply", "result", "cancel", "list")
 _WORKSPACE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$")
 _ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 _TASK_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$")
@@ -29,6 +29,7 @@ _OPERATION_VALUE_FLAGS = {
     "status": {"--message-id": "message_id", "--limit": "limit", "--cursor": "cursor"},
     "result": {"--message-id": "message_id", "--task-id": "task_id", "--limit": "limit", "--after-entry": "after_entry", "--cursor": "cursor"},
     "cancel": {"--message-id": "message_id", "--task-id": "task_id", "--expected-revision": "expected_revision", "--jobs": "jobs"},
+    "list": {"--workspace": "workspace", "--states": "states", "--include-usage": "include_usage", "--limit": "limit", "--cursor": "cursor"},
 }
 _INT_FIELDS = {"timeout_ms", "limit", "after_entry", "expected_revision"}
 
@@ -47,8 +48,9 @@ def _help_parser() -> Parser:
     subparsers = parser.add_subparsers(dest="operation", required=True, parser_class=Parser)
     for operation in _OPERATIONS:
         command = subparsers.add_parser(operation, allow_abbrev=False)
-        command.add_argument("--workspace", required=True)
-        command.add_argument("--request-id", required=True, help="Stable delegation key; reuse it for every operation and retry.")
+        if operation == "list": command.add_argument("--workspace", action="append")
+        else: command.add_argument("--workspace", required=True)
+        if operation != "list": command.add_argument("--request-id", required=True, help="Stable delegation key; reuse it for every operation and retry.")
         command.add_argument("--timeout-ms", type=int, default=30000, help="Timeout per Host RPC, not a task time limit.")
         for option in ("--remote-host", "--remote-host-socket", "--remote-proxy-path", "--ssh-config"):
             command.add_argument(option)
@@ -57,7 +59,7 @@ def _help_parser() -> Parser:
             text = command.add_mutually_exclusive_group(required=True)
             text.add_argument("--text")
             text.add_argument("--stdin", action="store_true", help="Read the prompt from standard input.")
-        if operation != "submit":
+        if operation not in {"submit", "list"}:
             command.add_argument("--message-id", required=operation in {"reply", "cancel"}, help="Stable reply/control key; on reads selects a reply receipt.")
         if operation in {"result", "cancel"}:
             command.add_argument("--task-id", required=operation == "cancel")
@@ -65,11 +67,17 @@ def _help_parser() -> Parser:
             command.add_argument("--limit", type=int)
         if operation in {"status", "result"}:
             command.add_argument("--cursor")
+        if operation == "list":
+            command.add_argument("--limit", type=int)
+            command.add_argument("--cursor")
         if operation == "result":
             command.add_argument("--after-entry", type=int)
         if operation == "cancel":
             command.add_argument("--expected-revision", type=int, required=True)
             command.add_argument("--jobs", choices=("keep", "cancel"), required=True)
+        if operation == "list":
+            command.add_argument("--states", action="append", choices=("none", "active", "waiting", "completing", "paused", "blocked", "completed", "partial", "cancelled", "attention_required"))
+            command.add_argument("--include-usage", action="store_true")
     return parser
 
 
@@ -78,10 +86,21 @@ def _invalid(message: str) -> launcher.CoRAgentHostError:
 
 
 def _validate_arguments(args: argparse.Namespace) -> None:
-    if not isinstance(args.workspace, str) or not _WORKSPACE_ID_RE.fullmatch(args.workspace):
-        raise _invalid("workspace must be 1–80 ASCII letters, digits, dots, underscores or hyphens, starting with a letter or digit")
-    if not isinstance(args.request_id, str) or not _ID_RE.fullmatch(args.request_id):
-        raise _invalid("request_id must be 1–128 ASCII letters, digits, dots, underscores or hyphens, starting with a letter or digit")
+    if args.operation == "list":
+        for workspace in args.workspace or []:
+            if not isinstance(workspace, str) or not _WORKSPACE_ID_RE.fullmatch(workspace):
+                raise _invalid("workspace must be 1–80 ASCII letters, digits, dots, underscores or hyphens, starting with a letter or digit")
+        if args.states is not None and not args.states:
+            raise _invalid("--states must not be empty")
+        if args.limit is not None and not (1 <= args.limit <= 100):
+            raise _invalid("--limit must be 1–100")
+        if args.cursor is not None and not args.cursor:
+            raise _invalid("--cursor must be nonempty text")
+    else:
+        if not isinstance(args.workspace, str) or not _WORKSPACE_ID_RE.fullmatch(args.workspace):
+            raise _invalid("workspace must be 1–80 ASCII letters, digits, dots, underscores or hyphens, starting with a letter or digit")
+        if not isinstance(args.request_id, str) or not _ID_RE.fullmatch(args.request_id):
+            raise _invalid("request_id must be 1–128 ASCII letters, digits, dots, underscores or hyphens, starting with a letter or digit")
     if not (1 <= args.timeout_ms <= 2_147_483_647):
         raise _invalid("--timeout-ms must be 1–2147483647")
     if args.operation in {"submit", "reply"}:
@@ -133,6 +152,7 @@ def parse_arguments(argv: list[str]) -> argparse.Namespace:
     if operation not in _OPERATIONS:
         raise _invalid(f"invalid operation: {operation!r}; expected one of {', '.join(_OPERATIONS)}")
     allowed_values = {**_COMMON_VALUE_FLAGS, **_OPERATION_VALUE_FLAGS[operation]}
+    if operation == "list": allowed_values.pop("--request-id", None)
     ns = argparse.Namespace(
         operation=operation,
         workspace=None,
@@ -152,6 +172,8 @@ def parse_arguments(argv: list[str]) -> argparse.Namespace:
         after_entry=None,
         expected_revision=None,
         jobs=None,
+        states=None,
+        include_usage=False,
     )
     seen: set[str] = set()
     index = 1
@@ -164,6 +186,12 @@ def parse_arguments(argv: list[str]) -> argparse.Namespace:
                 raise _invalid("repeated option: --stdin")
             seen.add("stdin")
             ns.stdin = True
+            index += 1
+            continue
+        if token == "--include-usage":
+            if operation != "list" or ns.include_usage:
+                raise _invalid(f"unrecognized or repeated option: {token}")
+            ns.include_usage = True
             index += 1
             continue
         if "=" in token and token.startswith("--"):
@@ -184,23 +212,33 @@ def parse_arguments(argv: list[str]) -> argparse.Namespace:
         if field == "ssh_option":
             ns.ssh_option.append(value)
             continue
-        if field in seen:
+        if field in seen and not (operation == "list" and field in {"workspace", "states"}):
             raise _invalid(f"repeated option: {flag}")
         seen.add(field)
+        if operation == "list" and field == "include_usage":
+            if value.lower() not in {"true", "1", "yes"}:
+                raise _invalid("--include-usage does not take a value")
+            ns.include_usage = True
+            continue
+        if operation == "list" and field in {"workspace", "states"}:
+            current = getattr(ns, field) or []
+            current.append(value)
+            setattr(ns, field, current)
+            continue
         if field in _INT_FIELDS:
             if not re.fullmatch(r"-?\d+", value):
                 raise _invalid(f"argument {flag}: invalid int value: {value!r}")
             setattr(ns, field, int(value))
         else:
             setattr(ns, field, value)
-    if ns.workspace is None or ns.request_id is None:
+    if operation != "list" and (ns.workspace is None or ns.request_id is None):
         raise _invalid("the following arguments are required: --workspace, --request-id")
     _validate_arguments(ns)
     return ns
 
 
 def connection_request(args: argparse.Namespace) -> launcher.LaunchRequest:
-    values = ["--workspace", args.workspace]
+    values = [] if args.operation == "list" else ["--workspace", args.workspace]
     for name in ("remote_host", "remote_host_socket", "remote_proxy_path", "ssh_config"):
         value = getattr(args, name)
         if value is not None:
@@ -211,10 +249,19 @@ def connection_request(args: argparse.Namespace) -> launcher.LaunchRequest:
 
 
 def build_agent_command(installation, request, args, *, socket_path=None) -> list[str]:
-    command = [launcher._node_binary(), str(installation.package_root / "apps/agent/delegation/main.mjs"),
-               args.operation, "--workspace", args.workspace, "--request-id", args.request_id,
-               "--timeout-ms", str(args.timeout_ms)]
+    command = [launcher._node_binary(), str(installation.package_root / "apps/agent/delegation/main.mjs"), args.operation]
+    if args.operation == "list":
+        for workspace in args.workspace or []: command.extend(["--workspace", workspace])
+        for state in args.states or []: command.extend(["--states", state])
+        if args.include_usage: command.append("--include-usage")
+        for name in ("limit", "cursor"):
+            value = getattr(args, name, None)
+            if value is not None: command.extend([f"--{name.replace('_', '-')}", str(value)])
+    else:
+        command.extend(["--workspace", args.workspace, "--request-id", args.request_id])
+    command.extend(["--timeout-ms", str(args.timeout_ms)])
     for name in ("text", "message_id", "task_id", "expected_revision", "jobs", "limit", "cursor", "after_entry"):
+        if args.operation == "list" and name in {"limit", "cursor"}: continue
         value = getattr(args, name, None)
         if value is not None:
             command.extend(["--" + name.replace("_", "-"), str(value)])

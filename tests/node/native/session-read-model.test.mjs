@@ -13,7 +13,7 @@ import { createInputAdmission } from "../../../apps/agent/runtime/admission/inpu
 import { createTaskController, UserTask, UserTasks } from "../../../apps/agent/tasks/controller.mjs";
 import { UserRecoveryAttempt } from "../../../apps/agent/tasks/controller-store.mjs";
 import { createMonitorService, RunIndex } from "../../../apps/agent/tasks/service.mjs";
-import { createSessionReadModel } from "../../../apps/agent/runtime/read-model.mjs";
+import { createSessionReadModel, projectUsage } from "../../../apps/agent/runtime/read-model.mjs";
 import { messagePage } from "../../../apps/agent/runtime/message-page.mjs";
 
 async function fixture(t) {
@@ -58,6 +58,14 @@ async function fixture(t) {
   };
   return { root, path, harness, conversation, admission, controller, reader, summary, online, begin, jobs, monitors };
 }
+
+test("usage projection preserves unknown fields instead of treating them as zero", () => {
+  const available = projectUsage({ models: { "fixture/model": { input: 10, output: 2, totalTokens: 12 } } });
+  assert.equal(available.available, true);
+  assert.deepEqual(available.totals, { input: 10, output: 2, cacheRead: null, cacheWrite: null, reasoning: null, totalTokens: 12 });
+  assert.equal(projectUsage(null).available, false);
+  assert.equal(projectUsage({ models: { broken: "not-an-object" } }).reason, "usage_corrupt");
+});
 
 test("real Pi WAL task, run, submission and research projections agree without opening a Worker", async t => {
   const f = await fixture(t);
