@@ -4,7 +4,7 @@ import { hostIdentity } from "../platform/environment.mjs";
 import { createJobEvents } from "./jobs/events.mjs";
 import { createHostSessions } from "./sessions.mjs";
 import { createRequestStore } from "./requests.mjs";
-import { MONITOR_METHODS, MONITOR_MUTATIONS, MONITOR_SUBSCRIPTION_METHODS } from "../contracts/monitor.mjs";
+import { MONITOR_METHODS, MONITOR_MUTATIONS, MONITOR_OPERATOR_METHODS, MONITOR_SUBSCRIPTION_METHODS } from "../contracts/monitor.mjs";
 import { validateId } from "./validation.mjs";
 import { createHostMonitor } from "./monitor/api.mjs";
 import { createServer, createConnection } from "node:net";
@@ -42,7 +42,7 @@ export async function startCoRAgentHost(options) {
   if ((await lstat(workspaceRoot)).isSymbolicLink()) throw protocolError("invalid_workspace_root", "Workspace container must not be a symlink");
   const physicalRoot = await realpath(workspaceRoot);
   const epoch = randomUUID();
-  const capabilities = [...BASE_CAPABILITIES, ...MONITOR_METHODS, ...MONITOR_SUBSCRIPTION_METHODS, ...FILE_METHODS];
+  const capabilities = [...BASE_CAPABILITIES, ...MONITOR_METHODS, ...MONITOR_SUBSCRIPTION_METHODS, ...MONITOR_OPERATOR_METHODS, ...FILE_METHODS];
   const clients = new Set();
   for (const marker of [
     join(physicalRoot, "workspace_manifest.json"),
@@ -93,7 +93,7 @@ export async function startCoRAgentHost(options) {
   const deduplicate = createRequestStore(stateRoot);
 
   const files = createHostFiles({ workspace, python });
-  const runMonitor = createHostMonitor({ sessionBackend, workspace, stateRoot });
+  const runMonitor = createHostMonitor({ sessionBackend, workspace, workspaceCatalog, stateRoot });
 
   const sessions = createHostSessions({ sessionBackend, workspace, deduplicate, clients, epoch, jobToken, onMonitorChange: emitMonitorChange });
   sessionBackend.setSubscriberCheck?.(sessions.hasActiveSubscribers);
@@ -115,6 +115,7 @@ export async function startCoRAgentHost(options) {
     if (!client.initialized) throw protocolError("not_initialized", "Send initialize before session requests");
     if (FILE_METHODS.includes(method)) return files.handle(method, params);
     if (method.startsWith("workspace/")) return workspaces.handle(method, params, deduplicate);
+<<<<<<< HEAD
     if (MONITOR_SUBSCRIPTION_METHODS.includes(method)) {
       if (Object.keys(params).some(key => key !== "workspace_ids")) {
         throw protocolError("invalid_params", "Unsupported Monitor subscription parameter");
@@ -150,6 +151,17 @@ export async function startCoRAgentHost(options) {
         cursor: { epoch, sequence: monitorSequence },
         workspace_cursors: { epoch, workspaces: workspaceCursors },
       };
+    }
+    if (MONITOR_OPERATOR_METHODS.includes(method)) {
+      const result = await runMonitor(method, params);
+      if (params.workspace_id) {
+        emitMonitorChange(params.workspace_id, {
+          kind: "job",
+          job_id: params.job_id ?? result?.job_id ?? null,
+          state: result?.state ?? "failed",
+        });
+      }
+      return result;
     }
     if (/^(session|input|turn|model|models)\//u.test(method) || method === "internal/job-event") {
       return sessions.handle(client, method, params);

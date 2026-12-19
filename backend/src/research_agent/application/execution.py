@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from research_agent.foundation.transactions import workspace_transaction, write_json
+from research_agent.foundation.transactions import read_json, workspace_transaction, write_json
 from research_agent.jobs import JobManager, JobSpec
 from research_agent.research.operational_ids import allocate_id
 
@@ -103,6 +103,8 @@ def _job_manager(root: Path) -> JobManager:
 def dispatch(operation: str, params: dict[str, Any]) -> dict[str, Any]:
     from .api import validate_command_params
 
+    if operation == "settle_orphan":
+        return settle_orphan(_root(params), params)
     validate_command_params("job_" + operation, params, transport_fields=("workspace_root",))
     root = _root(params)
     if operation == "list":
@@ -324,6 +326,85 @@ def dispatch(operation: str, params: dict[str, Any]) -> dict[str, Any]:
     if isinstance(value, dict):
         value.setdefault("job_id", receipt.job_id)
     return _commit_result(root, {"receipt": receipt.__dict__, "value": value, "operation": operation})
+
+
+def settle_orphan(root: Path, params: dict[str, Any]) -> dict[str, Any]:
+    """Audited operator settlement for an intent with no durable receipt.
+
+    The remote adapter is asked one last time before the durable failure is
+    written. Existing receipts and recoverable remote jobs are never settled by
+    this path; the owner and delivery files remain for later audit.
+    """
+    job_id = _job_id(params)
+    reason = params.get("reason")
+    request_id = params.get("request_id")
+    if not isinstance(reason, str) or not reason.strip() or len(reason) > 4000:
+        raise ValueError("operator_reason_required: provide 1–4000 non-whitespace characters")
+    if not isinstance(request_id, str) or not request_id or len(request_id) > 128:
+        raise ValueError("operator_request_id_required")
+    intent_path = root / _intent_path(root, job_id)
+    if not intent_path.is_file() or intent_path.is_symlink():
+        raise JobSelectionError("job_not_found", "unknown exact Job ID")
+    intent = read_json(intent_path)
+    receipt_path = _receipt_path(root, job_id)
+    if receipt_path.exists():
+        raise ValueError("orphan_receipt_present: use job_reconcile or job_status")
+    runtime = _recorded_job_manager(root, job_id)
+    platform = runtime.platforms[intent["platform"]]
+    recovery = getattr(platform, "recover_receipt", None)
+    if recovery and (Path(intent["cwd"]) / "spec.json").is_file():
+        recovered = recovery(job_id, Path(intent["cwd"]))
+        if recovered is not None:
+            raise ValueError("orphan_remote_recovered: use job_reconcile before settling")
+    return _commit_orphan_settlement(root, {"intent": intent, "reason": reason.strip(), "request_id": request_id})
+
+
+@workspace_transaction("job.orphan_settlement")
+def _commit_orphan_settlement(root: Path, request: dict[str, Any]) -> dict[str, Any]:
+    intent = request["intent"]
+    job_id = intent["job_id"]
+    execution_path = root / "operations/executions" / f"{job_id}.json"
+    try:
+        current = read_json(execution_path)
+    except FileNotFoundError:
+        current = {"schema_version": "job-execution/1", "job_id": job_id,
+                   "platform": intent["platform"], "collection_state": "not_collected"}
+    if current.get("error_code") == "dispatch_abandoned_by_operator":
+        return {"job_id": job_id, "state": "failed", "settled": True, "idempotent": True,
+                "settled_at": current.get("settled_at"), "request_id": current.get("operator_request_id")}
+    if current.get("state") not in {None, "unknown"}:
+        raise ValueError("orphan_state_observed: reconcile the existing execution before settling")
+    settled_at = now_iso()
+    updated = {**current, **{key: intent.get(key) for key in ("node_id", "node_revision") if key in intent},
+               "state": "failed", "error": "dispatch abandoned by operator",
+               "error_code": "dispatch_abandoned_by_operator", "operator_reason": request["reason"],
+               "operator_request_id": request["request_id"], "settled_at": settled_at,
+               "execution_conflict": None}
+    write_json(execution_path, updated)
+    from .job_manager import read_binding, read_delivery
+    for binding_path in (root / "operations/monitors").glob("*/binding.json"):
+        binding = read_binding(binding_path)
+        if binding["job_id"] != job_id:
+            continue
+        binding["last_state"] = "failed"
+        write_json(binding_path, binding)
+        for delivery_path in (binding_path.parent / "deliveries").glob("*.json"):
+            delivery = read_delivery(delivery_path)
+            if not delivery.get("delivered"):
+                delivery.update({"delivered": True, "error": "dispatch_abandoned_by_operator", "lease_until": 0})
+                write_json(delivery_path, delivery)
+    from .job_state import persist_event
+    persist_event(root, kind="job", title="Orphan Job settled", content=f"Job {job_id} was settled by operator: {request['reason']}",
+                  references=[job_id], data={"job_id": job_id, "error_code": "dispatch_abandoned_by_operator",
+                  "operator_request_id": request["request_id"]}, node_id=updated.get("node_id"), node_revision=updated.get("node_revision"),
+                  identity=["orphan_settled", job_id, request["request_id"]])
+    return {"job_id": job_id, "state": "failed", "settled": True, "idempotent": False,
+            "settled_at": settled_at, "request_id": request["request_id"]}
+
+
+def now_iso() -> str:
+    from datetime import datetime, timezone
+    return datetime.now(timezone.utc).isoformat()
 
 
 @workspace_transaction("job.result_observation")

@@ -18,6 +18,9 @@ export const FLEET_TASK_STATES = Object.freeze([
  * refresh an authoritative overview, never a replay log or a second state. */
 export const MONITOR_SUBSCRIPTION_METHODS = Object.freeze(["monitor/subscribe", "monitor/unsubscribe"]);
 
+/** Host-only operator methods; these are audited control-plane actions. */
+export const MONITOR_OPERATOR_METHODS = Object.freeze(["monitor/job/settle-orphan"]);
+
 export const SESSION_MONITOR_METHODS = Object.freeze(
   MONITOR_METHODS.filter(method => method !== "monitor/overview-batch"),
 );

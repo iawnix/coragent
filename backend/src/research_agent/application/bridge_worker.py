@@ -18,7 +18,7 @@ _SUPPORTED_METHODS = {
 }
 _CONCURRENT_METHODS = {"workspace_files", "workspace_catalog", "job_manager", "execute_command", "transaction_get"}
 _JOB_MANAGER_ACTIONS = frozenset({
-    "observations", "tick", "pending", "claim", "event", "complete", "health", "list", "status",
+    "observations", "tick", "pending", "claim", "event", "complete", "health", "list", "status", "settle_orphan",
 })
 _STDOUT_LOCK = threading.Lock()
 _MUTATION_LOCK = threading.Lock()

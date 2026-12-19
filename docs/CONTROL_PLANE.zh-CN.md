@@ -103,27 +103,35 @@ submission 保持 `unanswered` 且 outbox 可重试：过期事件重试返回 `
 `workspace_id/session_id` 排序，读取时不会打开 Worker。usage 直接投影持久化
 `pi.usage` 文档；脚本和看板可以用 `coragent agent list` 访问同一批量接口。
 
-## 后续交付门槛
+## 轻量订阅与验证
 
 Host 客户端可以使用 `monitor/subscribe` 接收轻量 `monitor/change` 提示。
-每条提示包含单调游标和身份字段，客户端发现游标跳跃后重新读取权威概览。
+每条提示包含按工作区单调递增的游标和身份字段，客户端发现游标跳跃后重新读取权威概览。
 订阅只在当前连接内有效，不会阻止 Worker 休眠。
 
 Native 恢复夹具会在测试运行器的私有 evidence 根目录记录冷读、热读、空闲轮询、
 启动延迟、Worker 数量和进程树 RSS；这些数据只描述夹具，不代表生产容量承诺。
 
-之后扩展批量过滤、CLI list、usage 和轻量订阅。资源预算分别测量冷读、缓存命中、空闲轮询，
-并区分常驻 Job Manager 和 SessionWorker。
-
-孤儿结清与目录输出另行修复。结清必须建立远端隔离或明确的人工审计依据，保留所有权及
-outbox 历史，定义幂等以及后续 status/reconcile 语义。输出诊断须统一 shared、local、SSH
-收集链路，并明确是否支持重新收集已有产物。
+## 产物收集诊断与孤儿结清
 
 所有收集器返回相同的输出事实，并用声明路径、是否存在、大小和文件 SHA-256
 计算稳定的 `output_digest`。字节未变化的重复收集会保持相同身份，字节变化
 会生成新身份。缺失输出报告为 `missing`，传输失败报告为 `transport`，无权
 访问报告为 `permission`，声明为文件但实际是目录报告为 `output_is_directory`。
 传输错误不会删除控制端已有副本；确认远端确实不存在时才会删除过期副本。
+
+当适配器最后一次恢复尝试仍没有 receipt 时，操作员可以结清该 intent：
+
+```text
+coragent job settle-orphan --workspace /absolute/workspace \
+  --job-id job_123 --reason "dispatch owner was retired" --request-id op_456
+```
+
+命令会在执行投影中记录 `dispatch_abandoned_by_operator`、原因、请求身份和
+时间戳，退役对应孤儿 monitor，并使后续 `job_status`/`job_reconcile` 幂等返回已结清的
+`failed` 状态，同时保留 intent、Monitor binding、事件与 delivery 历史供审计。若
+receipt 已存在，或适配器恢复出了远端 receipt，命令会拒绝操作，应该改用
+正常的 status/reconcile 流程。
 
 所有验证使用[隔离测试运行器](../tools/test/README.md)，本地测试材料保持私有；生产部署与
 真实 Job 结清各自保留验收步骤。

@@ -128,27 +128,19 @@ facts from the read model.
 projected from the durable `pi.usage` document; `coragent agent list` exposes the
 same batch surface for scripts and dashboards.
 
-## Subsequent delivery gates
+## Lightweight subscriptions and verification
 
 Host clients may use `monitor/subscribe` for compact `monitor/change` hints.
-Each hint carries a monotonic cursor and identity fields so a client can detect
-gaps and refresh the authoritative overview. Subscription state is connection
-scoped and does not keep a Worker alive.
+Each hint carries a per-workspace monotonic cursor and identity fields so a
+client can detect gaps and refresh the authoritative overview. Subscription
+state is connection scoped and does not keep a Worker alive.
 
 The native recovery fixture records cold-read, warm-read, idle-poll, startup
 latency, Worker count and process-tree RSS measurements under the test runner's
 private evidence root. These measurements describe the fixture and do not claim
 production capacity.
 
-Fleet filters, CLI list, usage and lightweight subscriptions follow the event
-admission gate. Resource budgets must distinguish cold reads, warm reads, idle
-polling and the permanent Job Manager process.
-
-Orphan settlement and directory-output collection are separate fixes. Settlement
-must establish remote fencing or an explicit audited operator basis, preserve
-ownership/outbox history, and define idempotent subsequent status/reconcile.
-Output diagnostics must agree across shared, local and SSH collection, with an
-explicit policy for recollecting existing results.
+## Output collection diagnostics and orphan settlement
 
 Every collector returns the same output facts and a stable `output_digest`
 derived from declared paths, existence, sizes and file SHA-256 values. A
@@ -157,6 +149,22 @@ bytes produce a new one. Missing outputs are reported as `missing`, a failed
 transfer as `transport`, inaccessible paths as `permission`, and a declared
 file that is actually a directory as `output_is_directory`. A transfer error
 does not delete an existing controller copy; a confirmed remote absence does.
+
+An operator can settle an intent that has no receipt only after the adapter's
+last recovery attempt returns no remote receipt:
+
+```text
+coragent job settle-orphan --workspace /absolute/workspace \
+  --job-id job_123 --reason "dispatch owner was retired" --request-id op_456
+```
+
+The command records `dispatch_abandoned_by_operator`, the reason, request
+identity and timestamp in the execution projection, retires the orphan monitor,
+and returns the settled `failed` state idempotently on subsequent `job_status`
+and `job_reconcile` calls. Intent, monitor binding, events and delivery history
+remain available for audit. A receipt that already exists, or a remote receipt
+recovered by the adapter, is rejected and must be handled through normal
+status/reconcile.
 
 All checks use the [isolated test runner](../tools/test/README.md). Local test
 material stays private; production deployment and real Job settlement have their
