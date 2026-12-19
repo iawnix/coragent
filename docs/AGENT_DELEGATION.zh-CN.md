@@ -16,6 +16,9 @@ coragent agent submit --workspace reaction-a --request-id study-001 \
 
 coragent agent status --workspace reaction-a --request-id study-001
 coragent agent result --workspace reaction-a --request-id study-001
+
+# 通过一次 Host RPC 查看 fleet（可选任务状态过滤和 usage）
+coragent agent list --states waiting --include-usage
 ```
 
 `submit` 只等待输入接纳，立即返回 JSON。长文本可通过 `--stdin` 输入，不能与

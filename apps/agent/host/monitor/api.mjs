@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { MONITOR_MUTATIONS } from "../../contracts/monitor.mjs";
+import { FLEET_TASK_STATES, MONITOR_MUTATIONS } from "../../contracts/monitor.mjs";
 import { protocolError } from "../../transport/host-client.mjs";
 import { validateId } from "../validation.mjs";
 
@@ -9,7 +9,8 @@ import { validateId } from "../validation.mjs";
 export function createHostMonitor({ sessionBackend, workspace, stateRoot }) {
   return async function handle(method, params) {
     if (method === "monitor/overview-batch") {
-      if (Object.keys(params).some(key => key !== "workspace_ids")) {
+      const allowed = new Set(["workspace_ids", "states", "include_usage", "limit", "cursor"]);
+      if (Object.keys(params).some(key => !allowed.has(key))) {
         throw protocolError("invalid_params", "Unsupported Monitor parameter");
       }
       if (params.workspace_ids !== undefined) {
@@ -18,8 +19,29 @@ export function createHostMonitor({ sessionBackend, workspace, stateRoot }) {
         }
         for (const id of params.workspace_ids) validateId(id, "workspace_id");
       }
+      if (params.states !== undefined) {
+        if (!Array.isArray(params.states) || params.states.length === 0 || params.states.some(state => !FLEET_TASK_STATES.includes(state))) {
+          throw protocolError("invalid_params", `states must be a non-empty array of: ${FLEET_TASK_STATES.join(", ")}`);
+        }
+      }
+      if (params.include_usage !== undefined && typeof params.include_usage !== "boolean") {
+        throw protocolError("invalid_params", "include_usage must be a boolean");
+      }
+      if (params.limit !== undefined && (!Number.isSafeInteger(params.limit) || params.limit < 1 || params.limit > 100)) {
+        throw protocolError("invalid_params", "limit must be an integer between 1 and 100");
+      }
+      if (params.cursor !== undefined && (typeof params.cursor !== "string" || !params.cursor)) {
+        throw protocolError("invalid_params", "cursor must be a non-empty string");
+      }
+      const batchParams = {
+        ...(params.workspace_ids === undefined ? {} : { workspaceIds: params.workspace_ids }),
+        ...(params.states === undefined ? {} : { states: params.states }),
+        ...(params.include_usage === true ? { includeUsage: true } : {}),
+        ...(params.limit === undefined ? {} : { limit: params.limit }),
+        ...(params.cursor === undefined ? {} : { cursor: params.cursor }),
+      };
       const [batch, worker, supervisor] = await Promise.all([
-        sessionBackend.overviewBatch({ workspaceIds: params.workspace_ids }),
+        sessionBackend.overviewBatch(batchParams),
         readHealth(join(stateRoot, "job-manager-health.json")),
         readHealth(join(stateRoot, "job-manager-supervisor.json")),
       ]);

@@ -29,7 +29,7 @@ Job and Research queries use the shared Python control bridge after it closes.
 | Method | Additional parameters | Result |
 | --- | --- | --- |
 | `monitor/overview` | none | Overview |
-| `monitor/overview-batch` | `workspace_ids?` (no `workspace_id`/`session_id`) | OverviewBatch |
+| `monitor/overview-batch` | `workspace_ids?`, `states?`, `include_usage?`, `limit?`, `cursor?` (no `workspace_id`/`session_id`) | OverviewBatch |
 | `monitor/tasks` | `limit?`, `cursor?` | Page of TaskListItem |
 | `monitor/task/read` | `user_task_id` | `{task: UserTask, research: ResearchSnapshot, session_job_ids: string[]}` |
 | `monitor/task/pause` | task control fields | TaskControl |
@@ -54,6 +54,12 @@ the preceding response. Clients must not construct cursors or reuse one across
 list methods. `user_task_id` names the user's work; `run_id` is Pi's first input
 submission identity for that run; `pi_task_id` names an internal execution Task.
 These identifiers are not interchangeable.
+
+`states` filters the task state (`none`, `active`, `waiting`, `completing`,
+`paused`, `blocked`, `completed`, `partial`, `cancelled` or
+`attention_required`). `include_usage` adds the durable `pi.usage` projection to
+each returned session and a page aggregate. Missing or malformed usage remains
+explicitly unavailable.
 
 Unknown methods return `method_not_found`. The native slash parser maps user
 commands to this same method set; queries never ask a model to interpret the command.
@@ -307,6 +313,8 @@ type ModelGateMetrics = {
 };
 type OverviewBatch = {
   schema_version: "coragent-monitor-batch/1";
+  // Optional request filters: workspace_ids, states (task state, including
+  // "none"), include_usage, limit (1–100) and opaque cursor.
   workspaces: {
     workspace_id: string;
     label: string;
@@ -316,15 +324,39 @@ type OverviewBatch = {
       hibernated: boolean;
       is_streaming: boolean;
       overview: Overview | null;
+      usage?: Usage;
       error?: { code: string; message: string }; // This session could not be read; overview is null.
       updated_at: string;
     }[];
   }[];
+  usage?: FleetUsage;
+  next_cursor: string | null;
   workers: WorkerCapacity;
   model_gate: ModelGateMetrics;
   host_worker_health: object | null;
   supervisor_health: object | null;
   updated_at: string;
+};
+type Usage = {
+  schema_version: "coragent-usage/1";
+  available: boolean;
+  reason?: "usage_unavailable" | "usage_corrupt";
+  totals: TokenTotals | null;
+  models: Record<string, TokenTotals>;
+};
+type FleetUsage = {
+  schema_version: "coragent-usage/1";
+  available: boolean;
+  unavailable_sessions?: number;
+  totals: TokenTotals;
+};
+type TokenTotals = {
+  input: number | null;
+  output: number | null;
+  cacheRead: number | null;
+  cacheWrite: number | null;
+  reasoning: number | null;
+  totalTokens: number | null;
 };
 type Health = {
   task_controller: ControllerHealth;

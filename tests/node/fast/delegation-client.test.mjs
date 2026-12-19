@@ -37,6 +37,7 @@ function fixture() {
     }
     if (method === "input/status") return inputs.get(key) || { accepted: false, state: "not_found" };
     if (method === "monitor/overview") return { task: { state: "waiting" }, execution: { state: "idle" } };
+    if (method === "monitor/overview-batch") return { schema_version: "coragent-monitor-batch/1", workspaces: [], workers: {}, usage: { available: true } };
     if (method === "monitor/tasks") return { items: [{ user_task_id: "task-1", state: "waiting", revision: 4 }], next_cursor: "page-two" };
     if (method === "monitor/task/read") return { task: { user_task_id: "task-1", state: "waiting", revision: 4, progress: { summary: "Awaiting calculation", evidence_refs: ["reports/result.md"] } }, research: {}, session_job_ids: ["job-1"] };
     if (method === "session/query") {
@@ -53,6 +54,16 @@ function fixture() {
   };
   return { calls, inputs, sessions, request, client: createDelegationClient(request) };
 }
+
+test("fleet list delegates one filtered batch read and keeps usage opt-in", async () => {
+  const f = fixture();
+  const result = await f.client.execute("list", { workspace_ids: ["research"], states: ["waiting"], include_usage: true });
+  assert.equal(result.ok, true);
+  assert.equal(result.operation, "list");
+  assert.equal(f.calls.at(-1).method, "monitor/overview-batch");
+  assert.deepEqual(f.calls.at(-1).params, { workspace_ids: ["research"], states: ["waiting"], include_usage: true });
+  await assert.rejects(f.client.execute("list", { states: ["invalid"] }), { code: "invalid_request" });
+});
 
 test("repeated submissions reuse one isolated session and reject changed content", async () => {
   const f = fixture();

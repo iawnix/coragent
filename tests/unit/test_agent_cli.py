@@ -66,3 +66,15 @@ def test_result_cursor_and_long_rpc_wait_are_forwarded(monkeypatch):
         agent_cli.connection_request(args), args, socket_path=Path("/host.sock"))
     assert command[command.index("--cursor") + 1] == "opaque-page"
     assert command[command.index("--timeout-ms") + 1] == "900000"
+
+
+def test_fleet_list_is_read_only_and_forwards_repeatable_filters(monkeypatch):
+    monkeypatch.setattr(launcher, "_node_binary", lambda: "/node")
+    args = agent_cli.parse_arguments(["list", "--workspace", "work-a", "--workspace", "work-b",
+                                      "--states", "waiting", "--include-usage"])
+    command = agent_cli.build_agent_command(SimpleNamespace(package_root=Path("/package")),
+        agent_cli.connection_request(args), args, socket_path=Path("/host.sock"))
+    assert command.count("--workspace") == 2
+    assert command[command.index("--states") + 1] == "waiting"
+    assert "--include-usage" in command
+    assert "--request-id" not in command

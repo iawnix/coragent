@@ -9,6 +9,11 @@ export const MONITOR_METHODS = Object.freeze([
   "monitor/job/cancel", "monitor/runs", "monitor/run/read", "monitor/health",
 ]);
 
+export const FLEET_TASK_STATES = Object.freeze([
+  "none", "active", "waiting", "completing", "paused", "blocked", "completed", "partial", "cancelled",
+  "attention_required",
+]);
+
 export const SESSION_MONITOR_METHODS = Object.freeze(
   MONITOR_METHODS.filter(method => method !== "monitor/overview-batch"),
 );
