@@ -48,9 +48,20 @@ def main(argv: list[str] | None = None) -> int:
     if forwarded[:1] == ["job"]:
         import os
         import runpy
-        os.environ.setdefault("CORAGENT_INSTALL_ROOT", str(Path(args.install_root).resolve()))
-        job_main = runpy.run_path(str(ROOT / "apps/cli/job.py"))["main"]
-        return job_main(forwarded[1:])
+        job_script = str(ROOT / "apps/cli/job.py")
+        prev_install_root = os.environ.get("CORAGENT_INSTALL_ROOT")
+        saved_argv = list(sys.argv)
+        os.environ["CORAGENT_INSTALL_ROOT"] = str(Path(args.install_root).resolve())
+        sys.argv[:] = [job_script, *forwarded[1:]]
+        try:
+            job_main = runpy.run_path(job_script)["main"]
+            return job_main(forwarded[1:])
+        finally:
+            sys.argv[:] = saved_argv
+            if prev_install_root is None:
+                os.environ.pop("CORAGENT_INSTALL_ROOT", None)
+            else:
+                os.environ["CORAGENT_INSTALL_ROOT"] = prev_install_root
     from research_agent.bootstrap.launcher import main as launcher_main
 
     return launcher_main(forwarded, package_root=ROOT, install_root=args.install_root)

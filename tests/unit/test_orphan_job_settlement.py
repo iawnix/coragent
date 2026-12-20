@@ -153,3 +153,39 @@ def test_settle_orphan_accepts_initial_submitted_execution_state(tmp_path, monke
     assert result["settled"] is True
     assert result["state"] == "failed"
 
+
+def test_launcher_job_subcommand_rewrites_argv_before_reexec(tmp_path, monkeypatch):
+    import os
+    import runpy
+    import sys
+
+    repo_root = Path(__file__).resolve().parents[2]
+    monkeypatch.syspath_prepend(str(repo_root / "apps/cli"))
+    launcher_mod = runpy.run_path(str(repo_root / "apps/cli/launcher.py"))
+    captured = {}
+
+    def fake_run_path(path):
+        captured["path"] = path
+        captured["argv"] = list(sys.argv)
+        captured["install_root"] = os.environ.get("CORAGENT_INSTALL_ROOT")
+        return {"main": lambda argv: (captured.setdefault("main_argv", list(argv)), 0)[1]}
+
+    monkeypatch.setattr(runpy, "run_path", fake_run_path)
+    original_argv = list(sys.argv)
+    rc = launcher_mod["main"]([
+        "--install-root", str(tmp_path), "--", "job", "settle-orphan",
+        "--workspace", str(tmp_path / "ws"), "--job-id", "job_1",
+        "--reason", "operator audit", "--request-id", "req_1",
+    ])
+    assert rc == 0
+    assert captured["path"] == str(repo_root / "apps/cli/job.py")
+    assert captured["argv"] == [
+        str(repo_root / "apps/cli/job.py"), "settle-orphan",
+        "--workspace", str(tmp_path / "ws"), "--job-id", "job_1",
+        "--reason", "operator audit", "--request-id", "req_1",
+    ]
+    assert captured["main_argv"] == captured["argv"][1:]
+    assert captured["install_root"] == str(tmp_path.resolve())
+    assert sys.argv == original_argv
+
+
