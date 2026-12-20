@@ -123,9 +123,31 @@ def read_prepared_file(root, params=None):
         item.update(source=str(source), sha256=digest)
         pinned.append(item)
     request["inputs"] = pinned
+    _validate_prepared_outputs(request.get("outputs"))
     payload = {"source_path": str(path.relative_to(root)), "source_sha256": hashlib.sha256(encoded).hexdigest(),
                "request_sha256": _digest(request), "request": request}
     return payload
+
+
+def _validate_prepared_outputs(outputs):
+    if outputs is None:
+        return
+    if not isinstance(outputs, list):
+        raise ReferenceError("prepared_request_invalid", "Job outputs must be a list")
+    for output in outputs:
+        if not isinstance(output, dict):
+            raise ReferenceError("prepared_request_invalid", "each Job output must be an object")
+        path = output.get("path")
+        if not isinstance(path, str) or not path.strip():
+            raise ReferenceError("prepared_request_invalid", "each Job output requires a non-empty string path")
+        recursive = output.get("recursive", False)
+        if not isinstance(recursive, bool):
+            raise ReferenceError("prepared_request_invalid", "Job output recursive flag must be a boolean")
+        if path.endswith(("/", "\\")) and not recursive:
+            raise ReferenceError(
+                "prepared_output_directory_hint",
+                "Job output path ends with a directory separator; set recursive=true or declare a file path",
+            )
 
 
 def register_prepared_payload(root, payload):
@@ -140,21 +162,6 @@ def register_prepared_payload(root, payload):
 @workspace_transaction("job.prepare")
 def prepare_job(root, params=None):
     payload = read_prepared_file(root, params)
-    outputs = payload["request"].get("outputs")
-    if outputs is not None and not isinstance(outputs, list):
-        raise ReferenceError("prepared_request_invalid", "Job outputs must be a list")
-    for output in outputs or []:
-        if not isinstance(output, dict):
-            continue
-        recursive = output.get("recursive", False)
-        if not isinstance(recursive, bool):
-            raise ReferenceError("prepared_request_invalid", "Job output recursive flag must be a boolean")
-        path = output.get("path")
-        if isinstance(path, str) and path.endswith(("/", "\\")) and not recursive:
-            raise ReferenceError(
-                "prepared_output_directory_hint",
-                "Job output path ends with a directory separator; set recursive=true or declare a file path",
-            )
     return register_prepared_payload(_workspace(root), payload)
 
 

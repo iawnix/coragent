@@ -97,6 +97,15 @@ def test_settle_orphan_is_idempotent_and_rejects_receipt_or_recovery(tmp_path, m
     assert first["settled"] is True and second["settled"] is True and second["idempotent"] is True
     assert second["settled_at"] == first["settled_at"] and second["request_id"] == first["request_id"]
 
+    # A different operator request_id must be rejected instead of pretending idempotent success.
+    with pytest.raises(ValueError, match="orphan_already_settled"):
+        dispatch("settle_orphan", {"workspace_root": str(tmp_path), "job_id": "job_1",
+                                    "reason": "lost owner", "request_id": "op_other"})
+    # Reusing the same request_id with a different reason must also fail.
+    with pytest.raises(ValueError, match="orphan_request_id_reused"):
+        dispatch("settle_orphan", {"workspace_root": str(tmp_path), "job_id": "job_1",
+                                    "reason": "different explanation", "request_id": "op_1"})
+
     _orphan(tmp_path, job_id="job_2")
     (tmp_path / "runs/jobs/job_2/receipt.json").write_text("{}")
     with pytest.raises(ValueError, match="orphan_receipt_present"):

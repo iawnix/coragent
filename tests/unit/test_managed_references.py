@@ -20,11 +20,14 @@ from research_agent.application.execution import JobSubmissionError, dispatch as
 from tests.unit.test_job_recovery import workspace
 
 
-def prepared(root, *, command=None, work_id="work_one"):
+def prepared(root, *, command=None, work_id="work_one", outputs=None):
     path = root / "request.json"
-    path.write_text(json.dumps({"request_id": "request_one", "work_id": work_id,
-                               "command": command or [sys.executable, "-c", "pass"],
-                               "inputs": [{"source": "input.xyz", "destination": "input.xyz"}]}))
+    body = {"request_id": "request_one", "work_id": work_id,
+            "command": command or [sys.executable, "-c", "pass"],
+            "inputs": [{"source": "input.xyz", "destination": "input.xyz"}]}
+    if outputs is not None:
+        body["outputs"] = outputs
+    path.write_text(json.dumps(body))
     return path
 
 
@@ -288,3 +291,32 @@ def test_prepared_snapshot_cannot_be_rebound_to_another_allocation(tmp_path):
     (records / f'{first}.json').write_text(json.dumps(copied))
     with pytest.raises(ReferenceError, match='reference_registry_invalid'):
         resolve_prepared_job(tmp_path, {'prepared_ref': first})
+
+
+@pytest.mark.parametrize("bad_outputs,expected_code", [
+    ("out.txt", "prepared_request_invalid"),
+    (["out.txt"], "prepared_request_invalid"),
+    ([123], "prepared_request_invalid"),
+    ([{"required": True}], "prepared_request_invalid"),
+    ([{"path": ""}], "prepared_request_invalid"),
+    ([{"path": "   "}], "prepared_request_invalid"),
+    ([{"path": 42}], "prepared_request_invalid"),
+    ([{"path": "out.txt", "recursive": "yes"}], "prepared_request_invalid"),
+    ([{"path": "results/"}], "prepared_output_directory_hint"),
+    ([{"path": "results/", "recursive": False}], "prepared_output_directory_hint"),
+])
+def test_prepare_job_validates_output_declarations_strictly(tmp_path, bad_outputs, expected_code):
+    workspace(tmp_path)
+    (tmp_path / "input.xyz").write_text("geometry")
+    path = prepared(tmp_path, outputs=bad_outputs)
+    with pytest.raises(ReferenceError, match=expected_code):
+        prepare_job(tmp_path, {"request_file": str(path)})
+
+
+def test_prepare_job_accepts_valid_recursive_directory_output(tmp_path):
+    workspace(tmp_path)
+    (tmp_path / "input.xyz").write_text("geometry")
+    path = prepared(tmp_path, outputs=[{"path": "results/", "recursive": True, "required": True}])
+    result = prepare_job(tmp_path, {"request_file": str(path)})
+    assert result["prepared_ref"] == "prepared_1"
+

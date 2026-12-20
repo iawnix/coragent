@@ -363,6 +363,27 @@ def _operator_settled_execution(root: Path, job_id: str) -> dict[str, Any] | Non
     return None
 
 
+def _settled_orphan_response(job_id: str, settled: dict[str, Any], request_id: str, reason: str) -> dict[str, Any]:
+    existing_request_id = settled.get("operator_request_id")
+    existing_reason = settled.get("operator_reason")
+    if existing_request_id != request_id:
+        raise ValueError(
+            f"orphan_already_settled: Job {job_id} was already settled by operator request {existing_request_id or 'unknown'}"
+        )
+    if existing_reason is not None and existing_reason != reason:
+        raise ValueError(
+            f"orphan_request_id_reused: request_id {request_id} was already used for {job_id} with a different reason"
+        )
+    return {
+        "job_id": job_id,
+        "state": "failed",
+        "settled": True,
+        "idempotent": True,
+        "settled_at": settled.get("settled_at"),
+        "request_id": existing_request_id,
+    }
+
+
 def settle_orphan(root: Path, params: dict[str, Any]) -> dict[str, Any]:
     """Audited operator settlement for an intent with no durable receipt.
 
@@ -377,14 +398,14 @@ def settle_orphan(root: Path, params: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("operator_reason_required: provide 1–4000 non-whitespace characters")
     if not isinstance(request_id, str) or not request_id.strip() or len(request_id) > 200:
         raise ValueError("operator_request_id_required")
+    reason_clean = reason.strip()
     request_id = request_id.strip()
     intent_path = root / _intent_path(root, job_id)
     if not intent_path.is_file() or intent_path.is_symlink():
         raise JobSelectionError("job_not_found", "unknown exact Job ID")
     settled = _operator_settled_execution(root, job_id)
     if settled is not None:
-        return {"job_id": job_id, "state": "failed", "settled": True, "idempotent": True,
-                "settled_at": settled.get("settled_at"), "request_id": settled.get("operator_request_id")}
+        return _settled_orphan_response(job_id, settled, request_id, reason_clean)
     intent = read_json(intent_path)
     receipt_path = _receipt_path(root, job_id)
     if receipt_path.exists() or receipt_path.is_symlink() or intent.get("receipt"):
@@ -398,7 +419,7 @@ def settle_orphan(root: Path, params: dict[str, Any]) -> dict[str, Any]:
             raise ValueError("orphan_remote_recovered: use job_reconcile before settling")
     return _commit_orphan_settlement(root, {
         "intent": intent,
-        "reason": reason.strip(),
+        "reason": reason_clean,
         "operator_request_id": request_id,
         "request_id": f"job.orphan_settlement:{job_id}:{request_id}",
     })
@@ -420,13 +441,12 @@ def _commit_orphan_settlement(root: Path, request: dict[str, Any]) -> dict[str, 
     except FileNotFoundError:
         current = {"schema_version": "job-execution/1", "job_id": job_id,
                    "platform": intent["platform"], "collection_state": "not_collected"}
+    op_request_id = request.get("operator_request_id") or request["request_id"]
     if current.get("error_code") == "dispatch_abandoned_by_operator":
-        return {"job_id": job_id, "state": "failed", "settled": True, "idempotent": True,
-                "settled_at": current.get("settled_at"), "request_id": current.get("operator_request_id")}
+        return _settled_orphan_response(job_id, current, op_request_id, request["reason"])
     if current.get("state") not in {None, "unknown", "submitted"}:
         raise ValueError("orphan_state_observed: reconcile the existing execution before settling")
     settled_at = now_iso()
-    op_request_id = request.get("operator_request_id") or request["request_id"]
     updated = {**current, **{key: intent.get(key) for key in ("node_id", "node_revision") if key in intent},
                "state": "failed", "error": "dispatch abandoned by operator",
                "error_code": "dispatch_abandoned_by_operator", "operator_reason": request["reason"],
