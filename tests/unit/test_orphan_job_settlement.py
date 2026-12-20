@@ -198,3 +198,61 @@ def test_launcher_job_subcommand_rewrites_argv_before_reexec(tmp_path, monkeypat
     assert sys.argv == original_argv
 
 
+def test_settle_orphan_rejects_active_dispatch_lease(tmp_path):
+    from research_agent.application.execution_staging import acquire_dispatch_lease
+
+    _orphan(tmp_path, job_id="job_1")
+    with acquire_dispatch_lease(tmp_path, "job_1"):
+        with pytest.raises(ValueError, match="orphan_dispatch_in_progress"):
+            dispatch("settle_orphan", {
+                "workspace_root": str(tmp_path), "job_id": "job_1",
+                "reason": "premature operator settle", "request_id": "op_race_1",
+            })
+
+
+def test_late_receipt_after_operator_settlement_cancels_and_records_conflict(tmp_path, monkeypatch):
+    from research_agent.application import execution_start
+    from research_agent.jobs.models import JobReceipt
+
+    workspace(tmp_path)
+    cwd = tmp_path / "runs" / "jobs" / "job_1"
+    cwd.mkdir(parents=True, exist_ok=True)
+    intent = {
+        "schema_version": "job_intent/4", "job_id": "job_1",
+        "platform": "local/main", "cwd": str(cwd), "command": ["true"],
+    }
+    spec = SimpleNamespace(job_id="job_1", command=("true",), cwd=cwd, outputs=(), metadata={})
+    cancelled = []
+
+    class RacingRuntime:
+        def job_start(self, _spec, platform=None):
+            # Simulate an out-of-band operator settlement committing before receipt returns.
+            (tmp_path / "operations/executions").mkdir(parents=True, exist_ok=True)
+            (tmp_path / "operations/executions/job_1.json").write_text(json.dumps({
+                "schema_version": "job-execution/1", "job_id": "job_1",
+                "platform": "local/main", "state": "failed",
+                "error_code": "dispatch_abandoned_by_operator",
+                "operator_request_id": "op_before_receipt",
+                "operator_reason": "settled while remote was slow",
+                "execution_conflict": None,
+            }))
+            return JobReceipt(
+                job_id="job_1", platform="local/main", submitted_at="2026-12-20T00:00:00Z",
+                command=("true",), cwd=str(cwd), metadata={},
+            )
+
+        def job_cancel(self, receipt):
+            cancelled.append(receipt.job_id)
+
+    monkeypatch.setattr("research_agent.application.execution_environment.check_binding", lambda *a, **kw: None)
+    monkeypatch.setattr(execution_start, "_admit_start", lambda *a, **kw: None)
+    monkeypatch.setattr(execution_start, "_prepare_start", lambda *a, **kw: (spec, intent, "req_race"))
+    monkeypatch.setattr(execution_start, "_start_result", lambda receipt, _intent: {"job_id": receipt.job_id, "state": "submitted"})
+
+    with pytest.raises(execution_start.JobSubmissionError, match="dispatch_conflict"):
+        execution_start._start(tmp_path, RacingRuntime(), {"request_id": "req_race"})
+
+    assert cancelled == ["job_1"]
+    ex = json.loads((tmp_path / "operations/executions/job_1.json").read_text())
+    assert ex["execution_conflict"] == "late_receipt_after_operator_settlement"
+    assert ex["late_receipt"]["job_id"] == "job_1"

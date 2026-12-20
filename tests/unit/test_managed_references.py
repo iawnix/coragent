@@ -330,4 +330,3 @@ def test_prepare_job_accepts_valid_recursive_directory_output(tmp_path):
     path = prepared(tmp_path, outputs=[{"path": "results/", "recursive": True, "required": True}])
     result = prepare_job(tmp_path, {"request_file": str(path)})
     assert result["prepared_ref"] == "prepared_1"
-

@@ -327,5 +327,3 @@ def test_executors_request_summary_excludes_guard_files_and_secrets(tmp_path: Pa
     assert summary["outputs"] == ["out_dir"]
     assert summary["resources"] == {"cpus": 2, "memory_mb": 1024}
     assert all(not p.startswith(".coragent/") for p in summary["inputs"])
-
-

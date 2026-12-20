@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { protocolError } from "../transport/host-client.mjs";
 import { create_workspace_initializer } from "./workspace.mjs";
-import { cleanRequest } from "./validation.mjs";
+import { cleanRequest, validateWorkspaceId } from "./validation.mjs";
 import { create_jsonl_subprocess_transport } from "../bridge/transport.mjs";
 
 /** Host-owned catalog uses the same implementation as Web and Monitor. */
@@ -46,6 +46,7 @@ export function createWorkspaceCatalog(workspaceRoot, { python } = {}) {
 export function createHostWorkspaces(workspaceCatalog) {
   const workspaceInitializer = create_workspace_initializer();
   async function workspace(workspaceId, { allowMissing = false, attach = false } = {}) {
+    validateWorkspaceId(workspaceId, "workspace_id");
     return (await workspaceCatalog.resolve(workspaceId, { allow_missing: allowMissing, attach })).source_root;
   }
   async function listWorkspaces() {

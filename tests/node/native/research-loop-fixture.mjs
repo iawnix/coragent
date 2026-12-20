@@ -248,4 +248,3 @@ export async function runStudy(checkpoint) {
     await rm(root, { recursive: true, force: true }); await rm(sockets, { recursive: true, force: true });
   }
 }
-

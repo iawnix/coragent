@@ -467,11 +467,18 @@ test("Host monitor subscriptions emit per-workspace monitor/change hints without
   const subscribed = await client.request("monitor/subscribe", { workspace_ids: [TARGET.workspace_id] });
   assert.deepEqual(subscribed.subscribed_workspace_ids, [TARGET.workspace_id]);
   assert.equal(subscribed.schema_version, "coragent-monitor-subscription/1");
-  assert.equal(typeof subscribed.cursor.sequence, "number");
+  assert.equal(subscribed.epoch, hello.epoch);
+  assert.equal(subscribed.cursor, undefined);
+  assert.equal(subscribed.workspace_cursors.epoch, hello.epoch);
   assert.equal(subscribed.workspace_cursors.workspaces[TARGET.workspace_id], 0);
   await assert.rejects(client.request("monitor/subscribe", { workspace_ids: [] }), { code: "invalid_params" });
   await assert.rejects(client.request("monitor/subscribe", { workspace_id: TARGET.workspace_id }), { code: "invalid_params" });
   await assert.rejects(client.request("monitor/subscribe", { workspace_ids: ["../escape"] }), { code: "invalid_identifier" });
+  await assert.rejects(client.request("monitor/subscribe", { workspace_ids: ["a:b"] }), { code: "invalid_identifier" });
+  await assert.rejects(client.request("monitor/overview-batch", { workspace_ids: ["a:b"] }), { code: "invalid_identifier" });
+  await assert.rejects(client.request("monitor/job/settle-orphan", {
+    workspace_id: "a:b", job_id: "job_1", request_id: "req-1", reason: "invalid ws",
+  }), { code: "invalid_identifier" });
 
   // Calling monitor/overview-batch must not re-enable legacy monitor/event duplication.
   await client.request("monitor/overview-batch", { workspace_ids: [TARGET.workspace_id] });
@@ -546,4 +553,25 @@ test("Monitor forwards queries without input admission and propagates authoritat
   await assert.rejects(client.request("monitor/overview-batch", { states: ["unknown"] }), { code: "invalid_params" });
   await assert.rejects(client.request("monitor/overview-batch", { include_usage: "yes" }), { code: "invalid_params" });
   await assert.rejects(client.request("monitor/overview-batch", { limit: 0 }), { code: "invalid_params" });
+});
+
+test("messagePageStartId and lazy iterable pagination avoid scanning beyond page limit", async () => {
+  const { messagePage, messagePageStartId } = await import("../../../apps/agent/runtime/message-page.mjs");
+  const scope = JSON.stringify(["ws-a", "sess-1"]);
+  assert.equal(messagePageStartId({ after_entry: 50, limit: 2 }, scope), 51);
+  let yielded = 0;
+  function* lazyEntries(minId) {
+    for (let id = minId; id <= 500; id++) {
+      yielded += 1;
+      yield { id, model: [{ role: "assistant", content: `msg-${id}` }] };
+    }
+  }
+  const page1 = messagePage(lazyEntries(51), { after_entry: 50, limit: 2 }, scope);
+  assert.equal(page1.messages.length, 2);
+  assert.equal(page1.messages[0].entry_id, 51);
+  assert.equal(page1.messages[1].entry_id, 52);
+  assert.ok(page1.next_cursor);
+  // Only entries 51, 52, and lookahead 53 are read — never all 500.
+  assert.equal(yielded, 3);
+  assert.equal(messagePageStartId({ after_entry: 50, limit: 2, cursor: page1.next_cursor }, scope), 53);
 });

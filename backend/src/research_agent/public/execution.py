@@ -201,5 +201,3 @@ def verify_nodes(
         report['nodes'][node] = row
     _write_private(directory / 'report.json', (json.dumps(report, indent=2) + '\n').encode('utf-8'))
     return report
-
-

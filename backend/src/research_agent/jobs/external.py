@@ -10,6 +10,7 @@ import shlex
 import subprocess
 import tempfile
 
+from research_agent.foundation.io import file_sha256
 from .config_contract import SITE_SUBMISSION_FIELDS, SUBMISSION_FIELDS, validate_submission
 from .models import JobReceipt, JobState, JobStatus, TERMINAL_JOB_STATES
 from .process_environment import validate_environment
@@ -158,9 +159,19 @@ class ExternalJobPlatform(StagedJobPlatform):
                     "transport": self.transport.name, "driver": "external", "target_name": self.name,
                     "scope": self.scope, "cluster_name": self.cluster_name,
                     "target_config_digest": self.target_config_digest}
-        self._write(spec.cwd / "spec.json", {"command": list(spec.command), "cwd": str(spec.cwd),
+        cwd_resolved = spec.cwd.resolve()
+        staged_input_rels = [
+            str(item.resolve().relative_to(cwd_resolved))
+            if item.resolve().is_relative_to(cwd_resolved)
+            else item.name
+            for item in spec.inputs
+        ]
+        spec_path = spec.cwd / "spec.json"
+        self._write(spec_path, {"job_id": spec.job_id, "command": list(spec.command), "cwd": str(spec.cwd),
+                    "inputs": staged_input_rels,
                     "outputs": [output.__dict__ for output in spec.outputs], "metadata": metadata,
                     "workspace_id": spec.workspace_id, "remote_dir": directory})
+        metadata = {**metadata, "spec_sha256": file_sha256(spec_path)}
         if not self.shared:
             self.stage_inputs(spec, directory)
         with tempfile.NamedTemporaryFile("w", dir=spec.cwd, delete=False) as stream:

@@ -7,12 +7,25 @@ import { Value } from "../../runtime/typebox.mjs";
 const MONITOR_ID = /^monitor_[1-9][0-9]*$/u;
 const MONITOR_EVENT_ID = /^event_[1-9][0-9]*$/u;
 
+const MAX_MONITOR_FILES = 50_000;
+
 export function createJobEvents({ listWorkspaces, clients, epoch, onMonitorChange = () => {} }) {
   const monitorFiles = new Map();
   let monitorSequence = 0, polling = false, closed = false;
+  function rememberMonitorFile(path, marker) {
+    if (monitorFiles.has(path)) monitorFiles.delete(path);
+    monitorFiles.set(path, marker);
+    while (monitorFiles.size > MAX_MONITOR_FILES) {
+      const oldest = monitorFiles.keys().next().value;
+      monitorFiles.delete(oldest);
+    }
+  }
   async function scanMonitorFiles({ notify = true } = {}) {
     if (polling || closed) return;
     polling = true;
+    const seenPaths = new Set();
+    const skippedPrefixes = [];
+    let scanCompleted = false;
     try {
       for (const project of await listWorkspaces()) {
         const identity = await monitorWorkspaceIdentity(project);
@@ -21,7 +34,10 @@ export function createJobEvents({ listWorkspaces, clients, epoch, onMonitorChang
         if (!await isPhysicalDirectory(root)) continue;
         let registrations;
         try { registrations = await readdir(root, { withFileTypes: true }); } catch (error) {
-          if (error?.code !== "ENOENT") process.stderr.write(`CoRAgent Host: failed to list monitors in ${root}: ${error?.message || error}\n`);
+          if (error?.code !== "ENOENT") {
+            skippedPrefixes.push(`${root}/`);
+            process.stderr.write(`CoRAgent Host: failed to list monitors in ${root}: ${error?.message || error}\n`);
+          }
           continue;
         }
         for (const registration of registrations) {
@@ -32,7 +48,10 @@ export function createJobEvents({ listWorkspaces, clients, epoch, onMonitorChang
           if (!await isPhysicalFile(registrationPath)) continue;
           let binding;
           try { binding = JSON.parse(await readFile(registrationPath, "utf8")); } catch (error) {
-            if (error?.code !== "ENOENT") process.stderr.write(`CoRAgent Host: skipping unreadable monitor binding ${registrationPath}: ${error?.message || error}\n`);
+            if (error?.code !== "ENOENT") {
+              skippedPrefixes.push(`${registrationRoot}/`);
+              process.stderr.write(`CoRAgent Host: skipping unreadable monitor binding ${registrationPath}: ${error?.message || error}\n`);
+            }
             continue;
           }
           if (!validMonitorBinding(binding, registration.name, identity)) continue;
@@ -40,7 +59,10 @@ export function createJobEvents({ listWorkspaces, clients, epoch, onMonitorChang
           if (!await isPhysicalDirectory(eventsRoot)) continue;
           let entries;
           try { entries = await readdir(eventsRoot, { withFileTypes: true }); } catch (error) {
-            if (error?.code !== "ENOENT") process.stderr.write(`CoRAgent Host: failed to list monitor events in ${eventsRoot}: ${error?.message || error}\n`);
+            if (error?.code !== "ENOENT") {
+              skippedPrefixes.push(`${eventsRoot}/`);
+              process.stderr.write(`CoRAgent Host: failed to list monitor events in ${eventsRoot}: ${error?.message || error}\n`);
+            }
             continue;
           }
           for (const entry of entries) {
@@ -50,10 +72,14 @@ export function createJobEvents({ listWorkspaces, clients, epoch, onMonitorChang
             const path = join(eventsRoot, entry.name);
             const info = await physicalFileInfo(path);
             if (!info) continue;
+            seenPaths.add(path);
             const bindingMarker = [identity.route, identity.canonical, binding.job_id,
               binding.job_digest, binding.node_id, binding.node_revision, binding.user_task_id, binding.session_id, binding.wake_policy, binding.notify_policy].map((value) => JSON.stringify(value)).join(":");
             const marker = `${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}:${bindingMarker}`;
-            if (monitorFiles.get(path) === marker) continue;
+            if (monitorFiles.get(path) === marker) {
+              rememberMonitorFile(path, marker);
+              continue;
+            }
             let event;
             try { event = JSON.parse(await readFile(path, "utf8")); } catch (error) {
               if (error?.code !== "ENOENT") process.stderr.write(`CoRAgent Host: skipping unreadable monitor event ${path}: ${error?.message || error}\n`);
@@ -65,7 +91,7 @@ export function createJobEvents({ listWorkspaces, clients, epoch, onMonitorChang
             if (!validMonitorEvent(event, eventId, registration.name, identity, binding)) {
               continue;
             }
-            monitorFiles.set(path, marker);
+            rememberMonitorFile(path, marker);
             if (!notify) continue;
             const params = { workspace_id: project.workspace_id, epoch, sequence: ++monitorSequence, event };
             for (const client of clients) if (client.monitorWorkspaces.has(project.workspace_id)) {
@@ -83,7 +109,17 @@ export function createJobEvents({ listWorkspaces, clients, epoch, onMonitorChang
           }
         }
       }
-    } finally { polling = false; }
+      scanCompleted = true;
+    } finally {
+      if (scanCompleted) {
+        for (const cachedPath of monitorFiles.keys()) {
+          if (seenPaths.has(cachedPath)) continue;
+          if (skippedPrefixes.some(prefix => cachedPath.startsWith(prefix))) continue;
+          monitorFiles.delete(cachedPath);
+        }
+      }
+      polling = false;
+    }
   }
 
   async function pollMonitors() {

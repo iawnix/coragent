@@ -123,17 +123,23 @@ facts from the read model.
 ## Fleet listing and usage
 
 `monitor/overview-batch` accepts optional `workspace_ids`, task `states`,
-`include_usage`, `limit` and an opaque cursor. Results use stable
-`workspace_id/session_id` ordering and never open a Worker for a read. Usage is
-projected from the durable `pi.usage` document; `coragent agent list` exposes the
-same batch surface for scripts and dashboards.
+`include_usage`, `limit` and an opaque cursor. Every `workspace_id` is validated
+against the canonical workspace identifier grammar; valid but unknown IDs in a
+batch filter produce an empty match set, whereas single-workspace RPCs return
+`workspace_not_found`. Results use stable `workspace_id/session_id` ordering and
+never open a Worker for a read. Usage is projected from the durable `pi.usage`
+document; `coragent agent list` exposes the same batch surface for scripts and
+dashboards.
 
 ## Lightweight subscriptions and verification
 
 Host clients may use `monitor/subscribe` for compact `monitor/change` hints.
-Each hint carries a per-workspace monotonic cursor and identity fields so a
-client can detect gaps and refresh the authoritative overview. Subscription
-state is connection scoped and does not keep a Worker alive.
+`monitor/subscribe` returns `epoch` and per-workspace `workspace_cursors`
+(`{ epoch, workspaces: { [workspace_id]: sequence } }`), and each
+`monitor/change` hint carries that workspace's monotonic `{ epoch, sequence }`
+cursor and identity fields so a client can detect per-workspace gaps and refresh
+the authoritative overview. Subscription state is connection scoped and does not
+keep a Worker alive.
 
 The native recovery fixture records cold-read, warm-read, idle-poll, startup
 latency, Worker count and process-tree RSS measurements under the test runner's

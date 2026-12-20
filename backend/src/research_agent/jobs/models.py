@@ -44,6 +44,32 @@ ACTIVE_JOB_STATES: frozenset[JobState] = frozenset({
 
 
 _JOB_OUTPUT_FIELDS: frozenset[str] = frozenset({"path", "required", "media_type", "min_bytes", "recursive"})
+RESERVED_JOB_PATHS: frozenset[str] = frozenset({
+    "spec.json",
+    "receipt.json",
+    "status.json",
+    "input_manifest.json",
+    "supervisor.json",
+    "remote.json",
+    "cancel.request",
+    ".coragent",
+    ".scratch",
+    "logs",
+})
+
+
+def check_output_input_overlap(input_rel_paths: tuple[str | Path, ...] | list[str | Path], outputs: tuple["JobOutput", ...] | list["JobOutput"]) -> None:
+    """Reject any output that equals, encloses, or falls inside a staged input path."""
+    inputs = [Path(item) for item in input_rel_paths if str(item) not in {"", "."}]
+    if not inputs:
+        return
+    for output in outputs:
+        out_path = Path(output.path)
+        for inp_path in inputs:
+            if out_path == inp_path or out_path.is_relative_to(inp_path) or inp_path.is_relative_to(out_path):
+                raise ValueError(
+                    f"job_output_overlaps_input: output {output.path!r} overlaps staged input {inp_path.as_posix()!r}"
+                )
 
 
 @dataclass(frozen=True)
@@ -119,6 +145,18 @@ class JobSpec:
         for output in self.outputs:
             if not isinstance(output, JobOutput):
                 raise ValueError("each JobSpec output must be a JobOutput")
+        if self.inputs and self.outputs:
+            cwd_resolved = self.cwd.resolve()
+            rel_inputs: list[Path] = []
+            for item in self.inputs:
+                resolved = item.resolve()
+                if resolved.is_relative_to(cwd_resolved):
+                    rel = resolved.relative_to(cwd_resolved)
+                    if rel != Path("."):
+                        rel_inputs.append(rel)
+                else:
+                    rel_inputs.append(Path(item.name))
+            check_output_input_overlap(rel_inputs, self.outputs)
 
 
 @dataclass(frozen=True)

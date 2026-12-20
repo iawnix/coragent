@@ -123,22 +123,23 @@ def read_prepared_file(root, params=None):
         item.update(source=str(source), sha256=digest)
         pinned.append(item)
     request["inputs"] = pinned
-    _validate_prepared_outputs(request.get("outputs"))
+    _validate_prepared_outputs(request.get("outputs"), pinned)
     payload = {"source_path": str(path.relative_to(root)), "source_sha256": hashlib.sha256(encoded).hexdigest(),
                "request_sha256": _digest(request), "request": request}
     return payload
 
 
-def _validate_prepared_outputs(outputs):
+def _validate_prepared_outputs(outputs, inputs=None):
     if outputs is None:
         return
     if not isinstance(outputs, list):
         raise ReferenceError("prepared_request_invalid", "Job outputs must be a list")
-    from research_agent.jobs.models import JobOutput
+    from research_agent.jobs.models import JobOutput, RESERVED_JOB_PATHS, check_output_input_overlap
 
+    parsed_outputs = []
     for output in outputs:
         try:
-            JobOutput.from_dict(output)
+            parsed = JobOutput.from_dict(output)
         except ValueError as exc:
             message = str(exc)
             if message.startswith("output_directory_hint:"):
@@ -147,6 +148,22 @@ def _validate_prepared_outputs(outputs):
                     message.removeprefix("output_directory_hint:").strip(),
                 ) from exc
             raise ReferenceError("prepared_request_invalid", message) from exc
+        if Path(parsed.path).parts[0] in RESERVED_JOB_PATHS:
+            raise ReferenceError(
+                "prepared_request_invalid",
+                f"Job output path overlaps reserved Job control paths: {parsed.path!r}",
+            )
+        parsed_outputs.append(parsed)
+    if inputs and parsed_outputs:
+        input_rels = [
+            item.get("destination") or Path(item["source"]).name
+            for item in inputs
+            if isinstance(item, dict) and isinstance(item.get("source"), str)
+        ]
+        try:
+            check_output_input_overlap(input_rels, parsed_outputs)
+        except ValueError as exc:
+            raise ReferenceError("prepared_request_invalid", str(exc)) from exc
 
 
 def register_prepared_payload(root, payload):

@@ -358,7 +358,7 @@ def _operator_settled_execution(root: Path, job_id: str) -> dict[str, Any] | Non
     if not execution_path.is_file() or execution_path.is_symlink():
         return None
     current = read_json(execution_path)
-    if current.get("error_code") == "dispatch_abandoned_by_operator":
+    if current.get("error_code") == "dispatch_abandoned_by_operator" and current.get("execution_conflict") is None:
         return current
     return None
 
@@ -406,23 +406,33 @@ def settle_orphan(root: Path, params: dict[str, Any]) -> dict[str, Any]:
     settled = _operator_settled_execution(root, job_id)
     if settled is not None:
         return _settled_orphan_response(job_id, settled, request_id, reason_clean)
-    intent = read_json(intent_path)
-    receipt_path = _receipt_path(root, job_id)
-    if receipt_path.exists() or receipt_path.is_symlink() or intent.get("receipt"):
-        raise ValueError("orphan_receipt_present: use job_reconcile or job_status")
-    runtime = _recorded_job_manager(root, job_id)
-    platform = runtime.platforms[intent["platform"]]
-    recovery = getattr(platform, "recover_receipt", None)
-    if recovery and (Path(intent["cwd"]) / "spec.json").is_file():
-        recovered = recovery(job_id, Path(intent["cwd"]))
-        if recovered is not None:
-            raise ValueError("orphan_remote_recovered: use job_reconcile before settling")
-    return _commit_orphan_settlement(root, {
-        "intent": intent,
-        "reason": reason_clean,
-        "operator_request_id": request_id,
-        "request_id": f"job.orphan_settlement:{job_id}:{request_id}",
-    })
+    from .execution_staging import acquire_dispatch_lease
+
+    with acquire_dispatch_lease(
+        root,
+        job_id,
+        message=f"orphan_dispatch_in_progress: dispatch or settlement is currently active for {job_id}",
+    ):
+        settled = _operator_settled_execution(root, job_id)
+        if settled is not None:
+            return _settled_orphan_response(job_id, settled, request_id, reason_clean)
+        intent = read_json(intent_path)
+        receipt_path = _receipt_path(root, job_id)
+        if receipt_path.exists() or receipt_path.is_symlink() or intent.get("receipt"):
+            raise ValueError("orphan_receipt_present: use job_reconcile or job_status")
+        runtime = _recorded_job_manager(root, job_id)
+        platform = runtime.platforms[intent["platform"]]
+        recovery = getattr(platform, "recover_receipt", None)
+        if recovery and (Path(intent["cwd"]) / "spec.json").is_file():
+            recovered = recovery(job_id, Path(intent["cwd"]))
+            if recovered is not None:
+                raise ValueError("orphan_remote_recovered: use job_reconcile before settling")
+        return _commit_orphan_settlement(root, {
+            "intent": intent,
+            "reason": reason_clean,
+            "operator_request_id": request_id,
+            "request_id": f"job.orphan_settlement:{job_id}:{request_id}",
+        })
 
 
 @workspace_transaction("job.orphan_settlement")
@@ -443,6 +453,8 @@ def _commit_orphan_settlement(root: Path, request: dict[str, Any]) -> dict[str, 
                    "platform": intent["platform"], "collection_state": "not_collected"}
     op_request_id = request.get("operator_request_id") or request["request_id"]
     if current.get("error_code") == "dispatch_abandoned_by_operator":
+        if current.get("execution_conflict") is not None:
+            raise ValueError("orphan_state_observed: execution conflict requires reconciliation")
         return _settled_orphan_response(job_id, current, op_request_id, request["reason"])
     if current.get("state") not in {None, "unknown", "submitted"}:
         raise ValueError("orphan_state_observed: reconcile the existing execution before settling")

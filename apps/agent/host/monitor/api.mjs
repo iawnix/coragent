@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { FLEET_TASK_STATES, MONITOR_MUTATIONS } from "../../contracts/monitor.mjs";
 import { protocolError } from "../../transport/host-client.mjs";
-import { validateId } from "../validation.mjs";
+import { validateId, validateWorkspaceId } from "../validation.mjs";
 
 /** Queries project durable state without waking a Worker; mutations and their
  * receipts remain owned by the SessionWorker. */
@@ -11,7 +11,7 @@ export function createHostMonitor({ sessionBackend, workspace, workspaceCatalog,
     if (method === "monitor/job/settle-orphan") {
       const allowed = new Set(["workspace_id", "job_id", "request_id", "reason"]);
       if (Object.keys(params).some(key => !allowed.has(key))) throw protocolError("invalid_params", "Unsupported Operator parameter");
-      validateId(params.workspace_id, "workspace_id");
+      validateWorkspaceId(params.workspace_id, "workspace_id");
       if (typeof params.job_id !== "string" || !/^job_[1-9][0-9]*$/u.test(params.job_id)) {
         throw protocolError("invalid_identifier", "job_id must match job_<n>");
       }
@@ -35,7 +35,7 @@ export function createHostMonitor({ sessionBackend, workspace, workspaceCatalog,
         if (!Array.isArray(params.workspace_ids)) {
           throw protocolError("invalid_params", "workspace_ids must be an array");
         }
-        for (const id of params.workspace_ids) validateId(id, "workspace_id");
+        for (const id of params.workspace_ids) validateWorkspaceId(id, "workspace_id");
       }
       if (params.states !== undefined) {
         if (!Array.isArray(params.states) || params.states.length === 0 || params.states.some(state => !FLEET_TASK_STATES.includes(state))) {

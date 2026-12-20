@@ -5,7 +5,7 @@ import { createJobEvents } from "./jobs/events.mjs";
 import { createHostSessions } from "./sessions.mjs";
 import { createRequestStore } from "./requests.mjs";
 import { MONITOR_METHODS, MONITOR_MUTATIONS, MONITOR_OPERATOR_METHODS, MONITOR_SUBSCRIPTION_METHODS } from "../contracts/monitor.mjs";
-import { validateId } from "./validation.mjs";
+import { validateWorkspaceId } from "./validation.mjs";
 import { createHostMonitor } from "./monitor/api.mjs";
 import { createServer, createConnection } from "node:net";
 import { chmod, lstat, mkdir, realpath, unlink } from "node:fs/promises";
@@ -59,7 +59,6 @@ export async function startCoRAgentHost(options) {
     }
   }
   let closed = false;
-  let monitorSequence = 0;
   const workspaceSequences = new Map();
   const MAX_MONITOR_SUBSCRIPTIONS_PER_CLIENT = 256;
   const MAX_MONITOR_SUBSCRIPTION_BATCH = 100;
@@ -68,7 +67,6 @@ export async function startCoRAgentHost(options) {
     if (closed || !workspaceId) return;
     const sequence = (workspaceSequences.get(workspaceId) ?? 0) + 1;
     workspaceSequences.set(workspaceId, sequence);
-    monitorSequence += 1;
     const change = {
       workspace_id: workspaceId,
       cursor: { epoch, sequence },
@@ -122,7 +120,7 @@ export async function startCoRAgentHost(options) {
       if (!Array.isArray(params.workspace_ids) || params.workspace_ids.length === 0 || params.workspace_ids.length > MAX_MONITOR_SUBSCRIPTION_BATCH) {
         throw protocolError("invalid_params", `workspace_ids must be an array of 1-${MAX_MONITOR_SUBSCRIPTION_BATCH} workspace IDs`);
       }
-      for (const workspaceId of params.workspace_ids) validateId(workspaceId, "workspace_id");
+      for (const workspaceId of params.workspace_ids) validateWorkspaceId(workspaceId, "workspace_id");
       if (method === "monitor/subscribe") {
         const unique = [...new Set(params.workspace_ids)];
         let additions = 0;
@@ -146,8 +144,8 @@ export async function startCoRAgentHost(options) {
       const workspaceCursors = Object.fromEntries(subscribed.map(id => [id, workspaceSequences.get(id) ?? 0]));
       return {
         schema_version: "coragent-monitor-subscription/1",
+        epoch,
         subscribed_workspace_ids: subscribed,
-        cursor: { epoch, sequence: monitorSequence },
         workspace_cursors: { epoch, workspaces: workspaceCursors },
       };
     }

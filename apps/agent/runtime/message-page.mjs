@@ -16,17 +16,29 @@ const textOf = entry => (entry.model || []).filter(message => message.role === "
   return (message.content || []).filter(block => block.type === "text" && typeof block.text === "string").map(block => block.text).join("\n");
 }).filter(Boolean).join("\n");
 
+function parseResumeCursor(cursor, afterEntry, scope) {
+  if (cursor === undefined) return undefined;
+  let resume;
+  try { resume = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")); } catch { throw invalid("Invalid message cursor"); }
+  if (!resume || resume.scope !== scope || !Number.isSafeInteger(resume.entry) || resume.entry <= afterEntry
+    || !Number.isSafeInteger(resume.previous) || resume.previous < 0 || resume.previous >= resume.entry
+    || !Number.isSafeInteger(resume.offset) || resume.offset < 0 || typeof resume.digest !== "string") {
+    throw invalid("Message cursor belongs to another page or session");
+  }
+  return resume;
+}
+
+export function messagePageStartId(args = {}, scope = "") {
+  const { after_entry, cursor } = validateMessagePage(args);
+  const resume = parseResumeCursor(cursor, after_entry, scope);
+  return resume ? resume.entry : after_entry + 1;
+}
+
 /** Bound output before Worker IPC and Host framing. Large messages are chunked
  * with a content-bound cursor; no silent truncation or full-view transfer. */
 export function messagePage(entries, args = {}, scope = "", maxBytes = 512 * 1024) {
   const { after_entry, limit, cursor } = validateMessagePage(args);
-  let resume;
-  if (cursor !== undefined) {
-    try { resume = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")); } catch { throw invalid("Invalid message cursor"); }
-    if (!resume || resume.scope !== scope || !Number.isSafeInteger(resume.entry) || resume.entry <= after_entry
-      || !Number.isSafeInteger(resume.previous) || resume.previous < 0 || resume.previous >= resume.entry
-      || !Number.isSafeInteger(resume.offset) || resume.offset < 0 || typeof resume.digest !== "string") throw invalid("Message cursor belongs to another page or session");
-  }
+  const resume = parseResumeCursor(cursor, after_entry, scope);
   const messages = [];
   let remaining = maxBytes - 1024, nextCursor = null, lastEntry = Math.max(after_entry, resume?.previous ?? 0);
   let foundResume = !resume;

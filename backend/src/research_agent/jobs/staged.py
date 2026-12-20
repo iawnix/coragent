@@ -17,7 +17,17 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .models import ACTIVE_JOB_STATES, JobReceipt, JobSpec, JobState, JobStatus, TERMINAL_JOB_STATES
+from .models import (
+    ACTIVE_JOB_STATES,
+    JobOutput,
+    JobReceipt,
+    JobSpec,
+    JobState,
+    JobStatus,
+    RESERVED_JOB_PATHS,
+    TERMINAL_JOB_STATES,
+    check_output_input_overlap,
+)
 from .log_reader import DEFAULT_JOB_LOGS_LIMIT, MAX_JOB_LOGS_LIMIT, empty_log_chunk, read_log_chunk, remote_script_source
 from .platform import ExecutionPlatform
 from .config_contract import execution_timeout
@@ -304,11 +314,16 @@ class StagedJobPlatform(ExecutionPlatform):
             root = root.resolve()
         remote_dir = str(receipt.metadata["remote_dir"])
         spec_path = root / "spec.json"
-        if not spec_path.is_file():
+        if not spec_path.is_file() or spec_path.is_symlink():
             raise ValueError(f"job {receipt.job_id} is missing spec.json; cannot verify declared outputs")
+        expected_spec_sha = receipt.metadata.get("spec_sha256")
+        if expected_spec_sha is not None and file_sha256(spec_path) != expected_spec_sha:
+            raise ValueError(f"spec_integrity_mismatch: spec.json for {receipt.job_id} was modified after submission")
         spec_doc = json.loads(spec_path.read_text(encoding="utf-8"))
         if not isinstance(spec_doc, dict) or not isinstance(spec_doc.get("outputs"), list):
             raise ValueError(f"job {receipt.job_id} has invalid spec.json; cannot verify declared outputs")
+        if spec_doc.get("job_id") is not None and spec_doc.get("job_id") != receipt.job_id:
+            raise ValueError(f"spec_integrity_mismatch: spec.json job_id does not match {receipt.job_id}")
         declared = spec_doc["outputs"]
         # Pull only the declared result surface and bounded diagnostics. The
         # remote work directory may contain large scratch files or untrusted
@@ -317,19 +332,30 @@ class StagedJobPlatform(ExecutionPlatform):
             "logs/stdout.log", "logs/stderr.log",
             "logs/scheduler.stdout", "logs/scheduler.stderr", "scheduler.json",
         )
+        parsed_outputs: list[JobOutput] = []
         validated_outputs: list[tuple[str, Path, bool]] = []
         for output in declared:
-            relative = output.get("path") if isinstance(output, dict) else None
-            if not isinstance(relative, str):
-                continue
-            output_path = Path(relative)
-            if (output_path.is_absolute() or '..' in output_path.parts or output_path == Path('.') or
-                    output_path.parts[0] in {'spec.json', 'receipt.json', 'status.json', 'input_manifest.json',
-                                            'supervisor.json', 'remote.json', 'cancel.request', '.coragent', '.scratch'}):
+            parsed = JobOutput.from_dict(output)
+            output_path = Path(parsed.path)
+            if output_path.parts[0] in RESERVED_JOB_PATHS:
                 raise ValueError("output path overlaps Job control files or escapes job cwd")
             if not (root / output_path).resolve().is_relative_to(root.resolve()):
                 raise ValueError("output destination escapes job cwd")
-            validated_outputs.append((relative, output_path, bool(output.get("recursive", False))))
+            parsed_outputs.append(parsed)
+            validated_outputs.append((parsed.path, output_path, parsed.recursive))
+        # Defensive input-overlap check before pulling, syncing, or deleting any path.
+        staged_inputs: list[str] = []
+        manifest_path = root / "input_manifest.json"
+        if manifest_path.is_symlink():
+            raise ValueError("input_manifest.json must not be a symlink")
+        if manifest_path.is_file():
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            if isinstance(manifest, dict):
+                staged_inputs.extend(str(key) for key in manifest.keys())
+        if isinstance(spec_doc.get("inputs"), list):
+            staged_inputs.extend(str(item) for item in spec_doc["inputs"] if isinstance(item, str))
+        check_output_input_overlap(staged_inputs, parsed_outputs)
+        normalized_declared = [item.__dict__ for item in parsed_outputs]
         if self.shared:
             for relative in diagnostic_paths:
                 if not (root / relative).resolve().is_relative_to(root.resolve()):
@@ -337,7 +363,7 @@ class StagedJobPlatform(ExecutionPlatform):
                 self.shared.check_path(root, root / relative)
             for _declared_path, output_path, recursive in validated_outputs:
                 self.shared.check_path(root, root / output_path, recursive=recursive)
-            outputs, validation = collect_outputs(root, declared)
+            outputs, validation = collect_outputs(root, normalized_declared)
         else:
             staging_dir = Path(tempfile.mkdtemp(prefix=".collect-staging-", dir=root))
             try:
@@ -380,7 +406,7 @@ class StagedJobPlatform(ExecutionPlatform):
                 # Evaluate declared outputs strictly against what was actually
                 # pulled from the execution host, never against pre-existing
                 # controller inputs or stale files from earlier collections.
-                outputs, validation = collect_outputs(staging_dir, declared)
+                outputs, validation = collect_outputs(staging_dir, normalized_declared)
                 for rel_path in pulled_logs:
                     self._sync_pulled_file(root, staging_dir / rel_path, rel_path)
                 for output_path, recursive, pulled, _diagnostic in pulled_outputs:

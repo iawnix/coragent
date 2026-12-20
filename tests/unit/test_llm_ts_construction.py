@@ -525,5 +525,3 @@ if __name__ == "__main__":
     })
     found = execute("research_search", ws, {"query": "Counterfactual reflection"})
     assert found["records"] and found["total"] >= 1, found
-
-

@@ -141,3 +141,57 @@ def test_trailing_slash_recursive_error_is_not_duplicated(tmp_path, monkeypatch)
     assert result["output_validation"]["errors"][0]["path"] == "results/"
     assert result["output_validation"]["errors"][0]["error"] == "permission"
 
+
+def test_spec_and_collect_reject_input_output_overlap_and_tampered_spec(tmp_path):
+    from research_agent.foundation.io import file_sha256
+
+    (tmp_path / "data.txt").write_text("original input")
+    (tmp_path / "inputs_dir").mkdir()
+    (tmp_path / "inputs_dir" / "a.xyz").write_text("H 0 0 0\n")
+
+    with pytest.raises(ValueError, match="job_output_overlaps_input"):
+        _spec(tmp_path, {
+            "job_id": "job_1",
+            "command": ["true"],
+            "inputs": [{"source": "data.txt", "destination": "data.txt"}],
+            "outputs": [{"path": "data.txt", "required": True}],
+        })
+
+    with pytest.raises(ValueError, match="job_output_overlaps_input"):
+        _spec(tmp_path, {
+            "job_id": "job_2",
+            "command": ["true"],
+            "inputs": [{"source": "inputs_dir", "destination": "inputs_dir"}],
+            "outputs": [{"path": "inputs_dir", "required": True, "recursive": True}],
+        })
+
+    with pytest.raises(ValueError, match="reserved Job control paths"):
+        _spec(tmp_path, {
+            "job_id": "job_3",
+            "command": ["true"],
+            "outputs": [{"path": "logs/stdout.log", "required": True}],
+        })
+
+    # Defensive check inside staged collect: overlapping input_manifest.json must fail before sync/delete.
+    platform, receipt, controller, remote = _fixture(tmp_path, {"path": "data.txt", "required": True})
+    (controller / "data.txt").write_text("precious input")
+    (controller / "input_manifest.json").write_text(json.dumps({"data.txt": file_sha256(controller / "data.txt")}))
+    (remote / "data.txt").write_text("overwritten output")
+    with pytest.raises(ValueError, match="job_output_overlaps_input"):
+        platform.collect(receipt)
+    assert (controller / "data.txt").read_text() == "precious input"
+
+    # Defensive check inside staged collect: tampered spec.json (logs control path, invalid output, sha mismatch).
+    platform2, receipt2, controller2, _remote2 = _fixture(tmp_path / "tamper", {"path": "out.txt", "required": True})
+    receipt2.metadata["spec_sha256"] = file_sha256(controller2 / "spec.json")
+    (controller2 / "spec.json").write_text(json.dumps({"outputs": [{"path": "logs/stdout.log", "required": True}]}))
+    with pytest.raises(ValueError, match="spec_integrity_mismatch"):
+        platform2.collect(receipt2)
+
+    del receipt2.metadata["spec_sha256"]
+    with pytest.raises(ValueError, match="control files"):
+        platform2.collect(receipt2)
+
+    (controller2 / "spec.json").write_text(json.dumps({"outputs": ["not-an-object"]}))
+    with pytest.raises(ValueError, match="must be an object"):
+        platform2.collect(receipt2)

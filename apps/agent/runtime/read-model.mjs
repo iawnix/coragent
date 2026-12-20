@@ -3,7 +3,7 @@ import { lstat } from "node:fs/promises";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { loadPi } from "./source.mjs";
-import { messagePage } from "./message-page.mjs";
+import { messagePage, messagePageStartId } from "./message-page.mjs";
 import { createMonitorQueries, decodeRunCursor } from "../tasks/monitor-queries.mjs";
 import { taskRecord, jobFinished } from "../tasks/record.mjs";
 import { projectExecutionPlan, projectExecutionUsage } from "../tasks/execution-plan.mjs";
@@ -159,7 +159,20 @@ export function createSessionReadModel({ sourceRoot, queryWorkspace, jobMonitors
         const rows = db.prepare("SELECT record FROM entries WHERE conversation_id = ? AND head IS NULL AND id >= ? ORDER BY id").all(id, head?.head ?? 0).map(parse);
         return head ? [head, ...rows] : rows;
       };
-      return select({ conversation, doc, submission, entries, seq,
+      const entriesFrom = function* (minId = 0, batchSize = 64) {
+        const head = parse(db.prepare("SELECT record FROM entries WHERE conversation_id = ? AND head IS NOT NULL ORDER BY id DESC LIMIT 1").get(id));
+        if (head && head.id >= minId) yield head;
+        const stmt = db.prepare("SELECT id, record FROM entries WHERE conversation_id = ? AND head IS NULL AND id >= ? ORDER BY id LIMIT ?");
+        let nextId = Math.max(head?.head ?? 0, minId);
+        while (true) {
+          const batch = stmt.all(id, nextId, batchSize);
+          if (!batch.length) break;
+          for (const row of batch) yield parse(row);
+          if (batch.length < batchSize) break;
+          nextId = batch[batch.length - 1].id + 1;
+        }
+      };
+      return select({ conversation, doc, submission, entries, entriesFrom, seq,
         activity: () => sessionActivityAt(summary.createdAt, { transcript: db.prepare(`
           SELECT json_extract(message.value, '$.timestamp') AS timestamp
           FROM entries, json_each(entries.record, '$.model') AS message
@@ -314,7 +327,11 @@ export function createSessionReadModel({ sourceRoot, queryWorkspace, jobMonitors
         return { view: { conversation: store.conversation, entries: store.entries(), docs }, latest: head?.id ? store.submission(head.id) : null };
       });
     },
-    messages: (summary, args) => read(summary, store => messagePage(store.entries(), args, JSON.stringify([summary.workspaceId, summary.id]))),
+    messages: (summary, args) => {
+      const scope = JSON.stringify([summary.workspaceId, summary.id]);
+      const startId = messagePageStartId(args, scope);
+      return read(summary, store => messagePage(store.entriesFrom(startId), args, scope));
+    },
     async research(summary, input) {
       const task = await read(summary, store => {
         const index = store.doc("coragent.user-tasks");

@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from research_agent.foundation.transactions import TransactionCoordinator, workspace_transaction, write_json
+from research_agent.foundation.transactions import TransactionCoordinator, read_json, workspace_transaction, write_json
 from research_agent.research.operational_ids import allocate_id
 
 from .execution_staging import (
@@ -488,59 +488,126 @@ def _start(root, runtime, params, preparation=None, *, prepared_repeat=False, se
     # Validator expansion just observed the target; file/ref submissions carry
     # an older observation and require a new probe here.
     check_binding(prepared_params, probe=not bool(params.get("validator_id")))
-    with coordinator.locked():
-        prepared = _prepare_start(root, runtime, params, preparation, prepared_params, settings=settings)
-    if isinstance(prepared, dict):
-        return prepared
-    spec, intent, request_id = prepared
-    receipt = None
+    from .execution_staging import DispatchLeaseConflict, acquire_dispatch_lease
+
     try:
-        receipt = runtime.job_start(spec, platform=intent["platform"])
-        result = _start_result(receipt, intent)
-        committed = {**intent, "state": result.get("state", "submitted"), "receipt": result}
-        coordinator.commit_files(
-            f"{request_id}:receipt",
-            "job.receipt",
-            result,
-            writes={_intent_path(root, spec.job_id): committed},
-            result=result,
+        lease = acquire_dispatch_lease(
+            root,
+            params["job_id"],
+            message=f"job_dispatch_in_progress: concurrent dispatch or settlement is active for {params['job_id']}",
         )
-        if result.get("state") == "failed" or receipt.metadata.get("submission_error"):
-            from .job_state import observe_execution
-
-            observe_execution(root, receipt, result)
-        from .job_manager import bind
-
-        bind(root, committed, params.get("session_id"))
-        return result
-    except Exception as error:
-        intent_update_error = None
-        if receipt is None:
-            failed = {**intent, "state": "unknown", "error": str(error)}
-            try:
-                coordinator.commit_files(
-                    f"{request_id}:failed",
-                    "job.dispatch_failed",
-                    params,
-                    writes={_intent_path(root, spec.job_id): failed},
-                    result=failed,
-                )
-            except Exception as commit_exc:
-                # The durable dispatch intent still prevents resubmission, but
-                # surface why the failure marker could not be written.
-                intent_update_error = str(commit_exc)
-                sys.stderr.write(f"CoRAgent: failed to record dispatch failure for {spec.job_id}: {commit_exc}\n")
+        lease.__enter__()
+    except DispatchLeaseConflict as exc:
         failure = JobSubmissionError(
-            f"submission_ambiguous: job {spec.job_id}: submission outcome requires reconciliation: {error}"
+            f"submission_ambiguous: job {params['job_id']}: concurrent dispatch or settlement is active"
         )
         failure.details = {
-            "job_id": spec.job_id,
+            "job_id": params["job_id"],
             "recovery": "job_reconcile",
             "action_outcome": "unknown",
             "retryable_without_change": False,
         }
-        if intent_update_error is not None:
-            failure.details["intent_update_error"] = intent_update_error
-        if isinstance(getattr(error, "details", None), dict):
-            failure.details["handler_error"] = error.details
-        raise failure from error
+        raise failure from exc
+    try:
+        with coordinator.locked():
+            prepared = _prepare_start(root, runtime, params, preparation, prepared_params, settings=settings)
+        if isinstance(prepared, dict):
+            return prepared
+        spec, intent, request_id = prepared
+        receipt = None
+        try:
+            receipt = runtime.job_start(spec, platform=intent["platform"])
+            result = _start_result(receipt, intent)
+            committed = {**intent, "state": result.get("state", "submitted"), "receipt": result}
+            late_settlement_conflict = False
+            with coordinator.locked():
+                execution_path = root / "operations/executions" / f"{spec.job_id}.json"
+                current_execution = read_json(execution_path) if execution_path.is_file() and not execution_path.is_symlink() else None
+                if isinstance(current_execution, dict) and current_execution.get("error_code") == "dispatch_abandoned_by_operator":
+                    late_settlement_conflict = True
+                    conflicted = {
+                        **current_execution,
+                        "execution_conflict": "late_receipt_after_operator_settlement",
+                        "late_receipt": result,
+                    }
+                    write_json(execution_path, conflicted)
+                    from .job_state import persist_event
+                    persist_event(
+                        root,
+                        kind="job",
+                        title="Late receipt after operator settlement",
+                        content=f"Job {spec.job_id} returned a receipt after operator orphan settlement; cancelling remote Job.",
+                        references=[spec.job_id],
+                        data={"job_id": spec.job_id, "conflict": "late_receipt_after_operator_settlement"},
+                        node_id=conflicted.get("node_id"),
+                        node_revision=conflicted.get("node_revision"),
+                        identity=["late_receipt_after_operator_settlement", spec.job_id, request_id],
+                    )
+                else:
+                    coordinator.commit_files(
+                        f"{request_id}:receipt",
+                        "job.receipt",
+                        result,
+                        writes={_intent_path(root, spec.job_id): committed},
+                        result=result,
+                    )
+                    if result.get("state") == "failed" or receipt.metadata.get("submission_error"):
+                        from .job_state import observe_execution
+
+                        observe_execution(root, receipt, result)
+                    from .job_manager import bind
+
+                    bind(root, committed, params.get("session_id"))
+            if late_settlement_conflict:
+                cancel_error = None
+                try:
+                    runtime.job_cancel(receipt)
+                except Exception as cancel_exc:
+                    cancel_error = str(cancel_exc)
+                conflict_err = JobSubmissionError(
+                    f"dispatch_conflict: job {spec.job_id} was settled by operator before receipt committed"
+                )
+                conflict_err.details = {
+                    "job_id": spec.job_id,
+                    "conflict": "late_receipt_after_operator_settlement",
+                    "action_outcome": "conflicted",
+                    "retryable_without_change": False,
+                    **({"cancel_error": cancel_error} if cancel_error is not None else {}),
+                }
+                raise conflict_err
+            return result
+        except JobSubmissionError:
+            raise
+        except Exception as error:
+            intent_update_error = None
+            if receipt is None:
+                failed = {**intent, "state": "unknown", "error": str(error)}
+                try:
+                    coordinator.commit_files(
+                        f"{request_id}:failed",
+                        "job.dispatch_failed",
+                        params,
+                        writes={_intent_path(root, spec.job_id): failed},
+                        result=failed,
+                    )
+                except Exception as commit_exc:
+                    # The durable dispatch intent still prevents resubmission, but
+                    # surface why the failure marker could not be written.
+                    intent_update_error = str(commit_exc)
+                    sys.stderr.write(f"CoRAgent: failed to record dispatch failure for {spec.job_id}: {commit_exc}\n")
+            failure = JobSubmissionError(
+                f"submission_ambiguous: job {spec.job_id}: submission outcome requires reconciliation: {error}"
+            )
+            failure.details = {
+                "job_id": spec.job_id,
+                "recovery": "job_reconcile",
+                "action_outcome": "unknown",
+                "retryable_without_change": False,
+            }
+            if intent_update_error is not None:
+                failure.details["intent_update_error"] = intent_update_error
+            if isinstance(getattr(error, "details", None), dict):
+                failure.details["handler_error"] = error.details
+            raise failure from error
+    finally:
+        lease.__exit__(None, None, None)

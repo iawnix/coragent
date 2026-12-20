@@ -99,15 +99,19 @@ submission 保持 `unanswered` 且 outbox 可重试：过期事件重试返回 `
 ## Fleet 列表与 usage
 
 `monitor/overview-batch` 支持可选的 `workspace_ids`、任务 `states`、
-`include_usage`、`limit` 和不透明游标。结果按稳定的
-`workspace_id/session_id` 排序，读取时不会打开 Worker。usage 直接投影持久化
-`pi.usage` 文档；脚本和看板可以用 `coragent agent list` 访问同一批量接口。
+`include_usage`、`limit` 和不透明游标。所有 `workspace_id` 均按规范工作区标识语法
+校验；批量筛选中合法但不存在的 ID 返回空结果，单工作区 RPC 则返回
+`workspace_not_found`。结果按稳定的 `workspace_id/session_id` 排序，读取时不会打开
+Worker。usage 直接投影持久化 `pi.usage` 文档；脚本和看板可以用
+`coragent agent list` 访问同一批量接口。
 
 ## 轻量订阅与验证
 
 Host 客户端可以使用 `monitor/subscribe` 接收轻量 `monitor/change` 提示。
-每条提示包含按工作区单调递增的游标和身份字段，客户端发现游标跳跃后重新读取权威概览。
-订阅只在当前连接内有效，不会阻止 Worker 休眠。
+`monitor/subscribe` 返回 `epoch` 与按工作区维护的 `workspace_cursors`
+（`{ epoch, workspaces: { [workspace_id]: sequence } }`），每条 `monitor/change`
+提示携带对应工作区的单调 `{ epoch, sequence }` 游标和身份字段，客户端按工作区检测
+游标跳跃或 `epoch` 变化后重新读取权威概览。订阅只在当前连接内有效，不会阻止 Worker 休眠。
 
 Native 恢复夹具会在测试运行器的私有 evidence 根目录记录冷读、热读、空闲轮询、
 启动延迟、Worker 数量和进程树 RSS；这些数据只描述夹具，不代表生产容量承诺。

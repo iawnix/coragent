@@ -1,31 +1,65 @@
 """Input staging, path confinement, selector resolution, and recorded receipt lookup."""
 from __future__ import annotations
 
-from research_agent.foundation.io import file_sha256
+from contextlib import contextmanager
+import fcntl
 import json
+import os
 import re
 import shutil
+import stat
+import threading
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
+from research_agent.foundation.io import file_sha256
 from research_agent.foundation.path_safety import has_symlink_component, lexical_path, path_has_symlink
 from research_agent.jobs import JobManager, JobOutput, JobSpec
 from research_agent.jobs.inputs import content_digest
+from research_agent.jobs.models import RESERVED_JOB_PATHS, check_output_input_overlap
 
 _JOB_ID = re.compile(r"^job_[1-9][0-9]*$")
+_DISPATCH_LEASE_GUARD = threading.Lock()
+_ACTIVE_DISPATCH_LEASES: set[tuple[str, str]] = set()
 
-_RESERVED_JOB_PATHS = frozenset({
-    "spec.json",
-    "receipt.json",
-    "status.json",
-    "input_manifest.json",
-    "supervisor.json",
-    "remote.json",
-    "cancel.request",
-    ".coragent",
-    ".scratch",
-    "logs",
-})
+
+class DispatchLeaseConflict(ValueError):
+    """Raised when an active dispatch or settlement already holds the Job lease."""
+
+
+@contextmanager
+def acquire_dispatch_lease(root: Path, job_id: str, *, message: str | None = None) -> Iterator[None]:
+    """Hold a non-blocking exclusive process/thread lease for one Job's dispatch/settlement."""
+    resolved = str(Path(root).resolve())
+    key = (resolved, job_id)
+    error_text = message or f"orphan_dispatch_in_progress: dispatch or settlement is currently active for {job_id}"
+    with _DISPATCH_LEASE_GUARD:
+        if key in _ACTIVE_DISPATCH_LEASES:
+            raise DispatchLeaseConflict(error_text)
+        _ACTIVE_DISPATCH_LEASES.add(key)
+    lock_dir = Path(root) / "operations" / "jobs"
+    fd = None
+    try:
+        lock_dir.mkdir(parents=True, exist_ok=True)
+        lock_path = lock_dir / f".{job_id}.dispatch.lock"
+        fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError("dispatch_lock_not_regular")
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise DispatchLeaseConflict(error_text) from exc
+        yield
+    finally:
+        if fd is not None:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            finally:
+                os.close(fd)
+        with _DISPATCH_LEASE_GUARD:
+            _ACTIVE_DISPATCH_LEASES.discard(key)
+
+_RESERVED_JOB_PATHS = RESERVED_JOB_PATHS
 _JOBS_PACKAGE_DIR = Path(__file__).resolve().parents[1] / "jobs"
 _TRUSTED_RUNTIME_INPUTS = {
     ".coragent/environment_probe.py": (_JOBS_PACKAGE_DIR / "environment_probe.py").resolve(),
@@ -211,6 +245,10 @@ def _spec(root: Path, params: dict[str, Any]) -> JobSpec:
     if not isinstance(raw_outputs, list):
         raise ValueError("Job outputs must be a list")
     outputs = tuple(JobOutput.from_dict(row) for row in raw_outputs)
+    for out in outputs:
+        if Path(out.path).parts[0] in _RESERVED_JOB_PATHS:
+            raise ValueError(f"output path overlaps reserved Job control paths: {out.path!r}")
+    check_output_input_overlap([p.relative_to(cwd) for p in inputs], outputs)
     process_env = params.get("environment", {})
     if not isinstance(process_env, dict):
         raise ValueError("job environment variables must be an object")
