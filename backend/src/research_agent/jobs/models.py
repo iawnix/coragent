@@ -43,6 +43,9 @@ ACTIVE_JOB_STATES: frozenset[JobState] = frozenset({
 })
 
 
+_JOB_OUTPUT_FIELDS: frozenset[str] = frozenset({"path", "required", "media_type", "min_bytes", "recursive"})
+
+
 @dataclass(frozen=True)
 class JobOutput:
     """An output explicitly requested by the caller."""
@@ -52,6 +55,43 @@ class JobOutput:
     media_type: str | None = None
     min_bytes: int = 0
     recursive: bool = False
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.path, str) or not self.path.strip() or "\0" in self.path:
+            raise ValueError("each Job output requires a non-empty string path")
+        if type(self.required) is not bool:
+            raise ValueError("Job output required flag must be a boolean")
+        if self.media_type is not None and (not isinstance(self.media_type, str) or not self.media_type.strip()):
+            raise ValueError("Job output media_type must be a non-empty string or null")
+        if type(self.min_bytes) is not int or self.min_bytes < 0:
+            raise ValueError("min_bytes must be a nonnegative integer")
+        if type(self.recursive) is not bool:
+            raise ValueError("recursive output must be a boolean")
+        path = Path(self.path)
+        if path.is_absolute() or ".." in path.parts or path == Path("."):
+            raise ValueError(f"job output path must stay below cwd: {self.path!r}")
+        if self.path.endswith(("/", "\\")) and not self.recursive:
+            raise ValueError(
+                "output_directory_hint: job output path ends with a directory separator; "
+                "set recursive=true or declare a file path"
+            )
+
+    @classmethod
+    def from_dict(cls, row: object) -> "JobOutput":
+        if not isinstance(row, Mapping):
+            raise ValueError("each Job output must be an object")
+        extra = set(row) - _JOB_OUTPUT_FIELDS
+        if extra:
+            raise ValueError(f"unsupported Job output fields: {', '.join(sorted(map(str, extra)))}")
+        if "path" not in row:
+            raise ValueError("each Job output requires a non-empty string path")
+        return cls(
+            path=row["path"],
+            required=row.get("required", False),
+            media_type=row.get("media_type"),
+            min_bytes=row.get("min_bytes", 0),
+            recursive=row.get("recursive", False),
+        )
 
 
 @dataclass(frozen=True)
@@ -77,13 +117,8 @@ class JobSpec:
             raise ValueError("job timeout_seconds must be positive")
         validate_environment(self.env)
         for output in self.outputs:
-            if type(output.recursive) is not bool:
-                raise ValueError("recursive output must be a boolean")
-            if output.min_bytes < 0:
-                raise ValueError("min_bytes must be nonnegative")
-            path = Path(output.path)
-            if path.is_absolute() or ".." in path.parts or path == Path("."):
-                raise ValueError(f"job output path must stay below cwd: {output.path!r}")
+            if not isinstance(output, JobOutput):
+                raise ValueError("each JobSpec output must be a JobOutput")
 
 
 @dataclass(frozen=True)

@@ -207,19 +207,10 @@ def _spec(root: Path, params: dict[str, Any]) -> JobSpec:
                 raise ValueError(
                     "job_input_not_staged: stage the exact declared material payload or its verified original source"
                 )
-    output_specs = []
-    for row in params.get("outputs", []):
-        raw_path = row["path"]
-        if isinstance(raw_path, str) and raw_path.endswith(("/", "\\")) and not row.get("recursive", False):
-            raise ValueError("job output path ends with a directory separator; set recursive=true or declare a file path")
-        output_specs.append(JobOutput(
-            str(raw_path),
-            bool(row.get("required", False)),
-            row.get("media_type"),
-            int(row.get("min_bytes", 0)),
-            row.get("recursive", False),
-        ))
-    outputs = tuple(output_specs)
+    raw_outputs = params.get("outputs", [])
+    if not isinstance(raw_outputs, list):
+        raise ValueError("Job outputs must be a list")
+    outputs = tuple(JobOutput.from_dict(row) for row in raw_outputs)
     process_env = params.get("environment", {})
     if not isinstance(process_env, dict):
         raise ValueError("job environment variables must be an object")

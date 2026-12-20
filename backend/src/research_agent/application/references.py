@@ -134,20 +134,19 @@ def _validate_prepared_outputs(outputs):
         return
     if not isinstance(outputs, list):
         raise ReferenceError("prepared_request_invalid", "Job outputs must be a list")
+    from research_agent.jobs.models import JobOutput
+
     for output in outputs:
-        if not isinstance(output, dict):
-            raise ReferenceError("prepared_request_invalid", "each Job output must be an object")
-        path = output.get("path")
-        if not isinstance(path, str) or not path.strip():
-            raise ReferenceError("prepared_request_invalid", "each Job output requires a non-empty string path")
-        recursive = output.get("recursive", False)
-        if not isinstance(recursive, bool):
-            raise ReferenceError("prepared_request_invalid", "Job output recursive flag must be a boolean")
-        if path.endswith(("/", "\\")) and not recursive:
-            raise ReferenceError(
-                "prepared_output_directory_hint",
-                "Job output path ends with a directory separator; set recursive=true or declare a file path",
-            )
+        try:
+            JobOutput.from_dict(output)
+        except ValueError as exc:
+            message = str(exc)
+            if message.startswith("output_directory_hint:"):
+                raise ReferenceError(
+                    "prepared_output_directory_hint",
+                    message.removeprefix("output_directory_hint:").strip(),
+                ) from exc
+            raise ReferenceError("prepared_request_invalid", message) from exc
 
 
 def register_prepared_payload(root, payload):
