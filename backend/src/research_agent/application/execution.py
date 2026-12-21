@@ -245,34 +245,15 @@ def dispatch(operation: str, params: dict[str, Any]) -> dict[str, Any]:
     if not intent_path.is_file():
         raise JobSelectionError("job_not_found", "unknown exact Job ID; query research_search")
     runtime = _recorded_job_manager(root, params["job_id"])
+    late_conflict = _dispatch_conflict_execution(root, params["job_id"], late_receipt_only=True)
+    if late_conflict is not None and operation in {"status", "reconcile", "logs"}:
+        return _conflict_operation_result(late_conflict, params, operation)
     try:
         receipt = _receipt(root, params, runtime=runtime)
     except FileNotFoundError:
         conflict = _dispatch_conflict_execution(root, params["job_id"])
-        if conflict is not None:
-            if operation in {"status", "reconcile"}:
-                return {
-                    "job_id": conflict.get("job_id", params["job_id"]),
-                    "state": conflict.get("state", "unknown"),
-                    "platform": conflict.get("platform", "unknown"),
-                    "error": conflict.get("error", "dispatch conflict requires reconciliation"),
-                    "error_code": "dispatch_conflict",
-                    "execution_conflict": conflict["execution_conflict"],
-                    **({"late_receipt": conflict["late_receipt"]} if "late_receipt" in conflict else {}),
-                }
-            if operation == "logs":
-                from ..jobs.log_reader import empty_log_chunk
-
-                return {
-                    "job_id": conflict.get("job_id", params["job_id"]),
-                    "platform": conflict.get("platform", "unknown"),
-                    "stream": params.get("stream", "stdout"),
-                    "source": "local",
-                    **empty_log_chunk(),
-                    "state": conflict.get("state", "unknown"),
-                    "finished": False,
-                    "execution_conflict": conflict["execution_conflict"],
-                }
+        if conflict is not None and operation in {"status", "reconcile", "logs"}:
+            return _conflict_operation_result(conflict, params, operation)
         settled = _operator_settled_execution(root, params["job_id"])
         if settled is not None:
             if operation in {"status", "reconcile"}:
@@ -388,12 +369,40 @@ def _operator_settled_execution(root: Path, job_id: str) -> dict[str, Any] | Non
     return None
 
 
-def _dispatch_conflict_execution(root: Path, job_id: str) -> dict[str, Any] | None:
+def _dispatch_conflict_execution(root: Path, job_id: str, *, late_receipt_only: bool = False) -> dict[str, Any] | None:
     execution_path = root / "operations/executions" / f"{job_id}.json"
     if not execution_path.is_file() or execution_path.is_symlink():
         return None
     current = read_json(execution_path)
-    return current if current.get("execution_conflict") is not None else None
+    conflict = current.get("execution_conflict")
+    if late_receipt_only:
+        return current if conflict == "late_receipt_after_operator_settlement" else None
+    return current if conflict is not None else None
+
+
+def _conflict_operation_result(conflict: dict[str, Any], params: dict[str, Any], operation: str) -> dict[str, Any]:
+    if operation in {"status", "reconcile"}:
+        return {
+            "job_id": conflict.get("job_id", params["job_id"]),
+            "state": conflict.get("state", "unknown"),
+            "platform": conflict.get("platform", "unknown"),
+            "error": conflict.get("error", "dispatch conflict requires reconciliation"),
+            "error_code": "dispatch_conflict",
+            "execution_conflict": conflict["execution_conflict"],
+            **({"late_receipt": conflict["late_receipt"]} if "late_receipt" in conflict else {}),
+        }
+    from ..jobs.log_reader import empty_log_chunk
+
+    return {
+        "job_id": conflict.get("job_id", params["job_id"]),
+        "platform": conflict.get("platform", "unknown"),
+        "stream": params.get("stream", "stdout"),
+        "source": "local",
+        **empty_log_chunk(),
+        "state": conflict.get("state", "unknown"),
+        "finished": False,
+        "execution_conflict": conflict["execution_conflict"],
+    }
 
 
 def _settled_orphan_response(job_id: str, settled: dict[str, Any], request_id: str, reason: str) -> dict[str, Any]:

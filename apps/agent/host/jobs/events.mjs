@@ -28,6 +28,7 @@ export function createJobEvents({ listWorkspaces, clients, epoch, onMonitorChang
     if (polling || closed) return;
     polling = true;
     const seenPaths = new Set();
+    const seenRegistrations = new Set();
     const skippedPrefixes = [];
     let scanCompleted = false;
     try {
@@ -59,6 +60,7 @@ export function createJobEvents({ listWorkspaces, clients, epoch, onMonitorChang
             continue;
           }
           if (!validMonitorBinding(binding, registration.name, identity)) continue;
+          seenRegistrations.add(registrationRoot);
           const bindingMarker = [identity.route, identity.canonical, binding.job_id,
             binding.job_digest, binding.node_id, binding.node_revision, binding.user_task_id, binding.session_id, binding.wake_policy, binding.notify_policy].map((value) => JSON.stringify(value)).join(":");
           const watermark = monitorWatermarks.get(registrationRoot);
@@ -72,24 +74,33 @@ export function createJobEvents({ listWorkspaces, clients, epoch, onMonitorChang
             }
             continue;
           }
+          const orderedEntries = [];
           for (const entry of entries) {
             if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
             const eventId = entry.name.slice(0, -5);
             if (!MONITOR_EVENT_ID.test(eventId)) continue;
+            orderedEntries.push({ entry, eventId, eventOrdinal: BigInt(eventId.slice("event_".length)) });
+          }
+          orderedEntries.sort((a, b) => (a.eventOrdinal < b.eventOrdinal ? -1 : a.eventOrdinal > b.eventOrdinal ? 1 : 0));
+          let sawGap = false;
+          for (const { entry, eventId, eventOrdinal } of orderedEntries) {
             const path = join(eventsRoot, entry.name);
             const info = await physicalFileInfo(path);
-            if (!info) continue;
+            if (!info) {
+              sawGap = true;
+              continue;
+            }
             seenPaths.add(path);
             const marker = `${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}:${bindingMarker}`;
             if (monitorFiles.get(path) === marker) {
               rememberMonitorFile(path, marker);
               continue;
             }
-            const eventOrdinal = BigInt(eventId.slice("event_".length));
             if (watermark?.bindingMarker === bindingMarker
               && !monitorFiles.has(path) && eventOrdinal <= watermark.maxEventId) continue;
             let event;
             try { event = JSON.parse(await readFile(path, "utf8")); } catch (error) {
+              sawGap = true;
               if (error?.code !== "ENOENT") process.stderr.write(`CoRAgent Host: skipping unreadable monitor event ${path}: ${error?.message || error}\n`);
               continue;
             }
@@ -97,16 +108,19 @@ export function createJobEvents({ listWorkspaces, clients, epoch, onMonitorChang
             // Do not relay them to Phone clients unless the file, registration,
             // and workspace identity all agree.
             if (!validMonitorEvent(event, eventId, registration.name, identity, binding)) {
+              sawGap = true;
               continue;
             }
             rememberMonitorFile(path, marker);
-            const currentWatermark = monitorWatermarks.get(registrationRoot);
-            monitorWatermarks.set(registrationRoot, {
-              bindingMarker,
-              maxEventId: currentWatermark?.bindingMarker === bindingMarker
-                ? (eventOrdinal > currentWatermark.maxEventId ? eventOrdinal : currentWatermark.maxEventId)
-                : eventOrdinal,
-            });
+            if (!sawGap) {
+              const currentWatermark = monitorWatermarks.get(registrationRoot);
+              monitorWatermarks.set(registrationRoot, {
+                bindingMarker,
+                maxEventId: currentWatermark?.bindingMarker === bindingMarker
+                  ? (eventOrdinal > currentWatermark.maxEventId ? eventOrdinal : currentWatermark.maxEventId)
+                  : eventOrdinal,
+              });
+            }
             if (!notify) continue;
             const params = { workspace_id: project.workspace_id, epoch, sequence: ++monitorSequence, event };
             for (const client of clients) if (client.monitorWorkspaces.has(project.workspace_id)) {
@@ -131,6 +145,11 @@ export function createJobEvents({ listWorkspaces, clients, epoch, onMonitorChang
           if (seenPaths.has(cachedPath)) continue;
           if (skippedPrefixes.some(prefix => cachedPath.startsWith(prefix))) continue;
           monitorFiles.delete(cachedPath);
+        }
+        for (const regRoot of monitorWatermarks.keys()) {
+          if (seenRegistrations.has(regRoot)) continue;
+          if (skippedPrefixes.some(prefix => `${regRoot}/`.startsWith(prefix) || regRoot.startsWith(prefix))) continue;
+          monitorWatermarks.delete(regRoot);
         }
       }
       polling = false;

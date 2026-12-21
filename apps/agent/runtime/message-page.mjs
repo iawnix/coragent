@@ -73,7 +73,7 @@ export function messagePage(entries, args = {}, scope = "", maxBytes = 512 * 102
     messages.push({ entry_id: entry.id, text: chunk, offset, complete: low === text.length });
     remaining -= Buffer.byteLength(JSON.stringify(chunk)) + 128;
     if (low < text.length) { nextCursor = encodeCursor(low); break; }
-    lastEntry = entry.id;
+    lastEntry = Math.max(lastEntry, entry.id);
   }
   if (!foundResume) throw Object.assign(new Error("Message cursor is no longer available; restart the page"), { code: "message_page_changed" });
   return { messages, next_cursor: nextCursor, next_after_entry: nextCursor ? lastEntry : null, last_entry: lastEntry };

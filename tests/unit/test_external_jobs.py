@@ -893,6 +893,9 @@ def test_not_submitted_collect_rejects_tampered_spec(queue, tmp_path):
     request = spec(tmp_path, outputs=(JobOutput('result.txt', required=True),))
     receipt = platform.start(request)
     (request.cwd / 'spec.json').write_text(json.dumps({'outputs': ['not-an-object']}))
+    with pytest.raises(ValueError, match='spec_integrity_mismatch'):
+        platform.collect(receipt)
+    receipt.metadata.pop('spec_sha256', None)
     with pytest.raises(ValueError, match='each Job output must be an object'):
         platform.collect(receipt)
 

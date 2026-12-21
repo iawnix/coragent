@@ -271,3 +271,26 @@ test("projectUsage handles empty initialized ledgers, tools buckets, and rejects
   assert.equal(projectUsage({ models: { m: { input: "bad", output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0 } } }).reason, "usage_corrupt");
   assert.equal(projectUsage({ models: { m: { input: -1, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0 } } }).reason, "usage_corrupt");
 });
+
+test("read-model messages preserves retained lower-ID entries after a chunked compaction head", async t => {
+  const f = await fixture(t);
+  const append = entry => f.conversation.commit(tx => tx.appendEntry(f.conversation.id, entry), context);
+  const retained = await append({ kind: "pi.assistant", model: [fauxAssistantMessage("Retained lower ID")] });
+  const head = await append({ kind: "pi.compaction", head: retained.id, model: [fauxAssistantMessage("A".repeat(600 * 1024))] });
+  const final = await append({ kind: "pi.assistant", model: [fauxAssistantMessage("Final higher ID")] });
+  await f.harness.close(context);
+
+  const page1 = await f.reader.messages(f.summary, { limit: 10 });
+  assert.equal(page1.messages.length, 1);
+  assert.equal(page1.messages[0].entry_id, head.id);
+  assert.equal(page1.messages[0].complete, false);
+  assert.ok(page1.next_cursor);
+
+  const page2 = await f.reader.messages(f.summary, { limit: 10, cursor: page1.next_cursor });
+  assert.deepEqual(page2.messages.map(m => m.entry_id), [head.id, retained.id, final.id]);
+  assert.equal(page2.messages[0].complete, true);
+  assert.equal(page2.messages[1].text, "Retained lower ID");
+  assert.equal(page2.messages[2].text, "Final higher ID");
+  assert.equal(page2.last_entry, final.id);
+  assert.equal(page2.next_cursor, null);
+});

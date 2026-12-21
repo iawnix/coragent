@@ -161,13 +161,14 @@ export function createSessionReadModel({ sourceRoot, queryWorkspace, jobMonitors
       };
       const entriesFrom = function* (minId = 0, batchSize = 64, includeHead = true) {
         const head = parse(db.prepare("SELECT record FROM entries WHERE conversation_id = ? AND head IS NOT NULL ORDER BY id DESC LIMIT 1").get(id));
+        const resumeAtHead = Boolean(head && !includeHead && head.id === minId);
         // The normal view exposes the current compaction head first. On a
         // cursor continuation, only include it when the cursor points at the
-        // head itself. Otherwise it would appear before a retained lower ID
-        // and make the cursor non-monotonic.
-        if (head && head.id >= minId && (includeHead || head.id === minId)) yield head;
+        // head itself. When resuming inside a chunked compaction head, retained
+        // entries start at head.head even when head.head < head.id.
+        if (head && head.id >= minId && (includeHead || resumeAtHead)) yield head;
         const stmt = db.prepare("SELECT id, record FROM entries WHERE conversation_id = ? AND head IS NULL AND id >= ? ORDER BY id LIMIT ?");
-        let nextId = Math.max(head?.head ?? 0, minId);
+        let nextId = resumeAtHead ? (head.head ?? 0) : Math.max(head?.head ?? 0, minId);
         while (true) {
           const batch = stmt.all(id, nextId, batchSize);
           if (!batch.length) break;

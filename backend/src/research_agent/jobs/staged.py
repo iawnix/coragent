@@ -304,15 +304,8 @@ class StagedJobPlatform(ExecutionPlatform):
         wrapper = '\n'.join(wrapper_lines) + '\n'
         return wrapper, scratch, timeout
 
-    def collect(self, receipt: JobReceipt) -> dict[str, Any]:
-        status = self.status(receipt)
-        if status.state in ACTIVE_JOB_STATES - {JobState.CREATED}:
-            raise RuntimeError(f"job {receipt.job_id} is not complete: {status.state}")
-        root = Path(receipt.cwd)
-        if self.shared:
-            self.shared.check_receipt(receipt, success=status.state == JobState.SUCCEEDED)
-            root = root.resolve()
-        remote_dir = str(receipt.metadata["remote_dir"])
+    @staticmethod
+    def _load_and_validate_spec(root: Path, receipt: JobReceipt) -> list[JobOutput]:
         spec_path = root / "spec.json"
         if not spec_path.is_file() or spec_path.is_symlink():
             raise ValueError(f"job {receipt.job_id} is missing spec.json; cannot verify declared outputs")
@@ -324,26 +317,16 @@ class StagedJobPlatform(ExecutionPlatform):
             raise ValueError(f"job {receipt.job_id} has invalid spec.json; cannot verify declared outputs")
         if spec_doc.get("job_id") is not None and spec_doc.get("job_id") != receipt.job_id:
             raise ValueError(f"spec_integrity_mismatch: spec.json job_id does not match {receipt.job_id}")
-        declared = spec_doc["outputs"]
-        # Pull only the declared result surface and bounded diagnostics. The
-        # remote work directory may contain large scratch files or untrusted
-        # calculation intermediates that do not belong in the local receipt.
-        diagnostic_paths = (
-            "logs/stdout.log", "logs/stderr.log",
-            "logs/scheduler.stdout", "logs/scheduler.stderr", "scheduler.json",
-        )
         parsed_outputs: list[JobOutput] = []
-        validated_outputs: list[tuple[str, Path, bool]] = []
-        for output in declared:
+        root_resolved = root.resolve()
+        for output in spec_doc["outputs"]:
             parsed = JobOutput.from_dict(output)
             output_path = Path(parsed.path)
             if output_path.parts[0] in RESERVED_JOB_PATHS:
                 raise ValueError("output path overlaps Job control files or escapes job cwd")
-            if not (root / output_path).resolve().is_relative_to(root.resolve()):
+            if not (root / output_path).resolve().is_relative_to(root_resolved):
                 raise ValueError("output destination escapes job cwd")
             parsed_outputs.append(parsed)
-            validated_outputs.append((parsed.path, output_path, parsed.recursive))
-        # Defensive input-overlap check before pulling, syncing, or deleting any path.
         staged_inputs: list[str] = []
         manifest_path = root / "input_manifest.json"
         if manifest_path.is_symlink():
@@ -355,6 +338,28 @@ class StagedJobPlatform(ExecutionPlatform):
         if isinstance(spec_doc.get("inputs"), list):
             staged_inputs.extend(str(item) for item in spec_doc["inputs"] if isinstance(item, str))
         check_output_input_overlap(staged_inputs, parsed_outputs)
+        return parsed_outputs
+
+    def collect(self, receipt: JobReceipt) -> dict[str, Any]:
+        status = self.status(receipt)
+        if status.state in ACTIVE_JOB_STATES - {JobState.CREATED}:
+            raise RuntimeError(f"job {receipt.job_id} is not complete: {status.state}")
+        root = Path(receipt.cwd)
+        if self.shared:
+            self.shared.check_receipt(receipt, success=status.state == JobState.SUCCEEDED)
+            root = root.resolve()
+        remote_dir = str(receipt.metadata["remote_dir"])
+        # Pull only the declared result surface and bounded diagnostics. The
+        # remote work directory may contain large scratch files or untrusted
+        # calculation intermediates that do not belong in the local receipt.
+        diagnostic_paths = (
+            "logs/stdout.log", "logs/stderr.log",
+            "logs/scheduler.stdout", "logs/scheduler.stderr", "scheduler.json",
+        )
+        parsed_outputs = self._load_and_validate_spec(root, receipt)
+        validated_outputs: list[tuple[str, Path, bool]] = [
+            (parsed.path, Path(parsed.path), parsed.recursive) for parsed in parsed_outputs
+        ]
         normalized_declared = [item.__dict__ for item in parsed_outputs]
         if self.shared:
             for relative in diagnostic_paths:

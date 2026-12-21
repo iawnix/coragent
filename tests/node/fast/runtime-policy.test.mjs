@@ -99,6 +99,13 @@ test("message cursors survive a non-monotonic compaction head view", () => {
     limit: 1, after_entry: first.next_after_entry, cursor: first.next_cursor,
   }, "compaction");
   assert.equal(second.messages[0].entry_id, 2);
+  assert.equal(second.last_entry, 3);
+  const third = messagePage(entries, {
+    limit: 1, after_entry: second.next_after_entry, cursor: second.next_cursor,
+  }, "compaction");
+  assert.equal(third.messages[0].entry_id, 4);
+  assert.equal(third.last_entry, 4);
+  assert.equal(third.next_cursor, null);
 });
 
 test("configured capacity batches jobs, respects endpoint isolation and exposes queue metrics", async () => {

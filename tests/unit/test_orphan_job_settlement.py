@@ -268,3 +268,17 @@ def test_late_receipt_after_operator_settlement_cancels_and_records_conflict(tmp
     assert json.loads(
         (tmp_path / "operations/executions/job_1.json").read_text()
     )["execution_conflict"] == "late_receipt_after_operator_settlement"
+
+    # Even when receipt.json was written to disk by the late dispatcher, status and reconcile
+    # must still preserve and surface the late_receipt_after_operator_settlement conflict.
+    (cwd / "receipt.json").write_text(json.dumps({
+        "job_id": "job_1", "platform": "local/main", "submitted_at": "2026-12-20T00:00:00Z",
+        "command": ["true"], "cwd": str(cwd), "metadata": {},
+    }))
+    for op in ("status", "reconcile"):
+        res = dispatch(op, {"workspace_root": str(tmp_path), "job_id": "job_1"})
+        assert res["error_code"] == "dispatch_conflict"
+        assert res["execution_conflict"] == "late_receipt_after_operator_settlement"
+    assert json.loads(
+        (tmp_path / "operations/executions/job_1.json").read_text()
+    )["execution_conflict"] == "late_receipt_after_operator_settlement"
