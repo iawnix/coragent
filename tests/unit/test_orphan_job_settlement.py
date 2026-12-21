@@ -256,3 +256,15 @@ def test_late_receipt_after_operator_settlement_cancels_and_records_conflict(tmp
     ex = json.loads((tmp_path / "operations/executions/job_1.json").read_text())
     assert ex["execution_conflict"] == "late_receipt_after_operator_settlement"
     assert ex["late_receipt"]["job_id"] == "job_1"
+    (tmp_path / "operations/jobs").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "operations/jobs/job_1.json").write_text(json.dumps(intent))
+    monkeypatch.setattr(
+        "research_agent.application.execution._recorded_job_manager",
+        lambda *_: SimpleNamespace(platforms={}),
+    )
+    status = dispatch("status", {"workspace_root": str(tmp_path), "job_id": "job_1"})
+    assert status["error_code"] == "dispatch_conflict"
+    assert status["execution_conflict"] == "late_receipt_after_operator_settlement"
+    assert json.loads(
+        (tmp_path / "operations/executions/job_1.json").read_text()
+    )["execution_conflict"] == "late_receipt_after_operator_settlement"

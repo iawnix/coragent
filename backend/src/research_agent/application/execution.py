@@ -248,6 +248,31 @@ def dispatch(operation: str, params: dict[str, Any]) -> dict[str, Any]:
     try:
         receipt = _receipt(root, params, runtime=runtime)
     except FileNotFoundError:
+        conflict = _dispatch_conflict_execution(root, params["job_id"])
+        if conflict is not None:
+            if operation in {"status", "reconcile"}:
+                return {
+                    "job_id": conflict.get("job_id", params["job_id"]),
+                    "state": conflict.get("state", "unknown"),
+                    "platform": conflict.get("platform", "unknown"),
+                    "error": conflict.get("error", "dispatch conflict requires reconciliation"),
+                    "error_code": "dispatch_conflict",
+                    "execution_conflict": conflict["execution_conflict"],
+                    **({"late_receipt": conflict["late_receipt"]} if "late_receipt" in conflict else {}),
+                }
+            if operation == "logs":
+                from ..jobs.log_reader import empty_log_chunk
+
+                return {
+                    "job_id": conflict.get("job_id", params["job_id"]),
+                    "platform": conflict.get("platform", "unknown"),
+                    "stream": params.get("stream", "stdout"),
+                    "source": "local",
+                    **empty_log_chunk(),
+                    "state": conflict.get("state", "unknown"),
+                    "finished": False,
+                    "execution_conflict": conflict["execution_conflict"],
+                }
         settled = _operator_settled_execution(root, params["job_id"])
         if settled is not None:
             if operation in {"status", "reconcile"}:
@@ -361,6 +386,14 @@ def _operator_settled_execution(root: Path, job_id: str) -> dict[str, Any] | Non
     if current.get("error_code") == "dispatch_abandoned_by_operator" and current.get("execution_conflict") is None:
         return current
     return None
+
+
+def _dispatch_conflict_execution(root: Path, job_id: str) -> dict[str, Any] | None:
+    execution_path = root / "operations/executions" / f"{job_id}.json"
+    if not execution_path.is_file() or execution_path.is_symlink():
+        return None
+    current = read_json(execution_path)
+    return current if current.get("execution_conflict") is not None else None
 
 
 def _settled_orphan_response(job_id: str, settled: dict[str, Any], request_id: str, reason: str) -> dict[str, Any]:

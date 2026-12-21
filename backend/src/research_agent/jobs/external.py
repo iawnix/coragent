@@ -12,7 +12,7 @@ import tempfile
 
 from research_agent.foundation.io import file_sha256
 from .config_contract import SITE_SUBMISSION_FIELDS, SUBMISSION_FIELDS, validate_submission
-from .models import JobReceipt, JobState, JobStatus, TERMINAL_JOB_STATES
+from .models import JobOutput, JobReceipt, JobState, JobStatus, RESERVED_JOB_PATHS, TERMINAL_JOB_STATES, check_output_input_overlap
 from .process_environment import validate_environment
 from .staged import StagedJobPlatform, _now
 
@@ -389,9 +389,28 @@ class ExternalJobPlatform(StagedJobPlatform):
         if receipt.metadata.get('submission_error'):
             # Nothing executed, so no staged input is a produced output. Do not
             # contact storage/SSH or require a successfully prepared shared token.
-            declared = json.loads((Path(receipt.cwd) / 'spec.json').read_text()).get('outputs', [])
-            outputs = [{'path': item['path'], 'required': item.get('required', False), 'exists': False}
-                       for item in declared]
+            spec_doc = json.loads((Path(receipt.cwd) / 'spec.json').read_text())
+            if not isinstance(spec_doc, dict) or not isinstance(spec_doc.get('outputs'), list):
+                raise ValueError(f'job {receipt.job_id} has invalid spec.json; cannot verify declared outputs')
+            parsed_outputs = []
+            for item in spec_doc['outputs']:
+                parsed = JobOutput.from_dict(item)
+                if Path(parsed.path).parts[0] in RESERVED_JOB_PATHS:
+                    raise ValueError('output path overlaps Job control files or escapes job cwd')
+                parsed_outputs.append(parsed)
+            staged_inputs = []
+            manifest_path = Path(receipt.cwd) / 'input_manifest.json'
+            if manifest_path.is_symlink():
+                raise ValueError('input_manifest.json must not be a symlink')
+            if manifest_path.is_file() and not manifest_path.is_symlink():
+                manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+                if isinstance(manifest, dict):
+                    staged_inputs.extend(str(key) for key in manifest.keys())
+            if isinstance(spec_doc.get('inputs'), list):
+                staged_inputs.extend(str(item) for item in spec_doc['inputs'] if isinstance(item, str))
+            check_output_input_overlap(staged_inputs, parsed_outputs)
+            outputs = [{'path': item.path, 'required': item.required, 'exists': False}
+                       for item in parsed_outputs]
             errors = [{'path': item['path'], 'error': 'not_submitted'} for item in outputs if item['required']]
             from .outputs import output_identity
             return {'job_id': receipt.job_id, 'status': self.status(receipt).__dict__, 'outputs': outputs,

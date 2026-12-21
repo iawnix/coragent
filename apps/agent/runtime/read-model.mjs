@@ -159,9 +159,13 @@ export function createSessionReadModel({ sourceRoot, queryWorkspace, jobMonitors
         const rows = db.prepare("SELECT record FROM entries WHERE conversation_id = ? AND head IS NULL AND id >= ? ORDER BY id").all(id, head?.head ?? 0).map(parse);
         return head ? [head, ...rows] : rows;
       };
-      const entriesFrom = function* (minId = 0, batchSize = 64) {
+      const entriesFrom = function* (minId = 0, batchSize = 64, includeHead = true) {
         const head = parse(db.prepare("SELECT record FROM entries WHERE conversation_id = ? AND head IS NOT NULL ORDER BY id DESC LIMIT 1").get(id));
-        if (head && head.id >= minId) yield head;
+        // The normal view exposes the current compaction head first. On a
+        // cursor continuation, only include it when the cursor points at the
+        // head itself. Otherwise it would appear before a retained lower ID
+        // and make the cursor non-monotonic.
+        if (head && head.id >= minId && (includeHead || head.id === minId)) yield head;
         const stmt = db.prepare("SELECT id, record FROM entries WHERE conversation_id = ? AND head IS NULL AND id >= ? ORDER BY id LIMIT ?");
         let nextId = Math.max(head?.head ?? 0, minId);
         while (true) {
@@ -330,7 +334,9 @@ export function createSessionReadModel({ sourceRoot, queryWorkspace, jobMonitors
     messages: (summary, args) => {
       const scope = JSON.stringify([summary.workspaceId, summary.id]);
       const startId = messagePageStartId(args, scope);
-      return read(summary, store => messagePage(store.entriesFrom(startId), args, scope));
+      return read(summary, store => messagePage(
+        store.entriesFrom(startId, 64, args?.cursor === undefined), args, scope,
+      ));
     },
     async research(summary, input) {
       const task = await read(summary, store => {

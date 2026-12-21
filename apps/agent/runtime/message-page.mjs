@@ -20,8 +20,8 @@ function parseResumeCursor(cursor, afterEntry, scope) {
   if (cursor === undefined) return undefined;
   let resume;
   try { resume = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")); } catch { throw invalid("Invalid message cursor"); }
-  if (!resume || resume.scope !== scope || !Number.isSafeInteger(resume.entry) || resume.entry <= afterEntry
-    || !Number.isSafeInteger(resume.previous) || resume.previous < 0 || resume.previous >= resume.entry
+  if (!resume || resume.scope !== scope || !Number.isSafeInteger(resume.entry) || resume.entry <= 0
+    || !Number.isSafeInteger(resume.previous) || resume.previous < 0
     || !Number.isSafeInteger(resume.offset) || resume.offset < 0 || typeof resume.digest !== "string") {
     throw invalid("Message cursor belongs to another page or session");
   }
@@ -43,7 +43,11 @@ export function messagePage(entries, args = {}, scope = "", maxBytes = 512 * 102
   let remaining = maxBytes - 1024, nextCursor = null, lastEntry = Math.max(after_entry, resume?.previous ?? 0);
   let foundResume = !resume;
   for (const entry of entries) {
-    if (entry.id <= after_entry || resume && entry.id < resume.entry) continue;
+    // A compaction head is deliberately emitted before retained entries even
+    // when its numeric ID is newer. A cursor, once present, is the authoritative
+    // resume position and must not be combined with the previous page's hint.
+    if (!resume && entry.id <= after_entry) continue;
+    if (resume && !foundResume && entry.id !== resume.entry) continue;
     const text = textOf(entry);
     if (!text) continue;
     const identity = digest(text);

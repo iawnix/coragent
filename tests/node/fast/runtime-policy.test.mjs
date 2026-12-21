@@ -87,6 +87,20 @@ test("message cursor rejects another session or changed/compacted content", () =
   assert.throws(() => messagePage(entries, { cursor }, "a"), { code: "message_page_changed" });
 });
 
+test("message cursors survive a non-monotonic compaction head view", () => {
+  const entries = [
+    { id: 3, head: 2, model: [{ role: "assistant", content: "Compaction summary" }] },
+    { id: 2, model: [{ role: "assistant", content: "Retained answer" }] },
+    { id: 4, model: [{ role: "assistant", content: "Final answer" }] },
+  ];
+  const first = messagePage(entries, { limit: 1 }, "compaction");
+  assert.equal(first.messages[0].entry_id, 3);
+  const second = messagePage(entries, {
+    limit: 1, after_entry: first.next_after_entry, cursor: first.next_cursor,
+  }, "compaction");
+  assert.equal(second.messages[0].entry_id, 2);
+});
+
 test("configured capacity batches jobs, respects endpoint isolation and exposes queue metrics", async () => {
   const controller = new AbortController(), pending = [], started = [];
   const scheduler = createObservationScheduler({ signal: controller.signal, intervalMs: Infinity,

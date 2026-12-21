@@ -884,6 +884,19 @@ def test_pre_submission_failures_are_durable_without_contacting_queue_again(queu
     assert len(command(root, 'pending', {})['deliveries']) == 1
 
 
+def test_not_submitted_collect_rejects_tampered_spec(queue, tmp_path):
+    config, state = queue
+    state.joinpath('submit-error.json').write_text(json.dumps({
+        'code': 'permission_denied', 'message': 'account disabled', 'retryable': False,
+    }))
+    platform = ExternalJobPlatform(config)
+    request = spec(tmp_path, outputs=(JobOutput('result.txt', required=True),))
+    receipt = platform.start(request)
+    (request.cwd / 'spec.json').write_text(json.dumps({'outputs': ['not-an-object']}))
+    with pytest.raises(ValueError, match='each Job output must be an object'):
+        platform.collect(receipt)
+
+
 def test_existing_submission_evidence_is_never_classified_as_preflight_rejection(queue, tmp_path):
     config, state = queue
     platform = ExternalJobPlatform(config)

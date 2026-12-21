@@ -11,6 +11,10 @@ const MAX_MONITOR_FILES = 50_000;
 
 export function createJobEvents({ listWorkspaces, clients, epoch, onMonitorChange = () => {} }) {
   const monitorFiles = new Map();
+  // Event files are durable and may outlive the in-memory marker cache. Keep
+  // one append-only watermark per registration so cache eviction cannot turn
+  // old files into new notifications on the next poll.
+  const monitorWatermarks = new Map();
   let monitorSequence = 0, polling = false, closed = false;
   function rememberMonitorFile(path, marker) {
     if (monitorFiles.has(path)) monitorFiles.delete(path);
@@ -55,6 +59,9 @@ export function createJobEvents({ listWorkspaces, clients, epoch, onMonitorChang
             continue;
           }
           if (!validMonitorBinding(binding, registration.name, identity)) continue;
+          const bindingMarker = [identity.route, identity.canonical, binding.job_id,
+            binding.job_digest, binding.node_id, binding.node_revision, binding.user_task_id, binding.session_id, binding.wake_policy, binding.notify_policy].map((value) => JSON.stringify(value)).join(":");
+          const watermark = monitorWatermarks.get(registrationRoot);
           const eventsRoot = join(registrationRoot, "events");
           if (!await isPhysicalDirectory(eventsRoot)) continue;
           let entries;
@@ -73,13 +80,14 @@ export function createJobEvents({ listWorkspaces, clients, epoch, onMonitorChang
             const info = await physicalFileInfo(path);
             if (!info) continue;
             seenPaths.add(path);
-            const bindingMarker = [identity.route, identity.canonical, binding.job_id,
-              binding.job_digest, binding.node_id, binding.node_revision, binding.user_task_id, binding.session_id, binding.wake_policy, binding.notify_policy].map((value) => JSON.stringify(value)).join(":");
             const marker = `${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}:${bindingMarker}`;
             if (monitorFiles.get(path) === marker) {
               rememberMonitorFile(path, marker);
               continue;
             }
+            const eventOrdinal = BigInt(eventId.slice("event_".length));
+            if (watermark?.bindingMarker === bindingMarker
+              && !monitorFiles.has(path) && eventOrdinal <= watermark.maxEventId) continue;
             let event;
             try { event = JSON.parse(await readFile(path, "utf8")); } catch (error) {
               if (error?.code !== "ENOENT") process.stderr.write(`CoRAgent Host: skipping unreadable monitor event ${path}: ${error?.message || error}\n`);
@@ -92,6 +100,13 @@ export function createJobEvents({ listWorkspaces, clients, epoch, onMonitorChang
               continue;
             }
             rememberMonitorFile(path, marker);
+            const currentWatermark = monitorWatermarks.get(registrationRoot);
+            monitorWatermarks.set(registrationRoot, {
+              bindingMarker,
+              maxEventId: currentWatermark?.bindingMarker === bindingMarker
+                ? (eventOrdinal > currentWatermark.maxEventId ? eventOrdinal : currentWatermark.maxEventId)
+                : eventOrdinal,
+            });
             if (!notify) continue;
             const params = { workspace_id: project.workspace_id, epoch, sequence: ++monitorSequence, event };
             for (const client of clients) if (client.monitorWorkspaces.has(project.workspace_id)) {
