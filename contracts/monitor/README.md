@@ -40,6 +40,7 @@ Job and Research queries use the shared Python control bridge after it closes.
 | --- | --- | --- |
 | `monitor/overview` | none | Overview |
 | `monitor/overview-batch` | `workspace_ids?`, `states?`, `include_usage?`, `limit?`, `cursor?` (no `workspace_id`/`session_id`) | OverviewBatch |
+| `monitor/job/settle-orphan` | `workspace_id`, `job_id`, `request_id`, `reason` (Host operator action) | Job settlement receipt |
 | `monitor/subscribe` | `workspace_ids[]` | Per-workspace `workspace_cursors`, `epoch`, and subscribed workspaces |
 | `monitor/unsubscribe` | `workspace_ids[]` | Per-workspace `workspace_cursors`, `epoch`, and remaining workspaces |
 | `monitor/tasks` | `limit?`, `cursor?` | Page of TaskListItem |
@@ -72,6 +73,11 @@ These identifiers are not interchangeable.
 `attention_required`). `include_usage` adds the durable `pi.usage` projection to
 each returned session and a page aggregate. Missing or malformed usage remains
 explicitly unavailable.
+
+State-filtered batch pages include `read_failures` for sessions whose state could
+not be determined. Each failed read counts toward the page limit and advances the
+cursor. Follow `next_cursor` even when the current page has no matching sessions.
+Usage aggregates cover returned sessions only.
 
 Unknown methods return `method_not_found`. The native slash parser maps user
 commands to this same method set; queries never ask a model to interpret the command.
@@ -324,6 +330,7 @@ type ModelGateMetrics = {
   }>;
 };
 type OverviewBatch = {
+  read_failures?: { workspace_id: string; session_id: string; error: { code: string; message: string } }[];
   schema_version: "coragent-monitor-batch/1";
   // Optional request filters: workspace_ids, states (task state, including
   // "none"), include_usage, limit (1–100) and opaque cursor.

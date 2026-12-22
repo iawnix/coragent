@@ -244,6 +244,17 @@ test("idle SessionWorker hibernates, queries stay offline, and explicit resume w
     assert.equal(rows.find(row => row.session_id === sessionId).error.code, "session_schema_unsupported");
     assert.equal(rows.find(row => row.session_id === healthy.session.session_id).overview.workspace_id, "ws_alpha");
 
+    const options = { states: ["none"], limit: 1 };
+    const first = await backend.overviewBatch(options);
+    assert.ok(first.next_cursor);
+    const second = await backend.overviewBatch({ ...options, cursor: first.next_cursor });
+    assert.equal(second.next_cursor, null);
+    assert.deepEqual([...first.read_failures, ...second.read_failures], [{
+      workspace_id: "ws_alpha", session_id: sessionId, error: rows.find(row => row.session_id === sessionId).error,
+    }]);
+    assert.deepEqual([...first.workspaces, ...second.workspaces].flatMap(ws => ws.sessions.map(row => row.session_id)),
+      [healthy.session.session_id]);
+
     // Shutdown drains in-flight offline queries before closing their shared bridge.
     const query = backend.workspaceCatalog.query.bind(backend.workspaceCatalog);
     let release, reached;

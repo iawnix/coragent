@@ -23,7 +23,10 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="coragent job")
     sub = parser.add_subparsers(dest="command", required=True)
     settle = sub.add_parser("settle-orphan", help="audit and settle an intent with no receipt")
-    settle.add_argument("--workspace", required=True, help="absolute workspace root")
+    target = settle.add_mutually_exclusive_group(required=True)
+    target.add_argument("--workspace-id", help="registered workspace ID on the installation Host")
+    target.add_argument("--workspace-root", "--workspace", dest="workspace_root",
+                        help="local workspace root for offline settlement")
     settle.add_argument("--job-id", required=True)
     settle.add_argument("--reason", required=True)
     settle.add_argument("--request-id", required=True)
@@ -31,8 +34,25 @@ def main(argv=None) -> int:
     if args.command != "settle-orphan":
         parser.error("unsupported Job command")
     try:
+        if args.workspace_id is not None:
+            from research_agent.bootstrap import launcher
+            from research_agent.bootstrap.installation_maintenance import assert_installation_available
+            from research_agent.bootstrap.session_guard import require_guarded_installation
+
+            install_root = os.environ.get("CORAGENT_INSTALL_ROOT")
+            if not install_root:
+                raise ValueError("--workspace-id requires an installation Host")
+            assert_installation_available(install_root)
+            installation = launcher.resolve_installation(ROOT, install_root)
+            require_guarded_installation(installation.root)
+            socket_path = launcher.ensure_host_running(installation)
+            return launcher.exec_pi([
+                launcher._node_binary(), str(ROOT / "apps/agent/host/jobs/settle-orphan.mjs"),
+                str(socket_path), installation.package_root.parent.name, args.workspace_id,
+                args.job_id, args.reason, args.request_id,
+            ], installation.root)
         result = dispatch("settle_orphan", {
-            "workspace_root": args.workspace,
+            "workspace_root": args.workspace_root,
             "job_id": args.job_id,
             "reason": args.reason,
             "request_id": args.request_id,

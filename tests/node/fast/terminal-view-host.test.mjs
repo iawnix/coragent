@@ -30,3 +30,15 @@ test('all clients share view deltas, snapshot and one epoch cursor',async()=>{
   publish({...session,session,snapshot,view:initial,event:null}); assert.equal(terminal.events.length,3);
   await assert.rejects(host.handle(terminal,'session/attach',{workspace_id:'w',session_id:'s',view_stream:true}),{code:'invalid_input'});
 });
+
+test('monitor-only sessions publish streaming changes without constructing a transcript', () => {
+  const states = [];
+  let publish;
+  createHostSessions({ sessionBackend: {setEventHandler(handler) { publish = handler; }},
+    clients: new Set(), epoch: 'fixture', onMonitorChange: (_, detail) => states.push(detail.state) });
+  for (const is_streaming of [false, true, true, false]) {
+    publish({ workspace_id: 'w', session_id: 's', session: {is_streaming},
+      getSnapshot: () => assert.fail('monitor hints should only read the summary') });
+  }
+  assert.deepEqual(states, ['idle', 'running', 'idle']);
+});

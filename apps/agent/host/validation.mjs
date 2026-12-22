@@ -11,3 +11,9 @@ export function validateWorkspaceId(value, label = "workspace_id") {
 }
 
 export function cleanRequest(params) { const { request_id, ...value } = params; return value; }
+
+export function validateFields(params, allowed) {
+  for (const key of Object.keys(params)) {
+    if (!allowed.includes(key)) throw protocolError("invalid_params", `Unsupported parameter: ${key}`);
+  }
+}

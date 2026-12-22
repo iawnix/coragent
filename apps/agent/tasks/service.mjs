@@ -1,3 +1,4 @@
+import { rpcErrorFields } from "../transport/rpc-error.mjs";
 import { defineDoc } from "@earendil-works/pi-durable";
 import { UserTasks, taskError } from "./controller.mjs";
 import { createMonitorQueries } from "./monitor-queries.mjs";
@@ -38,6 +39,6 @@ export function createMonitorService(options) {
         throw taskError("monitor_scope_mismatch", "Monitor request belongs to another workspace or session");
       }
       return { result: await handlers[method](params, context), error: null };
-    } catch (error) { return { result: null, error: { code: error.code || "monitor_failed", message: error.message } }; }
+    } catch (error) { return { result: null, error: rpcErrorFields(error, "monitor_failed") }; }
   } };
 }

@@ -1,3 +1,4 @@
+import { fromRpcError } from "../transport/rpc-error.mjs";
 import { integerPolicy } from "../platform/runtime-policy.mjs";
 import { createWorkerRecovery } from "./recovery.mjs";
 import { createGlobalModelGate } from "./model-gate.mjs";
@@ -123,7 +124,7 @@ export async function createCoRAgentHarnessBackend(options = {}) {
   async function captureOverview(binding) {
     if (binding.closed || binding.worker.isClosed()) return cachedOverviews.get(binding.key)?.overview ?? null;
     const response = await serviceCall(binding, MONITOR_SERVICE_ID, "handle", { method: "monitor/overview", params: {} });
-    if (response.error) throw error(response.error.code, response.error.message);
+    if (response.error) throw fromRpcError(response.error);
     cachedOverviews.set(binding.key, {
       sequence: binding.sequence,
       summary: summaryFor(binding.summary, binding),
@@ -198,7 +199,7 @@ export async function createCoRAgentHarnessBackend(options = {}) {
   async function refreshOutcome(binding) {
     const sequence = binding.sequence;
     const response = await serviceCall(binding, INPUT_SERVICE, "latest");
-    if (response.error) throw error(response.error.code, response.error.message);
+    if (response.error) throw fromRpcError(response.error);
     if (binding.closed || sequence !== binding.sequence) return false;
     const nextResult = submissionOutcome(response.result);
     const nextFaulted = response.result?.status === "unanswered" && response.result?.reason === "faulted";
@@ -296,7 +297,7 @@ export async function createCoRAgentHarnessBackend(options = {}) {
   }
   async function inputStatus(binding, requestId) {
     const response = await serviceCall(binding, INPUT_SERVICE, "status", { requestId });
-    if (response.error) throw error(response.error.code, response.error.message);
+    if (response.error) throw fromRpcError(response.error);
     return submissionReceipt(response.result, requestId);
   }
   async function applyModel(binding, model) {
@@ -475,7 +476,7 @@ export async function createCoRAgentHarnessBackend(options = {}) {
       const online = async binding => {
         if (method === "monitor/overview") return captureOverview(binding);
         const response = await serviceCall(binding, MONITOR_SERVICE_ID, "handle", { method, params });
-        if (response.error) throw error(response.error.code, response.error.message);
+        if (response.error) throw fromRpcError(response.error);
         return response.result;
       };
       const result = MONITOR_MUTATIONS.includes(method)
@@ -498,6 +499,8 @@ export async function createCoRAgentHarnessBackend(options = {}) {
       const after = decodeFleetCursor(cursor, filterHash);
       const pageLimit = limit === undefined ? Infinity : limit;
       const matched = [];
+      const readFailures = [];
+      let lastKey;
       let hasMore = false;
       for (const row of selected) {
         const sessionItems = [...summaries.values()]
@@ -505,9 +508,7 @@ export async function createCoRAgentHarnessBackend(options = {}) {
           .sort((a, b) => compareCodePoint(a.id, b.id));
         for (const item of sessionItems) {
           if (after && compareTuple(row.workspace_id, item.id, after[0], after[1]) <= 0) continue;
-          if (matched.length >= pageLimit) {
-            if (!stateFilter) { hasMore = true; break; }
-          }
+          if (!stateFilter && matched.length >= pageLimit) { hasMore = true; break; }
           const key = `${item.workspaceId}/${item.id}`;
           let overview = null, readError;
           try {
@@ -516,8 +517,13 @@ export async function createCoRAgentHarnessBackend(options = {}) {
           } catch (cause) {
             readError = { code: cause.code || "session_read_failed", message: cause.message };
           }
-          if (!matchesFleetStateFilter(overview, readError, stateFilter)) continue;
-          if (matched.length >= pageLimit) { hasMore = true; break; }
+          if (!readError && !matchesFleetStateFilter(overview, stateFilter)) continue;
+          if (matched.length + readFailures.length >= pageLimit) { hasMore = true; break; }
+          lastKey = [row.workspace_id, item.id];
+          if (stateFilter && readError) {
+            readFailures.push({ workspace_id: row.workspace_id, session_id: item.id, error: readError });
+            continue;
+          }
           const binding = bindings.get(key);
           const online = Boolean(binding && !binding.closed && !binding.worker.isClosed());
           matched.push({
@@ -571,15 +577,15 @@ export async function createCoRAgentHarnessBackend(options = {}) {
       const grouped = [...groupedMap.values()];
       const usage = includeUsage ? aggregateFleetUsage(matched.map(row => row.session.usage)) : undefined;
       const hibernatedCount = [...summaries.keys()].filter(k => !bindings.has(k) && dormant.has(k)).length;
-      const last = matched.at(-1);
       return {
         schema_version: "coragent-monitor-batch/1",
         workspaces: grouped,
+        ...(stateFilter ? { read_failures: readFailures } : {}),
         ...(includeUsage ? { usage } : {}),
         workers: { online: bindings.size, hibernated: hibernatedCount, total: summaries.size, max_active: maxActiveWorkers },
         model_gate: modelGate.metrics(),
         updated_at: new Date().toISOString(),
-        next_cursor: hasMore && last ? encodeFleetCursor([last.workspace_id, last.session.session_id], filterHash) : null,
+        next_cursor: hasMore && lastKey ? encodeFleetCursor(lastKey, filterHash) : null,
       };
     },
     async interrupt(params) { return serviceCall(await openBinding(params.workspace_id, params.session_id),
@@ -935,9 +941,9 @@ function fleetFilterHash(workspaceFilter, stateFilter) {
   })).digest("hex").slice(0, 16);
 }
 
-function matchesFleetStateFilter(overview, readError, stateFilter) {
+function matchesFleetStateFilter(overview, stateFilter) {
   if (!stateFilter) return true;
-  if (readError || !overview) return false;
+  if (!overview) return false;
   if (!overview.task) return stateFilter.has("none");
   if (stateFilter.has(overview.task.state)) return true;
   if (stateFilter.has("attention_required")

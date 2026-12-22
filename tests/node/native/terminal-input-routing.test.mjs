@@ -19,11 +19,12 @@ async function until(check) {
   for (let i = 0; i < 200; i++) { if (check()) return; await new Promise(resolve => setTimeout(resolve, 10)); }
   assert.fail('terminal action did not finish');
 }
-async function fixture(t) {
+async function fixture(t, input) {
   const terminal = new VirtualTerminal(100, 28), lifetime = new AbortController(), calls = [];
   let quits = 0;
   const request = async (method, params) => {
     calls.push({ method, params });
+    if (input && method.startsWith('input/')) return input(method);
     if (method === 'input/send') return { accepted: true };
     if (method === 'session/pause') return { accepted: true };
     if (method === 'session/compact') return { task_id: '1' };
@@ -90,4 +91,19 @@ test('real dispatcher gives selector and document their page keys; compact panel
   void f.client.ui.showDocument(document); await f.render(); assert.match(f.text(), /line-000/);
   f.terminal.sendInput('\x1b[6~'); await f.render(); assert.doesNotMatch(f.text(), /line-000/);
   f.terminal.sendInput('\x1b[5~'); await f.render(); assert.match(f.text(), /line-000/);
+});
+
+test('resubmitting the restored draft keeps its identity after a timeout and an early negative status', async t => {
+  let sends = 0;
+  const f = await fixture(t, method => {
+    if (method === 'input/status') return { accepted: false, state: 'not_found' };
+    if (++sends === 1) throw Object.assign(new Error('still in flight'), { code: 'request_timeout' });
+    return { accepted: true };
+  });
+  f.submit('same draft');
+  await until(() => f.client.editor.getText() === 'same draft');
+  f.terminal.sendInput('\r');
+  await until(() => sends === 2);
+  const [first, retry] = f.calls.filter(row => row.method === 'input/send');
+  assert.deepEqual(retry.params, first.params);
 });

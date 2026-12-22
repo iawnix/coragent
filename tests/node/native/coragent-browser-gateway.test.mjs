@@ -200,3 +200,14 @@ test('multi-MiB initial SSE snapshot drains before delivering buffered and live 
   assert.equal(received[0].params.blob.length, 1_600_000);
   assert.equal(received[1].params.cursor.sequence, 2);
 });
+
+test('gateway reports an upstream timeout with its retry metadata', async t => {
+  const {rpc, peer} = await fixture(t);
+  peer.request = async () => { throw Object.assign(new Error('worker wait expired'), {
+    code: 'request_timeout', action_outcome: 'unknown', retry_safe: false,
+  }); };
+  const {status, body} = await rpc({id: 'control', method: 'turn/interrupt', params: {turn_id: 'turn-1'}});
+  assert.equal(status, 504);
+  assert.equal(body.error.action_outcome, 'unknown');
+  assert.equal(body.error.retry_safe, false);
+});

@@ -1,12 +1,19 @@
 import { validateMessagePage } from "../runtime/message-page.mjs";
 import { timingSafeEqual } from "node:crypto";
 import { protocolError, MAX_FRAME_BYTES } from "../transport/host-client.mjs";
-import { validateId, cleanRequest } from "./validation.mjs";
+import { validateId, validateFields, cleanRequest } from "./validation.mjs";
 import { JOB_EVENT_IDS_LIMIT } from "../contracts/monitor.mjs";
 import { createViewStream } from "../transport/view-stream.mjs";
 
 const SESSION_EVENT_HISTORY_LIMIT = 256;
 const SESSION_EVENT_HISTORY_BYTES = MAX_FRAME_BYTES / 4;
+const SESSION_WRITE_FIELDS = new Map([
+  ["session/create", ["model", "presentation"]], ["session/resume", ["model", "presentation"]],
+  ["session/remove", []], ["session/compact", ["instructions"]], ["session/configure", ["thinking_level"]],
+  ["session/reload", []], ["session/pause", []], ["session/retry", ["task_id"]],
+  ["input/send", ["client_message_id", "text", "source", "mode"]],
+  ["turn/interrupt", ["turn_id"]], ["model/select", ["model"]],
+]);
 const JOB_EVENT_ID = /^event_[1-9][0-9]*$/u;
 
 export function createHostSessions({ sessionBackend, workspace, deduplicate, clients, epoch, jobToken, onMonitorChange = () => {} }) {
@@ -121,7 +128,7 @@ export function createHostSessions({ sessionBackend, workspace, deduplicate, cli
     const snapshot = wantsSnapshot
       ? sanitizeSnapshot(value.snapshot !== undefined ? value.snapshot : value.getSnapshot?.())
       : null;
-    const previousStreaming = record?.snapshot?.is_streaming === true;
+    const previousStreaming = record?.session?.is_streaming === true;
     const previousOnline = record?.session?.online === true;
     if (!record) {
       record = {
@@ -137,7 +144,8 @@ export function createHostSessions({ sessionBackend, workspace, deduplicate, cli
       if (snapshot !== null) record.snapshot = snapshot;
       record.session = { ...record.session, ...(value.session || {}), workspace_id: workspaceId, session_id: sessionId, online: true };
     }
-    const nextStreaming = record.snapshot?.is_streaming === true;
+    const nextStreaming = value.session?.is_streaming ?? snapshot?.is_streaming ?? previousStreaming;
+    record.session.is_streaming = nextStreaming;
     if (!previousOnline || previousStreaming !== nextStreaming) {
       onMonitorChange(workspaceId, {
         kind: "session",
@@ -154,6 +162,13 @@ export function createHostSessions({ sessionBackend, workspace, deduplicate, cli
   sessionBackend.setEventHandler(acceptBackendEvent);
 
   async function handle(client, method, params) {
+    const writeFields = SESSION_WRITE_FIELDS.get(method);
+    if (writeFields) {
+      if (["session/create", "session/resume", "model/select"].includes(method)) validateModel(params, method === "model/select");
+      validateFields(params, ["workspace_id", "session_id", "request_id", ...writeFields]);
+      if (params.presentation !== undefined && params.presentation !== "terminal") throw protocolError("invalid_params", "Unknown presentation");
+      if (method !== "session/create" || params.session_id !== undefined) validateId(params.session_id, "session_id");
+    }
     if (["session/query", "session/compact", "session/configure", "session/reload", "session/pause", "session/retry"].includes(method)) {
       await workspace(params.workspace_id);
       validateId(params.session_id, "session_id");
@@ -188,6 +203,7 @@ export function createHostSessions({ sessionBackend, workspace, deduplicate, cli
       await workspace(params.workspace_id);
       validateId(params.session_id, "session_id");
       const requestedCursor = parseSessionCursor(params, epoch);
+      if (method === "session/attach") validateFields(params, ["workspace_id", "session_id", "after_cursor", "presentation"]);
       const sameEpoch = requestedCursor?.epoch === epoch;
       const afterSequence = sameEpoch ? requestedCursor.sequence : 0;
       const result = await readSession(params.workspace_id, params.session_id);
@@ -239,6 +255,7 @@ export function createHostSessions({ sessionBackend, workspace, deduplicate, cli
       return response;
     }
     if (method === "session/detach") {
+      validateFields(params, ["workspace_id", "session_id"]);
       await workspace(params.workspace_id);
       validateId(params.session_id, "session_id");
       const sessionKey = keyFor(params.workspace_id, params.session_id);
@@ -251,21 +268,29 @@ export function createHostSessions({ sessionBackend, workspace, deduplicate, cli
       return { accepted: true };
     }
     if (method === "session/create" || method === "session/resume") {
-      validateModel(params, false);
       await workspace(params.workspace_id);
-      return deduplicate(method, params.request_id, cleanRequest(params), async () => {
+      let firstResponse;
+      const receipt = await deduplicate(method, params.request_id, cleanRequest(params), async () => {
         const result = method === "session/create"
           ? await sessionBackend.createSession({ workspace_id: params.workspace_id, session_id: params.session_id, model: params.model })
           : await sessionBackend.resumeSession({ workspace_id: params.workspace_id, session_id: params.session_id, model: params.model });
-        const sessionKey = keyFor(params.workspace_id, result.session.session_id);
-        addEventConsumer(sessionKey, client);
-        acceptBackendEvent({ workspace_id: params.workspace_id, session_id: result.session.session_id, snapshot: result.snapshot, view: result.view, session: result.session, event: null });
-        const createdRecord = live.get(sessionKey);
+        const key = keyFor(params.workspace_id, result.session.session_id);
+        if (clients.has(client)) addEventConsumer(key, client);
+        acceptBackendEvent({ workspace_id: params.workspace_id, session_id: result.session.session_id,
+          snapshot: result.snapshot, view: result.view, session: result.session, event: null });
+        const record = live.get(key);
         const { view, ...publicResult } = result;
-        return sanitizeClientResult({ ...publicResult,
-          ...(view ? { view_frame: { sequence: createdRecord.sequence, view: createdRecord.view } } : {}),
-          cursor: { epoch, sequence: createdRecord.sequence } }, params.presentation === "terminal");
+        firstResponse = sanitizeClientResult({ ...publicResult,
+          ...(view ? { view_frame: { sequence: record.sequence, view: record.view } } : {}),
+          cursor: { epoch, sequence: record.sequence } }, params.presentation === "terminal");
+        return { session_id: result.session.session_id };
       });
+      // Older receipts contain a full snapshot from the original Host epoch.
+      const sessionId = receipt.session_id ?? receipt.session.session_id;
+      const response = firstResponse ?? await handle(client, "session/read", { workspace_id: params.workspace_id,
+        session_id: sessionId, presentation: params.presentation });
+      if (response.session.online && clients.has(client)) addEventConsumer(keyFor(params.workspace_id, sessionId), client);
+      return receipt.duplicate ? { ...response, duplicate: true } : response;
     }
     if (method === "session/remove") {
       await workspace(params.workspace_id);
@@ -313,7 +338,6 @@ export function createHostSessions({ sessionBackend, workspace, deduplicate, cli
       return sessionBackend.inputStatus(params);
     }
     if (method === "turn/interrupt" || method === "model/select") {
-      if (method === "model/select") validateModel(params, true);
       await workspace(params.workspace_id);
       if (method === "turn/interrupt") validateId(params.turn_id, "turn_id");
       return deduplicate(method, params.request_id, cleanRequest(params), async () => {
