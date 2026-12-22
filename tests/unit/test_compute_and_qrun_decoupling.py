@@ -713,3 +713,43 @@ def test_acceptance_zero_backend_target_runs_scheduler_probe_for_execution_verif
     failed_report = acceptance.accept(cfg, ROOT, tmp_path / "accept-fail", ["colab/qrun"], 30)
     assert failed_report["targets"]["colab/qrun"]["status"] == "failed"
     assert install_compute._failed_targets(failed_report, ["colab/qrun"]) == ["colab/qrun"]
+
+
+def test_show_installed_summary_handles_core_only_and_legacy_readiness(tmp_path, capsys):
+    import argparse
+    from coragent_packaging.installer._wizard_interactive import show_installed_summary
+
+    args = argparse.Namespace(install_root=str(tmp_path / "inst"), workspace_root=str(tmp_path / "ws"))
+    installed = {"release_id": "0.19.0-test", "commit": "abc123", "uninstaller": str(tmp_path / "inst/uninstall.sh")}
+
+    def _run(readiness):
+        components = {
+            "runtime": {"status": "ready", "environment": str(tmp_path / "env")},
+            "app_server": {
+                "status": "running",
+                "runtime": str(tmp_path / "pi"),
+                "start": "systemctl --user start coragent.service",
+                "server_uuid": "srv-1",
+                "workspace_root": str(tmp_path / "ws"),
+            },
+            "web": None,
+            "job": {"status": "configured", "path": str(tmp_path / "inst/generated/job.toml"), "readiness": readiness},
+        }
+        show_installed_summary(args, installed, components, {})
+        return capsys.readouterr().out
+
+    out_core_only = _run({"status": "skipped_core_only", "targets": {}})
+    assert "skipped (--core-only)" in out_core_only
+
+    out_not_cfg = _run({"status": "not_configured", "targets": {}})
+    assert "Readiness" not in out_not_cfg
+
+    out_v1 = _run({
+        "schema_version": "coragent-job-readiness/1",
+        "targets": {"local/qrun": {"status": "execution_verified"}},
+        "external_services": "not_checked",
+    })
+    assert "local/qrun" in out_v1 and "execution_verified" in out_v1
+
+    out_legacy = _run({"local/qrun": {"xtb": {"status": "verified"}}})
+    assert "local/qrun/xtb" in out_legacy and "verified" in out_legacy

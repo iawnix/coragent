@@ -683,15 +683,27 @@ def show_installed_summary(
             tone="success" if job_config.get("status") in {"configured", "preserved"} else "warning",
         )
         readiness = job_config.get("readiness", {})
+        if not isinstance(readiness, dict):
+            readiness = {}
         if readiness.get("schema_version") == "coragent-job-readiness/1":
             for name, target in readiness["targets"].items():
                 field(name, target["status"], tone="success" if target["status"] == "execution_verified" else "warning")
                 if target.get("untested_backends"):
                     field(name + " (environment checks only)", ", ".join(target["untested_backends"]), tone="muted")
             field("External name services", readiness["external_services"], tone="muted")
+        elif isinstance(readiness.get("status"), str):
+            readiness_status = readiness["status"]
+            if readiness_status == "skipped_core_only":
+                field("Readiness", "skipped (--core-only)", tone="muted")
+            elif readiness_status != "not_configured":
+                field("Readiness", readiness_status, tone="muted")
         else:
             for environment, backends in readiness.items():
+                if not isinstance(backends, dict):
+                    continue
                 for backend, result in backends.items():
+                    if not isinstance(result, dict) or "status" not in result:
+                        continue
                     field(
                         f"{environment}/{backend}",
                         result["status"],
