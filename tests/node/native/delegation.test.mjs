@@ -8,6 +8,7 @@ import { createCoRAgentHarnessBackend } from "../../../apps/agent/runtime/backen
 import { startCoRAgentHost } from "../../../apps/agent/host/server.mjs";
 import { connectHost } from "../../../apps/agent/transport/host-client.mjs";
 import { createDelegationClient } from "../../../apps/agent/delegation/client.mjs";
+import { runDelegationCli } from "../../../apps/agent/delegation/main.mjs";
 import { TEST_ROOT, TEST_SOCKET_ROOT, managedPython, pinnedPiSource } from "./test-environment.mjs";
 
 test("delegation survives Host/Worker restart and deduplicates real Pi inputs", { timeout: 90_000 }, async () => {
@@ -20,6 +21,7 @@ test("delegation survives Host/Worker restart and deduplicates real Pi inputs", 
     req.resume();
     req.on("end", () => {
       calls++;
+      if (answer === null) return; // Hold the model turn until the client interrupts it.
       res.writeHead(200, { "content-type": "text/event-stream" });
       for (const [delta, finish_reason] of [[{ role: "assistant", content: answer }, null], [{}, "stop"]]) {
         res.write(`data: ${JSON.stringify({ id: "fixture", object: "chat.completion.chunk", created: 1, model: "fixture", choices: [{ index: 0, delta, finish_reason }] })}\n\n`);
@@ -92,6 +94,10 @@ test("delegation survives Host/Worker restart and deduplicates real Pi inputs", 
     assert.ok(pages > 1);
     assert.equal(chunks.join(""), answer);
     assert.equal((await peer.request("session/list", { workspace_id: identity.workspace_id })).sessions.length, 1);
+
+    // A session opened by the TUI has no delegation submission receipt.
+    answer = null;
+    await exerciseSessionCli(peer, host.socketPath, backend, identity.workspace_id);
   } finally {
     peer?.close();
     if (host) await host.close();
@@ -104,3 +110,50 @@ test("delegation survives Host/Worker restart and deduplicates real Pi inputs", 
     await rm(socketRoot, { recursive: true, force: true });
   }
 });
+
+async function exerciseSessionCli(peer, socketPath, backend, workspace_id) {
+  const session_id = "history-1";
+  const scope = { workspace_id, session_id };
+  await peer.request("session/create", { ...scope, request_id: "open-history" });
+  await peer.request("session/detach", scope);
+  await backend.hibernateIdleWorkers({ force: true });
+  const cli = async (operation, flags = [], expectedExit = 0, target = session_id) => {
+    let output = "";
+    const code = await runDelegationCli(["session", operation, "--socket-path", socketPath,
+      "--workspace", workspace_id, "--session-id", target, ...flags], { stdout: { write(s) { output += s; } } });
+    const result = JSON.parse(output);
+    assert.equal(code, expectedExit, result.error?.message);
+    return result;
+  };
+  const fleet = await createDelegationClient((m, p) => peer.request(m, p)).execute("list", { workspace_ids: [workspace_id] });
+  assert.ok(fleet.workspaces[0].sessions.some(s => s.session_id === session_id && s.hibernated));
+  assert.equal((await cli("status")).hibernated, true);
+  assert.equal((await cli("status")).online, false);
+  const send = ["--message-id", "probe", "--text", "Wait for instructions"];
+  assert.equal((await cli("send", send, 1, "absent")).error.code, "session_not_found");
+  assert.equal((await cli("status", [], 1, "absent")).error.code, "session_not_found");
+  const lookup = () => cli("receipt", ["--message-id", "probe"]);
+  assert.equal((await lookup()).receipt.state, "not_found");
+  assert.equal((await cli("status")).hibernated, true);
+  const { receipt } = await cli("send", send);
+  assert.equal((await lookup()).receipt.operation_id, receipt.operation_id);
+  assert.equal((await cli("send", send)).receipt.operation_id, receipt.operation_id);
+  assert.equal((await cli("send", [...send.slice(0, -1), "different"], 1)).error.code, "request_id_reused");
+  const waitTurn = async id => {
+    const deadline = Date.now() + 10_000;
+    while ((await cli("status")).turn_id !== id) {
+      assert.ok(Date.now() < deadline, "Expected turn was not observed");
+      await delay(50);
+    }
+  };
+  const interrupt = (id, key) => ["--turn-id", id, "--request-id", key];
+  await waitTurn(receipt.operation_id);
+  await cli("interrupt", interrupt(receipt.operation_id, "stop-1"));
+  await waitTurn(null);
+  const next = await cli("send", ["--message-id", "again", "--text", "Continue"]);
+  await waitTurn(next.receipt.operation_id);
+  assert.equal((await cli("interrupt", interrupt(receipt.operation_id, "stale"), 1)).error.code, "turn_not_active");
+  assert.equal((await cli("status")).turn_id, next.receipt.operation_id);
+  assert.equal((await cli("interrupt", interrupt(next.receipt.operation_id, "stop-2"))).receipt.accepted, true);
+  await waitTurn(null);
+}

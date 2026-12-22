@@ -113,6 +113,37 @@ not prove external processes stopped; inspect the returned Job observations.
 Before task registration there is no task ID to cancel; use the existing session
 pause API to stop the current input.
 
+## Operate on an existing session
+
+Use the workspace and session IDs from `agent list`, including for conversations opened in the TUI.
+The following example uses `jq` to print the pairs. Set `ws` and `sid` to the pair you intend to operate on.
+
+```bash
+coragent agent list --workspace reaction-a |
+  jq -r '.workspaces[] | .workspace_id as $w | .sessions[] | [$w, .session_id] | @tsv'
+ws=reaction-a
+sid=SESSION_ID
+coragent session send --workspace "$ws" --session-id "$sid" --message-id note-001 --text 'Use method A.'
+coragent session receipt --workspace "$ws" --session-id "$sid" --message-id note-001
+coragent session status --workspace "$ws" --session-id "$sid"
+# To interrupt the turn you inspected, copy its non-null turn_id from status.
+coragent session interrupt --workspace "$ws" --session-id "$sid" --turn-id TURN_ID --request-id stop-001
+```
+
+`status` reads session metadata and keeps idle Workers hibernated. It reports `online`,
+`hibernated`, `is_streaming` and `turn_id` (`null` when idle). `send` accepts
+`--text` or `--stdin` and queues a follow-up when busy. Reuse the same message ID
+and content to retry. An accepted receipt confirms input admission. `interrupt`
+requests an abort and pauses the current user task, if present. Reuse its request ID
+to retry the same operation. If the observed turn has ended, a new interrupt request
+returns `turn_not_active` and leaves the next turn running.
+
+Session commands emit one `coragent-session-cli/1` JSON object with `ok` and
+`operation`. Successful writes include the Host `receipt`. Exit codes are 0 for
+success, 1 for a runtime or Host rejection, and 2 for invalid arguments.
+
+Use `receipt` after a lost response. An `ok` read with `receipt.state == "not_found"` means no admission is visible yet. Retry the original send with the same message ID and text.
+
 ## Remote and embedded use
 
 All operations accept the existing SSH connection options:

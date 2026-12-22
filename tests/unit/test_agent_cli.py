@@ -90,3 +90,33 @@ def test_fleet_list_rejects_invalid_states_and_valued_include_usage():
     with pytest.raises(launcher.CoRAgentHostError) as err:
         agent_cli.parse_arguments(["list", "--include-usage", "--include-usage"])
     assert err.value.code == "invalid_request"
+
+
+def test_session_and_list_help_are_discoverable_offline(monkeypatch, capsys):
+    monkeypatch.setattr(launcher, "resolve_installation", lambda *_: pytest.fail("Help must be offline"))
+    assert launcher.main(["--help"], package_root="/unused", install_root="/unused") == 0
+    usage = capsys.readouterr().out
+    assert "coragent agent <submit|status|reply|result|cancel|list>" in usage
+    assert "coragent session <status|send|receipt|interrupt>" in usage
+    with pytest.raises(SystemExit) as result:
+        launcher.main(["session", "send", "--help"], package_root="/unused", install_root="/unused")
+    assert result.value.code == 0
+    help_text = capsys.readouterr().out
+    assert "--message-id" in help_text and "--stdin" in help_text
+
+
+@pytest.mark.parametrize("operation, session_id, flags", [
+    ("status", "s", ["--request-id", "delegation"]),
+    ("status", "../other", []),
+    ("send", "s", ["--text", "missing message key"]),
+    ("send", "s", ["--message-id", "m", "--stdin", "--text", "both"]),
+    ("interrupt", "s", ["--request-id", "r"]),
+])
+def test_session_invalid_arguments_are_json_before_startup(operation, session_id, flags, monkeypatch, capsys):
+    monkeypatch.setattr(launcher, "resolve_installation", lambda *_: pytest.fail("invalid command started Host"))
+    code = launcher.main(["session", operation, "--workspace", "w", "--session-id", session_id, *flags],
+                         package_root="/unused", install_root="/unused")
+    assert code == 2
+    result = json.loads(capsys.readouterr().out)
+    assert result["schema_version"] == "coragent-session-cli/1"
+    assert result["error"]["code"] == "invalid_request"

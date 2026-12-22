@@ -3,6 +3,7 @@ import { realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { connectHost, connectHostSsh } from "../transport/host-client.mjs";
 import { createDelegationClient, DELEGATION_SCHEMA, delegationHandle, validateDelegationRequest } from "./client.mjs";
+import { SESSION_CLI_SCHEMA, executeSession, validateSessionRequest } from "./session-client.mjs";
 
 const invalid = message => Object.assign(new Error(message), { code: "invalid_request" });
 const valueFlags = new Set(["workspace", "request-id", "text", "message-id", "task-id", "expected-revision", "jobs", "limit", "cursor", "after-entry", "states",
@@ -10,7 +11,7 @@ const valueFlags = new Set(["workspace", "request-id", "text", "message-id", "ta
 const connectionFlags = new Set(["socket-path", "expected-release-id", "remote-host", "remote-host-socket", "remote-proxy-path", "ssh-config", "ssh-option", "timeout-ms"]);
 const numberFlags = new Set(["expected-revision", "limit", "after-entry", "timeout-ms"]);
 
-export function parseDelegationArguments(argv) {
+export function parseDelegationArguments(argv, session = false) {
   const [operation, ...args] = argv;
   const params = {}, connection = { timeout_ms: 30_000 };
   let stdin = false;
@@ -28,7 +29,7 @@ export function parseDelegationArguments(argv) {
       continue;
     }
     const name = flag.startsWith("--") ? flag.slice(2) : "";
-    if (!valueFlags.has(name)) throw invalid(`Unknown option: ${flag}`);
+    if (!valueFlags.has(name) && !(session && ["session-id", "turn-id"].includes(name))) throw invalid(`Unknown option: ${flag}`);
     if (seen.has(name) && !["ssh-option", ...(operation === "list" ? ["workspace", "states"] : [])].includes(name)) throw invalid(`Repeated option: ${flag}`);
     seen.add(name);
     const value = args[++index];
@@ -43,7 +44,7 @@ export function parseDelegationArguments(argv) {
       target[key] = Number(value);
     } else target[key] = value;
   }
-  if (stdin && (params.text !== undefined || !["submit", "reply"].includes(operation))) throw invalid("--stdin is only valid for submit/reply and cannot be combined with --text");
+  if (stdin && (params.text !== undefined || !["submit", "reply", "send"].includes(operation))) throw invalid("--stdin requires a message operation and cannot be combined with --text");
   if (connection.timeout_ms < 1 || connection.timeout_ms > 2_147_483_647) throw invalid("--timeout-ms must be 1–2147483647");
   const checkAbsPath = (value, flag) => {
     if (value !== undefined && (typeof value !== "string" || !value.startsWith("/") || /[\0\r\n]/u.test(value))) {
@@ -79,23 +80,30 @@ async function readText(stream) {
 }
 
 export async function runDelegationCli(argv, { stdin = process.stdin, stdout = process.stdout } = {}) {
+  const session = argv[0] === "session";
+  const args = session ? argv.slice(1) : argv;
   let peer, parsed;
   try {
-    parsed = parseDelegationArguments(argv);
+    parsed = parseDelegationArguments(args, session);
     if (parsed.stdin) parsed.params.text = await readText(stdin);
-    validateDelegationRequest(parsed.operation, parsed.params);
+    const validate = session ? validateSessionRequest : validateDelegationRequest;
+    validate(parsed.operation, parsed.params);
     const c = parsed.connection;
     peer = c.remote_host ? await connectHostSsh({ sshHost: c.remote_host, remoteSocketPath: c.remote_host_socket,
       remoteProxyPath: c.remote_proxy_path, sshConfig: c.ssh_config, sshOptions: c.ssh_option ?? [], timeoutMs: c.timeout_ms,
       expectedReleaseId: c.expected_release_id })
       : await connectHost({ socketPath: c.socket_path, expectedReleaseId: c.expected_release_id, timeoutMs: c.timeout_ms });
-    const result = await createDelegationClient((method, params) => peer.request(method, params)).execute(parsed.operation, parsed.params);
+    const request = (method, params) => peer.request(method, params);
+    const result = session ? await executeSession(request, parsed.operation, parsed.params)
+      : await createDelegationClient(request).execute(parsed.operation, parsed.params);
     stdout.write(`${JSON.stringify(result)}\n`);
     return 0;
   } catch (error) {
     let handle;
-    try { if (parsed) handle = delegationHandle(parsed.params.workspace_id, parsed.params.request_id); } catch { /* Invalid identity has no handle. */ }
-    stdout.write(`${JSON.stringify({ schema_version: DELEGATION_SCHEMA, ok: false, operation: parsed?.operation ?? argv[0] ?? null,
+    try { if (!session && parsed) handle = delegationHandle(parsed.params.workspace_id, parsed.params.request_id); } catch { /* Invalid identity has no handle. */ }
+    stdout.write(`${JSON.stringify({ schema_version: session ? SESSION_CLI_SCHEMA : DELEGATION_SCHEMA, ok: false,
+      operation: parsed?.operation ?? args[0] ?? null,
+      ...(session && parsed ? { workspace_id: parsed.params.workspace_id, session_id: parsed.params.session_id } : {}),
       ...(handle ? { handle } : {}), error: { code: error.code || "request_failed", message: error.message,
         retryable: error.retryable === true,
         ...(error.action_outcome ? { action_outcome: error.action_outcome, retry_safe: error.retry_safe === true } : {}) } })}\n`);
