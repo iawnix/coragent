@@ -57,6 +57,11 @@ Reconcile actual state first. Only explicitly proven no-effect errors or explici
 retryable results permit replay. Receipts already deleted by old releases cannot be
 restored. Storage grows with usage; these identities are not disposable cache.
 
+Host RPC carries `action_outcome` and `retry_safe` when the origin provides them. The
+session browser gateway preserves those fields and returns HTTP 504 for an upstream
+request timeout. A negative input-status lookup can precede a delayed admission.
+Retry an unconfirmed draft with the original client message ID and text.
+
 A wait timeout does not cancel execution. Agent CLI errors include the delegation
 handle; inspect status using the same identity rather than minting a new key.
 MCP write failures remain unknown and cannot auto-replay. Process tools declare

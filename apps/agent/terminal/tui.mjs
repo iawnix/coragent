@@ -174,7 +174,8 @@ export async function createClientTui({ session, request, connect, sourceRoot, t
       try {
         const receipt = await request("input/status", { ...scope, client_message_id });
         if (receipt.accepted) { uncertain.delete(text); ui.showStatus("Input accepted"); return; }
-        if (receipt.state === "not_found" || receipt.state === "rejected") uncertain.delete(text);
+        // A status read can overtake admission after a send timeout.
+        if (receipt.state === "rejected") uncertain.delete(text);
       } catch { /* Keep the identity until acceptance is known. */ }
       if (!active()) return;
       if (!editor.getText()) editor.setText(text);

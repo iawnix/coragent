@@ -1,10 +1,13 @@
 import { startQrunFixture } from "./qrun-fixture.mjs";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, mkdir, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { fileURLToPath } from "node:url";
 import { startCoRAgentHost } from "../../../apps/agent/host/server.mjs";
 import { connectHost, HOST_PROTOCOL } from "../../../apps/agent/transport/host-client.mjs";
 import { create_workspace_initializer } from "../../../apps/agent/host/workspace.mjs";
@@ -375,14 +378,30 @@ test("Host owns replay cursors and rejects obsolete spellings", async t => {
 test("Host restart returns a fresh snapshot without replaying the previous epoch", async t => {
   const { client, host, workspaceRoot, root } = await fixture(t);
   const before = await client.request("session/create", { ...TARGET, request_id: "create-before-restart" });
+  const resumeParams = { ...TARGET, request_id: "resume-before-restart" };
+  await client.request("session/resume", resumeParams);
   client.close();
   await host.close();
+  // Existing installations can have the original full-response receipt on disk.
+  const receipts = join(root, "state", "requests");
+  for (const name of await readdir(receipts)) {
+    const path = join(receipts, name);
+    const record = JSON.parse(await readFile(path, "utf8"));
+    assert.deepEqual(record.result, { session_id: TARGET.session_id });
+    await writeFile(path, JSON.stringify({ ...record, result: before }));
+  }
   const backend = createBackend(workspaceRoot);
   const restarted = await startCoRAgentHost({ socketPath: host.socketPath, workspaceRoot, stateRoot: join(root, "state"), sessionBackend: backend, monitorPollMs: 0 });
   t.after(() => restarted.close());
   const reconnected = await connectHost({ socketPath: restarted.socketPath });
   t.after(() => reconnected.close());
   await reconnected.request("input/send", { ...TARGET, request_id: "message-after-restart", client_message_id: "message-after-restart", text: "current snapshot" });
+  for (const [method, request_id] of [["session/create", "create-before-restart"], ["session/resume", resumeParams.request_id]]) {
+    const duplicate = await reconnected.request(method, { ...TARGET, request_id });
+    assert.equal(duplicate.duplicate, true);
+    assert.equal(duplicate.cursor.epoch, reconnected.hello.epoch);
+    assert.equal(duplicate.snapshot.messages.at(-1).content, "current snapshot");
+  }
   const attached = await reconnected.request("session/attach", { ...TARGET, after_cursor: before.cursor });
   assert.notEqual(attached.cursor.epoch, before.cursor.epoch);
   assert.equal(attached.cursor.epoch, reconnected.hello.epoch);
@@ -459,7 +478,7 @@ test("Monitor exposes one session-scoped API and leaves control idempotency to t
 test("Host monitor subscriptions emit per-workspace monitor/change hints without leaking legacy monitor/event", async t => {
   const { client, backend } = await fixture(t);
   backend.overviewBatch = async () => ({ workspaces: [{ workspace_id: TARGET.workspace_id, sessions: [] }] });
-  backend.monitor = async (method, params) => ({ user_task_id: params.user_task_id, state: "paused", revision: 4 });
+  backend.monitor = async (method, params) => ({ task: { user_task_id: params.user_task_id, state: "paused", revision: 4 }, jobs_policy: null });
   const hello = await client.request("initialize", { protocol: HOST_PROTOCOL });
   assert.ok(hello.capabilities.includes("monitor/subscribe"));
   const received = [];
@@ -574,4 +593,44 @@ test("messagePageStartId and lazy iterable pagination avoid scanning beyond page
   // Only entries 51, 52, and lookahead 53 are read — never all 500.
   assert.equal(yielded, 3);
   assert.equal(messagePageStartId({ after_entry: 50, limit: 2, cursor: page1.next_cursor }, scope), 53);
+});
+
+test("Host rejects unknown write fields before creating or pausing a session", async t => {
+  const {client, backend} = await fixture(t);
+  let calls = 0;
+  backend.pause = backend.createSession = async () => { calls++; };
+  await assert.rejects(client.request("session/create", {
+    workspace_id: TARGET.workspace_id, sessionId: TARGET.session_id, request_id: "open",
+  }), {code: "invalid_params"});
+  await assert.rejects(client.request("session/pause", {
+    ...TARGET, expected_revision: 10, request_id: "pause",
+  }), {code: "invalid_params"});
+  assert.equal(calls, 0);
+});
+
+test("Worker timeout crosses Host RPC with an uncertain execution outcome", async t => {
+  const {client, backend} = await fixture(t);
+  backend.interrupt = async () => { throw Object.assign(new Error("worker wait expired"), {
+    code: "request_timeout", action_outcome: "unknown", retry_safe: false,
+  }); };
+  await assert.rejects(client.request("turn/interrupt", { ...TARGET, request_id: "interrupt", turn_id: "one" }),
+    {code: "request_timeout", action_outcome: "unknown", retry_safe: false});
+});
+
+test("operator CLI uses a release-pinned Host to settle an exact workspace and job", async t => {
+  const calls = [];
+  const { host } = await fixture(t, 0, {
+    releaseId: "test-suite",
+    workspaceCatalog: {
+      list: async () => [],
+      settleOrphan: async (id, params) => { calls.push({id, params}); return {settled: true}; },
+    },
+  });
+  const entry = fileURLToPath(new URL("../../../apps/agent/host/jobs/settle-orphan.mjs", import.meta.url));
+  const args = ["project-a", "job_1", "operator decision", "op-1"];
+  const run = release => promisify(execFile)(process.execPath, [entry, host.socketPath, release, ...args]);
+  await assert.rejects(run("stale"));
+  const {stdout} = await run("test-suite");
+  assert.deepEqual(JSON.parse(stdout), {settled: true});
+  assert.deepEqual(calls, [{id: "project-a", params: {job_id: "job_1", reason: "operator decision", request_id: "op-1"}}]);
 });

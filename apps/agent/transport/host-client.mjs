@@ -1,3 +1,4 @@
+import { fromRpcError, rpcErrorFields } from "./rpc-error.mjs";
 import { EventEmitter } from "node:events";
 import { spawn } from "node:child_process";
 import { createConnection, createServer } from "node:net";
@@ -100,11 +101,7 @@ export function createRpcPeer(socket, { requestTimeoutMs = 45_000, onRequest } =
         const result = await onRequest(message.method, message.params ?? {}, peer);
         send({ id: message.id, result: result ?? null });
       } catch (error) {
-        if (!closed) send({ id: message.id, error: {
-          code: error?.code || "request_failed",
-          message: error instanceof Error ? error.message : String(error),
-          retryable: error?.retryable === true,
-        } });
+        if (!closed) send({ id: message.id, error: rpcErrorFields(error) });
       }
       return;
     }
@@ -112,7 +109,7 @@ export function createRpcPeer(socket, { requestTimeoutMs = 45_000, onRequest } =
     if (!waiting) return;
     pending.delete(message.id);
     clearTimeout(waiting.timer);
-    if (message.error) waiting.reject(protocolError(message.error.code || "request_failed", message.error.message || "Host request failed", message.error.retryable === true));
+    if (message.error) waiting.reject(fromRpcError(message.error));
     else if (Object.hasOwn(message, "result")) waiting.resolve(message.result);
     else waiting.reject(protocolError("invalid_response", "RPC response has no result or error"));
   };

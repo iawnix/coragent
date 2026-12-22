@@ -30,6 +30,15 @@ client descriptor. Health distinguishes runtime availability from persisted
 task facts. See the [Monitor contract](../contracts/monitor/README.md) for precise
 field semantics and storage errors.
 
+A successful `session/create` or `session/resume` records the resulting session ID.
+Replaying its request ID reads the session as it exists now, with the current Host
+epoch. A duplicate replay can therefore return a hibernated session or
+`session_not_found` after removal. It never repeats the original mutation.
+Use `session/attach` for current event delivery.
+
+The session browser gateway forwards reads and controls to one Host session.
+The independent Research Web panel reads through `research-memory-provider/1`.
+
 ## Storage and caching
 
 The reader supports the pinned Pi 1.4 schema 2 and root conversation ID 1. Indexed
@@ -131,6 +140,8 @@ never open a Worker for a read. Usage is projected from the durable `pi.usage`
 document; `coragent agent list` exposes the same batch surface for scripts and
 dashboards.
 
+With a state filter, each page reports unreadable sessions in `read_failures`. Follow `next_cursor` even for pages containing only failures.
+
 ## Lightweight subscriptions and verification
 
 Host clients may use `monitor/subscribe` for compact `monitor/change` hints.
@@ -160,9 +171,12 @@ An operator can settle an intent that has no receipt only after the adapter's
 last recovery attempt returns no remote receipt:
 
 ```text
-coragent job settle-orphan --workspace /absolute/workspace \
+coragent job settle-orphan --workspace-id reaction-a \
   --job-id job_123 --reason "dispatch owner was retired" --request-id op_456
 ```
+
+For local recovery while the Host is offline, pass `--workspace-root /absolute/workspace`.
+The previous `--workspace` spelling still selects the local directory.
 
 The command records `dispatch_abandoned_by_operator`, the reason, request
 identity and timestamp in the execution projection, retires the orphan monitor,

@@ -171,7 +171,7 @@ export async function startCoRAgentHost(options) {
           session_id: params.session_id ?? null,
           user_task_id: params.user_task_id ?? result?.user_task_id ?? null,
           job_id: params.job_id ?? result?.job?.job_id ?? null,
-          state: result?.state ?? result?.job?.state ?? null,
+          state: result?.task?.state ?? result?.state ?? result?.job?.state ?? null,
         });
       }
       if (!client.explicitMonitorSubscriptions) {

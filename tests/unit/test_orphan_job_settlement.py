@@ -198,6 +198,41 @@ def test_launcher_job_subcommand_rewrites_argv_before_reexec(tmp_path, monkeypat
     assert sys.argv == original_argv
 
 
+def test_job_cli_selects_explicit_host_or_local_workspace(tmp_path, monkeypatch, capsys):
+    import runpy
+    from research_agent.bootstrap import installation_maintenance, launcher, session_guard
+
+    repo = Path(__file__).resolve().parents[2]
+    monkeypatch.syspath_prepend(str(repo / "apps/cli"))
+    import _bootstrap
+    monkeypatch.setattr(_bootstrap, "bootstrap_python_package", lambda *args, **kwargs: None)
+    job = runpy.run_path(str(repo / "apps/cli/job.py"))["main"]
+    args = ["settle-orphan", "--job-id", "job_1", "--request-id", "op", "--reason", "operator decision"]
+    root = tmp_path / "workspace"
+    root.mkdir()
+    _orphan(root)
+    adapter = SimpleNamespace(recover_receipt=lambda *_: None)
+    monkeypatch.setattr("research_agent.application.execution._recorded_job_manager",
+                        lambda *_: SimpleNamespace(platforms={"local/main": adapter}))
+    for flag in ("--workspace-root", "--workspace"):
+        assert job([*args, flag, str(root)]) == 0
+        assert json.loads(capsys.readouterr().out)["settled"] is True
+
+    package = tmp_path / "releases/test-suite/agent"
+    installation = SimpleNamespace(root=tmp_path, package_root=package)
+    monkeypatch.setenv("CORAGENT_INSTALL_ROOT", str(tmp_path))
+    monkeypatch.setattr(installation_maintenance, "assert_installation_available", lambda root: None)
+    monkeypatch.setattr(launcher, "resolve_installation", lambda *args: installation)
+    monkeypatch.setattr(session_guard, "require_guarded_installation", lambda root: None)
+    monkeypatch.setattr(launcher, "ensure_host_running", lambda installation: tmp_path / "host.sock")
+    monkeypatch.setattr(launcher, "_node_binary", lambda: "/node")
+    calls = []
+    monkeypatch.setattr(launcher, "exec_pi", lambda cmd, cwd: calls.append((cmd, cwd)))
+    job([*args, "--workspace-id", "project-a"])
+    assert calls == [(["/node", str(repo / "apps/agent/host/jobs/settle-orphan.mjs"),
+                       str(tmp_path / "host.sock"), "test-suite", "project-a", "job_1", "operator decision", "op"], tmp_path)]
+
+
 def test_settle_orphan_rejects_active_dispatch_lease(tmp_path):
     from research_agent.application.execution_staging import acquire_dispatch_lease
 

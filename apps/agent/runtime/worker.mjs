@@ -1,3 +1,4 @@
+import { fromRpcError, rpcErrorFields } from "../transport/rpc-error.mjs";
 import { messagePage } from "./message-page.mjs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
@@ -150,7 +151,7 @@ process.on("message", message => {
     const waiting = hostRequests.get(message.id);
     if (!waiting) return;
     hostRequests.delete(message.id);
-    if (message.error) waiting.reject(Object.assign(new Error(message.error.message), { code: message.error.code }));
+    if (message.error) waiting.reject(fromRpcError(message.error));
     else waiting.resolve(message.result);
     return;
   }
@@ -159,7 +160,7 @@ process.on("message", message => {
     try { await send({ id: message.id, result: await handle(message.method, message.params ?? {}) }); }
     catch (error) {
       if (process.env.CORAGENT_DEBUG === '1') console.error(error);
-      await send({ id: message.id, error: { code: error.code || "worker_error", message: error.message } });
+      await send({ id: message.id, error: rpcErrorFields(error, "worker_error") });
     }
     if (message.method === "close") process.disconnect();
   })().catch(() => shutdown());

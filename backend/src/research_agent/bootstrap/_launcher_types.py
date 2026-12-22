@@ -100,6 +100,9 @@ Examples:
   coragent --workspace reaction-a
   coragent --workspace reaction-a -c
 
+For job settle-orphan, use --workspace-id <id> through the Host or
+--workspace-root <path> for local recovery (--workspace is its legacy alias).
+
 Inside the terminal, use /resume to switch conversations.
 """
 

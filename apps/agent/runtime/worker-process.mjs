@@ -1,3 +1,4 @@
+import { fromRpcError, rpcErrorFields } from "../transport/rpc-error.mjs";
 import { integerPolicy } from "../platform/runtime-policy.mjs";
 import { fork } from "node:child_process";
 import { appendFileSync, lstatSync, renameSync } from "node:fs";
@@ -78,7 +79,7 @@ export function startSessionWorker({ sourceRoot, packageRoot, metadata, producer
         result => { if (!exited && child.connected) child.send({ type: "host_response", id: message.id, result }); },
         cause => {
           if (!exited && child.connected) {
-            child.send({ type: "host_response", id: message.id, error: { code: cause?.code || "host_request_failed", message: cause?.message || String(cause) } });
+            child.send({ type: "host_response", id: message.id, error: rpcErrorFields(cause, "host_request_failed") });
           }
         },
       );
@@ -87,7 +88,7 @@ export function startSessionWorker({ sourceRoot, packageRoot, metadata, producer
     const waiting = pending.get(message.id);
     if (!waiting) return;
     clearTimeout(waiting.timer); pending.delete(message.id);
-    if (message.error) waiting.reject(Object.assign(new Error(message.error.message), { code: message.error.code }));
+    if (message.error) waiting.reject(fromRpcError(message.error));
     else waiting.resolve(message.result);
   });
   child.on("error", cause => { fail(cause); });

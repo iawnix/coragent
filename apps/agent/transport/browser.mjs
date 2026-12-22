@@ -1,3 +1,4 @@
+import { rpcErrorFields } from "./rpc-error.mjs";
 import { createServer } from "node:http";
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -110,7 +111,12 @@ export function createBrowserGateway({ peer, identity, authToken, host = "127.0.
       }
       const result = await peer.request(input.method, forwarded);
       send(200, { id: input.id ?? null, result });
-    } catch (error) { send(400, { error: { code: error.code || "request_failed", message: error.message } }); }
+    } catch (error) {
+      let status = 400;
+      if (error.code === "request_timeout") status = 504;
+      if (["connection_closed", "worker_unavailable", "backend_closed"].includes(error.code)) status = 503;
+      send(status, { error: rpcErrorFields(error) });
+    }
   });
   const matchesSession = event => {
     if (!object(event) || !object(event.params)) return false;

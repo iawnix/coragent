@@ -26,6 +26,11 @@ Python 仍负责工作区事务；Host 不建立第二套可写任务库。
 Health 区分运行时可用性和持久化任务事实；字段语义与存储错误见
 [Monitor 契约](../contracts/monitor/README.md)。
 
+`session/create` 和 `session/resume` 成功后持久保存会话 ID。同键重试会读取会话的当前视图与 Host epoch。
+会话已休眠时返回休眠状态，已删除时返回 `session_not_found`。通过 `session/attach` 订阅后续更新。
+
+会话浏览器网关向指定 Host 会话转发查询与控制。独立 Research Web 面板通过 `research-memory-provider/1` 读取研究数据。
+
 ## 存储与缓存
 
 读取器支持固定 Pi 1.4 的 schema 2 和根会话 ID 1，索引字符串遵循 Pi 的 JSON 编码。
@@ -105,6 +110,8 @@ submission 保持 `unanswered` 且 outbox 可重试：过期事件重试返回 `
 Worker。usage 直接投影持久化 `pi.usage` 文档；脚本和看板可以用
 `coragent agent list` 访问同一批量接口。
 
+按状态筛选时，页内无法读取的会话列于 `read_failures`。即使该页仅有读取失败记录，也应继续使用 `next_cursor` 翻页。
+
 ## 轻量订阅与验证
 
 Host 客户端可以使用 `monitor/subscribe` 接收轻量 `monitor/change` 提示。
@@ -127,9 +134,11 @@ Native 恢复夹具会在测试运行器的私有 evidence 根目录记录冷读
 当适配器最后一次恢复尝试仍没有 receipt 时，操作员可以结清该 intent：
 
 ```text
-coragent job settle-orphan --workspace /absolute/workspace \
+coragent job settle-orphan --workspace-id reaction-a \
   --job-id job_123 --reason "dispatch owner was retired" --request-id op_456
 ```
+
+Host 离线时可通过 `--workspace-root /absolute/workspace` 在本机处置，旧参数 `--workspace` 仍表示本地目录。
 
 命令会在执行投影中记录 `dispatch_abandoned_by_operator`、原因、请求身份和
 时间戳，退役对应孤儿 monitor，并使后续 `job_status`/`job_reconcile` 幂等返回已结清的
