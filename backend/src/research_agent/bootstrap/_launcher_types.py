@@ -82,7 +82,7 @@ class Installation:
 USAGE = """Usage:
   coragent --workspace <name> [--session-id <id> | -c] [Pi arguments...]
   coragent agent <submit|status|reply|result|cancel|list> --help
-  coragent session <status|send|interrupt> --help
+  coragent session <status|send|receipt|interrupt> --help
   coragent job settle-orphan --workspace <root> --job-id <id> --reason <text> --request-id <id>
   coragent phone pair
   coragent phone devices

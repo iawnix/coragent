@@ -97,7 +97,7 @@ def test_session_and_list_help_are_discoverable_offline(monkeypatch, capsys):
     assert launcher.main(["--help"], package_root="/unused", install_root="/unused") == 0
     usage = capsys.readouterr().out
     assert "coragent agent <submit|status|reply|result|cancel|list>" in usage
-    assert "coragent session <status|send|interrupt>" in usage
+    assert "coragent session <status|send|receipt|interrupt>" in usage
     with pytest.raises(SystemExit) as result:
         launcher.main(["session", "send", "--help"], package_root="/unused", install_root="/unused")
     assert result.value.code == 0

@@ -132,7 +132,11 @@ async function exerciseSessionCli(peer, socketPath, backend, workspace_id) {
   const send = ["--message-id", "probe", "--text", "Wait for instructions"];
   assert.equal((await cli("send", send, 1, "absent")).error.code, "session_not_found");
   assert.equal((await cli("status", [], 1, "absent")).error.code, "session_not_found");
+  const lookup = () => cli("receipt", ["--message-id", "probe"]);
+  assert.equal((await lookup()).receipt.state, "not_found");
+  assert.equal((await cli("status")).hibernated, true);
   const { receipt } = await cli("send", send);
+  assert.equal((await lookup()).receipt.operation_id, receipt.operation_id);
   assert.equal((await cli("send", send)).receipt.operation_id, receipt.operation_id);
   assert.equal((await cli("send", [...send.slice(0, -1), "different"], 1)).error.code, "request_id_reused");
   const waitTurn = async id => {

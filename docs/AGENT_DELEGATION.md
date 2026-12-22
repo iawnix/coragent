@@ -124,6 +124,7 @@ coragent agent list --workspace reaction-a |
 ws=reaction-a
 sid=SESSION_ID
 coragent session send --workspace "$ws" --session-id "$sid" --message-id note-001 --text 'Use method A.'
+coragent session receipt --workspace "$ws" --session-id "$sid" --message-id note-001
 coragent session status --workspace "$ws" --session-id "$sid"
 # To interrupt the turn you inspected, copy its non-null turn_id from status.
 coragent session interrupt --workspace "$ws" --session-id "$sid" --turn-id TURN_ID --request-id stop-001
@@ -140,6 +141,8 @@ returns `turn_not_active` and leaves the next turn running.
 Session commands emit one `coragent-session-cli/1` JSON object with `ok` and
 `operation`. Successful writes include the Host `receipt`. Exit codes are 0 for
 success, 1 for a runtime or Host rejection, and 2 for invalid arguments.
+
+Use `receipt` after a lost response. An `ok` read with `receipt.state == "not_found"` means no admission is visible yet. Retry the original send with the same message ID and text.
 
 ## Remote and embedded use
 

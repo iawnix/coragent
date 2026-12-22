@@ -33,6 +33,7 @@ _OPERATION_VALUE_FLAGS = {
     "list": {"--workspace": "workspace", "--states": "states", "--limit": "limit", "--cursor": "cursor"},
 }
 _SESSION_FLAGS = {
+    "receipt": {"--message-id": "message_id"},
     "status": {},
     "send": {"--text": "text", "--message-id": "message_id"},
     "interrupt": {"--turn-id": "turn_id", "--request-id": "request_id"},
@@ -69,7 +70,7 @@ def _help_parser(group: str) -> Parser:
             text.add_argument("--stdin", action="store_true", help="Read the prompt from standard input.")
         if group == "session":
             command.add_argument("--session-id", required=True, help="Existing session ID from coragent agent list.")
-            if operation == "send":
+            if operation in {"send", "receipt"}:
                 command.add_argument("--message-id", required=True, help="Stable identity for this message and its retries.")
             if operation == "interrupt":
                 command.add_argument("--turn-id", required=True, help="Active turn ID from session status.")

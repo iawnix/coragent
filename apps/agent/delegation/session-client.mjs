@@ -3,6 +3,7 @@ import { is_workspace_id } from "../contracts/workspace-id.mjs";
 export const SESSION_CLI_SCHEMA = "coragent-session-cli/1";
 const fields = new Map([
   ["status", []],
+  ["receipt", ["message_id"]],
   ["send", ["message_id", "text"]],
   ["interrupt", ["turn_id", "request_id"]],
 ]);
@@ -10,7 +11,7 @@ const fail = (code, message) => Object.assign(new Error(message), { code });
 
 export function validateSessionRequest(operation, params) {
   const extra = fields.get(operation);
-  if (!extra) throw fail("invalid_request", "Expected session status, send or interrupt");
+  if (!extra) throw fail("invalid_request", "Expected session status, send, receipt or interrupt");
   const allowed = ["workspace_id", "session_id", ...extra];
   if (Object.keys(params).some(key => !allowed.includes(key))) throw fail("invalid_request", "Unexpected session option");
   if (!is_workspace_id(params.workspace_id)) throw fail("invalid_request", "Invalid workspace ID");
@@ -33,6 +34,10 @@ export async function executeSession(request, operation, params) {
     const row = sessions.find(session => session.workspace_id === workspace_id && session.session_id === session_id);
     if (!row) throw fail("session_not_found", "Session is not present in this workspace");
     return { ...envelope, online: row.online, hibernated: row.hibernated, is_streaming: row.is_streaming, turn_id: row.turn_id ?? null };
+  }
+  if (operation === "receipt") {
+    const receipt = await request("input/status", { ...scope, client_message_id: params.message_id });
+    return { ...envelope, receipt };
   }
   let receipt;
   if (operation === "send") {

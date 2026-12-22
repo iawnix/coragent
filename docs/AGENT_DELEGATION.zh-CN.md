@@ -109,6 +109,7 @@ coragent agent list --workspace reaction-a |
 ws=reaction-a
 sid=SESSION_ID
 coragent session send --workspace "$ws" --session-id "$sid" --message-id note-001 --text '采用方法 A。'
+coragent session receipt --workspace "$ws" --session-id "$sid" --message-id note-001
 coragent session status --workspace "$ws" --session-id "$sid"
 # 需要打断已查看的轮次时，填入 status 返回的非空 turn_id。
 coragent session interrupt --workspace "$ws" --session-id "$sid" --turn-id TURN_ID --request-id stop-001
@@ -122,6 +123,8 @@ coragent session interrupt --workspace "$ws" --session-id "$sid" --turn-id TURN_
 
 会话命令输出单行 `coragent-session-cli/1` JSON，含 `ok` 和 `operation`。
 写操作成功时含 Host 的 `receipt`。退出码 0 表示成功，1 表示运行失败或 Host 拒绝，2 表示参数错误。
+
+发送响应丢失后用 `receipt` 查询。查询成功且 `receipt.state == "not_found"` 表示此刻未看到接纳记录。重试原消息时复用同一消息 ID 和文本。
 
 ## 远端与嵌入调用
 
