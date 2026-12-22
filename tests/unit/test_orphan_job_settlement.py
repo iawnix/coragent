@@ -218,19 +218,23 @@ def test_job_cli_selects_explicit_host_or_local_workspace(tmp_path, monkeypatch,
         assert job([*args, flag, str(root)]) == 0
         assert json.loads(capsys.readouterr().out)["settled"] is True
 
-    package = tmp_path / "releases/test-suite/agent"
-    installation = SimpleNamespace(root=tmp_path, package_root=package)
-    monkeypatch.setenv("CORAGENT_INSTALL_ROOT", str(tmp_path))
-    monkeypatch.setattr(installation_maintenance, "assert_installation_available", lambda root: None)
-    monkeypatch.setattr(launcher, "resolve_installation", lambda *args: installation)
-    monkeypatch.setattr(session_guard, "require_guarded_installation", lambda root: None)
-    monkeypatch.setattr(launcher, "ensure_host_running", lambda installation: tmp_path / "host.sock")
-    monkeypatch.setattr(launcher, "_node_binary", lambda: "/node")
-    calls = []
-    monkeypatch.setattr(launcher, "exec_pi", lambda cmd, cwd: calls.append((cmd, cwd)))
-    job([*args, "--workspace-id", "project-a"])
-    assert calls == [(["/node", str(repo / "apps/agent/host/jobs/settle-orphan.mjs"),
-                       str(tmp_path / "host.sock"), "test-suite", "project-a", "job_1", "operator decision", "op"], tmp_path)]
+    for package, expected_release in [
+        (tmp_path / "releases/test-suite/agent", "test-suite"),
+        (tmp_path / "releases/test-suite", "test-suite"),
+        (tmp_path / "source-checkout", ""),
+    ]:
+        installation = SimpleNamespace(root=tmp_path, package_root=package)
+        monkeypatch.setenv("CORAGENT_INSTALL_ROOT", str(tmp_path))
+        monkeypatch.setattr(installation_maintenance, "assert_installation_available", lambda root: None)
+        monkeypatch.setattr(launcher, "resolve_installation", lambda *args, inst=installation: inst)
+        monkeypatch.setattr(session_guard, "require_guarded_installation", lambda root: None)
+        monkeypatch.setattr(launcher, "ensure_host_running", lambda installation: tmp_path / "host.sock")
+        monkeypatch.setattr(launcher, "_node_binary", lambda: "/node")
+        calls = []
+        monkeypatch.setattr(launcher, "exec_pi", lambda cmd, cwd: calls.append((cmd, cwd)))
+        job([*args, "--workspace-id", "project-a"])
+        assert calls == [(["/node", str(repo / "apps/agent/host/jobs/settle-orphan.mjs"),
+                           str(tmp_path / "host.sock"), expected_release, "project-a", "job_1", "operator decision", "op"], tmp_path)]
 
 
 def test_settle_orphan_rejects_active_dispatch_lease(tmp_path):

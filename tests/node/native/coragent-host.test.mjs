@@ -632,5 +632,10 @@ test("operator CLI uses a release-pinned Host to settle an exact workspace and j
   await assert.rejects(run("stale"));
   const {stdout} = await run("test-suite");
   assert.deepEqual(JSON.parse(stdout), {settled: true});
-  assert.deepEqual(calls, [{id: "project-a", params: {job_id: "job_1", reason: "operator decision", request_id: "op-1"}}]);
+  const unpinned = await run("");
+  assert.deepEqual(JSON.parse(unpinned.stdout), {settled: true});
+  assert.deepEqual(calls, [
+    {id: "project-a", params: {job_id: "job_1", reason: "operator decision", request_id: "op-1"}},
+    {id: "project-a", params: {job_id: "job_1", reason: "operator decision", request_id: "op-1"}},
+  ]);
 });

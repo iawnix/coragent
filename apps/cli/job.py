@@ -19,6 +19,15 @@ bootstrap_python_package(
 from research_agent.application.execution import dispatch
 
 
+def _expected_release_id(package_root: Path) -> str:
+    parent = package_root.parent
+    if parent.name == "releases":
+        return package_root.name
+    if parent.parent.name == "releases":
+        return parent.name
+    return ""
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="coragent job")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -48,7 +57,7 @@ def main(argv=None) -> int:
             socket_path = launcher.ensure_host_running(installation)
             return launcher.exec_pi([
                 launcher._node_binary(), str(ROOT / "apps/agent/host/jobs/settle-orphan.mjs"),
-                str(socket_path), installation.package_root.parent.name, args.workspace_id,
+                str(socket_path), _expected_release_id(installation.package_root), args.workspace_id,
                 args.job_id, args.reason, args.request_id,
             ], installation.root)
         result = dispatch("settle_orphan", {

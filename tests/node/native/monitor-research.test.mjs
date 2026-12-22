@@ -108,7 +108,7 @@ test('research snapshot errors surface through the existing Monitor error envelo
     } },
   });
   const response = await service.handle({ method: 'monitor/task/read', params: { user_task_id: 'task_1' } });
-  assert.deepEqual(response, { result: null, error: { code: 'research_read_failed', message: 'Research unavailable' } });
+  assert.deepEqual(response, { result: null, error: { code: 'research_read_failed', message: 'Research unavailable', retryable: false } });
   assert.equal(calls, 1);
 });
 
