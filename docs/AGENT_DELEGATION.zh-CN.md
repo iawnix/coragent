@@ -98,6 +98,31 @@ coragent agent cancel --workspace reaction-a --request-id study-001 \
 取消响应不证明所有外部进程已经停止，应检查返回的作业观察结果。任务尚未注册时没有可取消的
 task ID，可使用现有会话暂停接口停止当前输入。
 
+## 操作已有会话
+
+从 `agent list` 取工作区与会话 ID，TUI 创建的历史会话也可以直接使用。下面用
+`jq` 列出 ID 对，再把 `ws` 和 `sid` 设为要操作的那一对。
+
+```bash
+coragent agent list --workspace reaction-a |
+  jq -r '.workspaces[] | .workspace_id as $w | .sessions[] | [$w, .session_id] | @tsv'
+ws=reaction-a
+sid=SESSION_ID
+coragent session send --workspace "$ws" --session-id "$sid" --message-id note-001 --text '采用方法 A。'
+coragent session status --workspace "$ws" --session-id "$sid"
+# 需要打断已查看的轮次时，填入 status 返回的非空 turn_id。
+coragent session interrupt --workspace "$ws" --session-id "$sid" --turn-id TURN_ID --request-id stop-001
+```
+
+`status` 读取会话摘要，休眠 Worker 保持休眠。返回字段包括 `online`、`hibernated`、
+`is_streaming` 和 `turn_id`（空闲时为 `null`）。`send` 支持 `--text` 或 `--stdin`，
+会话忙时补充消息排队。重试时复用同一消息 ID 和文本，成功回执表示输入已接纳。
+`interrupt` 请求打断指定轮次，并暂停当前用户任务（若有）。重试同一次中断时复用
+请求 ID。若观察到的轮次已经结束，新的中断请求会返回 `turn_not_active`，下一轮继续运行。
+
+会话命令输出单行 `coragent-session-cli/1` JSON，含 `ok` 和 `operation`。
+写操作成功时含 Host 的 `receipt`。退出码 0 表示成功，1 表示运行失败或 Host 拒绝，2 表示参数错误。
+
 ## 远端与嵌入调用
 
 所有操作支持现有 SSH 参数：

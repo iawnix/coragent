@@ -626,3 +626,36 @@ def test_invalid_launch_modes_fail_before_installation_resolution(
 ) -> None:
     with pytest.raises(launcher.CoRAgentHostError, match=message):
         launcher.launch(arguments, package_root="/missing", install_root="/missing")
+
+
+def test_installed_session_cli_forwards_stdin_to_host(tmp_path):
+    install, entry = _copy_launcher(tmp_path)
+    package = entry.resolve().parent
+    for folder in ("delegation", "transport", "contracts"):
+        shutil.copytree(ROOT / "apps/agent" / folder, package / "apps/agent" / folder)
+    shutil.copytree(ROOT / "contracts", package / "contracts")
+    # Exercise the installed entrypoint and SSH stdio transport with an offline RPC peer.
+    ssh = tmp_path / "ssh"
+    ssh.write_text(
+        "#!/usr/bin/env python3\n"
+        "import sys, json\n"
+        "for line in sys.stdin:\n"
+        "    req = json.loads(line); p = req['params']\n"
+        "    if req['method'] == 'initialize': result = {'protocol': p['protocol']}\n"
+        "    else:\n"
+        "        assert req['method'] == 'input/send'\n"
+        "        assert p == dict(workspace_id='w', session_id='tui:1', request_id='m', "
+        "client_message_id='m', mode='follow_up', source='user', text='one\\ntwo')\n"
+        "        result = {'accepted': True, 'client_message_id': 'm'}\n"
+        "    print(json.dumps({'id': req['id'], 'result': result}), flush=True)\n"
+    )
+    ssh.chmod(0o700)
+    env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "CORAGENT_INSTALL_ROOT": str(install)}
+    result = subprocess.run([entry, "session", "send", "--workspace", "w", "--session-id", "tui:1",
+                             "--message-id", "m", "--stdin", "--remote-host", "fixture",
+                             "--remote-host-socket", "/fixture.sock", "--remote-proxy-path", "/fixture.mjs"],
+                            env=env, input="one\ntwo", capture_output=True, text=True, timeout=15)
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert json.loads(result.stdout) == {"schema_version": "coragent-session-cli/1", "ok": True, "operation": "send",
+                                         "workspace_id": "w", "session_id": "tui:1",
+                                         "receipt": {"accepted": True, "client_message_id": "m"}}

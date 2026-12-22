@@ -318,10 +318,10 @@ def main(
 ) -> int:
     package = Path(package_root).resolve() if package_root else package_root_from_file(__file__)
     arguments = list(sys.argv[1:] if argv is None else argv)
-    if arguments[:1] == ["agent"]:
+    if arguments and arguments[0] in {"agent", "session"}:
         from .agent_cli import main as agent_main
 
-        return agent_main(arguments[1:], package_root=package, install_root=install_root)
+        return agent_main(arguments[1:], package_root=package, install_root=install_root, group=arguments[0])
     try:
         return launch(arguments, package_root=package, install_root=install_root)
     except CoRAgentHostError as exc:
