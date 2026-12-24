@@ -223,13 +223,24 @@ export function createTaskReconciler({
         const { index, task } = await currentTx(tx);
         index.latest_user_submission_id = String(id);
         if (["active", "waiting"].includes(task?.state) && task.execution_recovery?.phase === "research") {
-          task.execution_recovery.recovery_submission_id = String(id);
+          const [live, inbox] = await Promise.all([
+            tx.doc(LiveDoc, conversation.id),
+            tx.doc(InboxDoc, conversation.id),
+          ]);
+          const retryId = task.execution_recovery.retry_submission_id
+            ?? task.execution_recovery.recovery_submission_id;
+          const retryStillPending = retryId !== undefined
+            && (live.run?.inputs?.some(input => String(input) === String(retryId))
+              || inbox.items.some(item => String(item.id) === String(retryId)));
+          if (!retryStillPending) task.execution_recovery.retry_submission_id = String(id);
+          delete task.execution_recovery.recovery_submission_id;
           const attempt = await tx.doc(UserRecoveryAttempt, conversation.id, task.user_task_id, null);
           Object.assign(attempt, {
             submission_id: id,
             request_id: requestId,
             control_epoch: task.control_epoch,
-            recovery_submission_id: task.execution_recovery.submission_id,
+            failed_submission_id: task.execution_recovery.submission_id,
+            progress_version: task.progress_version,
             progressed: false,
           });
         }
@@ -255,7 +266,8 @@ export function createTaskReconciler({
       if (task.execution_recovery) {
         task.execution_recovery.state = "running";
         task.execution_recovery.next_retry_at = null;
-        task.execution_recovery.recovery_submission_id = String(id);
+        task.execution_recovery.retry_submission_id = String(id);
+        delete task.execution_recovery.recovery_submission_id;
         if (task.state === "completing") {
           task.completion_submission_id = id;
           task.completion_control_epoch = task.control_epoch;
@@ -270,8 +282,9 @@ export function createTaskReconciler({
     if (task.execution_recovery?.phase !== "research" || !["active", "waiting"].includes(task.state)) return;
     const attempt = await tx.doc(UserRecoveryAttempt, conversation.id, task.user_task_id, null);
     const live = await tx.doc(LiveDoc, conversation.id);
+    const failedSubmissionId = attempt.failed_submission_id ?? attempt.recovery_submission_id;
     if (attempt.control_epoch === task.control_epoch && live.run?.inputs.includes(attempt.submission_id)
-      && attempt.recovery_submission_id === task.execution_recovery.submission_id) attempt.progressed = true;
+      && failedSubmissionId === task.execution_recovery.submission_id) attempt.progressed = true;
   }
 
   async function settleInputRecovery(ctx) {
@@ -286,8 +299,9 @@ export function createTaskReconciler({
       }
       if (!task?.execution_recovery || !["active", "waiting"].includes(task.state)) return;
       const attempt = await tx.doc(UserRecoveryAttempt, conversation.id, task.user_task_id, null);
+      const failedSubmissionId = attempt.failed_submission_id ?? attempt.recovery_submission_id;
       if (!attempt.submission_id || attempt.control_epoch !== task.control_epoch
-        || attempt.recovery_submission_id !== task.execution_recovery.submission_id) return;
+        || failedSubmissionId !== task.execution_recovery.submission_id) return;
       const live = await tx.doc(LiveDoc, conversation.id), inbox = await tx.doc(InboxDoc, conversation.id);
       if (live.run || hasPendingInput(inbox.items)) return;
       const record = await tx.submissionByRequest(conversation.id, attempt.request_id);
@@ -298,6 +312,8 @@ export function createTaskReconciler({
       } else if (attempt.progressed && task.execution_recovery.reason !== "runtime_transport") {
         task.execution_recovery = null;
         changed(task, "user_execution_recovered", "runtime", "User execution completed with new task evidence");
+      } else {
+        task.execution_recovery.retry_submission_id = null;
       }
     }, ctx);
   }
@@ -585,6 +601,7 @@ export function createTaskReconciler({
         const [liveNow, inboxNow] = await Promise.all([tx.doc(LiveDoc, conversation.id), tx.doc(InboxDoc, conversation.id)]);
         if (liveNow.run || hasPendingInput(inboxNow.items)) return;
         const rec = current.execution_recovery;
+        rec.retry_submission_id = null;
         const failures = (rec.control_epoch === current.control_epoch ? rec.failures : 0) + 1;
         const retry = rec.control_epoch === current.control_epoch
           && retryableSubmission({ reason: rec.reason, detail: rec.detail })
@@ -606,6 +623,7 @@ export function createTaskReconciler({
         if (current.revision !== task.revision) return;
         current.execution_recovery.state = "attention_required";
         current.execution_recovery.next_retry_at = null;
+        current.execution_recovery.retry_submission_id = null;
         changed(current, "recovery_budget", "task_controller", "The configured execution recovery budget is exhausted");
       }, ctx);
       return;

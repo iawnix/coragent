@@ -220,7 +220,7 @@ test("finished user recovery and continuation reservations remain startup work b
     value.execution_recovery = { state: "attention_required", submission_id: source.id };
     value.continuation.reservation = { submission_id: source.id };
     Object.assign(await tx.doc(UserRecoveryAttempt, f.conversation.id, task.user_task_id, null), {
-      submission_id: source.id, control_epoch: value.control_epoch, recovery_submission_id: source.id, progressed: true });
+      submission_id: source.id, control_epoch: value.control_epoch, failed_submission_id: source.id, progressed: true });
   }, context);
   assert.deepEqual(await f.reader.work(f.summary), ["continuation_settlement", "input_settlement"]);
 });

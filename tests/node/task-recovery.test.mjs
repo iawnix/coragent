@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { classifyExecutionFailure, isProviderQuotaRecovery, taskRecoveryPolicy, retryableSubmission, recoveryReady, recoveryOwnsSubmission } from "../../apps/agent/tasks/recovery.mjs";
+import { classifyExecutionFailure, isHistoricalExecutionRecovery, isProviderQuotaRecovery, taskRecoveryPolicy, retryableSubmission, recoveryReady, recoveryOwnsSubmission } from "../../apps/agent/tasks/recovery.mjs";
 
 test("execution recovery keeps provider quota failures in the Agent runtime domain", () => {
   assert.deepEqual(classifyExecutionFailure({ reason: "model_error", detail: "429 DAILY_LIMIT_EXCEEDED" }), {
@@ -67,11 +67,19 @@ test("recovery budget and delay are configurable, and disabled means zero succes
 });
 
 test("recovery submission identity distinguishes the failed request from its active retry", () => {
-  const recovery = { submission_id: 41, recovery_submission_id: 42 };
+  const recovery = { submission_id: 41, retry_submission_id: 42 };
   assert.equal(recoveryOwnsSubmission(recovery, 42), true);
   assert.equal(recoveryOwnsSubmission(recovery, "42"), true);
   assert.equal(recoveryOwnsSubmission(recovery, 41), false);
   assert.equal(recoveryOwnsSubmission({ submission_id: 41 }, 42), false);
+  assert.equal(recoveryOwnsSubmission({ submission_id: 41, recovery_submission_id: 42 }, [7, 42]), true);
+});
+
+test("historical execution recovery includes CPA model errors but excludes provider quotas", () => {
+  assert.equal(isHistoricalExecutionRecovery({ reason: "request_blocked" }), true);
+  assert.equal(isHistoricalExecutionRecovery({ reason: "model_error", detail: "400 Request blocked" }), true);
+  assert.equal(isHistoricalExecutionRecovery({ reason: "model_error", detail: "Context length limit exceeded" }), true);
+  assert.equal(isHistoricalExecutionRecovery({ reason: "model_error", detail: "429 DAILY_LIMIT_EXCEEDED" }), false);
 });
 
 

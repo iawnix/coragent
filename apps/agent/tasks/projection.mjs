@@ -98,6 +98,10 @@ export function projectUserTask(task) {
     truncated ||= clipped !== value;
     return clipped;
   };
+  const executionRecovery = task.execution_recovery ? (() => {
+    const { retry_submission_id: _retrySubmissionId, recovery_submission_id: _legacyRetrySubmissionId, ...recovery } = task.execution_recovery;
+    return { ...recovery, detail: text(task.execution_recovery.detail ?? null, 512) };
+  })() : null;
   const sources = task.sources.length <= 4 ? task.sources : [task.sources[0], ...task.sources.slice(-3)];
   const criteria = task.criteria.slice(0, 8);
   const projection = {
@@ -129,8 +133,7 @@ export function projectUserTask(task) {
     progress: task.progress ? { summary: text(task.progress.summary ?? null, 512), at: task.progress.at,
       evidence_refs: task.progress.evidence_refs.slice(0, 8).map(ref => text(ref, 128)),
       evidence_omitted: Math.max(0, task.progress.evidence_refs.length - 8) } : null,
-    execution_recovery: task.execution_recovery ? { ...task.execution_recovery,
-      detail: text(task.execution_recovery.detail ?? null, 512) } : null,
+    execution_recovery: executionRecovery,
     block_details: task.block_details ? { kind: task.block_details.kind,
       resume_when: text(task.block_details.resume_when ?? null, 512),
       evidence_refs: task.block_details.evidence_refs.slice(0, 8).map(ref => text(ref, 128)),

@@ -1310,6 +1310,73 @@ test("a request-blocked recovery cannot reuse its active retry to create a runti
   assert.equal(task.audit.some(item => item.action === "block"), false);
 });
 
+test("a CPA 400 model error cannot be reused as an execution blocker", async t => {
+  const env = await fixture(t);
+  await env.begin();
+  env.faux.setResponses([{ ...fauxAssistantMessage(""), stopReason: "error", errorMessage: "400 Request blocked." }]);
+  await env.controller.reconcile();
+  await env.conversation.waitForIdle(context);
+  await env.controller.reconcile();
+  await env.conversation.waitForIdle(context);
+  let task = await env.controller.current(context);
+  assert.equal(task.execution_recovery.reason, "model_error");
+
+  env.faux.setResponses([
+    async () => {
+      const current = await env.controller.current(context);
+      return taskControlCall({ action: "block", expected_revision: current.revision,
+        block_kind: "execution_failure", reason: "The provider rejected the request.",
+        resume_when: "The provider accepts the request.", evidence_refs: ["result_old"] });
+    },
+    fauxAssistantMessage("The recovery turn completed without a new runtime failure."),
+  ]);
+  await env.admission.submitUser({ requestId: "resume-cpa-400", content: "Continue the existing research." }, context);
+  await env.conversation.waitForIdle(context);
+  task = await env.controller.current(context);
+  assert.equal(task.state, "active");
+  assert.equal(task.execution_recovery.state, "attention_required");
+  assert.equal(task.block_details, null);
+});
+
+test("recovery allows a legitimate missing-input blocker and a blocker after new evidence", async t => {
+  const missing = await fixture(t);
+  await missing.begin();
+  missing.faux.setResponses([{ ...fauxAssistantMessage(""), stopReason: "error", errorMessage: "400 Request blocked." }]);
+  await missing.controller.reconcile(); await missing.conversation.waitForIdle(context); await missing.controller.reconcile();
+  await missing.conversation.waitForIdle(context);
+  missing.faux.setResponses([
+    async () => {
+      const current = await missing.controller.current(context);
+      return taskControlCall({ action: "block", expected_revision: current.revision,
+        block_kind: "missing_user_input", reason: "A required boundary value is missing.",
+        resume_when: "The user supplies the boundary value." });
+    },
+    fauxAssistantMessage("The task is blocked pending the boundary value."),
+  ]);
+  await missing.admission.submitUser({ requestId: "resume-missing-input", content: "Continue the existing research." }, context);
+  await missing.conversation.waitForIdle(context);
+  assert.equal((await missing.controller.current(context)).state, "blocked");
+
+  const progressed = await fixture(t);
+  await progressed.begin();
+  progressed.faux.setResponses([{ ...fauxAssistantMessage(""), stopReason: "error", errorMessage: "400 Request blocked." }]);
+  await progressed.controller.reconcile(); await progressed.conversation.waitForIdle(context); await progressed.controller.reconcile();
+  await progressed.conversation.waitForIdle(context);
+  progressed.faux.setResponses([
+    async () => {
+      await progressed.controller.observeToolResults(observed("research_result", { result: { id: "result_new" } }), context);
+      const current = await progressed.controller.current(context);
+      return taskControlCall({ action: "block", expected_revision: current.revision,
+        block_kind: "execution_failure", reason: "The new evidence shows the calculation failed.",
+        resume_when: "The calculation input is corrected.", evidence_refs: ["result_new"] });
+    },
+    fauxAssistantMessage("The task is blocked on the newly observed failure."),
+  ]);
+  await progressed.admission.submitUser({ requestId: "resume-new-evidence", content: "Continue the existing research." }, context);
+  await progressed.conversation.waitForIdle(context);
+  assert.equal((await progressed.controller.current(context)).state, "blocked");
+});
+
 for (const action of ["pause", "cancel"]) test(`natural-language ${action} persists through the model tool and survives reconciliation/reopen`, async t => {
   const env = await fixture(t);
   await env.begin();
