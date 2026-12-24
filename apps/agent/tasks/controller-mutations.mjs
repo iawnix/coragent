@@ -7,7 +7,7 @@ import {
 } from "./execution-plan.mjs";
 import { verifyAssessment, checkCompletion } from "./assessment.mjs";
 import { WORKFLOW_POLICY, verifyExecutionAcceptance } from "./workflow-policy.mjs";
-import { classifyExecutionFailure, isProviderQuotaRecovery } from "./recovery.mjs";
+import { classifyExecutionFailure, isProviderQuotaRecovery, recoveryOwnsSubmission } from "./recovery.mjs";
 import {
   UserTask,
   BlockFinalization,
@@ -195,6 +195,11 @@ export function createTaskMutations({
     const replayed = await readReceipt(requestId, params, ctx);
     if (replayed !== null) return replayed;
     const basis = await getCurrent(ctx);
+    const liveForBlock = params.action === "block"
+      ? await harness.snapshot(LiveDoc, conversation.id, ctx)
+      : null;
+    const recoveryRun = params.action === "block"
+      && recoveryOwnsSubmission(basis?.execution_recovery, liveForBlock?.run?.inputs?.[0]);
     if (params.action === "apply_user_control") {
       const sources = await sourceRecords(params.source_submission_ids, ctx);
       requireValue(basis, "task_not_active", "No current task exists");
@@ -257,6 +262,12 @@ export function createTaskMutations({
         ? await verifyEvidence(params.evidence_refs, ctx, { userTaskId: basis?.user_task_id }) : [];
       requireValue(!requiresEvidence || blockEvidence.length > 0,
         "task_block_evidence_required", "A blocker needs verified Result, Artifact or owned Job evidence; plans and notes alone are insufficient");
+      // A request_blocked recovery has not yet produced a new model decision.
+      // Reject blockers in that same recovery run instead of reclassifying the
+      // historical failure and stranding the task. A later run can still block
+      // against current evidence.
+      requireValue(!(recoveryRun && basis.execution_recovery?.reason === "request_blocked"),
+        "task_recovery_active", "This run is recovering a previous blocked request; finish the recovery before declaring a blocker");
     }
     let assessed = null;
     if (params.action === "propose_completion") {

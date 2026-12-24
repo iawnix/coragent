@@ -223,6 +223,7 @@ export function createTaskReconciler({
         const { index, task } = await currentTx(tx);
         index.latest_user_submission_id = String(id);
         if (["active", "waiting"].includes(task?.state) && task.execution_recovery?.phase === "research") {
+          task.execution_recovery.recovery_submission_id = String(id);
           const attempt = await tx.doc(UserRecoveryAttempt, conversation.id, task.user_task_id, null);
           Object.assign(attempt, {
             submission_id: id,
@@ -254,6 +255,7 @@ export function createTaskReconciler({
       if (task.execution_recovery) {
         task.execution_recovery.state = "running";
         task.execution_recovery.next_retry_at = null;
+        task.execution_recovery.recovery_submission_id = String(id);
         if (task.state === "completing") {
           task.completion_submission_id = id;
           task.completion_control_epoch = task.control_epoch;

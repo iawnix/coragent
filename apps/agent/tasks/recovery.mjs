@@ -64,3 +64,14 @@ export function recoveryReady(recovery, epoch, now, maxRetries = null) {
     && recoveryAttemptsAvailable(recovery.failures ?? 0, maxRetries)
     && recovery.next_retry_at !== null && Date.parse(recovery.next_retry_at) <= now;
 }
+
+/**
+ * `submission_id` identifies the failed request. This identity identifies the
+ * run that is currently attempting recovery, so historical failures cannot be
+ * reused as evidence for a new blocker.
+ */
+export function recoveryOwnsSubmission(recovery, submissionId) {
+  return recovery?.recovery_submission_id !== undefined
+    && submissionId !== undefined
+    && String(recovery.recovery_submission_id) === String(submissionId);
+}

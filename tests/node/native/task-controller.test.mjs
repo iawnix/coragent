@@ -1276,6 +1276,40 @@ test("disabling recovery prevents a pending retry after restart", async t => {
 const taskControlCall = args => ({ ...fauxAssistantMessage(""), stopReason: "toolUse",
   content: [{ type: "toolCall", id: "user-control", name: "task_update", arguments: args }] });
 
+test("a request-blocked recovery cannot reuse its active retry to create a runtime blocker", async t => {
+  let blocked = false;
+  const env = await fixture(t, new MemoryStorage(), {}, async () => blocked
+    ? { block: "context_budget_exceeded: recovery fixture" }
+    : undefined);
+  await env.begin();
+  blocked = true;
+  await env.controller.reconcile();
+  await env.conversation.waitForIdle(context);
+  await env.controller.reconcile();
+  await env.conversation.waitForIdle(context);
+  let task = await env.controller.current(context);
+  assert.equal(task.execution_recovery.reason, "request_blocked");
+  assert.equal(task.state, "active");
+
+  blocked = false;
+  env.faux.setResponses([
+    async () => {
+      const current = await env.controller.current(context);
+      return taskControlCall({ action: "block", expected_revision: current.revision,
+        block_kind: "execution_failure", reason: "The previous request was blocked.",
+        resume_when: "The request is accepted.", evidence_refs: ["result_old"] });
+    },
+    fauxAssistantMessage("The recovery turn completed without a new runtime failure."),
+  ]);
+  await env.admission.submitUser({ requestId: "resume-blocked-request", content: "Continue the existing research." }, context);
+  await env.conversation.waitForIdle(context);
+  task = await env.controller.current(context);
+  assert.equal(task.state, "active");
+  assert.equal(task.execution_recovery.state, "attention_required");
+  assert.equal(task.block_details, null);
+  assert.equal(task.audit.some(item => item.action === "block"), false);
+});
+
 for (const action of ["pause", "cancel"]) test(`natural-language ${action} persists through the model tool and survives reconciliation/reopen`, async t => {
   const env = await fixture(t);
   await env.begin();

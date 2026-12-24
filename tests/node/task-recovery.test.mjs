@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { classifyExecutionFailure, isProviderQuotaRecovery, taskRecoveryPolicy, retryableSubmission, recoveryReady } from "../../apps/agent/tasks/recovery.mjs";
+import { classifyExecutionFailure, isProviderQuotaRecovery, taskRecoveryPolicy, retryableSubmission, recoveryReady, recoveryOwnsSubmission } from "../../apps/agent/tasks/recovery.mjs";
 
 test("execution recovery keeps provider quota failures in the Agent runtime domain", () => {
   assert.deepEqual(classifyExecutionFailure({ reason: "model_error", detail: "429 DAILY_LIMIT_EXCEEDED" }), {
@@ -64,6 +64,14 @@ test("recovery budget and delay are configurable, and disabled means zero succes
   assert.equal(recoveryReady(recovery, 5, 1000), false);
   assert.equal(recoveryReady({ ...recovery, failures: 1 }, 4, 1000, 0), false);
   assert.equal(recoveryReady({ ...recovery, state: "attention_required" }, 4, 1000), false);
+});
+
+test("recovery submission identity distinguishes the failed request from its active retry", () => {
+  const recovery = { submission_id: 41, recovery_submission_id: 42 };
+  assert.equal(recoveryOwnsSubmission(recovery, 42), true);
+  assert.equal(recoveryOwnsSubmission(recovery, "42"), true);
+  assert.equal(recoveryOwnsSubmission(recovery, 41), false);
+  assert.equal(recoveryOwnsSubmission({ submission_id: 41 }, 42), false);
 });
 
 
