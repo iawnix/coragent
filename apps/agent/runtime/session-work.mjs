@@ -16,8 +16,9 @@ export function sessionWorkReasons({
   if (task?.state === "waiting" && task.execution_recovery && task.execution_recovery.state !== "attention_required") reasons.push("input_recovery");
   if (["active", "waiting", "completing"].includes(task?.state)) {
     if (task.continuation?.reservation) reasons.push("continuation_settlement");
+    const failedSubmissionId = userRecoveryAttempt?.failed_submission_id ?? userRecoveryAttempt?.recovery_submission_id;
     if (userRecoveryAttempt?.submission_id && userRecoveryAttempt.control_epoch === task.control_epoch
-      && userRecoveryAttempt.recovery_submission_id === task.execution_recovery?.submission_id) reasons.push("input_settlement");
+      && failedSubmissionId === task.execution_recovery?.submission_id) reasons.push("input_settlement");
   }
   if (!task && !index?.automatic_suppressed && !index?.ids?.length) {
     const recovery = index?.initial_recovery;

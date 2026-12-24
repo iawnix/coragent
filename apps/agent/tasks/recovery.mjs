@@ -64,3 +64,22 @@ export function recoveryReady(recovery, epoch, now, maxRetries = null) {
     && recoveryAttemptsAvailable(recovery.failures ?? 0, maxRetries)
     && recovery.next_retry_at !== null && Date.parse(recovery.next_retry_at) <= now;
 }
+
+/**
+ * `submission_id` identifies the failed request. This identity identifies the
+ * run that is currently attempting recovery, so historical failures cannot be
+ * reused as evidence for a new blocker. Arrays match Pi's batched run inputs.
+ */
+export function recoveryOwnsSubmission(recovery, submissionId) {
+  const retryId = recovery?.retry_submission_id ?? recovery?.recovery_submission_id;
+  const inputs = Array.isArray(submissionId) ? submissionId : [submissionId];
+  return retryId !== undefined && retryId !== null
+    && inputs.some(id => id !== undefined && String(retryId) === String(id));
+}
+
+/** A prior request failure can be stale evidence for a model-issued blocker. */
+export function isHistoricalExecutionRecovery(recovery) {
+  if (recovery?.reason === "request_blocked") return true;
+  return recovery?.reason === "model_error"
+    && classifyExecutionFailure(recovery).failure_kind !== "provider_quota";
+}
