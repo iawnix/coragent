@@ -211,7 +211,7 @@ def test_actual_runner_keeps_program_success_separate_from_final_evidence(tmp_pa
 @pytest.mark.parametrize('message,kind', [
     ('Maximum number of corrector steps exceded.', 'irc_corrector_limit'),
     ('Maximum number of corrector steps exceeded.', 'irc_corrector_limit'),
-    ('You must use ReadCartesianFC, FCCards, or CalcFC with IRC.', 'irc_hessian_missing'),
+    ('You must use ReadCartesianFC, ReadFC, FCCards, or CalcFC with IRC.', 'irc_hessian_missing'),
     ('RedCar/ORedCr failed for GTrans.', 'coordinate_transform'),
 ])
 def test_specific_failure_precedes_secondary_termination_signals(tmp_path, message, kind):

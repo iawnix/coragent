@@ -78,7 +78,8 @@ def prepare_inputs(material, evidence, coordinates, output, *, amplitudes=(.05, 
     for direction in ('forward', 'reverse'):
         jobs.append((f'irc_{direction}', material['coordinates'],
                      f'IRC=({direction.capitalize()}{algo_part},CalcFC,MaxPoints={max_points},StepSize={step_size}{recalc_part})',
-                     {'kind': 'irc', 'direction': direction, 'max_points': max_points}))
+                     {'kind': 'irc', 'direction': direction, 'max_points': max_points,
+                      'step_size': step_size, 'recalc': recalc, 'algorithm': algorithm}))
     output.mkdir(parents=True, exist_ok=True)
     source = {'schema_version': 'chemical-ts-source/1', 'material': material['value'],
               'material_sha256': material['sha256'], 'atom_ids': material['ids'], 'elements': elements,

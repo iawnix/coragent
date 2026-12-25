@@ -31,7 +31,7 @@ Always stage checkpoint dependencies under an explicit `.chk` filename (for exam
 `--dependency <collected-ts.chk>=ts.chk` with `%oldchk=ts.chk`, never a raw
 extensionless artifact payload path, which can crash Gaussian `l1.exe`). In explicit
 Gaussian IRC routes, always supply a force-constant source (`CalcFC`, `RCFC`,
-`ReadCartesianFC`, `ReadFC`, `CalcAll`, or `FCCards`) unless using `Restart`, and
+`ReadCartesianFC`, `ReadFC`, or `FCCards`) unless using `Restart`, and
 use singular `MaxCycle=N` (not `MaxCycles=N`).
 
 IRC preparation supports the same explicit transformation contract regardless of

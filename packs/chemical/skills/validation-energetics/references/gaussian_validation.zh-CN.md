@@ -26,4 +26,4 @@
 
 复用已有 node_id：观察、科学判据和下一步决策用 research_update 的 note，可复用结论用 research_result，并引用实际收集的材料与局限。同一发现不在两种记录或任务进展中重复抄写。计算完成不等于科学结论成立，也不要求新 Node 或 Result。
 
-失败恢复先看所选计算段的主要诊断，再看后续终止信号。`irc_hessian_missing` 需要支持的 Hessian 来源（CalcFC、具有兼容 checkpoint 数据的 ReadCartesianFC 或 FCCards），不能使用 ReadFC。`irc_corrector_limit` 应检查最后有效路径点、步长和校正步数，在有限预算内尝试减小步长或调整校正设置，并分别保留正反向覆盖范围。`coordinate_transform` 应先检查原子对应、过近接触与端点对齐，再选择新种子或合适坐标方法。这些消息之后的 segmentation 信号不单独证明硬件故障。保留失败输入与日志，更改输入使用新尝试身份。部分 IRC 轨迹不能证明端点连通性。
+失败恢复先看所选计算段的主要诊断，再看后续终止信号。`irc_hessian_missing` 需要支持的 Hessian 来源（CalcFC、具有兼容 checkpoint 数据的 ReadCartesianFC、ReadFC 或 FCCards）。`irc_corrector_limit` 应检查最后有效路径点、步长和校正步数，在有限预算内尝试减小步长或调整校正设置，并分别保留正反向覆盖范围。`coordinate_transform` 应先检查原子对应、过近接触与端点对齐，再选择新种子或合适坐标方法。这些消息之后的 segmentation 信号不单独证明硬件故障。保留失败输入与日志，更改输入使用新尝试身份。部分 IRC 轨迹不能证明端点连通性。

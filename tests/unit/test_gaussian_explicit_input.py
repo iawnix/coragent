@@ -56,6 +56,10 @@ def test_explicit_gaussian_input_guards_irc_and_checkpoint_pitfalls(tmp_path):
     with pytest.raises(ValueError, match='force-constant source'):
         helper.inspect_input(no_fc, 'M062X', '6-31G**', 0, 1, 12, 4000)
 
+    unrelated_readfc = gjf(tmp_path / 'unrelated_readfc.gjf', 'IRC=(Forward,MaxPoints=20,StepSize=10) Guess=ReadFC')
+    with pytest.raises(ValueError, match='force-constant source'):
+        helper.inspect_input(unrelated_readfc, 'M062X', '6-31G**', 0, 1, 12, 4000)
+
     # IRC=Restart does not require CalcFC/RCFC.
     restart = gjf(tmp_path / 'restart.gjf', 'IRC=(Restart,LQA,MaxPoints=40)')
     restart.write_text('%oldchk=prev.chk\n' + restart.read_text())

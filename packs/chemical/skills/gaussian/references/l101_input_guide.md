@@ -174,7 +174,7 @@ require more input. Common examples are:
 | `Gen`, `GenECP` | Element-grouped basis and/or ECP data | Missing `****`, mismatched element names, or wrong section order |
 | `Opt=ModRedundant` | Constraint, freeze, or scan definitions | Out-of-range atom index, wrong field count, or missing final blank line |
 | `QST2`, `QST3` | Two or three complete structures | Wrong number of structures, different atom order/count, or missing separator |
-| `IRC`, `Scan`, etc. | Control lines required by the keyword | Missing `CalcFC`/`RCFC`/`ReadFC` on non-restart `IRC`, writing `MaxCycles=` instead of singular `MaxCycle=` inside `IRC=(...)`, or putting control lines in the wrong section |
+| `IRC`, `Scan`, etc. | Control lines required by the keyword | Missing `CalcFC`/`ReadCartesianFC`/`ReadFC`/`FCCards` on non-restart `IRC`, writing `MaxCycles=` instead of singular `MaxCycle=` inside `IRC=(...)`, or putting control lines in the wrong section |
 | `Geom=AllCheck`, `Guess=Read` | Data read from a checkpoint | Missing/incompatible checkpoint, `%oldchk` referencing a path without a `.chk` extension (can segfault `l1.exe`), or conflicting inline sections |
 | ONIOM, external point charges | Layer, link-atom, or charge data | Wrong format, atom number, layer marker, or data order |
 

@@ -875,7 +875,7 @@ def failure_diagnostics(lines: list[str], start_line: int = 1) -> dict[str, obje
         ("optimization_limit", r"Number of steps exceeded"),
         ("scf_convergence", r"Convergence failure"),
         ("irc_corrector_limit", r"Maximum number of corrector steps exce(?:e)?ded"),
-        ("irc_hessian_missing", r"You must use ReadCartesianFC, FCCards, or CalcFC with IRC"),
+        ("irc_hessian_missing", r"You must use ReadCartesianFC, ReadFC, FCCards, or CalcFC with IRC"),
         ("coordinate_transform", r"RedCar/ORedCr failed for GTrans"),
         ("signal", r"segmentation violation"),
         ("execution_error", r"Error termination"),

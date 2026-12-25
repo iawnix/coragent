@@ -177,9 +177,10 @@ def inspect_input(path, method, basis, charge, multiplicity, threads, memory_mb)
             if irc_opts and re.search(r'\bmaxcycles\s*=', irc_opts.group(1), re.I):
                 raise ValueError('Gaussian IRC uses singular MaxCycle=N (not MaxCycles=N)')
             irc_restart = bool(re.search(r'\birc\s*=\s*(?:restart\b|\([^)]*\brestart\b)', route, re.I))
-            has_hessian = bool(re.search(r'\b(?:calcfc|calcall|rcfc|readcartesianfc|readfc|fccards)\b', route, re.I))
+            irc_options = irc_opts.group(1) if irc_opts else ''
+            has_hessian = bool(re.search(r'\b(?:calcfc|readcartesianfc|readfc|fccards)\b', irc_options, re.I))
             if not irc_restart and not has_hessian:
-                raise ValueError('Gaussian IRC requires a force-constant source (CalcFC, RCFC, ReadCartesianFC, ReadFC, CalcAll, or FCCards) unless using Restart')
+                raise ValueError('Gaussian IRC requires a force-constant source (CalcFC, ReadCartesianFC, ReadFC, or FCCards) unless using Restart')
         uses_checkpoint_geom = bool(re.search(r'\bgeom\s*=\s*\(?(?:allcheck|check|modify)\b', route, re.I))
         if not uses_checkpoint_geom and not section_has_include and not parse_gaussian_coordinate_blocks(section):
             raise ValueError('Gaussian input coordinates could not be parsed for geometry safety preflight')
