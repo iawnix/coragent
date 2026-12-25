@@ -18,6 +18,7 @@ from typing import Any, Sequence
 from urllib.parse import unquote
 
 from research_agent.foundation.path_safety import has_symlink_component, lexical_path, path_has_symlink
+from research_agent.foundation.transactions import read_json
 from .workspace import WorkspaceModeError, validate_workspace_manifest
 from . import retrieval
 from .records import workspace
@@ -231,4 +232,44 @@ def _memory_read(root, *, ref=None, **kwargs):
     from .views import build_snapshot
     with TransactionCoordinator(root).locked():
         workspace(root)
-        return retrieval.read(root, ref=ref, **kwargs) if ref else build_snapshot(root)
+        jobs = _execution_summaries(root) if (ref is None or ref.startswith("node_")) else ()
+        if ref:
+            return retrieval.read(root, ref=ref, jobs=jobs, **kwargs)
+        return build_snapshot(root, jobs=jobs)
+
+
+def _execution_summaries(root: str | Path) -> list[dict[str, Any]]:
+    """Read persisted job observations for the read-only Web snapshot."""
+    root = Path(root)
+    jobs_dir = root / "operations/jobs"
+    executions_dir = root / "operations/executions"
+    if path_has_symlink(jobs_dir):
+        raise ResearchWebError("job_path_symlink")
+    if path_has_symlink(executions_dir):
+        raise ResearchWebError("execution_path_symlink")
+    if not jobs_dir.is_dir():
+        return []
+    output = []
+    for path in sorted(jobs_dir.glob("*.json")):
+        if path_has_symlink(path):
+            raise ResearchWebError("job_path_symlink")
+        intent = read_json(path)
+        if not isinstance(intent, dict):
+            continue
+        job_id = intent.get("job_id")
+        if not isinstance(job_id, str) or not re.fullmatch(r"job_[1-9][0-9]*", job_id):
+            continue
+        execution_path = executions_dir / (job_id + ".json")
+        if path_has_symlink(execution_path):
+            raise ResearchWebError("execution_path_symlink")
+        current = read_json(execution_path) if execution_path.exists() else {}
+        if not isinstance(current, dict):
+            current = {}
+        row = {key: current.get(key, intent.get(key)) for key in (
+            "job_id", "node_id", "node_revision", "state", "collection_state",
+            "latest_result_receipt_ref", "error", "execution_conflict")}
+        row["state"] = current.get("state", "unknown")
+        row["collection_state"] = current.get("collection_state", "not_collected")
+        output.append(row)
+    output.sort(key=lambda row: int(row["job_id"].split("_")[1]))
+    return output
