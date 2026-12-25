@@ -116,7 +116,7 @@ def prepare_irc(
     max_points: int = 50,
     step_size: int = 10,
     recalc: int | None = 10,
-    algorithm: str | None = None,
+    algorithm: str | None = "lqa",
 ) -> dict:
     spec_file = Path(spec_file).resolve()
     spec = json.loads(spec_file.read_text())

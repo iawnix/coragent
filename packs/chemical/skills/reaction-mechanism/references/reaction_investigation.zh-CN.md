@@ -72,4 +72,4 @@ Job 运行期间推进独立问题；只剩等待结果时记录明确 Job 等�
 - **避免把轻量分析拆成一连串远端排队作业**：耗时仅数秒的几何预检、原子映射、对齐与身份核对，在本地有快速 `structure` 目标时优先本地或批量完成，将远端 HPC 队列留给实质性的电子结构、路径搜索与 IRC 计算。
 - **并行推进无依赖分支**：彼此独立的端点优化、多构象/多候选尝试以及正反向 IRC 应并发提交，避免无谓串行等待。
 - **按体系规模合理申请核数与内存**：根据基组规模匹配资源（例如 ≤10 个重原子的常规有机小分子在分裂价层 DFT 下通常 `4–8 核 / 2–4 GB` 内存即足够，盲目为每个小作业申 `8–16 GB` 会卡死内存受限集群的并发吞吐）。
-- **按需使用收敛精度与高速 IRC**：常规 TS 优化与端点弛豫使用 Gaussian 标准收敛（`Opt=(TS,CalcFC,NoEigenTest)`、`SCF=XQC`、`Int=UltraFine`），仅在日志出现小虚频或数值噪音时再升级 `Tight`/`VeryTight`/`SuperFineGrid`。首轮 IRC 采用 `MaxPoints=50, StepSize=10, Recalc=10`；若 HPC 校正步在平坦势能面发散，优先切 `--algorithm lqa`，对已平稳下降至 `MaxPoints` 的末端几何直接接轻量无约束端点 `Opt` 确认连通性，避免空跑 150–300 点长程 IRC。
+- **按需使用收敛精度与默认 `LQA` 高稳健 IRC**：常规 TS 优化与端点弛豫使用 Gaussian 标准收敛（`Opt=(TS,CalcFC,NoEigenTest)`、`SCF=XQC`、`Int=UltraFine`），仅在日志出现小虚频或数值噪音时再升级 `Tight`/`VeryTight`/`SuperFineGrid`。对尚未确认反应中心字符的鞍点候选，先核查虚频向量或跑轻量 ±虚频位移优化，再投入双向 IRC。首轮 IRC 默认采用 `LQA`（`IRC=(...,LQA,CalcFC,MaxPoints=50,StepSize=10,Recalc=10)`）避免 HPC 在平坦势能面校正步发散；若路径已平稳下降至 `MaxPoints` 截断，直接对末端接受几何做无约束端点 `Opt Freq` 并走 `endpoint_relaxation` 验证，避免盲目积分 150–300 点或反复 `IRC=Restart`。

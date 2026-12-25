@@ -16,5 +16,5 @@ def parse_arguments(argv=None):
     command.add_argument("--max-points", type=int, default=50)
     command.add_argument("--step-size", type=int, default=10)
     command.add_argument("--recalc", type=int, default=10)
-    command.add_argument("--algorithm", choices=["hpc", "lqa", "gs2"], default=None)
+    command.add_argument("--algorithm", choices=["hpc", "lqa", "gs2"], default="lqa")
     return parser.parse_args(argv)

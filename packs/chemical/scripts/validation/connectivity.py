@@ -34,14 +34,25 @@ def probe_geometries(material, evidence, coordinates, amplitude):
             for sign, factor in [('plus', 1), ('minus', -1)]}, mode
 
 
+VALID_IRC_ALGORITHMS = {'hpc', 'lqa', 'gs2'}
+
+
 def prepare_inputs(material, evidence, coordinates, output, *, amplitudes=(.05, .1),
-                   threads=1, memory_mb=2000, max_points=20, step_size=5):
+                   threads=1, memory_mb=2000, max_points=20, step_size=5,
+                   recalc=10, algorithm='lqa'):
     if type(threads) is not int or threads < 1 or type(memory_mb) is not int or memory_mb < 1:
         raise ValueError('positive integer resources required')
     if type(max_points) is not int or not 2 <= max_points <= 500:
         raise ValueError('max_points must be in 2..500')
     if type(step_size) is not int or step_size == 0:
         raise ValueError('Gaussian StepSize must be a nonzero integer')
+    if recalc is not None and (type(recalc) is not int or not 0 <= recalc <= 200):
+        raise ValueError('recalc must be an integer in 0..200')
+    algo_token = None
+    if algorithm is not None:
+        if not isinstance(algorithm, str) or algorithm.lower() not in VALID_IRC_ALGORITHMS:
+            raise ValueError(f'algorithm must be one of {sorted(VALID_IRC_ALGORITHMS)}')
+        algo_token = algorithm.upper()
     if not 1 <= len(amplitudes) <= 3 or len(set(amplitudes)) != len(amplitudes):
         raise ValueError('one to three distinct amplitudes required')
     probes = [probe_geometries(material, evidence, coordinates, a) for a in amplitudes]
@@ -62,9 +73,11 @@ def prepare_inputs(material, evidence, coordinates, output, *, amplitudes=(.05, 
             require_safe(assess(elements, xyz.tolist(), profile='ts_candidate'))
             jobs.append((f'probe_{amplitude:g}_{sign}', xyz, 'Opt=(Tight,MaxCycles=100) Freq',
                          {'kind': 'mode_displacement', 'direction': sign, 'amplitude_angstrom': amplitude}))
+    algo_part = f',{algo_token}' if algo_token else ''
+    recalc_part = f',Recalc={recalc}' if recalc else ''
     for direction in ('forward', 'reverse'):
         jobs.append((f'irc_{direction}', material['coordinates'],
-                     f'IRC=({direction.capitalize()},CalcFC,MaxPoints={max_points},StepSize={step_size})',
+                     f'IRC=({direction.capitalize()}{algo_part},CalcFC,MaxPoints={max_points},StepSize={step_size}{recalc_part})',
                      {'kind': 'irc', 'direction': direction, 'max_points': max_points}))
     output.mkdir(parents=True, exist_ok=True)
     source = {'schema_version': 'chemical-ts-source/1', 'material': material['value'],
@@ -143,7 +156,8 @@ def main():
     if args.action == 'prepare':
         evidence = gaussian_evidence(material, args.log, constraints='none', section_index=args.section_index)
         result = prepare_inputs(material, evidence, coordinates, args.output_dir, amplitudes=args.amplitudes,
-            threads=args.threads, memory_mb=args.memory_mb, max_points=args.max_points, step_size=args.step_size)
+            threads=args.threads, memory_mb=args.memory_mb, max_points=args.max_points, step_size=args.step_size,
+            recalc=args.recalc, algorithm=args.algorithm)
     else:
         evidence, _ = read_json(args.evidence)
         study, _ = read_json(args.study)
