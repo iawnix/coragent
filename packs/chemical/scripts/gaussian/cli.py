@@ -42,6 +42,7 @@ def parse_arguments(argv=None):
     p.add_argument('--disp-step', type=float, default=0.15, help='max atomic displacement in Angstrom along imaginary mode')
     p.add_argument('--endpoint-policy', choices=['strict', 'endpoint_relaxation', 'mode_displacement'], default='strict', help='Explicit endpoint evidence method; never switches methods on failure')
     p.add_argument('--irc-maxpoints', type=int, default=20, help='max IRC points per direction for ts-irc-verify')
+    p.add_argument('--irc-algorithm', choices=['lqa', 'hpc', 'gs2'], default='lqa', help='IRC integrator for ts-irc-verify (default: lqa)')
     argv = list(sys.argv[1:] if argv is None else argv)
     if any(arg.split('=', 1)[0] == '--task-validation' for arg in argv):
         p.error('--task-validation is not supported. For XYZ, remove it and keep --task opt/sp/opt-sp/opt-freq/opt-freq-refine/ts-irc-verify. '

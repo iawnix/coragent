@@ -151,6 +151,11 @@ def inspect_input(path, method, basis, charge, multiplicity, threads, memory_mb)
                 raise ValueError(f'unsupported Link 0 directive %{key}; use staged chk/oldchk, mem and nprocshared')
             if key in {'chk', 'oldchk'}:
                 ref = local_reference(value)
+                if not ref.lower().endswith('.chk'):
+                    raise ValueError(
+                        f'Gaussian %{key} path must end with .chk (got {ref!r}); '
+                        f'stage checkpoint dependencies under an explicit .chk filename such as ts.chk to avoid Gaussian l1.exe crashes'
+                    )
                 if key == 'oldchk' and ref not in checkpoints: references.add(ref)
                 if key == 'chk': checkpoints.add(ref)
                 if key == 'chk' and re.search(r'(?:geom|guess)\s*=\s*\(?(?:allcheck|check|read)', route, re.I) and ref not in preceding_checkpoints and not re.search(r'(?im)^\s*%oldchk\s*=', section):
@@ -168,6 +173,14 @@ def inspect_input(path, method, basis, charge, multiplicity, threads, memory_mb)
             size = re.search(r'\bstepsize\s*=\s*([^,\s)]+)', route, re.I)
             if size and (not re.fullmatch(r'-?[1-9]\d*', size[1])):
                 raise ValueError('Gaussian IRC StepSize must be a nonzero integer; fractional values such as 0.5 are invalid')
+            irc_opts = re.search(r'\birc\s*=\s*\(([^)]*)\)', route, re.I)
+            if irc_opts and re.search(r'\bmaxcycles\s*=', irc_opts.group(1), re.I):
+                raise ValueError('Gaussian IRC uses singular MaxCycle=N (not MaxCycles=N)')
+            irc_restart = bool(re.search(r'\birc\s*=\s*(?:restart\b|\([^)]*\brestart\b)', route, re.I))
+            irc_options = irc_opts.group(1) if irc_opts else ''
+            has_hessian = bool(re.search(r'\b(?:calcfc|readcartesianfc|readfc|fccards)\b', irc_options, re.I))
+            if not irc_restart and not has_hessian:
+                raise ValueError('Gaussian IRC requires a force-constant source (CalcFC, ReadCartesianFC, ReadFC, or FCCards) unless using Restart')
         uses_checkpoint_geom = bool(re.search(r'\bgeom\s*=\s*\(?(?:allcheck|check|modify)\b', route, re.I))
         if not uses_checkpoint_geom and not section_has_include and not parse_gaussian_coordinate_blocks(section):
             raise ValueError('Gaussian input coordinates could not be parsed for geometry safety preflight')

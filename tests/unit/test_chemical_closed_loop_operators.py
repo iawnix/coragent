@@ -353,6 +353,8 @@ else:
     assert abs(ver["endpoint_plus"]["delta_e_barrier_kcal"] - 0.04 * 627.5094740631) < 1e-3
     assert abs(ver["endpoint_minus"]["delta_e_barrier_kcal"] - 0.05 * 627.5094740631) < 1e-3
     assert (out_ts / "ts_opt.xyz").is_file()
+    if policy != "mode_displacement":
+        assert "IRC=(Forward,LQA,CalcFC," in (out_ts / "irc_forward" / "input.gjf").read_text()
     assert (out_ts / "endpoint_plus.xyz").is_file()
     assert (out_ts / "endpoint_minus.xyz").is_file()
 

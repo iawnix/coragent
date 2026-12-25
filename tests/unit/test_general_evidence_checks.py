@@ -474,7 +474,11 @@ def test_prepared_connectivity_inputs_bind_source_mode_and_checkpoint(tmp_path):
         if row['kind'] == 'mode_displacement':
             assert np.max(np.linalg.norm(np.array(row['start_coordinates']) - m['coordinates'], axis=1)) == pytest.approx(row['amplitude_angstrom'])
         else:
-            assert 'MaxPoints=20' in file.read_text()
+            irc_text = file.read_text()
+            assert 'LQA,CalcFC,MaxPoints=20,StepSize=5,Recalc=10)' in irc_text
+            assert row['step_size'] == 5
+            assert row['recalc'] == 10
+            assert row['algorithm'] == 'lqa'
             assert row['start_coordinates'] == m['coordinates'].tolist()
     file.write_text(file.read_text().replace('StepSize=5', 'StepSize=10'))
     with pytest.raises(ValueError, match='differs from the source-bound'):

@@ -39,6 +39,41 @@ def test_explicit_gaussian_input_preserves_ts_and_irc_routes(tmp_path):
         helper.inspect_input(path, 'M062X', '6-31G**', 0, 1, 12, 4000)
 
 
+def test_explicit_gaussian_input_guards_irc_and_checkpoint_pitfalls(tmp_path):
+    # Extensionless %oldchk/%chk paths can trigger Gaussian l1.exe segmentation faults.
+    bad_oldchk = gjf(tmp_path / 'bad_oldchk.gjf', 'IRC=(Forward,LQA,CalcFC,MaxPoints=20)')
+    bad_oldchk.write_text('%oldchk=inputs/artifacts/art_38/payload\n' + bad_oldchk.read_text())
+    with pytest.raises(ValueError, match=r'must end with \.chk'):
+        helper.inspect_input(bad_oldchk, 'M062X', '6-31G**', 0, 1, 12, 4000)
+
+    bad_chk = gjf(tmp_path / 'bad_chk.gjf', 'Opt')
+    bad_chk.write_text(bad_chk.read_text().replace('%chk=ts.chk', '%chk=ts_payload'))
+    with pytest.raises(ValueError, match=r'must end with \.chk'):
+        helper.inspect_input(bad_chk, 'M062X', '6-31G**', 0, 1, 12, 4000)
+
+    # Non-restart IRC routes must declare a force-constant source.
+    no_fc = gjf(tmp_path / 'no_fc.gjf', 'IRC=(Forward,LQA,MaxPoints=20,StepSize=10)')
+    with pytest.raises(ValueError, match='force-constant source'):
+        helper.inspect_input(no_fc, 'M062X', '6-31G**', 0, 1, 12, 4000)
+
+    unrelated_readfc = gjf(tmp_path / 'unrelated_readfc.gjf', 'IRC=(Forward,MaxPoints=20,StepSize=10) Guess=ReadFC')
+    with pytest.raises(ValueError, match='force-constant source'):
+        helper.inspect_input(unrelated_readfc, 'M062X', '6-31G**', 0, 1, 12, 4000)
+
+    # IRC=Restart does not require CalcFC/RCFC.
+    restart = gjf(tmp_path / 'restart.gjf', 'IRC=(Restart,LQA,MaxPoints=40)')
+    restart.write_text('%oldchk=prev.chk\n' + restart.read_text())
+    assert 'prev.chk' in helper.inspect_input(restart, 'M062X', '6-31G**', 0, 1, 12, 4000)['references']
+
+    # Plural MaxCycles= inside IRC=(...) is invalid in Gaussian (singular MaxCycle= is required).
+    plural = gjf(tmp_path / 'plural.gjf', 'IRC=(Forward,LQA,CalcFC,MaxCycles=120)')
+    with pytest.raises(ValueError, match='singular MaxCycle=N'):
+        helper.inspect_input(plural, 'M062X', '6-31G**', 0, 1, 12, 4000)
+
+    singular = gjf(tmp_path / 'singular.gjf', 'IRC=(Forward,LQA,CalcFC,MaxCycle=120)')
+    assert 'MaxCycle=120' in helper.inspect_input(singular, 'M062X', '6-31G**', 0, 1, 12, 4000)['routes'][0]
+
+
 def test_qst_requires_complete_structure_sections(tmp_path):
     path = gjf(tmp_path/'input.gjf', 'Opt=QST3')
     with pytest.raises(ValueError, match='QST3 requires'):

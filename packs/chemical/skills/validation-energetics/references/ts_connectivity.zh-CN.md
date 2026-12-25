@@ -2,7 +2,7 @@
 
 使用 `chemical.ts-connectivity-inputs@1`，输入 `material`（**已优化的鞍点**，固定原子顺序）、`log`（对应 Gaussian Opt+Freq 输出）、`coordinates`（`chemical-mode-coordinates/1`，见通用检查）。生成器重新检查驻点、几何绑定及虚频是否对应目标反应坐标；初始猜测、解析冲突和不支持的电子势能面不能生成通过验证的来源包。
 
-默认生成四份 `Opt=(Tight,MaxCycles=100) Freq` 输入：沿虚频向量分别 ±0.05、±0.10 Å，幅度定义为**单个原子的最大位移**；另生成从原始已优化 TS 出发的正反向 `IRC=(...,CalcFC,MaxPoints=20,StepSize=5)`。可设置 `--amplitudes`、`--max-points`、`--step-size`、`--threads`、`--memory-mb`。StepSize 必须为非零整数，正负号遵循 Gaussian 的单位约定；0.5 无效。生成输入不会自动提交计算。
+默认生成四份 `Opt=(Tight,MaxCycles=100) Freq` 输入：沿虚频向量分别 ±0.05、±0.10 Å，幅度定义为**单个原子的最大位移**；另生成从原始已优化 TS 出发的正反向 `IRC=(...,LQA,CalcFC,MaxPoints=20,StepSize=5,Recalc=10)`。可设置 `--amplitudes`、`--max-points`、`--step-size`、`--recalc`、`--algorithm`、`--threads`、`--memory-mb`。StepSize 必须为非零整数，正负号遵循 Gaussian 的单位约定；0.5 无效。生成输入不会自动提交计算。
 
 通过 `chemical.gaussian-input@1` 的显式输入模式运行所需 GJF，并指定一致的方法、基组、电荷、自旋和资源。使用 `--dependency /absolute/ts_source.json=ts_source.json` 将来源文件置于 GJF 同目录；采集路径使用 `connectivity_inputs.json` 每个输入的 `collect`，它与 `%chk` 使用同一个文件名来源。执行前校验来源包摘要和输入内容，执行后核对第一帧坐标。修改绑定输入需要重新生成。普通未绑定 Gaussian 输入仍可使用，但不能声称其 TS 来源已经验证。
 

@@ -129,8 +129,8 @@ Z-matrix 最容易触发 L101 的问题包括：引用了尚未出现的原子�
 | `Gen`、`GenECP` | 按元素分组的基组和/或 ECP | 缺少元素终止行 `****`、元素名不匹配、基组段顺序错误 |
 | `Opt=ModRedundant` | 约束、冻结或扫描定义 | 原子索引超出范围、字段数量错误、漏掉末尾空行 |
 | `QST2`、`QST3` | 两个或三个完整结构 | 结构数量不对、原子顺序/数量不一致、结构之间缺空行 |
-| `IRC`、`Scan` 等 | 由具体关键词决定的控制行 | 把控制行当作普通坐标，或将控制行放错 section |
-| `Geom=AllCheck`、`Guess=Read` | 从 checkpoint 读取相应数据 | checkpoint 不存在、文件不匹配，或又写入了与读取模式冲突的 section |
+| `IRC`、`Scan` 等 | 由具体关键词决定的控制行 | 非 `Restart` 的 `IRC` 漏写 `CalcFC`/`ReadCartesianFC`/`ReadFC`/`FCCards`、`IRC=(...)` 内误写复数 `MaxCycles=`（应为 `MaxCycle=`），或把控制行放错 section |
+| `Geom=AllCheck`、`Guess=Read` | 从 checkpoint 读取相应数据 | checkpoint 不存在/不匹配、`%oldchk` 指向无 `.chk` 后缀的路径（可导致 `l1.exe` 段错误），或又写入了与读取模式冲突的 section |
 | ONIOM、外部点电荷 | 层级、连接原子或电荷数据 | 行格式、原子编号、层级标记或附加数据顺序错误 |
 
 QST2/QST3 的每套结构都有自己的标题 section、空行、电荷/多重度行、坐标和末尾空行。直接在第一套坐标的分隔空行后写第二套电荷行，并不构成完整的第二套结构；Gaussian 可能把这行和后续坐标读成标题。使用映射 QST 准备器，不要直接拼接坐标块。

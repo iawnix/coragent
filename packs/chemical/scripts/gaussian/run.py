@@ -45,9 +45,11 @@ def _route_for(task, args):
     elif task == 'ts-opt-freq':
         kw = 'Opt=(TS,CalcFC,NoEigenTest,Tight) Freq'
     elif task == 'irc-forward':
-        kw = f'IRC=(CalcFC,Forward,MaxPoints={args.irc_maxpoints})'
+        algo = (getattr(args, 'irc_algorithm', 'lqa') or 'lqa').upper()
+        kw = f'IRC=(Forward,{algo},CalcFC,MaxPoints={args.irc_maxpoints})'
     elif task == 'irc-reverse':
-        kw = f'IRC=(CalcFC,Reverse,MaxPoints={args.irc_maxpoints})'
+        algo = (getattr(args, 'irc_algorithm', 'lqa') or 'lqa').upper()
+        kw = f'IRC=(Reverse,{algo},CalcFC,MaxPoints={args.irc_maxpoints})'
     else:
         raise ValueError(f'unsupported Gaussian step task: {task}')
     return f'#p {args.method}/{args.basis} {kw} SCF=Tight Int=UltraFine{scrf}'
