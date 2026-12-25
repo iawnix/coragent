@@ -36,6 +36,30 @@ def shared_platform(config, monkeypatch, transport='local'):
     return platform
 
 
+def test_shared_path_check_retries_transient_eagain(monkeypatch, tmp_path):
+    import errno
+
+    from research_agent.jobs.shared import SharedDirectory
+
+    target = tmp_path / 'logs' / 'stdout.log'
+    target.parent.mkdir()
+    target.write_text('output')
+    original_is_symlink = Path.is_symlink
+    attempts = 0
+
+    def flaky_is_symlink(path):
+        nonlocal attempts
+        if path == target:
+            attempts += 1
+            if attempts < 3:
+                raise BlockingIOError(errno.EAGAIN, 'Resource temporarily unavailable', str(path))
+        return original_is_symlink(path)
+
+    monkeypatch.setattr(Path, 'is_symlink', flaky_is_symlink)
+    SharedDirectory.check_path(tmp_path, target)
+    assert attempts == 3
+
+
 @pytest.mark.parametrize('transport', ['local', 'ssh'])
 def test_shared_lifecycle_restarts_and_collects_in_place(queue, monkeypatch, transport):
     config, state = queue
