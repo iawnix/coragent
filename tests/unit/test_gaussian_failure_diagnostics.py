@@ -30,6 +30,49 @@ def test_other_link_failure_keeps_link_number():
     assert failure["stage"] == "backend_execution"
 
 
+def test_real_g16_lnk1e_extracts_actual_failing_executable_link():
+    failure = classify_gaussian_failure(
+        "Error termination via Lnk1e in /opt/gaussian/g16/l202.exe at Fri Dec 25 04:00:00 2026.\n",
+        1,
+    )
+
+    assert failure["code"] == "gaussian_link202_error"
+    assert failure["detail"] == "Gaussian terminated in Link 202"
+    assert failure["stage"] == "backend_execution"
+
+
+def test_irc_corrector_and_checkpoint_and_qperr_failures_are_classified():
+    irc_fail = classify_gaussian_failure(
+        "Recorrection delta-x convergence threshold: 0.010000\n"
+        "Delta-x Convergence NOT Met\n"
+        "Maximum number of corrector steps exceded.\n"
+        "Error termination via Lnk1e in /opt/g16/l123.exe\n",
+        1,
+    )
+    assert irc_fail["code"] == "gaussian_link123_irc_corrector_limit"
+
+    chk_fail = classify_gaussian_failure(
+        'Old file "inputs/artifacts/art_52/payload.chk" could not be opened.\n'
+        "Error termination via Lnk1e in /opt/g16/l1.exe\n",
+        1,
+    )
+    assert chk_fail["code"] == "gaussian_checkpoint_or_fileio_error"
+
+    qperr = classify_gaussian_failure(
+        "QPErr --- A syntax error was detected in the input line.\n"
+        "Error termination via Lnk1e in /opt/g16/l1.exe\n",
+        1,
+    )
+    assert qperr["code"] == "gaussian_route_syntax_error"
+
+    hess_missing = classify_gaussian_failure(
+        "You must use ReadCartesianFC, FCCards, or CalcFC with IRC.\n"
+        "Error termination via Lnk1e in /opt/g16/l123.exe\n",
+        1,
+    )
+    assert hess_missing["code"] == "gaussian_irc_hessian_missing"
+
+
 def test_generic_nonzero_exit_is_not_called_an_environment_failure():
     failure = classify_gaussian_failure("Gaussian output ended unexpectedly\n", 1)
 

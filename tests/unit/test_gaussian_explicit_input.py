@@ -73,6 +73,25 @@ def test_explicit_gaussian_input_guards_irc_and_checkpoint_pitfalls(tmp_path):
     singular = gjf(tmp_path / 'singular.gjf', 'IRC=(Forward,LQA,CalcFC,MaxCycle=120)')
     assert 'MaxCycle=120' in helper.inspect_input(singular, 'M062X', '6-31G**', 0, 1, 12, 4000)['routes'][0]
 
+    # RCFC, CalcAll, bare IRC=CalcFC, and nested Phase=(...) options are valid Gaussian syntax.
+    rcfc = gjf(tmp_path / 'rcfc.gjf', 'IRC=(Forward,LQA,RCFC,MaxPoints=20)')
+    rcfc_checked = helper.inspect_input(rcfc, 'M062X', '6-31G**', 0, 1, 12, 4000)
+    assert 'ts.chk' in rcfc_checked['references']
+
+    calcall = gjf(tmp_path / 'calcall.gjf', 'IRC=(Forward,LQA,CalcAll,MaxPoints=20)')
+    assert 'CalcAll' in helper.inspect_input(calcall, 'M062X', '6-31G**', 0, 1, 12, 4000)['routes'][0]
+
+    bare_fc = gjf(tmp_path / 'bare_fc.gjf', 'IRC=CalcFC')
+    assert 'IRC=CalcFC' in helper.inspect_input(bare_fc, 'M062X', '6-31G**', 0, 1, 12, 4000)['routes'][0]
+
+    nested = gjf(tmp_path / 'nested.gjf', 'IRC=(Forward,Phase=(1,2),CalcFC,MaxPoints=20)')
+    assert 'Phase=(1,2)' in helper.inspect_input(nested, 'M062X', '6-31G**', 0, 1, 12, 4000)['routes'][0]
+
+    # Invalid Algorithm=LQA syntax is caught before submission.
+    bad_algo = gjf(tmp_path / 'bad_algo.gjf', 'IRC=(Forward,Algorithm=LQA,CalcFC,MaxPoints=20)')
+    with pytest.raises(ValueError, match=r'does not accept Algorithm='):
+        helper.inspect_input(bad_algo, 'M062X', '6-31G**', 0, 1, 12, 4000)
+
 
 def test_qst_requires_complete_structure_sections(tmp_path):
     path = gjf(tmp_path/'input.gjf', 'Opt=QST3')

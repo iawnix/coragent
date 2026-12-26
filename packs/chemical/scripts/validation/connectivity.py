@@ -58,7 +58,7 @@ def prepare_inputs(material, evidence, coordinates, output, *, amplitudes=(.05, 
     probes = [probe_geometries(material, evidence, coordinates, a) for a in amplitudes]
     calc = evidence['calculation']
     route = evidence.get('adapter', {}).get('gaussian_route', '')
-    if (calc.get('basis', '').lower() in {'gen', 'genecp', 'chkbasis'}
+    if ((calc.get('basis') or '').lower() in {'gen', 'genecp', 'chkbasis'}
             or re.search(r'\b(?:scrf|empiricaldispersion|pseudo|iop|field|counterpoise|oniom|external)\b', route, re.I)):
         raise ValueError('Automatic probes require a self-contained method/basis; additional model settings need explicit bound input support')
     if not all(isinstance(calc.get(k), str) and re.fullmatch(r'[A-Za-z0-9+*(),._-]+', calc[k]) for k in ('method', 'basis')):

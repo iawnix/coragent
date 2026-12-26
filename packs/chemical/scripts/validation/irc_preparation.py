@@ -101,9 +101,15 @@ def validate_spec(spec: dict) -> tuple[dict, list]:
 
 
 def _header(spec: dict, checkpoint: str, route: str, old: str | None = None) -> str:
+    extras = []
+    if spec.get("solvent"):
+        extras.append(f"SCRF=(SMD,Solvent={spec['solvent']})")
+    if spec.get("dispersion"):
+        extras.append(f"EmpiricalDispersion={spec['dispersion']}")
+    extra_str = (" " + " ".join(extras)) if extras else ""
     return ((f"%oldchk={old}\n" if old else "")
             + f"%chk={checkpoint}\n%nprocshared={spec['threads']}\n%mem={spec['memory_mb']}MB\n"
-            + f"#p {spec['method']}/{spec['basis']} {route}\n\n")
+            + f"#p {spec['method']}/{spec['basis']} {route}{extra_str}\n\n")
 
 
 VALID_ALGORITHMS = {"hpc", "lqa", "gs2"}
