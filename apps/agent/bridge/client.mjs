@@ -152,6 +152,7 @@ export function create_python_runtime_bridge({
             }),
           ]);
           if (!transport.isClosed() && !stopped) {
+            attempts = 0;
             scheduleIdleClose();
             return;
           }

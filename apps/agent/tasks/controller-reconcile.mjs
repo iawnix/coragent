@@ -278,13 +278,15 @@ export function createTaskReconciler({
     },
   };
 
-  async function recordUserRecoveryProgress(tx, task) {
+  async function recordUserRecoveryProgress(tx, task, { syncEpoch = false } = {}) {
     if (task.execution_recovery?.phase !== "research" || !["active", "waiting"].includes(task.state)) return;
     const attempt = await tx.doc(UserRecoveryAttempt, conversation.id, task.user_task_id, null);
     const live = await tx.doc(LiveDoc, conversation.id);
     const failedSubmissionId = attempt.failed_submission_id ?? attempt.recovery_submission_id;
-    if (attempt.control_epoch === task.control_epoch && live.run?.inputs.includes(attempt.submission_id)
-      && failedSubmissionId === task.execution_recovery.submission_id) attempt.progressed = true;
+    if (!attempt.submission_id || !live.run?.inputs.includes(attempt.submission_id)
+      || failedSubmissionId !== task.execution_recovery.submission_id) return;
+    if (syncEpoch) attempt.control_epoch = task.control_epoch;
+    if (attempt.control_epoch === task.control_epoch) attempt.progressed = true;
   }
 
   async function settleInputRecovery(ctx) {

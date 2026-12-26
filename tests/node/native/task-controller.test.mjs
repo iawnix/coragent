@@ -367,6 +367,83 @@ test("scientific dead-end is rejected while the execution plan still has indepen
     block_kind: "scientific_dead_end", reason: "The first candidate failed", resume_when: "A new route is identified.",
     evidence_refs: ["result_1"] }, "premature-dead-end", context), { code: "task_replan_required" });
   assert.equal((await f.controller.current(context)).state, "active");
+
+  await assert.rejects(f.controller.update({
+    action: "propose_completion",
+    expected_revision: current.revision,
+    completion_outcome: "partial",
+    stop_basis: { kind: "search_exhausted", reason: "The first candidate failed", evidence_refs: ["result_1"] },
+    completion: [f.assess(current, ["result_1"], "unmet")],
+  }, "premature-partial", context), { code: "task_replan_required" });
+  assert.equal((await f.controller.current(context)).state, "active");
+});
+
+test("appending an execution item during user recovery clears attention_required despite control_epoch bump", async t => {
+  const clock = { value: 1000 }, env = await fixture(t, new MemoryStorage(), recoveryOptions(clock));
+  await env.begin();
+  env.faux.setResponses([transientFailure()]);
+  await env.controller.reconcile(); await env.conversation.waitForIdle(context); await env.controller.reconcile();
+  const entered = Promise.withResolvers(), finish = Promise.withResolvers();
+  env.faux.setResponses([async () => {
+    entered.resolve(); await finish.promise;
+    return fauxAssistantMessage("Appended a fresh execution item");
+  }]);
+  await env.admission.submitUser({ requestId: "user-replan-recovery", content: "Continue and append a new candidate" }, context);
+  await entered.promise;
+  try {
+    const current = await env.controller.current(context);
+    assert.equal(current.execution_recovery.state, "attention_required");
+    await env.controller.update({
+      action: "set_execution_plan",
+      expected_revision: current.revision,
+      execution_plan: {
+        items: [{
+          id: "candidate_b",
+          work_id: "candidate_b",
+          depends_on: [],
+          input_artifact_ids: [],
+          resources: { cpus: 1, memory_mb: 512 },
+          placement_reason: "Try an independent candidate after recovery",
+          acceptance: { mode: "scientific_result", reason: "Validate candidate B." },
+        }],
+      },
+    }, "append-candidate-b", context);
+  } finally { finish.resolve(); }
+  await env.conversation.waitForIdle(context);
+  env.faux.setResponses([fauxAssistantMessage("Continuing after plan update")]);
+  await env.controller.reconcile(); await env.conversation.waitForIdle(context);
+  const task = await env.controller.current(context);
+  assert.equal(task.execution_recovery, null);
+  assert.ok(task.audit.some(item => item.action === "user_execution_recovered"));
+});
+
+test("historical request-blocked recovery also rejects non-quota resource_unavailable blockers", async t => {
+  let blocked = false;
+  const env = await fixture(t, new MemoryStorage(), {}, async () => blocked
+    ? { block: "context_budget_exceeded: recovery fixture" }
+    : undefined);
+  await env.begin();
+  blocked = true;
+  await env.controller.reconcile();
+  await env.conversation.waitForIdle(context);
+  await env.controller.reconcile();
+  await env.conversation.waitForIdle(context);
+  blocked = false;
+  env.faux.setResponses([
+    async () => {
+      const current = await env.controller.current(context);
+      return taskControlCall({ action: "block", expected_revision: current.revision,
+        block_kind: "resource_unavailable", reason: "The previous request was blocked.",
+        resume_when: "The request is accepted.", evidence_refs: ["result_old"] });
+    },
+    fauxAssistantMessage("The recovery turn completed without blocking."),
+  ]);
+  await env.admission.submitUser({ requestId: "resume-blocked-resource", content: "Continue the existing research." }, context);
+  await env.conversation.waitForIdle(context);
+  const task = await env.controller.current(context);
+  assert.equal(task.state, "active");
+  assert.equal(task.block_details, null);
+  assert.equal(task.audit.some(item => item.action === "block"), false);
 });
 
 test("the first created research Node becomes the task focus when no scope was set", async t => {

@@ -35,7 +35,9 @@ test("daily quotas require attention while ordinary 429s remain retryable", () =
 });
 
 test("execution recovery classifies provider failures conservatively", () => {
-  for (const detail of ["503 Service Unavailable", "429 rate limit", "Concurrency limit exceeded for user, please retry later",
+  for (const detail of ["503 Service Unavailable", "429 rate limit", "529 Overloaded", "520 Origin Error",
+    "522 Connection timed out", "524 A Timeout Occurred", "socket hang up", "EPIPE", "UND_ERR_SOCKET",
+    "Premature close", "overloaded_error", "Concurrency limit exceeded for user, please retry later",
     "Too many requests, please try again later", "fetch failed", "ECONNRESET", "Request timed out",
     "Upstream response stream was interrupted", "Compaction failed: Summarization failed: Upstream HTTP/2 stream failed"]) {
     assert.equal(retryableSubmission({ reason: "model_error", detail }), true);

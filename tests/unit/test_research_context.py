@@ -55,8 +55,13 @@ def test_atomic_correction_stale_read_does_not_publish_or_select_assessment(tmp_
     assert execute('research_read', tmp_path, {'ref': old['id']})['review_notice_count'] > 0
     execute('research_update', tmp_path, {'node_id': node_id, 'note': 'Just a note'})
     assert execute('research_read', tmp_path, {'ref': saved['result']['id']})['review_notices'] == []
+    # Revising the evolving investigation plan or closing the Node must not invalidate prior Results.
+    plan_rev = execute('research_update', tmp_path, {'node_id': node_id, 'note': 'Revise plan after local failure',
+                                                     'plan': 'Try an independent reaction pathway', 'status': 'closed',
+                                                     'read_basis': saved['read_basis']})
+    assert execute('research_read', tmp_path, {'ref': saved['result']['id']})['review_notices'] == []
     execute('research_update', tmp_path, {'node_id': node_id, 'note': 'Revise goal', 'goal': 'Different target',
-                                        'read_basis': saved['read_basis']})
+                                        'read_basis': plan_rev['read_basis']})
     read = execute('research_read', tmp_path, {'ref': saved['result']['id']})
     assert any(n['code'] == 'node_context_changed' for n in read['review_notices'])
     assert read['result'] == saved['result']
