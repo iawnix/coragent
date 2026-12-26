@@ -41,6 +41,58 @@ from xyz import PERIODIC_TABLE, read_xyz_frames, select_frame
 from gaussian_input import serialize_structures
 
 
+def classify_gaussian_failure(output: str, returncode: int | None = None) -> dict[str, object] | None:
+    """Classify a Gaussian backend failure from its captured output.
+
+    The execution wrapper also runs an environment guard. Keeping this
+    classifier in the Gaussian skill makes a Link 101 coordinate-transform
+    failure visible as a backend/scientific failure instead of an environment
+    probe failure.
+    """
+    text = output if isinstance(output, str) else str(output or "")
+    # Gaussian may concatenate several Link1 jobs in one output file.  The
+    # parser treats the final section as the authoritative result, so failure
+    # classification must use the same scope.  Otherwise an earlier failed
+    # section can leave a stale diagnostic on a later successful calculation.
+    selected = select_job_section(text.splitlines())
+    section_lines = selected.get("lines")
+    if isinstance(section_lines, list):
+        text = "\n".join(section_lines)
+    if re.search(r"RedCar/ORedCr failed for GTrans", text, re.IGNORECASE):
+        detail = "Gaussian Link 101 failed during redundant-coordinate transformation (RedCar/ORedCr)"
+        if re.search(r"segmentation violation", text, re.IGNORECASE):
+            detail += " and reported a segmentation violation"
+        return {
+            "code": "gaussian_link101_coordinate_transform",
+            "stage": "backend_execution",
+            "retryable": False,
+            "detail": detail,
+        }
+    link = re.search(r"Error termination via Lnk(\d+)e", text, re.IGNORECASE)
+    if link:
+        return {
+            "code": f"gaussian_link{int(link.group(1)):03d}_error",
+            "stage": "backend_execution",
+            "retryable": False,
+            "detail": f"Gaussian terminated in Link {int(link.group(1))}",
+        }
+    if re.search(r"segmentation violation", text, re.IGNORECASE):
+        return {
+            "code": "gaussian_segmentation_violation",
+            "stage": "backend_execution",
+            "retryable": False,
+            "detail": "Gaussian reported a segmentation violation",
+        }
+    if returncode not in (None, 0):
+        return {
+            "code": "gaussian_backend_exit",
+            "stage": "backend_execution",
+            "retryable": False,
+            "detail": f"Gaussian exited with code {returncode}",
+        }
+    return None
+
+
 def read_xyz(path: Path, frame: str = "only") -> tuple[int, str, list[Coord]]:
     return select_frame(read_xyz_frames(path), frame)
 

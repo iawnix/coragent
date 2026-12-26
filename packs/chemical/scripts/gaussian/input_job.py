@@ -4,7 +4,14 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from gaussian_io import parse_log, parse_irc_log, write_irc_parse_artifacts, write_xyz, require_supported_energy
+from gaussian_io import (
+    classify_gaussian_failure,
+    parse_log,
+    parse_irc_log,
+    write_irc_parse_artifacts,
+    write_xyz,
+    require_supported_energy,
+)
 from science import digest, write_json, new_result, finish
 from gaussian_input import inspect_input
 from gaussian_binding import inspect_binding, check_output_origin
@@ -36,6 +43,10 @@ def run_input(args):
             process = subprocess.run([executable], cwd=out, stdin=inp, stdout=log, stderr=subprocess.STDOUT)
         result['program_returncode'] = process.returncode
         result['execution_status'] = 'succeeded' if process.returncode == 0 else 'failed'
+        gaussian_output = (out / 'gaussian.out').read_text(encoding='utf-8', errors='replace')
+        failure = classify_gaussian_failure(gaussian_output, process.returncode)
+        if failure is not None:
+            result['execution_diagnostics'] = failure
         stage = 'parsing'
         parsed = parse_log(out/'gaussian.out', expected_route=checked['routes'][-1])
         write_json(out/'parsed.json', parsed)

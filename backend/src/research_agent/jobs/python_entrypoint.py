@@ -46,7 +46,12 @@ def main(argv=None):
         runpy.run_path(str(entry), run_name='__main__')
         return 0
     except SystemExit as exc:
-        return exc.code if isinstance(exc.code, int) else 0 if exc.code is None else 1
+        code = exc.code if isinstance(exc.code, int) else 0 if exc.code is None else 1
+        if code:
+            print(json.dumps({'schema_version': 'entrypoint-exit/1',
+                              'stage': 'entrypoint_execution',
+                              'exit_code': code}), file=sys.stderr)
+        return code
     except Exception as exc:
         print(json.dumps({'schema_version': 'entrypoint-error/1', 'stage': 'python_entrypoint',
                           'code': 'module_unavailable' if isinstance(exc, ModuleNotFoundError) else 'entrypoint_failed',

@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / '_shared'))
 from science import prepare, read_xyz, digest, finish, write_json
 from workflow_ops import build_ts_diagnostics, displace_geometry
 from gaussian_io import (
+    classify_gaussian_failure,
     parse_irc_path,
     parse_log,
     require_supported_energy,
@@ -77,6 +78,8 @@ def _run_gaussian_step(step_dir: Path, geometry: Path, task: str, args, executab
     )
     with (step_dir / 'input.gjf').open('rb') as source, (step_dir / 'gaussian.out').open('wb') as log:
         run = subprocess.run([executable], cwd=step_dir, stdin=source, stdout=log, stderr=subprocess.STDOUT)
+    gaussian_output = (step_dir / 'gaussian.out').read_text(encoding='utf-8', errors='replace')
+    failure = classify_gaussian_failure(gaussian_output, run.returncode)
     parsed = parse_log(step_dir / 'gaussian.out', expected_route=route)
     write_json(step_dir / 'parsed.json', parsed)
     result['last_attempt'] = {
@@ -86,6 +89,8 @@ def _run_gaussian_step(step_dir: Path, geometry: Path, task: str, args, executab
         'summary': parsed['summary'],
         'geometry': None,
     }
+    if failure is not None:
+        result['last_attempt']['execution_diagnostics'] = failure
     if parsed['atoms']:
         write_xyz(step_dir / 'last_geometry.xyz', parsed['atoms'], 'Last Gaussian geometry; see parsed.json for completion')
         result['last_attempt']['geometry'] = f'{step_dir.name}/last_geometry.xyz'
@@ -146,6 +151,7 @@ def _try_irc_endpoint(step_dir: Path, ts_geom: Path, task: str, args, executable
     with (step_dir / 'input.gjf').open('rb') as source, (step_dir / 'gaussian.out').open('wb') as log:
         run = subprocess.run([executable], cwd=step_dir, stdin=source, stdout=log, stderr=subprocess.STDOUT)
     text = (step_dir / 'gaussian.out').read_text(encoding='utf-8', errors='replace')
+    failure = classify_gaussian_failure(text, run.returncode)
     lines = text.splitlines()
     normal_term = 'Normal termination of Gaussian' in text
     error_term = 'Error termination' in text
@@ -153,7 +159,7 @@ def _try_irc_endpoint(step_dir: Path, ts_geom: Path, task: str, args, executable
         irc = parse_irc_path(lines, route)
         write_json(step_dir / 'irc_path.json', irc)
     except Exception as exc:
-        return None, {
+        info = {
             'task': task,
             'returncode': run.returncode,
             'normal_termination': normal_term,
@@ -161,6 +167,9 @@ def _try_irc_endpoint(step_dir: Path, ts_geom: Path, task: str, args, executable
             'error': f'{type(exc).__name__}: {exc}',
             'point_count': 0,
         }
+        if failure is not None:
+            info['execution_diagnostics'] = failure
+        return None, info
     atoms = irc.get('endpoint_atoms') or []
     energies = [p.get('energy_hartree') for p in (irc.get('points') or []) if isinstance(p, dict) and p.get('energy_hartree') is not None]
     energy_descended = (len(energies) < 2) or (energies[-1] <= energies[0] + 1e-5)
@@ -174,6 +183,8 @@ def _try_irc_endpoint(step_dir: Path, ts_geom: Path, task: str, args, executable
         'path_complete_marker': irc.get('path_complete_marker'),
         'energy_descended': energy_descended,
     }
+    if failure is not None:
+        info['execution_diagnostics'] = failure
     if (
         run.returncode == 0
         and normal_term
