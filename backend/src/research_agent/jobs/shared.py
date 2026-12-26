@@ -1,11 +1,30 @@
 """Checks for executing directly in a controller Job directory on shared storage."""
 from __future__ import annotations
 
+import errno
 import os
 from pathlib import Path
 import secrets
 import shlex
 import tempfile
+import time
+
+
+_TRANSIENT_PATH_ERRNOS = {errno.EAGAIN, errno.ESTALE}
+
+
+def _retry_shared_path_operation(operation):
+    """Retry shared-storage metadata reads during transient lease recalls."""
+    deadline = time.monotonic() + 5.0
+    delay = 0.02
+    while True:
+        try:
+            return operation()
+        except OSError as exc:
+            if exc.errno not in _TRANSIENT_PATH_ERRNOS or time.monotonic() >= deadline:
+                raise
+            time.sleep(delay)
+            delay = min(delay * 2, 0.25)
 
 
 class SharedDirectory:
@@ -23,16 +42,20 @@ class SharedDirectory:
 
     @staticmethod
     def check_path(root, path, *, recursive=False):
-        path = Path(path)
-        if '..' in path.parts or not path.is_relative_to(root):
-            raise ValueError("shared path escapes Job directory")
-        current = root
-        for part in path.relative_to(root).parts:
-            current /= part
-            if current.is_symlink():
-                raise ValueError("shared Job paths must not contain symlinks")
-        if recursive and path.is_dir() and any(child.is_symlink() for child in path.rglob('*')):
-            raise ValueError("shared output directory contains a symlink")
+        def check_once():
+            checked_path = Path(path)
+            if '..' in checked_path.parts or not checked_path.is_relative_to(root):
+                raise ValueError("shared path escapes Job directory")
+            current = root
+            for part in checked_path.relative_to(root).parts:
+                current /= part
+                if current.is_symlink():
+                    raise ValueError("shared Job paths must not contain symlinks")
+            if (recursive and checked_path.is_dir()
+                    and any(child.is_symlink() for child in checked_path.rglob('*'))):
+                raise ValueError("shared output directory contains a symlink")
+
+        _retry_shared_path_operation(check_once)
 
     def probe(self, cwd):
         """Prove that command transport and controller see the same writable file."""
@@ -81,16 +104,19 @@ class SharedDirectory:
                 f'printf %s {shlex.quote(token)} > .coragent/execution-started || exit 125\n')
 
     def check_receipt(self, receipt, *, success=False):
-        directory = self.directory(receipt.cwd, job=True)
-        token = receipt.metadata.get('shared_token')
-        if (str(directory) != receipt.metadata['remote_dir'] or
-                not isinstance(token, str) or len(token) != 64):
-            raise ValueError("shared Job storage identity mismatch")
-        expected = {'.coragent/shared-token': token}
-        if success:
-            expected.update({'.coragent/execution-started': token, 'status.exit': '0'})
-        for name, value in expected.items():
-            path = directory / name
-            self.check_path(directory, path)
-            if not path.is_file() or path.read_text().strip() != value:
-                raise ValueError("shared Job execution evidence unavailable or mismatched")
+        def check_once():
+            directory = self.directory(receipt.cwd, job=True)
+            token = receipt.metadata.get('shared_token')
+            if (str(directory) != receipt.metadata['remote_dir'] or
+                    not isinstance(token, str) or len(token) != 64):
+                raise ValueError("shared Job storage identity mismatch")
+            expected = {'.coragent/shared-token': token}
+            if success:
+                expected.update({'.coragent/execution-started': token, 'status.exit': '0'})
+            for name, value in expected.items():
+                path = directory / name
+                self.check_path(directory, path)
+                if not path.is_file() or path.read_text().strip() != value:
+                    raise ValueError("shared Job execution evidence unavailable or mismatched")
+
+        _retry_shared_path_operation(check_once)
