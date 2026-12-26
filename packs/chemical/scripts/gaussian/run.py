@@ -159,7 +159,7 @@ def _try_irc_endpoint(step_dir: Path, ts_geom: Path, task: str, args, executable
         irc = parse_irc_path(lines, route)
         write_json(step_dir / 'irc_path.json', irc)
     except Exception as exc:
-        return None, {
+        info = {
             'task': task,
             'returncode': run.returncode,
             'normal_termination': normal_term,
@@ -167,6 +167,9 @@ def _try_irc_endpoint(step_dir: Path, ts_geom: Path, task: str, args, executable
             'error': f'{type(exc).__name__}: {exc}',
             'point_count': 0,
         }
+        if failure is not None:
+            info['execution_diagnostics'] = failure
+        return None, info
     atoms = irc.get('endpoint_atoms') or []
     energies = [p.get('energy_hartree') for p in (irc.get('points') or []) if isinstance(p, dict) and p.get('energy_hartree') is not None]
     energy_descended = (len(energies) < 2) or (energies[-1] <= energies[0] + 1e-5)

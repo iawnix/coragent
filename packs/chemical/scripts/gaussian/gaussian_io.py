@@ -50,6 +50,14 @@ def classify_gaussian_failure(output: str, returncode: int | None = None) -> dic
     probe failure.
     """
     text = output if isinstance(output, str) else str(output or "")
+    # Gaussian may concatenate several Link1 jobs in one output file.  The
+    # parser treats the final section as the authoritative result, so failure
+    # classification must use the same scope.  Otherwise an earlier failed
+    # section can leave a stale diagnostic on a later successful calculation.
+    selected = select_job_section(text.splitlines())
+    section_lines = selected.get("lines")
+    if isinstance(section_lines, list):
+        text = "\n".join(section_lines)
     if re.search(r"RedCar/ORedCr failed for GTrans", text, re.IGNORECASE):
         detail = "Gaussian Link 101 failed during redundant-coordinate transformation (RedCar/ORedCr)"
         if re.search(r"segmentation violation", text, re.IGNORECASE):
