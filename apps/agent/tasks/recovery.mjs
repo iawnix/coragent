@@ -52,7 +52,7 @@ export function retryableSubmission(record) {
   if (classifyExecutionFailure(record).failure_kind === "provider_quota") return false;
   const message = record.detail;
   if (/request_hook_failed|\b(?:400|401|403|404)\b|unauthorized|invalid.?api.?key|context.{0,20}(?:limit|overflow|length)/i.test(message)) return false;
-  return /\b(?:429|500|502|503|504)\b|rate.?limit|concurrency.?limit|too many requests|please (?:try again|retry) later|overloaded|temporar(?:y|ily) unavailable|service unavailable|timed?\s*out|timeout|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|fetch failed|connection (?:reset|closed)|network error|upstream HTTP\/2 stream failed|upstream response stream was interrupted/i.test(message);
+  return /\b(?:429|500|502|503|504|520|522|524|529)\b|rate.?limit|concurrency.?limit|too many requests|please (?:try again|retry) later|overloaded(?:_error)?|temporar(?:y|ily) unavailable|service unavailable|bad gateway|gateway timeout|server_error|internal_server_error|api_connection_error|timed?\s*out|timeout|ECONNRESET|ECONNREFUSED|ECONNABORTED|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|EPIPE|UND_ERR_(?:SOCKET|CONNECT_TIMEOUT|HEADERS_TIMEOUT|BODY_TIMEOUT|CLOSED)|socket hang up|premature close|other side closed|fetch failed|connection (?:reset|closed|error)|network error|stream (?:closed|reset|aborted)|upstream HTTP\/2 stream failed|upstream response stream was interrupted/i.test(message);
 }
 
 export function recoveryAttemptsAvailable(failures, maxRetries = null) {

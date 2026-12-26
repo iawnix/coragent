@@ -17,8 +17,10 @@ def subjects(root, value, external):
 
 
 def node_context(node):
+    # Revising an investigation's evolving plan or closing a Node does not
+    # invalidate immutable Results published under the same question and subjects.
     return digest({key: node.get(key, {} if key == 'subjects' else None)
-                   for key in ('title', 'goal', 'plan', 'status', 'subjects')})
+                   for key in ('title', 'goal', 'subjects')})
 
 
 def result_notices(root, result, graph=None):

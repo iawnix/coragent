@@ -570,3 +570,47 @@ test("rejected wake deliveries back off exponentially instead of reclaiming ever
   assert.ok(snapshots.some(s => s.scheduling.delivery_backoff_batches === 1));
   assert.equal(snapshots.at(-1).scheduling.delivery_backoff_batches, 0);
 });
+
+test("runJobWorkerLoops does not apply exponential backoff when Host defers delivery as busy or pending", async t => {
+  const state = await fixture(t);
+  const controller = new AbortController();
+  const snapshots = [];
+  let clock = 10_000;
+  let claims = 0;
+  let delivered = false;
+  let pendingPolls = 0;
+
+  await runJobWorkerLoops({ intervalMs: 5, once: false, policy: { concurrency: 2, endpointConcurrency: 2,
+    batchSize: 4, observationTimeoutSeconds: 1, backoffMaxMs: 5000, inventoryConcurrency: 2, deliveryConcurrency: 2 } },
+  controller.signal, {
+    now: () => clock,
+    async listWorkspaces() { return [{ source_root: state.workspace }]; },
+    async hasMonitors() { return true; },
+    async runJson(command, _workspace, args) {
+      if (command === "observations") return { observations: [], registration_errors: [] };
+      if (command === "pending") {
+        pendingPolls += 1;
+        clock += 5;
+        if (pendingPolls >= 4) controller.abort();
+        return { deliveries: delivered ? [] : [state.delivery] };
+      }
+      if (command === "claim") {
+        claims += 1;
+        return { ...state.delivery, claimed: true, claim_token: `tok-${claims}`, batch_event_ids: [state.event.event_id], events: [state.event] };
+      }
+      assert.equal(command, "complete");
+      if (args.delivered) delivered = true;
+      return {};
+    },
+    async sendWake() {
+      if (claims === 1) return { accepted: false, error: { code: "busy", message: "Session is busy" } };
+      if (claims === 2) return { accepted: true, pending: true };
+      return { accepted: true, consumed: true };
+    },
+    async publishHealth(value) { snapshots.push(value); },
+  });
+
+  assert.equal(claims, 3);
+  assert.equal(delivered, true);
+  assert.ok(snapshots.every(s => s.scheduling.delivery_backoff_batches === 0));
+});

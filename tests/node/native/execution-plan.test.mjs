@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { resolveExecutionPolicy, resolveExecutionPlan as resolvePlan, executionItemContext, projectExecutionPlan,
-  resolveTaskExecution, executionLimits, validateExecutionLimits } from "../../../apps/agent/tasks/execution-plan.mjs";
+  resolveTaskExecution, executionLimits, validateExecutionLimits, hasPendingExecutionWork } from "../../../apps/agent/tasks/execution-plan.mjs";
 
 const selection = platform => ({ target: { platform, scheduler_entry: "main" }, executor: "qrun",
   route_digest: "sha256:" + "a".repeat(64), selection_mode: "explicit" });
@@ -58,9 +58,21 @@ test("submitted items are immutable while independent unsubmitted work can be ex
   const plan = await resolveExecutionPlan(kernel, draft, policy, null, []);
   const jobs = [{ job_id: "job_1", execution_item: { id: "a" }, state: "unknown" }];
   await assert.rejects(resolveExecutionPlan(kernel, { items: [item("a", "FEDCluster")] }, policy, plan, jobs), /cannot be changed/);
-  const extended = await resolveExecutionPlan(kernel, { items: [...draft.items, item("b", "FEDCluster")] }, policy, plan, jobs);
+  const extended = await resolveExecutionPlan(kernel, { items: [item("b", "FEDCluster")] }, policy, plan, jobs);
   assert.equal(extended.revision, 2);
-  assert.equal(projectExecutionPlan({ execution_plan: extended }, jobs).items[0].state, "unknown");
+  assert.deepEqual(extended.items.map(row => row.id), ["b", "a"]);
+  assert.equal(projectExecutionPlan({ execution_plan: extended }, jobs).items[1].state, "unknown");
+});
+
+test("scientific dead-end checks distinguish pending work from a settled failed candidate", () => {
+  const task = { execution_plan: { items: [
+    { id: "failed", depends_on: [], completion: null },
+    { id: "ready", depends_on: [], completion: null },
+  ] } };
+  assert.equal(hasPendingExecutionWork(task, [{ job_id: "job_1", state: "failed", execution_item: { id: "failed" } }]), true);
+  assert.equal(hasPendingExecutionWork({ execution_plan: { items: [task.execution_plan.items[0]] } },
+    [{ job_id: "job_1", state: "failed", execution_item: { id: "failed" } }]), false);
+  assert.equal(hasPendingExecutionWork(task, [{ job_id: "job_2", state: "running", execution_item: { id: "failed" } }]), true);
 });
 
 test("item acceptance survives plan extension and cannot be weakened after submission or completion", async () => {
