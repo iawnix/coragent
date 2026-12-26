@@ -3,6 +3,7 @@ import {
   resolveExecutionPlan,
   executionItemContext,
   executionLimits,
+  hasPendingExecutionWork,
   validateExecutionLimits,
 } from "./execution-plan.mjs";
 import { verifyAssessment, checkCompletion } from "./assessment.mjs";
@@ -232,6 +233,8 @@ export function createTaskMutations({
       && selection.selection_mode === "explicit", "execution_correction_invalid", "Correction needs the original explicit instruction and an audit reason");
     const planJobs = ["set_execution_plan", "select_execution_item", "complete_execution_item"].includes(params.action)
       ? await ownedJobs(basis.user_task_id) : [];
+    const blockJobs = params.action === "block" && params.block_kind === "scientific_dead_end" && basis.execution_plan
+      ? await ownedJobs(basis.user_task_id) : [];
     const executionPlan = params.action === "set_execution_plan"
       ? await resolveExecutionPlan(kernel, params.execution_plan, policy || basis.execution_policy, basis.execution_plan, planJobs, basis) : null;
     if (params.action === "select_execution_item") executionItemContext(basis, params.execution_item_id);
@@ -251,6 +254,8 @@ export function createTaskMutations({
       requireValue(typeof params.reason === "string" && params.reason.trim(), "task_reason_required", "A blocker needs an explanation");
       requireValue(blockKinds.has(params.block_kind), "task_block_invalid", "A blocker needs a supported block_kind");
       requireValue(typeof params.resume_when === "string" && params.resume_when.trim(), "task_block_invalid", "A blocker needs a concrete resume_when condition");
+      requireValue(!(params.block_kind === "scientific_dead_end" && hasPendingExecutionWork(basis, blockJobs)),
+        "task_replan_required", "The execution plan still has running, collectible or ready work; record the candidate failure and append an independent item before declaring a scientific dead end");
       const requiresEvidence = params.block_kind !== "missing_user_input";
       requireValue(!requiresEvidence || Array.isArray(params.evidence_refs) && params.evidence_refs.length > 0,
         "task_block_evidence_required", "This blocker kind requires evidence_refs");

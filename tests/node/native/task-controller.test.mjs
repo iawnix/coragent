@@ -53,7 +53,8 @@ async function fixture(t, storage = new MemoryStorage(), controllerOptions = {},
     }
     calls.push({ command, params });
     if (command === "job_resolve_target") return { target: params.target || { platform: "local", scheduler_entry: "main" }, executor: params.target?.platform === "cluster_a" ? "slurm" : "qrun", route_digest: "sha256:" + "a".repeat(64), selection_mode: params.target ? "explicit" : "default" };
-    if (command === "job_list") return { jobs: [...jobStates].map(([job_id, state]) => ({ job_id, state })), next_cursor: null };
+    if (command === "job_list") return { jobs: [...jobStates].map(([job_id, value]) =>
+      typeof value === "string" ? { job_id, state: value } : { job_id, ...value }), next_cursor: null };
     if (command === "job_status") return { job_id: params.job_id, state: jobStates.get(params.job_id) };
     if (command === "job_cancel") { jobStates.set(params.job_id, "cancelled"); return { job_id: params.job_id, state: "cancelled" }; }
     if (command === "research_read") { if (params.ref === "missing") throw new Error("unknown evidence"); return { ref: params.ref, node_id: params.ref }; }
@@ -344,6 +345,28 @@ test("structured blockers require a concrete resume condition and evidence when 
     expected_revision: progressed.revision, request_id: "user-resume" }, context);
   assert.equal(resumed.task.state, "active");
   assert.equal(resumed.task.block_details, null);
+});
+
+test("scientific dead-end is rejected while the execution plan still has independent work", async t => {
+  const f = await fixture(t);
+  const task = await f.begin();
+  await f.conversation.commit(async tx => {
+    const doc = await tx.doc(UserTask, f.conversation.id, task.user_task_id, null);
+    doc.execution_plan = { revision: 1, items: [
+      { id: "failed", work_id: "failed", depends_on: [], input_artifact_ids: [], resources: { cpus: 1, memory_mb: 512 },
+        selection: { target: { platform: "local", scheduler_entry: "main" }, route_digest: "sha256:" + "a".repeat(64) },
+        placement_reason: "fixture", backend: null, acceptance: { mode: "scientific_result", reason: "Validate the candidate." }, completion: null },
+      { id: "independent", work_id: "independent", depends_on: [], input_artifact_ids: [], resources: { cpus: 1, memory_mb: 512 },
+        selection: { target: { platform: "local", scheduler_entry: "main" }, route_digest: "sha256:" + "a".repeat(64) },
+        placement_reason: "fixture", backend: null, acceptance: { mode: "scientific_result", reason: "Validate the independent candidate." }, completion: null },
+    ] };
+  }, context);
+  f.jobStates.set("job_failed", { state: "failed", execution_item: { id: "failed" } });
+  const current = await f.controller.current(context);
+  await assert.rejects(f.controller.update({ action: "block", expected_revision: current.revision,
+    block_kind: "scientific_dead_end", reason: "The first candidate failed", resume_when: "A new route is identified.",
+    evidence_refs: ["result_1"] }, "premature-dead-end", context), { code: "task_replan_required" });
+  assert.equal((await f.controller.current(context)).state, "active");
 });
 
 test("the first created research Node becomes the task focus when no scope was set", async t => {
