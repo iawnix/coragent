@@ -3,6 +3,7 @@ import {
   resolveExecutionPlan,
   executionItemContext,
   executionLimits,
+  hasPendingExecutionWork,
   validateExecutionLimits,
 } from "./execution-plan.mjs";
 import { verifyAssessment, checkCompletion } from "./assessment.mjs";
@@ -232,6 +233,8 @@ export function createTaskMutations({
       && selection.selection_mode === "explicit", "execution_correction_invalid", "Correction needs the original explicit instruction and an audit reason");
     const planJobs = ["set_execution_plan", "select_execution_item", "complete_execution_item"].includes(params.action)
       ? await ownedJobs(basis.user_task_id) : [];
+    const blockJobs = params.action === "block" && params.block_kind === "scientific_dead_end" && basis.execution_plan
+      ? await ownedJobs(basis.user_task_id) : [];
     const executionPlan = params.action === "set_execution_plan"
       ? await resolveExecutionPlan(kernel, params.execution_plan, policy || basis.execution_policy, basis.execution_plan, planJobs, basis) : null;
     if (params.action === "select_execution_item") executionItemContext(basis, params.execution_item_id);
@@ -251,6 +254,8 @@ export function createTaskMutations({
       requireValue(typeof params.reason === "string" && params.reason.trim(), "task_reason_required", "A blocker needs an explanation");
       requireValue(blockKinds.has(params.block_kind), "task_block_invalid", "A blocker needs a supported block_kind");
       requireValue(typeof params.resume_when === "string" && params.resume_when.trim(), "task_block_invalid", "A blocker needs a concrete resume_when condition");
+      requireValue(!(params.block_kind === "scientific_dead_end" && hasPendingExecutionWork(basis, blockJobs)),
+        "task_replan_required", "The execution plan still has running, collectible or ready work; record the candidate failure and append an independent item before declaring a scientific dead end");
       const requiresEvidence = params.block_kind !== "missing_user_input";
       requireValue(!requiresEvidence || Array.isArray(params.evidence_refs) && params.evidence_refs.length > 0,
         "task_block_evidence_required", "This blocker kind requires evidence_refs");
@@ -273,7 +278,13 @@ export function createTaskMutations({
           const userSources = await sourceRecords(stop.source_submission_ids, ctx);
           requireValue(userSources.some(source => source.text.includes(stop.source_text || "\0")),
             "task_source_invalid", "Partial closure must quote the user's stopping instruction");
-        } else await verifyEvidence(stop.evidence_refs, ctx, { completion: true, userTaskId: basis.user_task_id });
+        } else {
+          if (stop.kind === "search_exhausted") {
+            requireValue(!hasPendingExecutionWork(basis, jobs),
+              "task_replan_required", "The execution plan still has running, collectible or ready work; advance or exhaust independent items before partial closure");
+          }
+          await verifyEvidence(stop.evidence_refs, ctx, { completion: true, userTaskId: basis.user_task_id });
+        }
       }
     }
     if (params.action === "wait") {
@@ -364,6 +375,8 @@ export function createTaskMutations({
         task.execution_policy = policy;
         task.control_epoch += 1;
       } else if (params.action === "set_execution_plan") {
+        const previousIds = new Set((task.execution_plan?.items || []).map(row => row.id));
+        const addedItems = executionPlan.items.some(row => !previousIds.has(row.id));
         if (execution) {
           task.execution_target = selection.target;
           task.execution_selection = selection;
@@ -372,6 +385,7 @@ export function createTaskMutations({
         task.execution_plan = executionPlan;
         task.active_execution_item = null;
         task.control_epoch += 1;
+        if (addedItems) await recordUserRecoveryProgress(tx, task, { syncEpoch: true });
       } else if (params.action === "select_execution_item") {
         task.active_execution_item = params.execution_item_id;
       } else if (params.action === "complete_execution_item") {
@@ -379,6 +393,7 @@ export function createTaskMutations({
         item.completion = { artifact_ids: params.artifact_ids, evidence_refs: params.evidence_refs,
           acceptance: itemAcceptance, at: stamp() };
         if (task.active_execution_item === item.id) task.active_execution_item = null;
+        await recordUserRecoveryProgress(tx, task);
       } else if (params.action === "progress") {
         if (recordProgress(task, identities)) await recordUserRecoveryProgress(tx, task);
         task.progress = { summary: params.reason ?? null, evidence_refs: params.evidence_refs, at: stamp() };
@@ -416,8 +431,13 @@ export function createTaskMutations({
         const attempt = await tx.doc(UserRecoveryAttempt, conversation.id, task.user_task_id, null);
         const recoveryRun = recoveryOwnsSubmission(task.execution_recovery, live.run?.inputs || [])
           || Boolean(attempt.submission_id && live.run?.inputs?.includes(attempt.submission_id));
+        const quotaOutage = isProviderQuotaRecovery(task.execution_recovery, params.reason);
+        if (quotaOutage && params.block_kind === "execution_failure") {
+          throw taskError("task_block_kind_invalid", "Provider quota outages require block_kind='resource_unavailable', not 'execution_failure'");
+        }
         if (recoveryRun && isHistoricalExecutionRecovery(task.execution_recovery)
-          && params.block_kind === "execution_failure") {
+          && (params.block_kind === "execution_failure"
+            || (params.block_kind === "resource_unavailable" && !quotaOutage))) {
           const reservation = task.continuation.reservation;
           const automaticBaseline = reservation && live.run.inputs.includes(reservation.submission_id)
             ? reservation.progress_version : null;
@@ -428,10 +448,6 @@ export function createTaskMutations({
             "This run is recovering a previous model request; record new evidence before declaring an execution failure");
         }
         const finalization = await tx.doc(BlockFinalization, conversation.id, task.user_task_id, null);
-        const quotaOutage = isProviderQuotaRecovery(task.execution_recovery, params.reason);
-        if (quotaOutage && params.block_kind === "execution_failure") {
-          throw taskError("task_block_kind_invalid", "Provider quota outages require block_kind='resource_unavailable', not 'execution_failure'");
-        }
         const failureDetails = quotaOutage && params.block_kind === "resource_unavailable"
           ? { ...classifyExecutionFailure(task.execution_recovery), submission_id: task.execution_recovery.submission_id } : {};
         // Generation task IDs change after tools; Pi input IDs identify the continuing run.

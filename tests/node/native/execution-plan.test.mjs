@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { resolveExecutionPolicy, resolveExecutionPlan as resolvePlan, executionItemContext, projectExecutionPlan,
-  resolveTaskExecution, executionLimits, validateExecutionLimits } from "../../../apps/agent/tasks/execution-plan.mjs";
+  resolveTaskExecution, executionLimits, validateExecutionLimits, hasPendingExecutionWork } from "../../../apps/agent/tasks/execution-plan.mjs";
 
 const selection = platform => ({ target: { platform, scheduler_entry: "main" }, executor: "qrun",
   route_digest: "sha256:" + "a".repeat(64), selection_mode: "explicit" });
@@ -58,9 +58,32 @@ test("submitted items are immutable while independent unsubmitted work can be ex
   const plan = await resolveExecutionPlan(kernel, draft, policy, null, []);
   const jobs = [{ job_id: "job_1", execution_item: { id: "a" }, state: "unknown" }];
   await assert.rejects(resolveExecutionPlan(kernel, { items: [item("a", "FEDCluster")] }, policy, plan, jobs), /cannot be changed/);
-  const extended = await resolveExecutionPlan(kernel, { items: [...draft.items, item("b", "FEDCluster")] }, policy, plan, jobs);
+  const extended = await resolveExecutionPlan(kernel, { items: [item("b", "FEDCluster")] }, policy, plan, jobs);
   assert.equal(extended.revision, 2);
-  assert.equal(projectExecutionPlan({ execution_plan: extended }, jobs).items[0].state, "unknown");
+  assert.deepEqual(extended.items.map(row => row.id), ["b", "a"]);
+  assert.equal(projectExecutionPlan({ execution_plan: extended }, jobs).items[1].state, "unknown");
+});
+
+test("scientific dead-end checks distinguish pending work from a settled failed candidate", () => {
+  const task = { execution_plan: { items: [
+    { id: "failed", depends_on: [], completion: null },
+    { id: "ready", depends_on: [], completion: null },
+  ] } };
+  const singleFailed = { execution_plan: { items: [task.execution_plan.items[0]] } };
+  assert.equal(hasPendingExecutionWork(task, [{ job_id: "job_1", state: "failed", collection_state: "complete", execution_item: { id: "failed" } }]), true);
+  assert.equal(hasPendingExecutionWork(singleFailed,
+    [{ job_id: "job_1", state: "failed", collection_state: "complete", execution_item: { id: "failed" } }]), false);
+  assert.equal(hasPendingExecutionWork(singleFailed,
+    [{ job_id: "job_1", state: "failed", collection_state: "not_collected", execution_item: { id: "failed" } }]), true);
+  assert.equal(hasPendingExecutionWork(singleFailed,
+    [{ job_id: "job_1", state: "failed", collection_state: "partial", execution_item: { id: "failed" } }]), true);
+  assert.equal(hasPendingExecutionWork(singleFailed,
+    [{ job_id: "job_1", state: "failed", collection_state: "complete", execution_conflict: { code: "conflict" }, execution_item: { id: "failed" } }]), true);
+  assert.equal(hasPendingExecutionWork(singleFailed,
+    [{ job_id: "job_1", state: "timed_out", collection_state: "not_collected", execution_item: { id: "failed" } }]), true);
+  assert.equal(hasPendingExecutionWork(singleFailed,
+    [{ job_id: "job_1", state: "cancelled", collection_state: "partial", execution_item: { id: "failed" } }]), true);
+  assert.equal(hasPendingExecutionWork(task, [{ job_id: "job_2", state: "running", execution_item: { id: "failed" } }]), true);
 });
 
 test("item acceptance survives plan extension and cannot be weakened after submission or completion", async () => {
@@ -236,6 +259,16 @@ test("L02: completed and already-submitted items do not reduce scheduler free ca
   assert.deepEqual(ab.items.map(row => row.selection.target.platform), ["Com30", "Com30"]);
   const ba = await resolveExecutionPlan(resources, { items: [itemSpec("b"), itemSpec("a")] }, automatic, initial, []);
   assert.deepEqual(ba.items.map(row => row.selection.target.platform), ["Com30", "Com30"]);
+
+  // Omitting an already-submitted automatic-placement item must restore it verbatim
+  // (including its original placement_reason) without triggering an immutability error.
+  const submittedPlan = await resolveExecutionPlan(resources, { items: [itemSpec("a")] }, automatic, null, []);
+  const submittedJobs = [{ job_id: "job_1", execution_item: { id: "a" }, state: "failed", collection_state: "complete" }];
+  const extendedAuto = await resolveExecutionPlan(resources, { items: [itemSpec("b")] }, automatic, submittedPlan, submittedJobs);
+  assert.equal(extendedAuto.revision, 2);
+  assert.deepEqual(extendedAuto.items.map(row => row.id), ["b", "a"]);
+  assert.equal(extendedAuto.items[1].placement_reason, submittedPlan.items[0].placement_reason);
+  assert.match(extendedAuto.items[1].placement_reason, /Available capacity observed/);
 
   // Running item A already reflected in scheduler free (e.g. Com30 has 2 CPU / 1024 MiB / 1 GPU STILL free for B):
   // appending B must NOT double-deduct A!

@@ -16,6 +16,8 @@ Job 运行期间继续独立的已授权工作。遵循 `job_status` 返回的�
 
 缺少结果或方法尚不确定属于待办。宣布研究受阻前，先检查可用输入，选择有界的初步实验。只有没有其它可独立推进的已授权工作时才使用 `action=block`。传入 `block_kind`、说明为何无法继续的具体 `reason`，以及解除阻塞所需的 `resume_when`。`execution_failure`、`budget_exhausted`、`scientific_dead_end` 和 `resource_unavailable` 必须带 `evidence_refs`。`missing_user_input` 仅适用于现有来源无法提供的必要信息，不适用于可选偏好或未完成分析。
 
+候选失败只是局部证据。先分类并保留结果，在委托仍授权时追加独立计算项。只有独立搜索空间或明确预算确实耗尽时，才能使用 `scientific_dead_end`。单个猜想失败、依赖链无效或遗漏已提交的计划项都不足以构成该阻塞类型。
+
 一个候选失败不等于整个委托受阻。无进展轮数提示重新评估方法，不是固定停止阈值。新用户指令解决阻塞时，用 `refine` 引用真实 `source_submission_ids`；`progress` 本身不恢复阻塞任务。
 
 ## 用户暂停、恢复与取消

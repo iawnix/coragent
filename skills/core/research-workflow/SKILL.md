@@ -26,6 +26,13 @@ Prepare files in the returned Node `work_dir` or `research/work`; place reports 
 
 Record a scientific finding as a note or Result according to its purpose; do not duplicate it as a task progress narrative. The runtime tracks published evidence and Job milestones through the existing tools. Use `task_update progress` when changing the task's next action or explicitly recording adopted evidence; waits, blockers and user controls still require the corresponding task action. Plans, notes and new Nodes are not substantive scientific progress. Check receipts before retrying an uncertain submission. Continue independent work while Jobs run.
 
+A failed calculation candidate does not end the research assignment. Classify the failure and update the
+Node plan, then append an independent execution item with `set_execution_plan` when the assignment still
+authorizes further work. Submitted and completed items are retained automatically during plan extension.
+Do not declare `scientific_dead_end` after one failed hypothesis or while the plan has running,
+collectible or ready work. Reserve it for an evidenced exhaustion of independent routes or an explicit
+search budget.
+
 ## Wait, control and recover
 
 Read [Task lifecycle](references/task-lifecycle.md) when waiting for Jobs, facing a blocker, applying a user pause/resume/cancel, or recovering a failed run. It distinguishes task control from Job control and execution recovery. Respect the returned polling interval; when no independent work remains, record the wait and the required concrete `next_action` in the same `task_update`, then end the turn for Monitor. That action must describe how to inspect and use the awaited results, replacing the previous step.

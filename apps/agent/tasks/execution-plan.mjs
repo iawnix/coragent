@@ -27,6 +27,31 @@ export function projectExecutionUsage(task, jobs) {
     in_flight: inFlight.length, in_flight_job_ids: inFlight.map(job => job.job_id) };
 }
 
+const terminalJobStates = new Set(["succeeded", "failed", "timed_out", "cancelled"]);
+
+/**
+ * Return whether the current execution plan still contains work that can be
+ * advanced without new user authorization. A scientific dead-end is not a
+ * valid explanation while an item is running, waiting for collection, or
+ * already ready after its dependencies have completed.
+ */
+export function hasPendingExecutionWork(task, jobs) {
+  if (!task?.execution_plan?.items?.length) return false;
+  const byId = new Map(task.execution_plan.items.map(item => [item.id, item]));
+  return task.execution_plan.items.some(item => {
+    if (item.completion) return false;
+    const job = jobs.findLast(row => row.execution_item?.id === item.id);
+    if (job) {
+      if (job.execution_conflict) return true;
+      if (job.state === "succeeded") return true; // collection/validation still remains
+      if (!terminalJobStates.has(job.state)) return true;
+      if (job.collection_state !== "complete") return true;
+      return false; // a collected, conflict-free failure has no implicit follow-up item
+    }
+    return (item.depends_on || []).every(id => byId.get(id)?.completion);
+  });
+}
+
 export async function resolveTaskExecution(kernel, params, sources, previous = null) {
   const selection = await resolveTaskSelection(kernel, { ...params,
     execution_target: params.execution_target || (params.execution_intent && previous?.execution_target
@@ -54,6 +79,21 @@ export async function resolveExecutionPlan(kernel, draft, policy, previous, jobs
   for (const item of previous?.items || []) executionAcceptance(item.acceptance);
   const items = [], assigned = new Map(), assignedNodes = new Map();
   const previousItems = new Map((previous?.items || []).map(item => [item.id, item]));
+  // Appending a new independent hypothesis should not require the model to
+  // replay every already-submitted item byte-for-byte. Committed items remain
+  // immutable and are restored server-side when omitted from the revision.
+  const draftItems = [...(draft.items || [])];
+  const draftIds = new Set(draftItems.map(item => item.id));
+  const restoredIds = new Set();
+  for (const item of previous?.items || []) {
+    const committed = Boolean(item.completion)
+      || jobs.some(job => job.execution_item?.id === item.id);
+    if (committed && !draftIds.has(item.id)) {
+      draftItems.push(item);
+      draftIds.add(item.id);
+      restoredIds.add(item.id);
+    }
+  }
   const fitsResources = (free, allocated, requested) => {
     const requestedGpus = requested.gpus || 0;
     const freeCpus = free?.cpus - allocated.cpus;
@@ -69,8 +109,8 @@ export async function resolveExecutionPlan(kernel, draft, policy, previous, jobs
   const isCommittedItem = item => Boolean(previousItems.get(item.id)?.completion)
     || jobs.some(job => job.execution_item?.id === item.id);
   const resolvedFixedSelections = new Map();
-  for (const item of draft.items) {
-    if (item.candidates) continue;
+  for (const item of draftItems) {
+    if (item.candidates || restoredIds.has(item.id)) continue;
     const selection = item.target
       ? await kernel.execute_command("job_resolve_target", { target: item.target }) : policy.selections[0];
     resolvedFixedSelections.set(item.id, selection);
@@ -84,8 +124,16 @@ export async function resolveExecutionPlan(kernel, draft, policy, previous, jobs
       });
     }
   }
-  for (const item of draft.items) {
+  for (const item of draftItems) {
     const old = previousItems.get(item.id);
+    if (restoredIds.has(item.id)) {
+      // Preserve server-restored committed items verbatim (including automatic
+      // placement selection and placement_reason) without re-normalizing them.
+      if (!policy.selections.some(allowed => key(allowed.target) === key(old.selection.target)
+        && allowed.route_digest === old.selection.route_digest)) fail("Item placement is outside the pinned policy");
+      items.push({ ...old, completion: null });
+      continue;
+    }
     const committed = isCommittedItem(item);
     const acceptance = executionAcceptance(item.acceptance === undefined
       ? old ? old.acceptance : newExecutionAcceptance(task) : item.acceptance);

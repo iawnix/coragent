@@ -439,7 +439,7 @@ export async function runJobWorkerLoops(options, signal, { listWorkspaces, runJs
               onDelivered() { delivered = true; health.last_successful_delivery = new Date().toISOString(); } });
           }
           catch (error) { errors = [monitorCommandError(error)]; }
-          if (delivered) {
+          if (delivered || !errors.length) {
             deliveryBackoff.delete(batchKey);
           } else if (!options.once) {
             const failures = (deliveryBackoff.get(batchKey)?.failures ?? 0) + 1;

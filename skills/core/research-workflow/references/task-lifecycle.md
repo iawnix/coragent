@@ -16,6 +16,11 @@ Choose `all` or `any` according to which completions enable the next action. `ne
 
 A missing result or uncertain method is work to do. Inspect available inputs and choose a bounded first experiment before declaring research blocked. Use `action=block` only when no independent authorized work can proceed. Provide `block_kind`, a concrete `reason` explaining that exhaustion, and `resume_when` describing what would unblock work. `execution_failure`, `budget_exhausted`, `scientific_dead_end` and `resource_unavailable` require `evidence_refs`. `missing_user_input` is only for indispensable information unavailable from existing sources, not optional preferences or unfinished analysis.
 
+A failed candidate is local evidence. Classify it, preserve the result and append an independent item
+while the assignment remains authorized. `scientific_dead_end` requires that the independent search
+space or an explicit budget is exhausted. A single failed hypothesis, an invalid dependency chain or
+an omitted committed plan item is not sufficient.
+
 Failure of one candidate does not block the whole assignment. No-progress counts signal a need to reconsider the approach, not a fixed stopping threshold. A new user instruction that resolves a blocker uses `refine` with its actual `source_submission_ids`; `progress` alone does not reactivate a blocked task.
 
 ## User pause, resume and cancel

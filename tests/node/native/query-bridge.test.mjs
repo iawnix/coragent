@@ -239,3 +239,23 @@ for await (const line of createInterface({input:process.stdin})) {
     assert.equal(await readFile(join(root, 'starts'), 'utf8'), 'start\nstart\n');
   } finally { await bridge.close(); }
 });
+
+test('healthy bridge recovery resets consecutive crash attempts across isolated failures', async t => {
+  const { options } = await fixture(t);
+  await writeFile(options.args[0], `
+import { createInterface } from 'node:readline';
+for await (const line of createInterface({input:process.stdin})) {
+  const {id,method,payload}=JSON.parse(line);
+  if (payload.command === 'job_start') process.exit(0);
+  console.log(JSON.stringify({protocol_version:'kernel_bridge_port_2',id,ok:true,result:{ready:true}}));
+}
+`);
+  const bridge = create_python_runtime_bridge(options);
+  try {
+    for (let cycle = 0; cycle < 3; cycle += 1) {
+      await assert.rejects(bridge.execute_command('job_start'), { code: 'kernel_process_exit' });
+      await bridge.ensureReady();
+      assert.deepEqual(await bridge.execute_command('job_list'), { ready: true });
+    }
+  } finally { await bridge.close(); }
+});
