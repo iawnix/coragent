@@ -106,6 +106,47 @@ def local_reference(value):
     return str(path)
 
 
+def _extract_keyword_options(route, keyword):
+    """Extract the option text for `keyword=(...)` (supporting nested parens) or `keyword=token`."""
+    match = re.search(rf'\b{keyword}\s*=\s*', route, re.I)
+    if not match:
+        return None
+    rest = route[match.end():]
+    if not rest:
+        return ''
+    if rest[0] != '(':
+        token = re.match(r'[^\s]+', rest)
+        return token.group(0) if token else ''
+    depth = 0
+    for idx, ch in enumerate(rest):
+        if ch == '(':
+            depth += 1
+        elif ch == ')':
+            depth -= 1
+            if depth == 0:
+                return rest[1:idx]
+    return rest[1:]
+
+
+def _route_reads_checkpoint(route):
+    """Return True if the route consumes geometry, guess, Hessian, basis, or restart state from %chk."""
+    if re.search(r'\bchkbasis\b', route, re.I):
+        return True
+    checks = (
+        ('geom', r'\b(?:allcheck|check|modify)\b'),
+        ('guess', r'\bread\b'),
+        ('irc', r'\b(?:rcfc|readcartesianfc|readfc|restart)\b'),
+        ('opt', r'\b(?:rcfc|readfc|restart)\b'),
+        ('freq', r'\brestart\b'),
+        ('scf', r'\brestart\b'),
+    )
+    for kw, pattern in checks:
+        opts = _extract_keyword_options(route, kw)
+        if opts and re.search(pattern, opts, re.I):
+            return True
+    return False
+
+
 def inspect_input(path, method, basis, charge, multiplicity, threads, memory_mb):
     text = Path(path).read_text()
     if not text.endswith('\n\n'):
@@ -158,7 +199,7 @@ def inspect_input(path, method, basis, charge, multiplicity, threads, memory_mb)
                     )
                 if key == 'oldchk' and ref not in checkpoints: references.add(ref)
                 if key == 'chk': checkpoints.add(ref)
-                if key == 'chk' and re.search(r'(?:geom|guess)\s*=\s*\(?(?:allcheck|check|read)', route, re.I) and ref not in preceding_checkpoints and not re.search(r'(?im)^\s*%oldchk\s*=', section):
+                if key == 'chk' and _route_reads_checkpoint(route) and ref not in preceding_checkpoints and not re.search(r'(?im)^\s*%oldchk\s*=', section):
                     references.add(ref)
         section_has_include = False
         for match in re.finditer(r'(?m)^\s*@([^\r\n]*)$', section):
@@ -173,15 +214,17 @@ def inspect_input(path, method, basis, charge, multiplicity, threads, memory_mb)
             size = re.search(r'\bstepsize\s*=\s*([^,\s)]+)', route, re.I)
             if size and (not re.fullmatch(r'-?[1-9]\d*', size[1])):
                 raise ValueError('Gaussian IRC StepSize must be a nonzero integer; fractional values such as 0.5 are invalid')
-            irc_opts = re.search(r'\birc\s*=\s*\(([^)]*)\)', route, re.I)
-            if irc_opts and re.search(r'\bmaxcycles\s*=', irc_opts.group(1), re.I):
+            irc_options = _extract_keyword_options(route, 'irc') or ''
+            if re.search(r'\balgorithm\s*=', irc_options, re.I):
+                raise ValueError('Gaussian IRC does not accept Algorithm=...; write bare LQA, HPC, or GS2 inside IRC=(...)')
+            if re.search(r'\bmaxcycles\s*=', irc_options, re.I):
                 raise ValueError('Gaussian IRC uses singular MaxCycle=N (not MaxCycles=N)')
-            irc_restart = bool(re.search(r'\birc\s*=\s*(?:restart\b|\([^)]*\brestart\b)', route, re.I))
-            irc_options = irc_opts.group(1) if irc_opts else ''
-            has_hessian = bool(re.search(r'\b(?:calcfc|readcartesianfc|readfc|fccards)\b', irc_options, re.I))
+            irc_restart = bool(re.search(r'\brestart\b', irc_options, re.I))
+            has_hessian = bool(re.search(r'\b(?:calcfc|calcall|rcfc|readcartesianfc|readfc|fccards)\b', irc_options, re.I))
             if not irc_restart and not has_hessian:
-                raise ValueError('Gaussian IRC requires a force-constant source (CalcFC, ReadCartesianFC, ReadFC, or FCCards) unless using Restart')
-        uses_checkpoint_geom = bool(re.search(r'\bgeom\s*=\s*\(?(?:allcheck|check|modify)\b', route, re.I))
+                raise ValueError('Gaussian IRC requires a force-constant source (CalcFC, CalcAll, RCFC, ReadCartesianFC, ReadFC, or FCCards) unless using Restart')
+        geom_options = _extract_keyword_options(route, 'geom') or ''
+        uses_checkpoint_geom = bool(re.search(r'\b(?:allcheck|check|modify)\b', geom_options, re.I))
         if not uses_checkpoint_geom and not section_has_include and not parse_gaussian_coordinate_blocks(section):
             raise ValueError('Gaussian input coordinates could not be parsed for geometry safety preflight')
     geometry_reports = assess_gaussian_input(text, profile='ts_candidate')

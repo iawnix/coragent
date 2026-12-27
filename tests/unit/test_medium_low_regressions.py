@@ -287,6 +287,47 @@ def test_gaussian_bidirectional_irc_parses_both_paths():
     ]
     parsed = gaussian_io.parse_irc_path(lines, route="#p HF/STO-3G IRC=(CalcFC,MaxPoints=2)")
     assert parsed["point_count"] == 3
+    assert parsed["direction"] == "both"
+    assert parsed["path_directions"] == {"1": "forward", "2": "reverse"}
+
+
+def test_gaussian_relaxed_scan_real_ordering_and_hpmodes_and_cis_solvent(tmp_path: Path):
+    gaussian_io = _load_module("test_gaussian_io_extra", "packs/chemical/scripts/gaussian/gaussian_io.py")
+    # Real Gaussian relaxed scan prints SCF Done BEFORE Step number ... on scan point p.
+    scan_log = tmp_path / "real_scan.log"
+    scan_log.write_text(
+        "#p HF/STO-3G Opt=ModRedundant\n ----\n"
+        " SCF Done:  E(RHF) =  -75.11 A.U. after 5 cycles\n"
+        " Step number 1 out of a maximum of 50 on scan point 1 out of 2\n"
+        " SCF Done:  E(RHF) =  -75.12 A.U. after 5 cycles\n"
+        " Step number 2 out of a maximum of 50 on scan point 1 out of 2\n"
+        " SCF Done:  E(RHF) =  -75.20 A.U. after 5 cycles\n"
+        " Step number 1 out of a maximum of 50 on scan point 2 out of 2\n"
+        " Normal termination of Gaussian\n"
+    )
+    parsed_scan = gaussian_io.parse_scan_log(scan_log)
+    assert [p["energy_hartree"] for p in parsed_scan["profile"]["points"]] == pytest.approx([-75.12, -75.20])
+
+    # Freq=HPModes uses "Frequencies ---" and cis-Decalin solvent must not trigger CIS excited-state rejection.
+    freq_log = tmp_path / "hpmodes.log"
+    freq_log.write_text(
+        " #p wB97X/6-31G(d) Opt Freq=HPModes SCRF=(SMD,Solvent=cis-Decalin)\n"
+        " ----------------\n"
+        " SCF Done:  E(RwB97X) =  -100.5 A.U. after 10 cycles\n"
+        " Maximum Force            0.000001     0.000450     YES\n"
+        " RMS     Force            0.000001     0.000300     YES\n"
+        " Maximum Displacement     0.000001     0.001800     YES\n"
+        " RMS     Displacement     0.000001     0.001200     YES\n"
+        " Stationary point found.\n"
+        " Harmonic frequencies (cm**-1), IR intensities (KM/Mole), Raman scattering\n"
+        " Frequencies ---    -350.1234               120.4567               500.0000\n"
+        " Step number 1 out of a maximum of 2\n"
+        " Normal termination of Gaussian\n"
+    )
+    parsed_freq = gaussian_io.parse_log(freq_log)
+    assert parsed_freq["frequencies"] == pytest.approx([-350.1234, 120.4567, 500.0])
+    assert parsed_freq["summary"]["optimization_completed"] is True
+    assert parsed_freq["summary"]["energy_evidence"]["status"] == "supported"
 
 
 def test_xtb_vibrational_spectrum_omits_translational_rotational_zero_modes(tmp_path: Path):

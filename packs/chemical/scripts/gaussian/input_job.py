@@ -1,7 +1,9 @@
 """Run an explicit Gaussian input without prescribing a research sequence."""
 import hashlib
+import os
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 from gaussian_io import (
@@ -36,11 +38,17 @@ def run_input(args):
                   check_status='not_assessed')
     error = None
     stage = 'execution'
+    irc = None
+    scratch_dir = None
     try:
         executable = shutil.which(args.executable)
         if not executable: raise ValueError('configured Gaussian executable unavailable after activation')
+        run_env = os.environ.copy()
+        if not run_env.get('GAUSS_SCRDIR'):
+            scratch_dir = Path(tempfile.mkdtemp(prefix='g16-scr-'))
+            run_env['GAUSS_SCRDIR'] = str(scratch_dir)
         with (out/'input.gjf').open('rb') as inp, (out/'gaussian.out').open('wb') as log:
-            process = subprocess.run([executable], cwd=out, stdin=inp, stdout=log, stderr=subprocess.STDOUT)
+            process = subprocess.run([executable], cwd=out, stdin=inp, stdout=log, stderr=subprocess.STDOUT, env=run_env)
         result['program_returncode'] = process.returncode
         result['execution_status'] = 'succeeded' if process.returncode == 0 else 'failed'
         gaussian_output = (out / 'gaussian.out').read_text(encoding='utf-8', errors='replace')
@@ -78,7 +86,10 @@ def run_input(args):
         if not summary['route_expectation'].get('matched'):
             raise ValueError('Gaussian route readback differs from the supplied input')
         result['energy_evidence'] = summary['energy_evidence']
-        if parsed['atoms']: write_xyz(out/'geometry.xyz', parsed['atoms'], 'Gaussian final geometry')
+        if args.validation == 'irc' and isinstance(irc, dict) and irc.get('endpoint_atoms'):
+            write_xyz(out/'geometry.xyz', irc['endpoint_atoms'], 'Gaussian IRC final accepted geometry')
+        elif parsed['atoms']:
+            write_xyz(out/'geometry.xyz', parsed['atoms'], 'Gaussian final geometry')
         energy = require_supported_energy(summary)
         result['steps'].append({'task': args.validation, 'energy_hartree': energy, 'summary': summary})
         if args.validation in {'opt', 'minimum', 'saddle'} and not summary['optimization_completed']:
@@ -105,5 +116,8 @@ def run_input(args):
         else:
             result['execution_status'] = 'failed'
         return_code = 1
+    finally:
+        if scratch_dir is not None:
+            shutil.rmtree(scratch_dir, ignore_errors=True)
     finish(out, result, __file__, error)
     return return_code

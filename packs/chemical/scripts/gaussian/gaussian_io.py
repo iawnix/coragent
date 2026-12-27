@@ -68,6 +68,80 @@ def classify_gaussian_failure(output: str, returncode: int | None = None) -> dic
             "retryable": False,
             "detail": detail,
         }
+    if re.search(r"Maximum number of corrector steps exce(?:e)?ded|Delta-x Convergence NOT Met", text, re.IGNORECASE):
+        return {
+            "code": "gaussian_link123_irc_corrector_limit",
+            "stage": "backend_execution",
+            "retryable": False,
+            "detail": "Gaussian Link 123 IRC corrector integration failed to converge; use LQA, smaller StepSize, or endpoint_relaxation from the last accepted point",
+        }
+    if re.search(r"PESDtA:\s*Invalid IPoint", text, re.IGNORECASE):
+        return {
+            "code": "gaussian_link123_irc_invalid_point",
+            "stage": "backend_execution",
+            "retryable": False,
+            "detail": "Gaussian Link 123 reported PESDtA invalid IPoint during IRC integration",
+        }
+    if re.search(r"You must use ReadCartesianFC,(?:\s*ReadFC,)?\s*FCCards,\s*or CalcFC with IRC", text, re.IGNORECASE):
+        return {
+            "code": "gaussian_irc_hessian_missing",
+            "stage": "backend_execution",
+            "retryable": False,
+            "detail": "Gaussian IRC requires CalcFC, RCFC/ReadCartesianFC, ReadFC, or FCCards",
+        }
+    if re.search(r"Old file\s+\"[^\"]+\"\s+could not be opened|FileIO operation on non-existent file", text, re.IGNORECASE):
+        return {
+            "code": "gaussian_checkpoint_or_fileio_error",
+            "stage": "backend_execution",
+            "retryable": False,
+            "detail": "Gaussian could not open the referenced checkpoint or FileIO file",
+        }
+    if re.search(r"QPErr", text, re.IGNORECASE):
+        return {
+            "code": "gaussian_route_syntax_error",
+            "stage": "backend_execution",
+            "retryable": False,
+            "detail": "Gaussian Link 1 rejected the route card with a QPErr syntax error",
+        }
+    if re.search(r"FormBX had a problem|Bend failed for angle|Error in internal coordinate system", text, re.IGNORECASE):
+        return {
+            "code": "gaussian_link103_internal_coordinate_error",
+            "stage": "backend_execution",
+            "retryable": False,
+            "detail": "Gaussian Link 103 failed in redundant internal coordinates (FormBX/Bend)",
+        }
+    if re.search(r"Convergence failure", text, re.IGNORECASE):
+        return {
+            "code": "gaussian_link502_scf_convergence",
+            "stage": "backend_execution",
+            "retryable": False,
+            "detail": "Gaussian SCF failed to converge",
+        }
+    if re.search(r"Number of steps exceeded", text, re.IGNORECASE):
+        return {
+            "code": "gaussian_link9999_optimization_limit",
+            "stage": "backend_execution",
+            "retryable": False,
+            "detail": "Gaussian optimization exceeded its maximum step count",
+        }
+    if re.search(r"galloc:\s*could not allocate memory", text, re.IGNORECASE):
+        return {
+            "code": "gaussian_memory_allocation_error",
+            "stage": "backend_execution",
+            "retryable": False,
+            "detail": "Gaussian failed to allocate requested memory (galloc)",
+        }
+    # Gaussian 09/16 prints "Error termination via Lnk1e in /path/g16/l123.exe":
+    # Lnk1e is the common error-exit routine; the actual failing link is l<N>.exe.
+    exe_link = re.search(r"Error termination via Lnk\d+e\s+in\s+[^\r\n]*?[/\\]l(\d+)\.exe", text, re.IGNORECASE)
+    if exe_link:
+        link_num = int(exe_link.group(1))
+        return {
+            "code": f"gaussian_link{link_num:03d}_error",
+            "stage": "backend_execution",
+            "retryable": False,
+            "detail": f"Gaussian terminated in Link {link_num}",
+        }
     link = re.search(r"Error termination via Lnk(\d+)e", text, re.IGNORECASE)
     if link:
         return {
@@ -332,9 +406,10 @@ def parse_float(pattern: str, text: str) -> float | None:
 def parse_frequencies(lines: list[str]) -> list[float]:
     freqs: list[float] = []
     for line in lines:
-        if "Frequencies --" not in line:
+        freq_match = re.search(r"Frequencies\s+---?\s*(.+)", line)
+        if not freq_match:
             continue
-        _, values = line.split("--", 1)
+        values = freq_match.group(1)
         freqs.extend(float(part.replace('D', 'E').replace('d', 'e')) for part in values.split())
     return freqs
 
@@ -358,12 +433,13 @@ def parse_frequency_tables(lines: list[str]) -> list[dict[str, object]]:
             current = {"index": len(tables), "start_line": index + 1, "end_line": index + 1, "frequencies": []}
             tables.append(current)
             continue
-        if "Frequencies --" not in line:
+        freq_match = re.search(r"Frequencies\s+---?\s*(.+)", line)
+        if not freq_match:
             if current is not None and _ends_frequency_table(line):
                 current["end_line"] = index
                 current = None
             continue
-        _, values = line.split("--", 1)
+        values = freq_match.group(1)
         freqs = [float(part.replace('D', 'E').replace('d', 'e')) for part in values.split()]
         if current is None:
             current = {"index": len(tables), "start_line": index + 1, "end_line": index + 1, "frequencies": []}
@@ -482,8 +558,9 @@ def optimization_phase(lines: list[str]):
             if not re.search(r'Step number\s+1\s+out of a maximum of\s+2\s*$', lines[i]):
                 continue
             prefix, tail = lines[start:i], lines[i:]
-            if (any(re.search(r'Leave Link\s+716\b', line) for line in prefix)
-                    and any('Stationary point found' in line for line in lines[:start])
+            # Under #/#N (non-#P), Gaussian omits "Leave Link 716" lines while
+            # still running the post-frequency 2-step Berny diagnostic.
+            if (any('Stationary point found' in line for line in lines[:start])
                     and not any(re.search(r'SCF Done:|^\s*#|Step number\s+(?:[2-9]\b|\d{2,}\b)|Optimization stopped', line)
                                 for line in tail)):
                 return lines[:i], tail
@@ -579,7 +656,11 @@ def orientation_blocks(lines: list[str], marker: str) -> list[list[Coord]]:
             if len(parts) >= 6:
                 try:
                     atomic_number = int(parts[1])
-                    element = PERIODIC_TABLE[atomic_number] if atomic_number < len(PERIODIC_TABLE) else f"X{atomic_number}"
+                    element = (
+                PERIODIC_TABLE[atomic_number]
+                if 1 <= atomic_number < len(PERIODIC_TABLE)
+                else ("Bq" if atomic_number == 0 else f"X{atomic_number}")
+            )
                     atoms.append((element, float(parts[3]), float(parts[4]), float(parts[5])))
                 except (ValueError, IndexError):
                     pass
@@ -599,7 +680,10 @@ def final_geometry(lines: list[str]) -> list[Coord]:
 
 
 IRC_POINT_RE = re.compile(r"Point Number:\s*(\d+)\s+Path Number:\s*(\d+)")
-IRC_DIRECTION_RE = re.compile(r"Point Number\s+\d+\s+in\s+(FORWARD|REVERSE)\s+path direction", re.I)
+IRC_DIRECTION_RE = re.compile(
+    r"(?:Point Number\s+\d+\s+in\s+(FORWARD|REVERSE)\s+path direction|Beginning calculation of the\s+(FORWARD|REVERSE)\s+path\b)",
+    re.I,
+)
 IRC_COORD_RE = re.compile(
     r"^\s*(\d+)\s+(\d+)\s+([-+0-9.DEde]+)\s+([-+0-9.DEde]+)\s+([-+0-9.DEde]+)\s*$"
 )
@@ -619,18 +703,27 @@ def parse_irc_path(lines: list[str], route: str | None = None) -> dict[str, obje
     last_scf_energy: float | None = None
     point_zero_marker_present = False
     direction = None
+    directions_seen: list[str] = []
+    path_directions: dict[int, str] = {}
+    current_direction: str | None = None
     for index, line in enumerate(lines):
         energy_match = SCF_ENERGY_RE.search(line)
         if energy_match:
             last_scf_energy = float(energy_match.group(1).replace("D", "E").replace("d", "e"))
         direction_match = IRC_DIRECTION_RE.search(line)
-        if direction_match and direction is None:
-            direction = direction_match.group(1).lower()
+        if direction_match:
+            current_direction = (direction_match.group(1) or direction_match.group(2)).lower()
+            if current_direction not in directions_seen:
+                directions_seen.append(current_direction)
+            if direction is None:
+                direction = current_direction
         point_match = IRC_POINT_RE.search(line)
         if point_match is None:
             continue
         point_number = int(point_match.group(1))
         path_number = int(point_match.group(2))
+        if current_direction and path_number not in path_directions:
+            path_directions[path_number] = current_direction
         if point_number == 0:
             point_zero_marker_present = True
             continue
@@ -673,7 +766,20 @@ def parse_irc_path(lines: list[str], route: str | None = None) -> dict[str, obje
     ]
     text = '\n'.join(lines)
     failure = failure_diagnostics(lines)['primary_failure']
-    reached = isinstance(max_points, int) and last_path_numbers[-1] >= max_points
+    if len(directions_seen) > 1 or len(by_path) > 1:
+        effective_direction = "both" if {"forward", "reverse"}.issubset(set(directions_seen)) else direction
+        path_complete_marker = all(
+            f"Calculation of {d.upper()} path complete." in text for d in directions_seen
+        ) if directions_seen else False
+        reached = isinstance(max_points, int) and any(
+            int(path_pts[-1]["point_number"]) >= max_points for path_pts in by_path.values()
+        )
+    else:
+        effective_direction = direction
+        path_complete_marker = bool(
+            direction and f"Calculation of {direction.upper()} path complete." in text
+        )
+        reached = isinstance(max_points, int) and last_path_numbers[-1] >= max_points
     reason = (failure['kind'] if failure else 'max_points' if reached or 'Maximum number of steps reached' in text
               else 'pes_minimum' if 'PES minimum detected' in text else 'unknown')
     origin_blocks = orientation_blocks(lines, 'orientation:')
@@ -689,7 +795,8 @@ def parse_irc_path(lines: list[str], route: str | None = None) -> dict[str, obje
     return {
         "schema_version": "gaussian-irc-path/1",
         "energy_evidence": energy_evidence,
-        "direction": direction,
+        "direction": effective_direction,
+        "path_directions": {str(k): v for k, v in sorted(path_directions.items())},
         "point_zero_policy": "coordinate_free_ts_marker_excluded",
         "point_zero_marker_present": point_zero_marker_present,
         "origin_atoms": origin_atoms,
@@ -703,10 +810,7 @@ def parse_irc_path(lines: list[str], route: str | None = None) -> dict[str, obje
         "point_count": len(points),
         "max_points_requested": max_points,
         "max_points_reached": reached,
-        "path_complete_marker": bool(
-            direction
-            and f"Calculation of {direction.upper()} path complete." in "\n".join(lines)
-        ),
+        "path_complete_marker": path_complete_marker,
         "points": compact_points,
         "endpoint_atoms": endpoint_atoms,
         "coordinate_points": points,
@@ -738,7 +842,11 @@ def _parse_irc_current_structure(
             atomic_number = int(match.group(2))
             if center != len(atoms) + 1:
                 raise ValueError(f"Gaussian IRC point {point_number} has non-contiguous atom centers")
-            element = PERIODIC_TABLE[atomic_number] if atomic_number < len(PERIODIC_TABLE) else f"X{atomic_number}"
+            element = (
+                PERIODIC_TABLE[atomic_number]
+                if 1 <= atomic_number < len(PERIODIC_TABLE)
+                else ("Bq" if atomic_number == 0 else f"X{atomic_number}")
+            )
             atoms.append(
                 (
                     element,
@@ -834,7 +942,7 @@ def electronic_energy_evidence(lines: list[str], route: str | None = None) -> di
     method = methods[0] if len(methods) == 1 else None
     # These modifiers change the target energy even when a reference SCF is printed.
     unsupported_route = re.search(
-        r'\b(?:td|tda|cis|eom\w*|cas\w*|sac\w*|oniom|ircmax|counterpoise|'
+        r'(?<![=-])\bcis\b(?!-)|\b(?:td|tda|eom\w*|cas\w*|sac\w*|oniom|ircmax|counterpoise|'
         r'cbs\w*|g[1-4]\w*|w1\w*|mp[2-5]\w*|ccsd\w*|qcisd\w*|bd|'
         r'b2\w*|dsd\w*|pwpb95|mpw2\w*|xyg\w*|b2gpplyp|iop)\b', normalized)
     unsupported_output = re.search(
@@ -926,8 +1034,12 @@ def failure_diagnostics(lines: list[str], start_line: int = 1) -> dict[str, obje
         ("input_syntax", r"QPErr"),
         ("optimization_limit", r"Number of steps exceeded"),
         ("scf_convergence", r"Convergence failure"),
-        ("irc_corrector_limit", r"Maximum number of corrector steps exce(?:e)?ded"),
-        ("irc_hessian_missing", r"You must use ReadCartesianFC, ReadFC, FCCards, or CalcFC with IRC"),
+        ("irc_corrector_limit", r"Maximum number of corrector steps exce(?:e)?ded|Delta-x Convergence NOT Met"),
+        ("irc_invalid_point", r"PESDtA:\s*Invalid IPoint"),
+        ("irc_hessian_missing", r"You must use ReadCartesianFC,(?:\s*ReadFC,)?\s*FCCards,\s*or CalcFC with IRC"),
+        ("checkpoint_io", r"Old file\s+\"[^\"]+\"\s+could not be opened|FileIO operation on non-existent file"),
+        ("internal_coordinate", r"FormBX had a problem|Bend failed for angle|Error in internal coordinate system"),
+        ("memory_allocation", r"galloc:\s*could not allocate memory"),
         ("coordinate_transform", r"RedCar/ORedCr failed for GTrans"),
         ("signal", r"segmentation violation"),
         ("execution_error", r"Error termination"),
@@ -1041,9 +1153,22 @@ def _scan_energy_points(lines: list[str]) -> list[dict[str, object]]:
         ordered_points: list[dict[str, object]] = []
         by_point: dict[int, dict[str, object]] = {}
         current: dict[str, object] | None = None
+        last_scf_energy: float | None = None
+        scf_precedes_step: bool | None = None
         for line in lines:
+            match = SCF_ENERGY_RE.search(line)
+            if match:
+                energy = float(match.group(1).replace("D", "E").replace("d", "e"))
+                last_scf_energy = energy
+                if scf_precedes_step is None:
+                    scf_precedes_step = True
+                elif scf_precedes_step is False and current is not None:
+                    current["energy_hartree"] = energy
+                continue
             relaxed = RELAXED_SCAN_POINT_RE.search(line)
             if relaxed:
+                if scf_precedes_step is None:
+                    scf_precedes_step = False
                 pt_num = int(relaxed.group(1))
                 max_pts = int(relaxed.group(2))
                 if pt_num not in by_point:
@@ -1056,10 +1181,9 @@ def _scan_energy_points(lines: list[str]) -> list[dict[str, object]]:
                     ordered_points.append(entry)
                 current = by_point[pt_num]
                 current["maximum_point_number"] = max(int(current["maximum_point_number"]), max_pts)
+                if scf_precedes_step and last_scf_energy is not None:
+                    current["energy_hartree"] = last_scf_energy
                 continue
-            match = SCF_ENERGY_RE.search(line)
-            if match and current is not None:
-                current["energy_hartree"] = float(match.group(1).replace("D", "E").replace("d", "e"))
         return [pt for pt in ordered_points if pt.get("energy_hartree") is not None]
 
     points: list[dict[str, object]] = []

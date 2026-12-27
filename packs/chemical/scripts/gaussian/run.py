@@ -1,9 +1,11 @@
 """Explicit Gaussian opt/SP/opt-freq/refinement/TS-IRC-verify with convergence validation."""
+import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / '_shared'))
 from science import prepare, read_xyz, digest, finish, write_json
@@ -44,13 +46,13 @@ def _route_for(task, args):
     elif task == 'opt-freq':
         kw = 'Opt=Tight Freq'
     elif task == 'ts-opt-freq':
-        kw = 'Opt=(TS,CalcFC,NoEigenTest,Tight) Freq'
+        kw = 'Opt=(TS,CalcFC,NoEigenTest,Tight) Freq NoSymm'
     elif task == 'irc-forward':
         algo = (getattr(args, 'irc_algorithm', 'lqa') or 'lqa').upper()
-        kw = f'IRC=(Forward,{algo},CalcFC,MaxPoints={args.irc_maxpoints})'
+        kw = f'IRC=(Forward,{algo},CalcFC,MaxPoints={args.irc_maxpoints}) NoSymm'
     elif task == 'irc-reverse':
         algo = (getattr(args, 'irc_algorithm', 'lqa') or 'lqa').upper()
-        kw = f'IRC=(Reverse,{algo},CalcFC,MaxPoints={args.irc_maxpoints})'
+        kw = f'IRC=(Reverse,{algo},CalcFC,MaxPoints={args.irc_maxpoints}) NoSymm'
     else:
         raise ValueError(f'unsupported Gaussian step task: {task}')
     return f'#p {args.method}/{args.basis} {kw} SCF=Tight Int=UltraFine{scrf}'
@@ -60,7 +62,8 @@ def _run_gaussian_step(step_dir: Path, geometry: Path, task: str, args, executab
     step_dir.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(geometry, step_dir / 'input.xyz')
     current_atoms = read_xyz(geometry)
-    safety = assess([atom[0] for atom in current_atoms], [atom[1:] for atom in current_atoms], profile='general')
+    safety_profile = 'ts_candidate' if task == 'ts-opt-freq' else 'general'
+    safety = assess([atom[0] for atom in current_atoms], [atom[1:] for atom in current_atoms], profile=safety_profile)
     require_safe(safety)
     result['geometry_safety'] = {'status': 'passed', 'input': safety}
     route = _route_for(task, args)
@@ -76,8 +79,17 @@ def _run_gaussian_step(step_dir: Path, geometry: Path, task: str, args, executab
         'wavefunction.chk',
         [],
     )
-    with (step_dir / 'input.gjf').open('rb') as source, (step_dir / 'gaussian.out').open('wb') as log:
-        run = subprocess.run([executable], cwd=step_dir, stdin=source, stdout=log, stderr=subprocess.STDOUT)
+    scratch_dir = None
+    run_env = os.environ.copy()
+    if not run_env.get('GAUSS_SCRDIR'):
+        scratch_dir = Path(tempfile.mkdtemp(prefix='g16-scr-'))
+        run_env['GAUSS_SCRDIR'] = str(scratch_dir)
+    try:
+        with (step_dir / 'input.gjf').open('rb') as source, (step_dir / 'gaussian.out').open('wb') as log:
+            run = subprocess.run([executable], cwd=step_dir, stdin=source, stdout=log, stderr=subprocess.STDOUT, env=run_env)
+    finally:
+        if scratch_dir is not None:
+            shutil.rmtree(scratch_dir, ignore_errors=True)
     gaussian_output = (step_dir / 'gaussian.out').read_text(encoding='utf-8', errors='replace')
     failure = classify_gaussian_failure(gaussian_output, run.returncode)
     parsed = parse_log(step_dir / 'gaussian.out', expected_route=route)
@@ -171,7 +183,11 @@ def _try_irc_endpoint(step_dir: Path, ts_geom: Path, task: str, args, executable
             info['execution_diagnostics'] = failure
         return None, info
     atoms = irc.get('endpoint_atoms') or []
-    energies = [p.get('energy_hartree') for p in (irc.get('points') or []) if isinstance(p, dict) and p.get('energy_hartree') is not None]
+    energies = [
+        p.get('electronic_energy_hartree') if p.get('electronic_energy_hartree') is not None else p.get('energy_hartree')
+        for p in (irc.get('points') or [])
+        if isinstance(p, dict) and (p.get('electronic_energy_hartree') is not None or p.get('energy_hartree') is not None)
+    ]
     energy_descended = (len(energies) < 2) or (energies[-1] <= energies[0] + 1e-5)
     info = {
         'task': task,
@@ -181,6 +197,7 @@ def _try_irc_endpoint(step_dir: Path, ts_geom: Path, task: str, args, executable
         'point_count': irc.get('point_count', 0),
         'stop_reason': irc.get('stop_reason'),
         'path_complete_marker': irc.get('path_complete_marker'),
+        'max_points_reached': irc.get('max_points_reached'),
         'energy_descended': energy_descended,
     }
     if failure is not None:
@@ -193,7 +210,10 @@ def _try_irc_endpoint(step_dir: Path, ts_geom: Path, task: str, args, executable
         and [a[0] for a in atoms] == expected_elements
         and irc.get('point_count', 0) >= 2
         and energy_descended
-        and (args.endpoint_policy == 'endpoint_relaxation' or irc.get('path_complete_marker') is True)
+        and (
+            args.endpoint_policy == 'endpoint_relaxation'
+            or (irc.get('path_complete_marker') is True and irc.get('max_points_reached') is not True)
+        )
     ):
         ep_seed = step_dir / 'irc_endpoint.xyz'
         write_xyz(ep_seed, atoms, f'Gaussian {task} endpoint (points={irc["point_count"]})')

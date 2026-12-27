@@ -129,7 +129,7 @@ Z-matrix 最容易触发 L101 的问题包括：引用了尚未出现的原子�
 | `Gen`、`GenECP` | 按元素分组的基组和/或 ECP | 缺少元素终止行 `****`、元素名不匹配、基组段顺序错误 |
 | `Opt=ModRedundant` | 约束、冻结或扫描定义 | 原子索引超出范围、字段数量错误、漏掉末尾空行 |
 | `QST2`、`QST3` | 两个或三个完整结构 | 结构数量不对、原子顺序/数量不一致、结构之间缺空行 |
-| `IRC`、`Scan` 等 | 由具体关键词决定的控制行 | 非 `Restart` 的 `IRC` 漏写 `CalcFC`/`ReadCartesianFC`/`ReadFC`/`FCCards`、`IRC=(...)` 内误写复数 `MaxCycles=`（应为 `MaxCycle=`），或把控制行放错 section |
+| `IRC`、`Scan` 等 | 由具体关键词决定的控制行 | 非 `Restart` 的 `IRC` 漏写 `CalcFC`/`CalcAll`/`RCFC`/`ReadCartesianFC`/`ReadFC`/`FCCards`、误写 `Algorithm=LQA`（应写裸 `LQA`）、`IRC=(...)` 内误写复数 `MaxCycles=`（应为 `MaxCycle=`），或把控制行放错 section |
 | `Geom=AllCheck`、`Guess=Read` | 从 checkpoint 读取相应数据 | checkpoint 不存在/不匹配、`%oldchk` 指向无 `.chk` 后缀的路径（可导致 `l1.exe` 段错误），或又写入了与读取模式冲突的 section |
 | ONIOM、外部点电荷 | 层级、连接原子或电荷数据 | 行格式、原子编号、层级标记或附加数据顺序错误 |
 
@@ -158,7 +158,7 @@ H  0.0 -0.8  0.6
 
 ```
 
-`Geom=AllCheck` 从 checkpoint 读取标题、电荷、多重度和几何，该 Link1 段应省略这些内联 section。其他 checkpoint 模式的输入要求不同；不要把第一段的坐标机械复制到所有段。每一段的 route、checkpoint 和电子态必须互相匹配。
+`Geom=AllCheck` 从 checkpoint 读取标题、电荷、多重度和几何，该 Link1 段应省略这些内联 section。其他 checkpoint 模式的输入要求不同；不要把第一段的坐标机械复制到所有段。每一段的 route、checkpoint 和电子态必须互相匹配。注意 `chemical.gaussian-input@1` 仅以**最后一段** Link1 输出做主解析与校验：做 `--validation minimum|saddle` 与 `stationary-check` 时应使用单段 `Opt Freq`（不要拆成 `Opt` + `--Link1--` + `Freq`），正反向 IRC 也应拆成独立作业，不要用 `--Link1--` 拼接。
 
 ## L101 的优先排查顺序
 
