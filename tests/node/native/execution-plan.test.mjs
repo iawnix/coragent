@@ -69,9 +69,20 @@ test("scientific dead-end checks distinguish pending work from a settled failed 
     { id: "failed", depends_on: [], completion: null },
     { id: "ready", depends_on: [], completion: null },
   ] } };
-  assert.equal(hasPendingExecutionWork(task, [{ job_id: "job_1", state: "failed", execution_item: { id: "failed" } }]), true);
-  assert.equal(hasPendingExecutionWork({ execution_plan: { items: [task.execution_plan.items[0]] } },
-    [{ job_id: "job_1", state: "failed", execution_item: { id: "failed" } }]), false);
+  const singleFailed = { execution_plan: { items: [task.execution_plan.items[0]] } };
+  assert.equal(hasPendingExecutionWork(task, [{ job_id: "job_1", state: "failed", collection_state: "complete", execution_item: { id: "failed" } }]), true);
+  assert.equal(hasPendingExecutionWork(singleFailed,
+    [{ job_id: "job_1", state: "failed", collection_state: "complete", execution_item: { id: "failed" } }]), false);
+  assert.equal(hasPendingExecutionWork(singleFailed,
+    [{ job_id: "job_1", state: "failed", collection_state: "not_collected", execution_item: { id: "failed" } }]), true);
+  assert.equal(hasPendingExecutionWork(singleFailed,
+    [{ job_id: "job_1", state: "failed", collection_state: "partial", execution_item: { id: "failed" } }]), true);
+  assert.equal(hasPendingExecutionWork(singleFailed,
+    [{ job_id: "job_1", state: "failed", collection_state: "complete", execution_conflict: { code: "conflict" }, execution_item: { id: "failed" } }]), true);
+  assert.equal(hasPendingExecutionWork(singleFailed,
+    [{ job_id: "job_1", state: "timed_out", collection_state: "not_collected", execution_item: { id: "failed" } }]), true);
+  assert.equal(hasPendingExecutionWork(singleFailed,
+    [{ job_id: "job_1", state: "cancelled", collection_state: "partial", execution_item: { id: "failed" } }]), true);
   assert.equal(hasPendingExecutionWork(task, [{ job_id: "job_2", state: "running", execution_item: { id: "failed" } }]), true);
 });
 
@@ -248,6 +259,16 @@ test("L02: completed and already-submitted items do not reduce scheduler free ca
   assert.deepEqual(ab.items.map(row => row.selection.target.platform), ["Com30", "Com30"]);
   const ba = await resolveExecutionPlan(resources, { items: [itemSpec("b"), itemSpec("a")] }, automatic, initial, []);
   assert.deepEqual(ba.items.map(row => row.selection.target.platform), ["Com30", "Com30"]);
+
+  // Omitting an already-submitted automatic-placement item must restore it verbatim
+  // (including its original placement_reason) without triggering an immutability error.
+  const submittedPlan = await resolveExecutionPlan(resources, { items: [itemSpec("a")] }, automatic, null, []);
+  const submittedJobs = [{ job_id: "job_1", execution_item: { id: "a" }, state: "failed", collection_state: "complete" }];
+  const extendedAuto = await resolveExecutionPlan(resources, { items: [itemSpec("b")] }, automatic, submittedPlan, submittedJobs);
+  assert.equal(extendedAuto.revision, 2);
+  assert.deepEqual(extendedAuto.items.map(row => row.id), ["b", "a"]);
+  assert.equal(extendedAuto.items[1].placement_reason, submittedPlan.items[0].placement_reason);
+  assert.match(extendedAuto.items[1].placement_reason, /Available capacity observed/);
 
   // Running item A already reflected in scheduler free (e.g. Com30 has 2 CPU / 1024 MiB / 1 GPU STILL free for B):
   // appending B must NOT double-deduct A!

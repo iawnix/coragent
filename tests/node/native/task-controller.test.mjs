@@ -378,6 +378,42 @@ test("scientific dead-end is rejected while the execution plan still has indepen
   assert.equal((await f.controller.current(context)).state, "active");
 });
 
+test("uncollected or conflicted failed items keep scientific_dead_end and search_exhausted blocked until settled", async t => {
+  for (const jobPatch of [
+    { state: "failed", collection_state: "not_collected" },
+    { state: "failed", collection_state: "partial" },
+    { state: "failed", collection_state: "complete", execution_conflict: { code: "ambiguous_dispatch" } },
+  ]) {
+    const f = await fixture(t);
+    const task = await f.begin();
+    await f.conversation.commit(async tx => {
+      const doc = await tx.doc(UserTask, f.conversation.id, task.user_task_id, null);
+      doc.execution_plan = { revision: 1, items: [
+        { id: "only", work_id: "only", depends_on: [], input_artifact_ids: [], resources: { cpus: 1, memory_mb: 512 },
+          selection: { target: { platform: "local", scheduler_entry: "main" }, route_digest: "sha256:" + "a".repeat(64) },
+          placement_reason: "fixture", backend: null, acceptance: { mode: "scientific_result", reason: "Validate the candidate." }, completion: null },
+      ] };
+    }, context);
+    f.jobStates.set("job_only", { ...jobPatch, execution_item: { id: "only" } });
+    const current = await f.controller.current(context);
+    await assert.rejects(f.controller.update({
+      action: "block",
+      expected_revision: current.revision,
+      block_kind: "scientific_dead_end",
+      reason: "Candidate failed before collection/reconciliation",
+      resume_when: "A new route is authorized.",
+      evidence_refs: ["result_1"],
+    }, `unsettled-block-${jobPatch.collection_state}-${Boolean(jobPatch.execution_conflict)}`, context), { code: "task_replan_required" });
+    await assert.rejects(f.controller.update({
+      action: "propose_completion",
+      expected_revision: current.revision,
+      completion_outcome: "partial",
+      stop_basis: { kind: "search_exhausted", reason: "Candidate failed before collection/reconciliation", evidence_refs: ["result_1"] },
+      completion: [f.assess(current, ["result_1"], "unmet")],
+    }, `unsettled-partial-${jobPatch.collection_state}-${Boolean(jobPatch.execution_conflict)}`, context), { code: "task_replan_required" });
+  }
+});
+
 test("appending an execution item during user recovery clears attention_required despite control_epoch bump", async t => {
   const clock = { value: 1000 }, env = await fixture(t, new MemoryStorage(), recoveryOptions(clock));
   await env.begin();
