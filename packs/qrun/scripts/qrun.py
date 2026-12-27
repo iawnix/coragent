@@ -232,10 +232,42 @@ class Systemd:
         if result.returncode:
             raise RuntimeError('user systemd manager unavailable')
 
-    def inspect(self, job):
-        result = self.command(['systemctl', '--user', 'show', job['unit'],
-            '--property=LoadState,ActiveState,SubState,Result,ExecMainCode,ExecMainStatus,Description,ControlGroup'])
-        values = dict(line.split('=', 1) for line in result.stdout.splitlines() if '=' in line)
+    def unit_snapshot(self, units):
+        # Bound argv and isolate a failed systemctl invocation to its own chunk.
+        snapshot = {}
+        for offset in range(0, len(units), 128):
+            batch = units[offset:offset + 128]
+            try:
+                result = self.command(['systemctl', '--user', 'show', *batch,
+                    '--property=Id,LoadState,ActiveState,SubState,Result,ExecMainCode,ExecMainStatus,Description,ControlGroup'])
+            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+                # TimeoutExpired includes the entire batch argv. Keep each
+                # job's persisted error bounded and free of other unit IDs.
+                error = f'cannot observe systemd unit ({type(exc).__name__})'
+                snapshot.update(dict.fromkeys(batch, error))
+                continue
+            # Match explicit identities, never output order. Missing or ambiguous
+            # records must keep their allocation until a later observation.
+            records = {}
+            for block in result.stdout.split('\n\n'):
+                values = dict(line.split('=', 1) for line in block.splitlines() if '=' in line)
+                unit = values.get('Id')
+                if unit in batch:
+                    # Preserve explicit not-found observations even on versions
+                    # of systemctl that exit nonzero for missing units.
+                    valid = not result.returncode or values.get('LoadState') == 'not-found'
+                    records[unit] = values if valid and unit not in records else None
+            snapshot.update(records)
+        return snapshot
+
+    def inspect(self, job, *, snapshot=None):
+        if snapshot is None:
+            snapshot = self.unit_snapshot([job['unit']])
+        values = snapshot.get(job['unit'])
+        if isinstance(values, str):
+            raise RuntimeError(values)
+        if not values:
+            raise RuntimeError('cannot observe systemd unit')
         if values.get('LoadState') == 'not-found':
             path = self.root / 'jobs' / job['id'] / 'unit.json'
             if path.exists():
@@ -245,14 +277,20 @@ class Systemd:
                 if self.group_empty(saved['group']):
                     return {'state': 'finished', 'result': 'unit-removed', 'exit_code': None}
             return {'state': 'missing'}
-        if result.returncode or values.get('LoadState') != 'loaded':
+        if values.get('LoadState') != 'loaded':
             raise RuntimeError('cannot observe systemd unit')
         if values.get('Description') != 'Qrun ' + job['id']:
             raise RuntimeError('systemd unit identity mismatch')
         group = values.get('ControlGroup')
         if group:
-            atomic_json(self.root / 'jobs' / job['id'] / 'unit.json', {
-                'unit': job['unit'], 'boot': boot_id(), 'group': group})
+            path = self.root / 'jobs' / job['id'] / 'unit.json'
+            identity = {'unit': job['unit'], 'boot': boot_id(), 'group': group}
+            try:
+                saved = read_json(path)
+            except ValueError:
+                saved = None
+            if saved != identity:
+                atomic_json(path, identity)
         active, substate = values.get('ActiveState'), values.get('SubState')
         if active in {'activating', 'deactivating'} or substate == 'running':
             return {'state': 'running'}
@@ -1262,7 +1300,7 @@ class Queue:
     def view(self):
         return QueueView(self.root, self.config, self.rows(), online=True, host=self.host_sampler.sample())
 
-    def reconcile(self, job):
+    def reconcile(self, job, *, snapshot=None):
         directory = self.directory(job)
         if not job['started_at']:
             started = read_json(directory / 'started.json', {})
@@ -1277,7 +1315,8 @@ class Queue:
             else:
                 self.terminal(job, 'failed', error='execution host restarted; job was not rerun')
             return
-        native = self.runtime.inspect(job)
+        native = (self.runtime.inspect(job) if snapshot is None else
+                  self.runtime.inspect(job, snapshot=snapshot))
         # Inspection can observe a result published while it runs. Read it afterwards
         # so a finished worker cannot be failed using an earlier absence of evidence.
         result = json.loads(result_path.read_text()) if result_path.exists() else None
@@ -1295,7 +1334,8 @@ class Queue:
             # Never infer success or free an uncertain allocation from a missing unit.
             self.update(job, state='unknown', error='unit unavailable; allocation retained')
         else:
-            self.update(job, state='running', error=None, started_at=job['started_at'] or now())
+            if job['state'] != 'running' or job['error'] is not None or not job['started_at']:
+                self.update(job, state='running', error=None, started_at=job['started_at'] or now())
             if result is not None:
                 # The wrapper exited but a descendant escaped its process group.
                 # Stop the entire cgroup before freeing the allocation.
@@ -1319,10 +1359,16 @@ class Queue:
                 self.update(job, state='stopping')
 
     def tick(self):
-        for job in self.active_and_queued_rows():
+        jobs = self.active_and_queued_rows()
+        snapshot = None
+        if hasattr(self.runtime, 'unit_snapshot'):
+            boot = boot_id()
+            snapshot = self.runtime.unit_snapshot(
+                [job['unit'] for job in jobs if job['state'] in ACTIVE and job['boot'] == boot])
+        for job in jobs:
             if job['state'] in ACTIVE:
                 try:
-                    self.reconcile(job)
+                    self.reconcile(job, snapshot=snapshot)
                 except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
                     self.update(job, state='unknown', error=str(exc))
             if job['state'] in TERMINAL and not job['cleaned']:
@@ -1408,6 +1454,11 @@ def response(queue, request):
             'retryable': False, 'action_outcome': getattr(exc, 'outcome', 'unknown')}}
 
 
+class QueueServer(socketserver.UnixStreamServer):
+    # Absorb concurrent monitors while retaining one serial ledger writer.
+    request_queue_size = 128
+
+
 def serve(root):
     root = private_root(root)
     with lock(root / 'daemon.lock', nonblocking=True):
@@ -1431,7 +1482,7 @@ def serve(root):
                         answer = {'stopped': True}
                     else:
                         answer = response(queue, request)
-                        if request.get('action') not in READ_ACTIONS and request.get('action') not in {'status', 'status_many'}:
+                        if request.get('action') not in READ_ACTIONS and request.get('action') not in {'status', 'status_many', 'probe'}:
                             needs_tick = True
                     encoded = json.dumps(answer).encode() + b'\n'
                     if len(encoded) > MAX_MESSAGE:
@@ -1452,7 +1503,7 @@ def serve(root):
             atomic_json(root / 'daemon.pid', {**process_info(os.getpid()), 'boot': boot_id()})
             if isinstance(address, Path):
                 address.unlink(missing_ok=True)
-            with socketserver.UnixStreamServer(str(address), Handler) as server:
+            with QueueServer(str(address), Handler) as server:
                 if isinstance(address, Path):
                     os.chmod(address, 0o600)
                 server.timeout = 0.25

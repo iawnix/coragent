@@ -84,6 +84,143 @@ def status(queue, req):
     return queue.handle({**req, 'action': 'status'})
 
 
+def _unit_record(job):
+    return (f"Id={job['unit']}\nDescription=Qrun {job['id']}\nLoadState=loaded\n"
+            f"ActiveState=active\nSubState=running\nControlGroup=/test/{job['id']}\n")
+
+
+def test_tick_batches_systemd_units_without_rewriting_steady_state(pool, monkeypatch):
+    queue, _, work = pool
+    for i in range(4):
+        queue.handle(request(work, f'unit-{i}', cpus=1))
+    queue.tick()
+    jobs = queue.rows()
+    queue.runtime = qrun.Systemd(queue.root)
+    calls = []
+
+    def show(argv):
+        calls.append(argv)
+        assert argv[:3] == ['systemctl', '--user', 'show']
+        assert argv[3:-1] == [job['unit'] for job in jobs]
+        assert 'Id' in argv[-1].split('=')[1].split(',')
+        return subprocess.CompletedProcess(argv, 0, '\n'.join(map(_unit_record, reversed(jobs))), '')
+
+    monkeypatch.setattr(queue.runtime, 'command', show)
+    queue.tick()
+    assert len(calls) == 1
+    assert [job['state'] for job in queue.rows()] == ['running'] * 4
+    for job in jobs:
+        identity = qrun.read_json(queue.directory(job) / 'unit.json')
+        assert identity['unit'] == job['unit']
+        assert identity['group'] == '/test/' + job['id']
+    writes = queue.connection.total_changes
+    atomic_json = qrun.atomic_json
+
+    def check_write(path, value):
+        assert path.name != 'unit.json'
+        atomic_json(path, value)
+
+    monkeypatch.setattr(qrun, 'atomic_json', check_write)
+    queue.tick()
+    assert len(calls) == 2
+    assert queue.connection.total_changes == writes
+
+
+@pytest.mark.parametrize('fault', ['missing', 'duplicate', 'wrong-owner', 'timeout'])
+def test_batch_observation_failure_retains_allocation_and_recovers(pool, monkeypatch, fault):
+    queue, runtime, work = pool
+    for i in range(3):
+        queue.handle(request(work, f'unit-{i}'))
+    queue.tick()
+    first, second, _ = queue.rows()
+    queue.runtime = qrun.Systemd(queue.root)
+    records = [_unit_record(first), _unit_record(second)]
+
+    def show(argv):
+        if fault == 'timeout':
+            raise subprocess.TimeoutExpired(argv, 15)
+        lines = list(records)
+        if fault == 'missing':
+            lines.pop()
+        elif fault == 'duplicate':
+            lines.append(lines[1])
+        elif fault == 'wrong-owner':
+            lines[1] = lines[1].replace(second['id'], first['id'])
+        return subprocess.CompletedProcess(argv, 0, '\n'.join(lines), '')
+
+    monkeypatch.setattr(queue.runtime, 'command', show)
+    queue.tick()
+    assert [job['state'] for job in queue.rows()] == [
+        'unknown' if fault == 'timeout' else 'running', 'unknown', 'queued']
+    assert len(runtime.starts) == 2
+    fault = None
+    queue.tick()
+    assert [job['state'] for job in queue.rows()] == ['running', 'running', 'queued']
+    assert all(job['error'] is None for job in queue.rows())
+
+
+def test_systemd_timeout_is_scoped_to_one_chunk(tmp_path, monkeypatch):
+    runtime = qrun.Systemd(tmp_path)
+    units = [f'test-{i}.service' for i in range(129)]
+    calls = []
+
+    def show(argv):
+        calls.append(argv[3:-1])
+        if len(calls) == 1:
+            raise subprocess.TimeoutExpired(argv, 15)
+        return subprocess.CompletedProcess(argv, 0, 'Id=test-128.service\nLoadState=not-found\n', '')
+
+    monkeypatch.setattr(runtime, 'command', show)
+    snapshot = runtime.unit_snapshot(units)
+    assert calls == [units[:128], units[128:]]
+    with pytest.raises(RuntimeError, match='TimeoutExpired') as caught:
+        runtime.inspect({'unit': units[0]}, snapshot=snapshot)
+    assert units[1] not in str(caught.value)
+    assert runtime.inspect({'unit': units[-1], 'id': 'last'}, snapshot=snapshot) == {'state': 'missing'}
+
+
+def test_batch_completion_rechecks_ownership_before_cleanup(pool, monkeypatch):
+    queue, runtime, work = pool
+    for i in range(2):
+        queue.handle(request(work, f'unit-{i}'))
+    queue.tick()
+    first, second = queue.rows()
+    runtime.finish(first)
+    queue.runtime = qrun.Systemd(queue.root)
+    calls = []
+
+    def show(argv):
+        assert argv[:3] == ['systemctl', '--user', 'show']
+        calls.append(argv[3:-1])
+        done = _unit_record(first).replace('SubState=running', 'SubState=exited')
+        # A later ownership check must not reuse the polling snapshot.
+        output = done + '\n' + _unit_record(second) if len(calls) == 1 else done.replace('Qrun ', 'Foreign ')
+        return subprocess.CompletedProcess(argv, 0, output, '')
+
+    monkeypatch.setattr(queue.runtime, 'command', show)
+    monkeypatch.setattr(queue.runtime, 'group_empty', lambda group: True)
+    queue.tick()
+    assert calls == [[first['unit'], second['unit']], [first['unit']]]
+    assert [(row['state'], row['cleaned']) for row in queue.rows()] == [('succeeded', 0), ('running', 0)]
+
+
+def test_queue_socket_accepts_monitor_burst_between_ticks(tmp_path, monkeypatch):
+    monkeypatch.setenv('XDG_RUNTIME_DIR', os.environ['CORAGENT_TEST_SOCKET_ROOT'])
+    address = qrun.socket_path(tmp_path)
+    clients = []
+    try:
+        with qrun.QueueServer(str(address), qrun.socketserver.BaseRequestHandler):
+            for _ in range(24):
+                client = socket.socket(socket.AF_UNIX)
+                clients.append(client)
+                client.setblocking(False)
+                client.connect(str(address))
+    finally:
+        for client in clients:
+            client.close()
+        address.unlink(missing_ok=True)
+
+
 def test_missing_submission_fence_survives_restart_prune_and_late_submit(pool):
     queue, runtime, work = pool
     req = request(work)
