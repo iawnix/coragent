@@ -2,7 +2,7 @@
 
 [English](QRUN.md)
 
-Qrun（Queue + Run）是单机 CPU／内存 FIFO 队列。
+Qrun（Queue + Run）是支持可配置调度策略（`fifo`、`fifo-skip-unfit` 或 `backfill`）的单机 CPU／内存／GPU 队列。
 CoRAgent 管科学 Job、输入传输和结果回收；Qrun 管排队、资源预留和执行记录。
 本机和 SSH 远端使用同一程序，需要 Python 3.11+。现代 Linux 使用用户级 systemd
 和 cgroup v2；CentOS 7 等旧系统可使用无需 root 的 portable 运行方式。
@@ -206,7 +206,7 @@ ssh agent.com30 /home/agent/soft/Qrun/qrun show 4
 
 `show` 给出请求资源、工作目录、运行／等待时长、退出码、错误、取消／清理状态及排队原因：
 paused、资源不足、前序 FIFO 作业阻塞、超过缩容后预算、等待下次派发。
-严格 FIFO 下，超过新容量的队首会阻塞后续作业；可提高预算或明确取消该作业。
+严格 `fifo` 下，超过新容量的队首会阻塞后续作业；可提高预算、明确取消该作业，或切换为 `fifo-skip-unfit`／`backfill` 调度策略。
 
 在线缩容不会终止已有作业；超出新预算的部分显示为 overcommitted，等待资源释放后再派发。
 portable CPU 预算上限为当前允许使用的逻辑 CPU 数，内存预算不能超过主机物理内存。
@@ -229,8 +229,8 @@ CoRAgent 的 `job_probe` 现在返回同一队列总览，普通 Job 状态 diag
 
 ### JSON 格式和退出码
 
-`status`、`resources`、`jobs`、`show`、`logs`、`watch`、`pause`、`resume`、`config`、
-`cancel` 支持 `--json`。成功结果保留所有原有顶层字段，新增 `cli_version: "qrun-cli/1"`、
+`status`、`resources`、`jobs`、`show`、`logs`、`watch`、`sub`、`wait`、`pause`、`resume`、`config`、
+`cancel`、`resolve` 支持 `--json`。成功结果保留所有原有顶层字段，新增 `cli_version: "qrun-cli/1"`、
 `ok: true`、`command`（调用的命令名）。失败同样包含版本、`ok: false`、`command` 和
 `error`，其中有 `code`、`message`、`retryable`、`action_outcome`、`recovery`。
 参数解析失败时 `command` 为 null。消费者必须容忍新增字段。CLI 版本、查询版本
@@ -300,7 +300,7 @@ qrun cancel 4 --json
 `qrun --state-dir /绝对路径/资源池 handler` 从 stdin 读取一个 JSON 对象，返回一个
 `coragent-external-job/1` 响应。原有响应结构及协议错误返回退出码 0 的行为保留，
 不加入 CLI 元数据；必须读取 `error`，不能只看退出码。提交／状态契约另见
-[External Jobs](EXTERNAL_JOBS.md)。
+[外部作业协议](EXTERNAL_JOBS.zh-CN.md)。
 
 提交请求示例（路径必须已经存在于执行主机允许的工作根目录内）：
 
@@ -353,8 +353,9 @@ Unix socket 连接队列拥堵时，客户端只在连接尚未建立前、请�
 | `show ID` | `show`：`identifier` |
 | `logs ID` | `logs`：`identifier`、`stream`、`bytes`，可选 `offset`、`identity` |
 | `pause`、`resume` | `pause`、`resume` |
-| `config` | 读取用 `overview`；修改用 `configure` 加 `cpus` 和／或 `memory_mb` |
+| `config` | 读取用 `overview`；修改用 `configure`（支持 `cpus`、`memory_mb`、`gpus`、`gpu_ids`、`scheduling_policy`、`reserve_after_seconds`、`pin_cpus`） |
 | `cancel ID` | `cancel_job`：`identifier`（handler 的 `cancel` 使用完整作业身份） |
+| `resolve ID` | `resolve_job`：`identifier`、`state`、`reason` |
 
 所有 handler 请求都带 schema_version，且要求守护进程在线；只读离线回退属于人工命令层。
 `maintenance`、`serve`、`_run`、`_portable-run` 和 `service ensure` 是安装器／守护进程入口，

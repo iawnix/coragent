@@ -12,7 +12,7 @@ export function sessionWorkReasons({
   if (task?.state === "completing" && (task.execution_recovery?.state !== "attention_required" || completionSubmission?.status === "done")) {
     reasons.push("finalization");
   }
-  if (task?.state === "active" && task.execution_recovery?.state !== "attention_required") reasons.push("continuation");
+  if (task?.state === "active" && !index?.automatic_suppressed && task.execution_recovery?.state !== "attention_required") reasons.push("continuation");
   if (task?.state === "waiting" && task.execution_recovery && task.execution_recovery.state !== "attention_required") reasons.push("input_recovery");
   if (["active", "waiting", "completing"].includes(task?.state)) {
     if (task.continuation?.reservation) reasons.push("continuation_settlement");

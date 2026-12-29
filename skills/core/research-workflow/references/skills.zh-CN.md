@@ -9,4 +9,4 @@ Pi 加载已安装 Skill 描述，Agent 按需读取 SKILL.md。CoRAgent 校验�
 默认发现入口为英文 `SKILL.md`；`SKILL.zh-CN.md` 是中文对照，不会按用户语言自动替换入口。需要时可显式读取中文文件，回复语言仍遵循用户要求。
 
 
-TRI、PBS、Torque 或 Slurm 的资源选择、目标配置和队列诊断使用 `batch-schedulers`。
+站点特定批量调度器的资源选择、目标配置和队列诊断使用已安装的调度器 Skill（如有）。

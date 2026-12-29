@@ -52,9 +52,11 @@ export function createJobAdmission({ admission, queryKernel, sessionId, producer
     try { return await action(); }
     catch (error) {
       const detail = { code: error.code || "internal_admission_failed", message: error.message };
-      return error.code === "task_events_pending"
-        ? { accepted: true, pending: true, deferred: detail }
-        : { accepted: false, error: detail };
+      if (error.code === "task_events_pending") return { accepted: true, pending: true, deferred: detail };
+      if (["task_paused", "task_blocked", "task_execution_recovery"].includes(error.code)) {
+        return { accepted: false, pending: true, deferred: detail, error: detail };
+      }
+      return { accepted: false, error: detail };
     }
   };
   const accepted = record => ({ accepted: true, operation_id: String(record.id) });

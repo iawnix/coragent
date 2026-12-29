@@ -91,7 +91,7 @@ export function createPluginTools(plugins, { getTaskBinding = async () => null, 
       }
       const command = definition.command.map(arg => (
         arg === '{python}' ? process.env.CORAGENT_PYTHON
-          : arg === '{node}' ? process.execPath
+          : arg === '{node}' ? (process.env.CORAGENT_NODE || process.execPath)
             : arg.startsWith('{plugin}/') ? join(plugin.root, arg.slice(9)) : arg
       ));
       const configDir = configRoot ? join(configRoot, plugin.id) : undefined;
@@ -100,7 +100,7 @@ export function createPluginTools(plugins, { getTaskBinding = async () => null, 
       // pinned digest in the same resolver call to avoid hashing the tree twice.
       let environment = {};
       try {
-        if (definition.config_environment?.length && configDir) {
+        if (definition.config_environment?.length) {
           environment = await pluginEnvironment(plugin, definition, configDir);
         } else {
           const verified = await verifyPlugin(plugin.root);

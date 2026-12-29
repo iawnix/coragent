@@ -23,7 +23,7 @@ Compare each endpoint with an explicitly selected reactant or product Artifact.
 Verify element counts, atom mapping, charge, multiplicity or electronic state,
 forming and breaking bonds, key internal coordinates, fragment pairing,
 conformation, and stereochemistry. Execute any mapped comparison with a real
-analysis tool or Job and register its outputs; `artifact_derive` only records a descriptor. Do not infer endpoint identity from filenames or
+analysis tool or Job and collect or register its actual outputs. Do not infer endpoint identity from filenames or
 path direction alone.
 
 Combine stationary, mode, forward/reverse path and structure-comparison evidence

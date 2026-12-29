@@ -1,18 +1,18 @@
 {
   "schema_version": "coragent-resources/1",
   "files": {
-    "plugin.json": "sha256:8c8a32447adcf5ab8285867f5d10ba22497ed4d403a767cb5f895f7afc2c1ddd",
+    "plugin.json": "sha256:86ad7b965e82afaf77c0863aab845403fa030538e0b0ed6b604af896dee7a314",
     "scripts/email_cli.py": "sha256:ff9ed4b352f10f7fa1e0994b005b37eba5d11e031d94391c7097bced34cf5f3c",
     "scripts/notify_lib/__init__.py": "sha256:2c1bb32d89a73fc171c0c282b31b68d4ddf87665fe563cd654969e7a73578bf7",
     "scripts/notify_lib/artifacts.py": "sha256:5b2319de3389564c466e6e9b3ff45cf9aa610cbee79edd6a10cff9b35f3674a9",
-    "scripts/notify_lib/configuration.py": "sha256:c767d7804cd47d1d05dccbebc66dc7245c5f28c69387c8af185db819d02fc753",
+    "scripts/notify_lib/configuration.py": "sha256:60a42b6d192a767be0ef52e4ee9b16ba94f9fc7e7e9bcd628233145090e4d764",
     "scripts/notify_lib/delivery.py": "sha256:5fb144988fdf83b94088f263199abb4eef9cef1909c6265e3e8ae35dc10450e0",
     "scripts/notify_lib/errors.py": "sha256:7dc09f5a7ed33bcf17deac92ee1b0a0e4261382e15ab19845b231eb3b8551d12",
     "scripts/public_command.py": "sha256:1789a30709a5ab775fd26585c1586d8ef67d9dc5451c036f64dc13ddb4b531b1",
-    "scripts/tool.py": "sha256:0dcef35116a5ac46f33c02b5f9c2f018c07fb3099442d0b6642af2f3819fdb62",
-    "skills/email/SKILL.md": "sha256:14a49037c14e36570e857be91101cf166209d96e73317586688aabc0b8c4c81c",
-    "skills/email/SKILL.zh-CN.md": "sha256:aced0a40f4a5803456d4aebc78b2de73189e6228283a5f985b68939b02e61a68",
-    "skills/email/references/email_delivery.md": "sha256:8ab5c7a18d0d0bb4237ca2e84fb01cb2a096b8a97724202e765cd7e5ea9da66d",
-    "skills/email/references/email_delivery.zh-CN.md": "sha256:eecf0da926f1b823bfcfaa82f2fbbee4cba0c7a0410c67e539463113477f5527"
+    "scripts/tool.py": "sha256:89d44cf0ae47449408cd17bb78bf6d4a9d9124282cce605c02f87310ad429981",
+    "skills/email/SKILL.md": "sha256:4c83306fccdc81514338a60ec8309b048a3725228b809b5011d927872baab61d",
+    "skills/email/SKILL.zh-CN.md": "sha256:6ef8899517488111448969e77c89d556d715280f898de4321b22c0e877cbe182",
+    "skills/email/references/email_delivery.md": "sha256:5b508ee44cd593dc8ac74e2b4bafbd9de066e67abb149a0f9dd779c45e9ecc59",
+    "skills/email/references/email_delivery.zh-CN.md": "sha256:e3829206b68926ca68c7c1a0d9ab856cc00a11fe3ca2d449e118ae12367d7038"
   }
 }

@@ -15,8 +15,14 @@ export async function bindSessionPlugins({ directory, sessionId, workspaceId, in
 }
 
 export function pluginEnvironment(plugin, tool, configDir) {
-  if (!tool.config_environment?.length || !configDir) return Promise.resolve({});
-  return requestResolver({ action: 'environment', root: plugin.root, expected_digest: plugin.digest, tool: tool.name, config_dir: configDir });
+  if (!tool.config_environment?.length) return Promise.resolve({});
+  return requestResolver({
+    action: 'environment',
+    root: plugin.root,
+    expected_digest: plugin.digest,
+    tool: tool.name,
+    ...(configDir ? { config_dir: configDir } : {}),
+  });
 }
 
 export async function loadInstalledPlugins({ installRoot, pluginDirs, strict = false } = {}) {

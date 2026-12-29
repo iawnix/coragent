@@ -247,7 +247,7 @@ export function createRpcPeer(socket, { requestTimeoutMs = 45_000, onRequest } =
 }
 
 /** Connect to a Host over readable/writable streams. */
-export async function connectHostStream({ readable, writable, close, timeoutMs = 30_000, initialize = true, onRequest, expectedReleaseId } = {}) {
+export async function connectHostStream({ readable, writable, close, timeoutMs = 90_000, initialize = true, onRequest, expectedReleaseId } = {}) {
   if (!readable || typeof readable.on !== "function") throw new TypeError("Host readable stream is required");
   if (!writable || typeof writable.write !== "function") throw new TypeError("Host writable stream is required");
   const transport = { readable, writable, close: close || (() => { readable.destroy?.(); writable.destroy?.(); }) };
@@ -269,7 +269,7 @@ export async function connectHostSsh({
   sshConfig,
   connectTimeoutSeconds = 15,
   sshOptions = [],
-  timeoutMs = 30_000,
+  timeoutMs = 90_000,
   initialize = true,
   onRequest,
   expectedReleaseId,
@@ -412,7 +412,7 @@ export async function createSshUnixProxy({ label = "socket", ...options }) {
   };
 }
 
-export async function connectHost({ socketPath, timeoutMs = 30_000, initialize = true, onRequest, expectedReleaseId } = {}) {
+export async function connectHost({ socketPath, timeoutMs = 90_000, initialize = true, onRequest, expectedReleaseId } = {}) {
   if (typeof socketPath !== "string" || !socketPath.startsWith("/")) throw new TypeError("Host socketPath must be absolute");
   const socket = createConnection({ path: socketPath });
   const peer = createRpcPeer(socket, { requestTimeoutMs: timeoutMs, onRequest });

@@ -36,7 +36,7 @@ function retryableToolFailure(error, failureClass) {
 
 function actionOutcome(error, failureClass) {
   if (error && typeof error.action_outcome === "string"
-    && ["not_executed", "executed", "unknown"].includes(error.action_outcome)) {
+    && ["not_executed", "not_submitted", "executed", "unknown"].includes(error.action_outcome)) {
     return error.action_outcome;
   }
   if (failureClass === "ambiguous" || error?.code === "submission_ambiguous") return "unknown";
@@ -175,20 +175,6 @@ export function wrapToolForHarness(tool, { toolContext, invocation } = {}) {
       }
     },
   };
-}
-
-function toolResultText(content) {
-  if (!Array.isArray(content)) return "tool execution failed";
-  const text = content
-    .filter((item) => item && item.type === "text" && typeof item.text === "string")
-    .map((item) => item.text)
-    .join("\n")
-    .trim();
-  return text || "tool execution failed";
-}
-
-function isRecord(value) {
-  return value && typeof value === "object" && !Array.isArray(value);
 }
 
 export const TOOL_RESULT_SCHEMA_VERSION = RESULT_SCHEMA;

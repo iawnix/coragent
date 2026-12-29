@@ -293,14 +293,14 @@ export function createSessionReadModel({ sourceRoot, queryWorkspace, jobMonitors
       throw cause;
     }
     if (state.live?.run || state.pendingExecution || hasPendingInput(state.inbox?.items)) return { action: "wake" };
-    if (state.index?.automatic_suppressed || state.task?.state === "paused") {
-      return { action: "defer", code: "task_paused", message: "Task is paused; Job wake deferred without opening Worker" };
+    if (state.index?.automatic_suppressed || state.task?.state === "paused" || state.task?.state === "completing") {
+      return { action: "defer", code: "task_paused", message: "Task is paused or completing; Job wake deferred without opening Worker" };
     }
     if (state.task?.state === "blocked") {
       return { action: "defer", code: "task_blocked", message: "Task is blocked; Job wake deferred without opening Worker" };
     }
-    if (state.task?.execution_recovery?.state === "attention_required") {
-      return { action: "defer", code: "task_execution_recovery", message: "Execution recovery needs attention; Job wake deferred without opening Worker" };
+    if (state.task?.execution_recovery) {
+      return { action: "defer", code: "task_execution_recovery", message: "Execution recovery is pending or needs attention; Job wake deferred without opening Worker" };
     }
     if (state.task?.state === "waiting" && state.task.wait?.job_ids?.length && ["all", "any"].includes(state.task.wait.mode)) {
       const jobs = new Map();

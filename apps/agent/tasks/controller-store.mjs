@@ -284,6 +284,9 @@ export function createTaskStore({ harness, conversation, admission, kernel, quer
     if (task && !terminal.has(task.state)) {
       task.state = "paused";
       task.reason = reason;
+      task.block_details = null;
+      task.wait = null;
+      task.execution_recovery = null;
       task.control_epoch += 1;
       changed(task, "pause", "user", reason);
     }

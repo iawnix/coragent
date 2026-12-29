@@ -142,6 +142,7 @@ export async function createCoRAgentHarnessBackend(options = {}) {
     if (!task) return overview?.continuation?.state !== "retrying";
     if (["completed", "partial", "cancelled", "waiting", "paused", "blocked"].includes(task.state)) return true;
     if (overview?.continuation?.state === "attention_required" || task.execution_recovery?.state === "attention_required") return true;
+    if (overview?.continuation?.state === "disabled") return true;
     return false;
   }
   async function hibernateBinding(binding, overview) {
@@ -431,10 +432,13 @@ export async function createCoRAgentHarnessBackend(options = {}) {
           const preflight = await querySession(params.workspace_id, params.session_id,
             () => ({ action: "wake" }), summary => readModel.wakePreflight(summary));
           if (preflight.action === "defer") {
+            const detail = { code: preflight.code, message: preflight.message };
+            const isWait = preflight.code === "task_waiting";
             return {
-              accepted: false,
+              accepted: isWait,
               pending: true,
-              deferred: { code: preflight.code, message: preflight.message },
+              deferred: detail,
+              ...(isWait ? {} : { error: detail }),
               client_message_id: requestId,
               state: "deferred",
             };

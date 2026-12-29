@@ -54,6 +54,10 @@ Open the Skill for the capability you need. Each Skill owns its entrypoints, arg
 
 [gaussian](../packs/chemical/skills/gaussian/SKILL.md) · [Operation entrypoints](../packs/chemical/skills/gaussian/references/commands.md)
 
+## pyscf
+
+[pyscf](../packs/chemical/skills/pyscf/SKILL.md) · [Operation entrypoints](../packs/chemical/skills/pyscf/references/commands.md)
+
 ## xtb
 
 [xtb](../packs/chemical/skills/xtb/SKILL.md) · [Operation entrypoints](../packs/chemical/skills/xtb/references/commands.md)

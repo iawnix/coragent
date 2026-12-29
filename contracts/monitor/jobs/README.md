@@ -58,12 +58,21 @@ input and remain diagnosable. Monitor never marks scientific results complete.
 
 Admission distinguishes an accepted wake, a deferred wake, and a failed wake.
 When the owning Task Controller is waiting for Jobs, admission returns an
-accepted pending delivery with `deferred.code = "task_waiting"`; this is an
-expected synchronization result, so the Worker keeps the delivery pending and
+accepted pending delivery with `deferred.code = "task_waiting"` (`accepted: true, pending: true`);
+this is an expected synchronization result, so the Worker keeps the delivery pending and
 does not record a Monitor health error. `deferred.code = "task_events_pending"`
 likewise waits for an earlier admitted batch to be consumed before admitting new
-events. Transport, authentication, observation,
-and uncertain Host failures remain retryable errors.
+events. When the owning task is paused, blocked, completing, or in execution recovery,
+both online admission and offline preflight return a non-accepted pending deferral
+(`accepted: false, pending: true`, with `deferred.code` and `error.code` in
+`"task_paused" | "task_blocked" | "task_execution_recovery"`), keeping delivery
+pending without recording a Monitor health error or triggering backoff. Transport,
+authentication, observation, and uncertain Host failures remain retryable errors.
+
+When an external adapter declares `status_many` capability (surfaced as
+`monitor.status_many` in `observations`), the Host Job worker batches monitors
+sharing the same handler endpoint across workspaces into `tick_batch` requests
+instead of calling single-workspace `tick` per monitor.
 
 Worker health records `last_successful_observation` and
 `last_successful_delivery`, with separate `last_observation_error` and

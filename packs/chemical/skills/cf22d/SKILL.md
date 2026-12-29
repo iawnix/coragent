@@ -61,7 +61,7 @@ require compatible temperature and standard state before interpreting barriers.
 mode from the partition function; the imaginary mode remains in the frequency
 evidence. Thermochemistry alone does not qualify a geometry as a minimum.
 
-Set program memory (`--memory-mb` or GJF `%mem`) and total Job memory explicitly
+Set program memory (`--memory-mb`) and total Job memory (`--job-memory-mb`) explicitly
 to choose the overhead budget. Program memory must not exceed the total; the
 default reserve applies only when program memory is omitted. The preparation
 receipt records `memory_policy` and `overhead_budget_mb`, not a peak RSS guarantee.

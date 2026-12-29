@@ -257,7 +257,6 @@ export interface CommandParameters {
   "artifact_create": {
     "content"?: string | Array<number>;
     "name"?: string | null;
-    "job_id"?: string;
     "sha256"?: string;
     "media_type"?: string;
   };
@@ -722,6 +721,11 @@ export interface CommandResults {
     "state": "unknown";
     "error": string;
   } | {
+    "job_id": string;
+    "state": "failed";
+    "error": string;
+    "error_code": "dispatch_abandoned_by_operator";
+  } | {
     "accepted": false;
     "code": "duplicate_execution";
     "job_id": string;
@@ -754,6 +758,11 @@ export interface CommandResults {
     }>;
     "diagnostics"?: Record<string, JsonValue>;
     "execution_conflict"?: JsonValue;
+    "error_code"?: string | null;
+    "operator_reason"?: string | null;
+    "operator_request_id"?: string | null;
+    "settled_at"?: string | null;
+    "late_receipt"?: JsonValue;
   };
   "job_logs": {
     "job_id": string;
@@ -770,6 +779,7 @@ export interface CommandResults {
     "eof": boolean;
     "state": string;
     "finished": boolean;
+    "execution_conflict"?: JsonValue;
   };
   "job_collect": {
     "job_id": string;
@@ -790,6 +800,11 @@ export interface CommandResults {
       }>;
       "diagnostics"?: Record<string, JsonValue>;
       "execution_conflict"?: JsonValue;
+      "error_code"?: string | null;
+      "operator_reason"?: string | null;
+      "operator_request_id"?: string | null;
+      "settled_at"?: string | null;
+      "late_receipt"?: JsonValue;
     };
     "outputs": Array<{
       "path": string;
@@ -875,6 +890,11 @@ export interface CommandResults {
     }>;
     "diagnostics"?: Record<string, JsonValue>;
     "execution_conflict"?: JsonValue;
+    "error_code"?: string | null;
+    "operator_reason"?: string | null;
+    "operator_request_id"?: string | null;
+    "settled_at"?: string | null;
+    "late_receipt"?: JsonValue;
   };
   "job_probe": {
     "platform": string;
@@ -909,6 +929,11 @@ export interface CommandResults {
     }>;
     "diagnostics"?: Record<string, JsonValue>;
     "execution_conflict"?: JsonValue;
+    "error_code"?: string | null;
+    "operator_reason"?: string | null;
+    "operator_request_id"?: string | null;
+    "settled_at"?: string | null;
+    "late_receipt"?: JsonValue;
   };
   "job_prepare": {
     "prepared_ref": string;
@@ -982,7 +1007,7 @@ export interface CommandResults {
     };
     "obsolete": boolean;
     "admitted": boolean;
-    "reason": "already_delivered" | "attention_required" | "paused";
+    "reason": "already_delivered" | "attention_required";
     "delivery_token": string;
   };
   "job_list": {
@@ -992,6 +1017,11 @@ export interface CommandResults {
       "user_task_id": string | null;
       "state": string;
       "collection_state": string;
+      "observation_gap"?: {
+        "since": string;
+        "receipt_missing": boolean;
+      } | null;
+      "execution_conflict"?: JsonValue;
       [key: string]: unknown;
     }>;
     "next_cursor": string | null;

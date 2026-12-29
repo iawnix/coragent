@@ -17,14 +17,14 @@
 {
   "action": "bind_execution",
   "expected_revision": 1,
-  "execution_target": {"platform": "Com30", "scheduler_entry": "qrun"},
-  "execution_intent": {"source_submission_id": "1", "source_text": "在 Com30 用 Qrun"},
+  "execution_target": {"platform": "compute-a", "scheduler_entry": "pool"},
+  "execution_intent": {"source_submission_id": "1", "source_text": "在 compute-a 用 pool"},
   "execution_policy": {
     "placements": [
-      {"target": {"platform": "Com30", "scheduler_entry": "qrun"},
-       "intent": {"source_submission_id": "1", "source_text": "在 Com30 用 Qrun"}},
-      {"target": {"platform": "FEDCluster", "scheduler_entry": "tri"},
-       "intent": {"source_submission_id": "1", "source_text": "在 FEDCluster 用 Tri"}}
+      {"target": {"platform": "compute-a", "scheduler_entry": "pool"},
+       "intent": {"source_submission_id": "1", "source_text": "在 compute-a 用 pool"}},
+      {"target": {"platform": "cluster-b", "scheduler_entry": "main"},
+       "intent": {"source_submission_id": "1", "source_text": "在 cluster-b 用 main"}}
     ],
     "max_in_flight": 4,
     "max_attempts": null,
@@ -43,7 +43,7 @@ depends_on 引用工作项 ID，不能有循环或不存在的依赖。省略 ta
 计划修订不能修改或移除已提交、已完成的项。
 未绑定任务的首次 set_execution_plan 可同时传入 execution_target、execution_intent、execution_policy，
 将绑定与计划一起保存；省略时在用户原始要求约束下解析配置默认位置。计划失败不会留下半完成绑定。
-已绑定任务沿用已有策略；需要变更时，在建计划前先用 refine 和新用户来源修改。已有计划固定其位置策略。
+已绑定任务沿用已有策略；需要变更时，在建计划前先用 refine 和新用户来源修改。已有计划固定其位置策略，但数值限额仍可通过 `set_execution_limits` 调整。
 
 使用 task_update action=select_execution_item 和 execution_item_id 选择可执行项。
 准备命令会获得可信 CORAGENT_TASK_EXECUTION 上下文，普通 bash 仍在本机执行。
@@ -88,8 +88,8 @@ depends_on 引用工作项 ID，不能有循环或不存在的依赖。省略 ta
 可选自动放置使用 execution_policy.automatic_placement=true，工作项提供 backend 和 candidates，
 不同时提供 target。所有候选必须属于固定策略，且软件绑定存在、CPU／内存空闲量已知并足够。
 选择排除暂停／过期观测，并计入本次计划先前放置的资源，记录 placement_reason；准备时继续验证软件。
-GPU 和现有非 Qrun handler 的可用容量未知，不能据此自动放置；这类入口可显式选择。
-max_in_flight 约束工作区内的提交，跨工作区共享资源仍由原调度器／Qrun 统一管理。
+不报告实时资源池或逐节点可用量的调度器不能据此自动放置；报告实时资源池或逐节点 CPU/内存/GPU 可用量的调度适配器支持自动放置。
+未报告实时可用量的入口仍可显式选择。max_in_flight 约束工作区内的提交，跨工作区共享资源仍由底层调度器或队列池统一管理。
 
 任务限额默认均为 null，不额外限制任务。示例明确选择并发 4 个 Job。max_attempts 是旧字段名，
 表示包含成功计算在内的累计 Job 数，与 max_retries_per_work 独立；重试限额 0 只允许首次执行。

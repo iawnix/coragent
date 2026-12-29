@@ -985,7 +985,7 @@ test("Task and Monitor reads preserve waiting state and use isolated persisted J
   const overview = await monitor.handle({ method: "monitor/overview" }, context);
   assert.equal(overview.error, null);
   assert.equal(overview.result.task.state, "waiting");
-  assert.deepEqual(overview.result.jobs.counts, { running: 0, queued: 0, total: 1 });
+  assert.deepEqual(overview.result.jobs.counts, { running: 0, queued: 0, unknown: 0, total: 1 });
   assert.equal(queries.length, 1);
   await controller.reconcile();
   const reconciled = await controller.current(context);
@@ -2217,4 +2217,54 @@ test("task_update(wait) rejects identical repeats without bumping revision and e
     releaseStatusRun();
   }
   await f.conversation.waitForIdle(context);
+});
+
+test("final completion invalidates if an owned Job acquires execution_conflict during completing", async t => {
+  const f = await fixture(t);
+  const task = await f.begin();
+  f.jobStates.set("job_1", { state: "failed", collection_state: "complete", execution_conflict: null });
+
+  let enteredDelivery, releaseDelivery;
+  const inDelivery = new Promise(resolve => { enteredDelivery = resolve; });
+  f.faux.setResponses([
+    async () => ({
+      ...fauxAssistantMessage(""),
+      stopReason: "toolUse",
+      content: [{
+        type: "toolCall",
+        id: "propose-call",
+        name: "task_update",
+        arguments: {
+          action: "propose_completion",
+          expected_revision: (await f.controller.current(context)).revision,
+          completion_outcome: "full",
+          completion: [f.assess(task, ["result_1"], "met")],
+        },
+      }],
+    }),
+    () => new Promise(resolve => {
+      enteredDelivery();
+      releaseDelivery = () => resolve(fauxAssistantMessage("Final report delivered."));
+    }),
+  ]);
+
+  await f.admission.submitUser({ requestId: "close-with-late-conflict", content: "Deliver the final findings." }, context);
+  await inDelivery;
+  assert.equal((await f.controller.current(context)).state, "completing");
+
+  // Simulate a late Job conflict arriving after propose_completion but before finalization.
+  f.jobStates.set("job_1", {
+    state: "failed",
+    collection_state: "complete",
+    execution_conflict: { code: "job_terminal_conflict", confirmed_state: "failed", observed_state: "succeeded" },
+  });
+  releaseDelivery();
+  await f.conversation.waitForIdle(context);
+  await f.controller.reconcile();
+
+  const after = await f.controller.current(context);
+  assert.equal(after.state, "active");
+  assert.equal(after.completion, null);
+  assert.ok(after.audit.some(entry => entry.action === "completion_invalidated"));
+  assert.match(after.reason, /conflicted Jobs/i);
 });

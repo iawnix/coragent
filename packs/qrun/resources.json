@@ -1,10 +1,10 @@
 {
   "schema_version": "coragent-resources/1",
   "files": {
-    "plugin.json": "sha256:d247d4fad860a8baccdf1523390f48638911d70a97a780c4105be9a8a471d0e8",
+    "plugin.json": "sha256:f0b77b3bba8fb302ac13182b0bf7a7fc2d7c30a61f97438998ab3e610012e151",
     "scripts/provider.py": "sha256:06febb196729d8d8f10433a58c6f12de60ae7478fb19aa1c6aa635b687210022",
     "scripts/qrun.py": "sha256:3a61269e61a40189f8e5413908589a6776fb046f1d733a263a0db4ad2f6c74f9",
     "skills/qrun/SKILL.md": "sha256:a7126b565b7124af2b8b3ec9eaed268761398a0b1f7938fbbcca82c5cac86f49",
-    "skills/qrun/SKILL.zh-CN.md": "sha256:2477ae65290a84176fddaee1962541191f18de85d4af7900a07f8d9c8cca819c"
+    "skills/qrun/SKILL.zh-CN.md": "sha256:2ce1f5296fc49c10019710b943bd05baf3ac11cd6313f527b7771c4971e1c82e"
   }
 }

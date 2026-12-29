@@ -1103,6 +1103,49 @@
         },
         "execution_conflict": {
           "x-typescript-type": "JsonValue"
+        },
+        "error_code": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "operator_reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "operator_request_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "settled_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "late_receipt": {
+          "x-typescript-type": "JsonValue"
         }
       },
       "required": [
@@ -1202,6 +1245,30 @@
         "job_id",
         "state",
         "error"
+      ],
+      "additionalProperties": false
+    },
+    "JobStartSettled": {
+      "type": "object",
+      "properties": {
+        "job_id": {
+          "type": "string"
+        },
+        "state": {
+          "const": "failed"
+        },
+        "error": {
+          "type": "string"
+        },
+        "error_code": {
+          "const": "dispatch_abandoned_by_operator"
+        }
+      },
+      "required": [
+        "job_id",
+        "state",
+        "error",
+        "error_code"
       ],
       "additionalProperties": false
     },
@@ -1651,8 +1718,7 @@
         "reason": {
           "enum": [
             "already_delivered",
-            "attention_required",
-            "paused"
+            "attention_required"
           ]
         },
         "delivery_token": {
@@ -2441,7 +2507,7 @@
         },
         "queue": {
           "type": "object",
-          "description": "Qrun queue budget, reservations, host samples and dispatch state."
+          "description": "Queue budget, reservations, host samples and dispatch state."
         }
       },
       "required": [
@@ -2576,6 +2642,9 @@
           "$ref": "results.json#/definitions/JobStartUnknown"
         },
         {
+          "$ref": "results.json#/definitions/JobStartSettled"
+        },
+        {
           "$ref": "results.json#/definitions/JobDuplicate"
         },
         {
@@ -2644,6 +2713,9 @@
         },
         "finished": {
           "type": "boolean"
+        },
+        "execution_conflict": {
+          "x-typescript-type": "JsonValue"
         }
       },
       "required": [
@@ -2732,6 +2804,32 @@
               "collection_state": {
                 "type": "string",
                 "minLength": 1
+              },
+              "observation_gap": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "since": {
+                        "type": "string"
+                      },
+                      "receipt_missing": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "since",
+                      "receipt_missing"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "execution_conflict": {
+                "x-typescript-type": "JsonValue"
               }
             },
             "required": [

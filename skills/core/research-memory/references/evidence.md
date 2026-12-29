@@ -17,10 +17,10 @@ Choose reference fields by purpose, using exact returned IDs:
 | research_update.assessment_ref | An existing Result or agent-authored note/record belonging to the same Node. |
 | research_result.supersedes | An older Result on the same Node being explicitly corrected. |
 
-For a candidate structure resolved from a user request, cite the structure Artifact and original user message in evidence_refs. Do not put the user message in inputs. For example (replace every example ID with its actual returned reference):
+For a candidate input resolved from a user request, cite the registered Artifact and original user message in evidence_refs. Do not put the user message in inputs. For example (replace every example ID with its actual returned reference):
 
 ```json
-{"node_id":"node_...","conclusion":"A candidate structure was resolved; the reaction mechanism remains undetermined.","evidence_refs":["art_...","user_..."]}
+{"node_id":"node_...","conclusion":"A candidate input was resolved; the underlying mechanism remains undetermined.","evidence_refs":["art_...","user_..."]}
 ```
 
 ## Corrections and review

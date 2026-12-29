@@ -54,7 +54,7 @@ export function createSessionInsights({ theme, truncateToWidth, wrapTextWithAnsi
       if (state.monitorError || state.runtimeError) return true;
       if (!monitorUnavailable) {
         if (monitor?.task) return true;
-        if ((monitor?.jobs?.counts?.running ?? 0) > 0 || (monitor?.jobs?.counts?.queued ?? 0) > 0) return true;
+        if ((monitor?.jobs?.counts?.running ?? 0) > 0 || (monitor?.jobs?.counts?.queued ?? 0) > 0 || (monitor?.jobs?.counts?.unknown ?? 0) > 0) return true;
       }
       if (!stale(runtime)) {
         if (runtime?.counts?.blocked || runtime?.tasks?.some(task => task.retryable)) return true;
@@ -81,6 +81,7 @@ export function createSessionInsights({ theme, truncateToWidth, wrapTextWithAnsi
       const summary = runtimeSummary(runtime, state.view, state.runtimeError);
       const running = monitor?.jobs?.counts?.running ?? 0;
       const queued = monitor?.jobs?.counts?.queued ?? 0;
+      const unknown = monitor?.jobs?.counts?.unknown ?? 0;
       const retryable = !state.runtimeError && !stale(runtime) ? runtime.tasks.filter(item => item.retryable).slice(0, 2) : [];
       const rows = [
         { text: "Research & Jobs", tone: "accent" },
@@ -102,7 +103,12 @@ export function createSessionInsights({ theme, truncateToWidth, wrapTextWithAnsi
         ...(monitorUnavailable
           ? [{ text: "Jobs unavailable", tone: "warning" }]
           : [
-            { text: `Jobs: ${running} running · ${queued} queued`, tone: running || queued ? "text" : "muted" },
+            {
+              text: unknown > 0
+                ? `Jobs: ${running} running · ${queued} queued · ${unknown} unknown`
+                : `Jobs: ${running} running · ${queued} queued`,
+              tone: running || queued || unknown ? "text" : "muted",
+            },
             ...(monitor.jobs?.active || []).slice(0, 4).map(job => ({ text: `  ${clean(job.job_id)} · ${clean(job.state)}`, tone: "muted" })),
             ...((monitor.jobs?.active_omitted || (monitor.jobs?.active || []).length > 4) ? [{ text: "  More: /monitor jobs", tone: "muted" }] : []),
           ]),

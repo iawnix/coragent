@@ -425,3 +425,163 @@ test("Plugin loader supports core-only mode, external packs, and rejects tampere
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("dev audit regressions: not_submitted outcome, unknown job counts, tools usage totals, and pauseInTransaction cleanup", async () => {
+  const { toolErrorResult } = await import("../../../apps/agent/tools/envelope.mjs");
+  const err = Object.assign(new Error("connect failed"), { code: "connect_failed", action_outcome: "not_submitted" });
+  const wrapped = toolErrorResult(err, "job_start", "call_1");
+  assert.equal(wrapped.details.envelope.error.action_outcome, "not_submitted");
+
+  const { createMonitorService } = await import("../../../apps/agent/tasks/service.mjs");
+  const service = createMonitorService({
+    workspaceId: "w", sessionId: "s",
+    controller: { async current() { return null; }, health() { return {}; } },
+    harness: { async snapshot() { return null; } }, conversation: { id: "c" }, LiveDoc: {},
+    queryKernel: {
+      async execute_command() {
+        return { jobs: [{ job_id: "job_1", state: "unknown" }, { job_id: "job_2", state: "running" }], next_cursor: null };
+      },
+    },
+  });
+  const overview = await service.handle({ method: "monitor/overview" });
+  assert.deepEqual(overview.result.jobs.counts, { running: 1, queued: 0, unknown: 1, total: 2 });
+  assert.deepEqual(overview.result.jobs.active, [{ job_id: "job_1", state: "unknown" }, { job_id: "job_2", state: "running" }]);
+  assert.equal(overview.result.jobs.active_omitted, 0);
+
+  const { activityStatus, createStatusPresentation, usageTotals } = await import("../../../apps/agent/terminal/status/presentation.mjs");
+  const status = activityStatus({ monitor: overview.result, monitorError: null, sessionId: "s" });
+  assert.match(status.jobSummary, /1 running, 0 queued, 1 unknown/);
+  assert.equal(status.unknown, 1);
+
+  // Unknown-only Job with no active task must stay visible in both activity bar and sidebar.
+  const unknownOnlyMonitor = {
+    session_id: "s",
+    workspace_id: "w",
+    task: null,
+    jobs: { scope: "session", counts: { running: 0, queued: 0, unknown: 1, total: 1 }, active: [{ job_id: "job_1", state: "unknown" }], active_omitted: 0 },
+    execution: { state: "idle", run_id: null },
+    continuation: { state: "idle" },
+    updated_at: new Date().toISOString(),
+  };
+  const presentation = createStatusPresentation({
+    session: { sessionId: "s" },
+    theme: { fg: (_color, value) => value },
+    truncateToWidth: value => value,
+    visibleWidth: value => value.length,
+    monochrome: true,
+  });
+  presentation.update({ monitor: unknownOnlyMonitor, monitorError: null });
+  const activityLines = presentation.activity.render(100);
+  assert.equal(activityLines.length, 1);
+  assert.match(activityLines[0], /0 running, 0 queued, 1 unknown/);
+
+  const { createSessionInsights } = await import("../../../apps/agent/terminal/status/insights.mjs");
+  const insights = createSessionInsights({
+    theme: { fg: (_color, value) => value },
+    truncateToWidth: value => value,
+    wrapTextWithAnsi: value => [value],
+    monochrome: true,
+  });
+  insights.update({ monitor: unknownOnlyMonitor, monitorError: null });
+  assert.equal(insights.hasActiveContent(), true);
+  assert.match(insights.sidebar.render(60).join("\n"), /Jobs: 0 running · 0 queued · 1 unknown/);
+
+  const totals = usageTotals({
+    models: { m1: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, reasoning: 0, totalTokens: 15 } },
+    tools: { t1: { input: 3, output: 2, cacheRead: 0, cacheWrite: 0, reasoning: 0, totalTokens: 5 } },
+  });
+  assert.equal(totals.totalTokens, 20);
+  assert.equal(totals.input, 13);
+
+  const { formatMonitor, formatTask } = await import("../../../apps/agent/terminal/commands/monitor.mjs");
+  const completingText = formatTask({
+    user_task_id: "task_1", title: "Deliver", state: "completing", objective: "Finish", criteria: [], updated_at: "2026-12-29T00:00:00Z",
+  });
+  assert.match(completingText, /\/monitor task pause task_1/);
+  const cancelText = formatMonitor("monitor/job/cancel", { job: { job_id: "job_1", state: "cancelled", platform: "local/main" } });
+  assert.doesNotMatch(cancelText, /Collection:|User task:/);
+
+  const { sessionWorkReasons } = await import("../../../apps/agent/runtime/session-work.mjs");
+  assert.deepEqual(sessionWorkReasons({
+    index: { automatic_suppressed: true },
+    task: { state: "active", execution_recovery: null, continuation: { reservation: null } },
+    live: null, inbox: null,
+  }), []);
+});
+
+test("createPluginTools propagates CORAGENT_PLUGIN_EMAIL_CONFIG so credentials and recipient stay aligned", async () => {
+  const { chmodSync, mkdirSync, writeFileSync } = await import("node:fs");
+  const { verifyPlugin } = await import("../../../apps/agent/resources/plugins.mjs");
+  const { createPluginTools } = await import("../../../apps/agent/plugins/tools.mjs");
+
+  const dir = mkdtempSync(join(tmpdir(), "coragent-email-override-"));
+  const prevOverride = process.env.CORAGENT_PLUGIN_EMAIL_CONFIG;
+  const prevDefaultPass = process.env.DEFAULT_TEST_SMTP_PASS;
+  const prevOverridePass = process.env.OVERRIDE_TEST_SMTP_PASS;
+  try {
+    const defaultRoot = join(dir, "default-config");
+    const defaultEmailDir = join(defaultRoot, "email");
+    mkdirSync(defaultEmailDir, { recursive: true });
+    const defaultCfg = join(defaultEmailDir, "smtp.toml");
+    writeFileSync(defaultCfg, [
+      "enabled = true",
+      'provider = "smtp"',
+      'preset = "custom"',
+      'host = "smtp.default.example"',
+      "port = 465",
+      'security = "ssl"',
+      'recipient = "default@example.com"',
+      'username = "default@example.com"',
+      'from_address = "default@example.com"',
+      'password_env = "DEFAULT_TEST_SMTP_PASS"',
+      "",
+    ].join("\n"), { mode: 0o600 });
+    chmodSync(defaultCfg, 0o600);
+
+    const overrideCfg = join(dir, "override-smtp.toml");
+    writeFileSync(overrideCfg, [
+      "enabled = true",
+      'provider = "smtp"',
+      'preset = "custom"',
+      'host = "smtp.override.example"',
+      "port = 465",
+      'security = "ssl"',
+      'recipient = "override@example.com"',
+      'username = "override@example.com"',
+      'from_address = "override@example.com"',
+      'password_env = "OVERRIDE_TEST_SMTP_PASS"',
+      "",
+    ].join("\n"), { mode: 0o600 });
+    chmodSync(overrideCfg, 0o600);
+
+    process.env.DEFAULT_TEST_SMTP_PASS = "default-pass";
+    process.env.OVERRIDE_TEST_SMTP_PASS = "override-pass";
+
+    const emailPlugin = await verifyPlugin(join(process.cwd(), "packs/email"));
+    const api = { callId: "call_email_check", coragent: { workspace_root: dir, session_id: "sess_1", operation_id: "op_1" } };
+
+    // 1. Override + configRoot: must use override config (not default recipient)
+    process.env.CORAGENT_PLUGIN_EMAIL_CONFIG = overrideCfg;
+    const withDefault = createPluginTools([emailPlugin], { configRoot: defaultRoot }).find(t => t.name.includes("_check_"));
+    const res1 = await withDefault.execute({}, api);
+    assert.equal(res1.details.result.recipient, "override@example.com");
+
+    // 2. Override without configRoot: must succeed using override config
+    const withoutRoot = createPluginTools([emailPlugin]).find(t => t.name.includes("_check_"));
+    const res2 = await withoutRoot.execute({}, api);
+    assert.equal(res2.details.result.recipient, "override@example.com");
+
+    // 3. No override + configRoot: must use default config
+    delete process.env.CORAGENT_PLUGIN_EMAIL_CONFIG;
+    const res3 = await withDefault.execute({}, api);
+    assert.equal(res3.details.result.recipient, "default@example.com");
+  } finally {
+    if (prevOverride === undefined) delete process.env.CORAGENT_PLUGIN_EMAIL_CONFIG;
+    else process.env.CORAGENT_PLUGIN_EMAIL_CONFIG = prevOverride;
+    if (prevDefaultPass === undefined) delete process.env.DEFAULT_TEST_SMTP_PASS;
+    else process.env.DEFAULT_TEST_SMTP_PASS = prevDefaultPass;
+    if (prevOverridePass === undefined) delete process.env.OVERRIDE_TEST_SMTP_PASS;
+    else process.env.OVERRIDE_TEST_SMTP_PASS = prevOverridePass;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

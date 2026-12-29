@@ -252,13 +252,15 @@ test('usage and monitor details stay separate while disconnection overrides cach
 
 test('monitor subscription refreshes on reconnect and cleans up its connection',async()=>{
  const peers=[];let updates=0,errors=0;
- const connect=async()=>{const p=new EventEmitter();p.request=async(method,params)=>{assert.equal(method,'monitor/overview');assert.deepEqual(params,{workspace_id:'w',session_id:'s'});return {};};p.close=()=>{p.closed=true;p.emit('close')};peers.push(p);return p;};
+ const connect=async()=>{const p=new EventEmitter();p.request=async(method,params)=>{assert.equal(method,'monitor/subscribe');assert.deepEqual(params,{workspace_ids:['w']});return {};};p.close=()=>{p.closed=true;p.emit('close')};peers.push(p);return p;};
  const dispose=subscribeMonitor({connect,workspaceId:'w',sessionId:'s',onChange:()=>updates++,onError:()=>errors++,retryMs:5});
  try{
  await new Promise(r=>setTimeout(r,10));assert.equal(updates,1);
- peers[0].emit('notification',{method:'monitor/event',params:{workspace_id:'other'}});assert.equal(updates,1);
- peers[0].emit('notification',{method:'monitor/event',params:{workspace_id:'w'}});assert.equal(updates,2);
- peers[0].close();await new Promise(r=>setTimeout(r,15));assert.equal(errors,1);assert.equal(peers.length,2);assert.equal(updates,3);
+ peers[0].emit('notification',{method:'monitor/change',params:{workspace_id:'other',session_id:'s'}});assert.equal(updates,1);
+ peers[0].emit('notification',{method:'monitor/change',params:{workspace_id:'w',session_id:'other'}});assert.equal(updates,1);
+ peers[0].emit('notification',{method:'monitor/change',params:{workspace_id:'w',session_id:'s'}});assert.equal(updates,2);
+ peers[0].emit('notification',{method:'monitor/event',params:{workspace_id:'w'}});assert.equal(updates,3);
+ peers[0].close();await new Promise(r=>setTimeout(r,15));assert.equal(errors,1);assert.equal(peers.length,2);assert.equal(updates,4);
  }finally{dispose();}
  assert.ok(peers.at(-1).closed);
 });

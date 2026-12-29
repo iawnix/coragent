@@ -203,6 +203,7 @@ export function createTaskReconciler({
           && task.control_epoch === basis.control_epoch && task.revision === basis.revision,
         "task_superseded", "Task continuation basis changed");
       } else if (task) {
+        if (task.state === "blocked") throw taskError("task_blocked", "Task is blocked and does not accept automatic events");
         requireValue(["active", "waiting"].includes(task.state), "task_paused", "Task does not accept automatic events");
         requireValue(task.revision === basis.task_revision && task.control_epoch === basis.control_epoch,
           "task_superseded", "Task event assessment changed before admission");
@@ -565,6 +566,11 @@ export function createTaskReconciler({
             requireValue(JSON.stringify(checked.evidence_identities) === JSON.stringify(item.evidence_identities),
               "task_evidence_changed", "Fixed acceptance evidence changed after the completion proposal");
           }
+          const jobs = await ownedJobs(task.user_task_id);
+          requireValue(jobs.every(job => ["succeeded", "failed", "timed_out", "cancelled"].includes(job.state)),
+            "task_jobs_unsettled", "Reconcile outstanding Jobs before closing the task");
+          requireValue(jobs.every(job => !job.execution_conflict),
+            "task_jobs_unsettled", "Reconcile conflicted Jobs before closing the task");
         } catch (error) { assessmentError = error; }
       }
       await conversation.commit(async tx => {

@@ -45,6 +45,6 @@ description: 通过 PySCF 绑定运行 CF22D，支持单点、优化、频率、
 `opt_freq`、`ts_freq` 包含热化学；TS 配分函数去除不稳定模式，但频率证据保留虚频。
 获得热化学数据不等于几何已具备极小点资格。
 
-显式设置程序内存（`--memory-mb` 或 GJF `%mem`）与 Job 总内存可选择自己的开销预算，
+显式设置程序内存（`--memory-mb`）与 Job 总内存（`--job-memory-mb`）可选择自己的开销预算，
 只要求程序内存不超过总量；省略程序内存才采用默认预留。准备回执记录
 `memory_policy` 和 `overhead_budget_mb`，预算不是实测 RSS 保证。

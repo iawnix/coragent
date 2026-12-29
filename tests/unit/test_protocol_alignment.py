@@ -567,3 +567,133 @@ def test_dev_audit_protocol_alignment_regressions(tmp_path: Path) -> None:
     assert bridge_resp["protocol_version"] == "kernel_bridge_port_2"
     assert bridge_resp["ok"] is False
     assert "protocol_version" in bridge_resp["error"]["message"]
+
+
+def test_dev_audit_p0_p1_contract_and_loader_alignment(tmp_path, monkeypatch):
+    """Regression coverage for settled-orphan/conflict schemas, plugin env override, numeric job sorting, and resource validation."""
+    import hashlib
+    from jsonschema import Draft202012Validator
+    from coragent_packaging.manifests._resources import ResourceValidationError, validate_resources
+    from research_agent.application import execution, job_state
+    from research_agent.foundation import plugin_snapshot
+
+    catalog = json.loads((ROOT / "backend/src/research_agent/application/command_catalog.json").read_text(encoding="utf-8"))
+    by_id = {entry["id"]: entry for entry in catalog["commands"]}
+
+    # 1. Settled-orphan and conflict return shapes validate against command_catalog result schemas
+    assert Draft202012Validator(by_id["job_start"]["result"]).is_valid({
+        "job_id": "job_1",
+        "state": "failed",
+        "error": "dispatch abandoned by operator",
+        "error_code": "dispatch_abandoned_by_operator",
+    })
+    assert Draft202012Validator(by_id["job_status"]["result"]).is_valid({
+        "job_id": "job_1",
+        "state": "failed",
+        "platform": "local/main",
+        "error": "dispatch abandoned by operator",
+        "error_code": "dispatch_abandoned_by_operator",
+        "operator_reason": "lost owner",
+        "operator_request_id": "op_1",
+        "settled_at": "2026-12-29T00:00:00Z",
+    })
+    assert Draft202012Validator(by_id["job_status"]["result"]).is_valid({
+        "job_id": "job_1",
+        "state": "failed",
+        "platform": "local/main",
+        "error": "dispatch conflict requires reconciliation",
+        "error_code": "dispatch_conflict",
+        "execution_conflict": "late_receipt_after_operator_settlement",
+        "late_receipt": {"job_id": "job_1"},
+    })
+    assert Draft202012Validator(by_id["job_logs"]["result"]).is_valid({
+        "job_id": "job_1",
+        "platform": "local/main",
+        "stream": "stdout",
+        "source": "local",
+        "available": False,
+        "text": "",
+        "offset": 0,
+        "size_bytes": 0,
+        "identity": None,
+        "reset": False,
+        "truncated": False,
+        "eof": True,
+        "state": "unknown",
+        "finished": False,
+        "execution_conflict": "late_receipt_after_operator_settlement",
+    })
+
+    # 2. list_execution_summaries sorts numerically (job_2 before job_10) and rejects symlinks
+    jobs_dir = tmp_path / "ws" / "operations" / "jobs"
+    exec_dir = tmp_path / "ws" / "operations" / "executions"
+    jobs_dir.mkdir(parents=True)
+    exec_dir.mkdir(parents=True)
+    for jid in ("job_10", "job_2", "job_1"):
+        (jobs_dir / f"{jid}.json").write_text(json.dumps({"job_id": jid, "node_id": None, "node_revision": None}), encoding="utf-8")
+        (exec_dir / f"{jid}.json").write_text(json.dumps({"job_id": jid, "state": "running", "collection_state": "not_collected"}), encoding="utf-8")
+    summaries = job_state.list_execution_summaries(tmp_path / "ws")
+    assert [row["job_id"] for row in summaries] == ["job_1", "job_2", "job_10"]
+
+    # 3. settle_orphan enforces canonical IDENTIFIER regex on request_id
+    with pytest.raises(ValueError, match="operator_request_id_required"):
+        execution.settle_orphan(tmp_path / "ws", {"job_id": "job_1", "reason": "abandoned", "request_id": "bad id with spaces"})
+
+    # 4. plugin_snapshot action=environment respects CORAGENT_PLUGIN_<ID>_CONFIG even without config_dir
+    #    and propagates the override path so credentials and config cannot diverge.
+    cfg_file = tmp_path / "custom-smtp.toml"
+    cfg_file.write_text('password_env = "TEST_EMAIL_SECRET"\n', encoding="utf-8")
+    cfg_file.chmod(0o600)
+    monkeypatch.setenv("CORAGENT_PLUGIN_EMAIL_CONFIG", str(cfg_file))
+    monkeypatch.setenv("TEST_EMAIL_SECRET", "s3cr3t-value")
+    email_plugin = plugin_snapshot.verify_plugin(ROOT / "packs/email")
+    env_result = plugin_snapshot.resolve_request({
+        "action": "environment",
+        "root": str(ROOT / "packs/email"),
+        "expected_digest": email_plugin["digest"],
+        "tool": "check",
+    })
+    assert env_result == {
+        "CORAGENT_PLUGIN_EMAIL_CONFIG": str(cfg_file),
+        "TEST_EMAIL_SECRET": "s3cr3t-value",
+    }
+
+    # 4b. apps/cli/job_manager.py tick_batch accepts --endpoint and --items and runs cleanly
+    batch_ws = tmp_path / "batch_ws"
+    batch_ws.mkdir()
+    tick_proc = subprocess.run(
+        [
+            sys.executable, str(ROOT / "apps/cli/job_manager.py"),
+            "tick_batch",
+            "--root", str(batch_ws),
+            "--endpoint", "sha256:" + "a" * 64,
+            "--items", json.dumps([{"workspace": str(batch_ws), "monitor_id": "monitor_1"}]),
+        ],
+        capture_output=True, text=True, check=True,
+    )
+    tick_payload = json.loads(tick_proc.stdout)
+    assert len(tick_payload["items"]) == 1
+    assert tick_payload["items"][0]["monitor_id"] == "monitor_1"
+    assert tick_payload["items"][0]["registration_errors"] == []
+
+    # 5. validate_resources rejects unlisted extra files injected under skills/core or prompts
+    pkg = tmp_path / "pkg"
+    (pkg / "packaging/coragent_packaging/manifests").mkdir(parents=True)
+    (pkg / "skills/core/demo").mkdir(parents=True)
+    (pkg / "apps/agent/prompts").mkdir(parents=True)
+    skill_bytes = b"# demo\n"
+    prompt_bytes = b"# prompt\n"
+    (pkg / "skills/core/demo/SKILL.md").write_bytes(skill_bytes)
+    (pkg / "apps/agent/prompts/coragent.md").write_bytes(prompt_bytes)
+    (pkg / "package.json").write_text(json.dumps({"pi": {"skills": ["./skills/core"]}}), encoding="utf-8")
+    (pkg / "packaging/coragent_packaging/manifests/resources.json").write_text(json.dumps({
+        "schema_version": "coragent-resources/1",
+        "files": {
+            "skills/core/demo/SKILL.md": "sha256:" + hashlib.sha256(skill_bytes).hexdigest(),
+            "apps/agent/prompts/coragent.md": "sha256:" + hashlib.sha256(prompt_bytes).hexdigest(),
+        },
+    }), encoding="utf-8")
+    validate_resources(pkg)
+    (pkg / "skills/core/demo/INJECTED.md").write_text("rogue", encoding="utf-8")
+    with pytest.raises(ResourceValidationError, match="unlisted package resource"):
+        validate_resources(pkg)

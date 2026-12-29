@@ -15,11 +15,18 @@ SMTP_PRESETS = {
 SMTP_SECURITY = frozenset({"ssl", "starttls"})
 _ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
 _FORBIDDEN_ENV_EXACT = frozenset({
-    "PATH", "HOME", "USER", "LOGNAME", "SHELL", "PLUGIN_ROOT", "PLUGIN_DATA",
+    "PATH", "HOME", "USER", "LOGNAME", "SHELL", "SSH_AUTH_SOCK", "SSH_AGENT_PID",
+    "PLUGIN_ROOT", "PLUGIN_DATA", "OPENAI_API_KEY", "ANTHROPIC_API_KEY",
+    "GEMINI_API_KEY", "GOOGLE_API_KEY", "AZURE_OPENAI_API_KEY",
+    "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "GH_TOKEN", "GITHUB_TOKEN",
     "CORAGENT_CONFIG", "CORAGENT_CREDENTIALS_FILE", "CORAGENT_INSTALL_ROOT",
     "CORAGENT_PACKAGE_ROOT", "CORAGENT_SESSION_PLUGIN_LOCK",
 })
-_FORBIDDEN_ENV_PREFIXES = ("LD_", "DYLD_", "PYTHON", "NODE_", "PI_", "CORAGENT_PLUGIN_", "CORAGENT_INTERNAL_")
+_FORBIDDEN_ENV_PREFIXES = (
+    "LD_", "DYLD_", "PYTHON", "NODE_", "PI_", "SSH_", "AWS_", "OPENAI_",
+    "ANTHROPIC_", "GEMINI_", "GITHUB_", "GH_",
+    "CORAGENT_PLUGIN_", "CORAGENT_INTERNAL_", "CORAGENT_INPUT_PRODUCER_", "CORAGENT_WEB_",
+)
 _FIELDS = {"enabled", "provider", "preset", "host", "port", "security", "recipient",
            "username", "from_address", "password", "password_env", "password_file"}
 

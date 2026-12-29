@@ -30,7 +30,7 @@ handler 凭据使用安装的凭据存储，平台查询不返回其值。
 
 - `job_platforms`：列出平台、入口、软件绑定、实际生效的存储、资源默认值与限额，
   并说明软件／存储配置来自平台还是入口。配置存在不代表环境已验证。
-- `job_resolve_target`：解析结构化选择并固定路由摘要。
+- 内部命令 `job_resolve_target`（由 Task Controller 调用，非公开模型工具）：解析结构化选择并固定路由摘要。
 - `job_resources`：查询所选 handler。Qrun 提供资源池总量、预留、空闲、观测用量与内存控制方式；
   TRI 上报逐节点容量、预留与空闲（自动排除离线/隔离节点，并在配置 `CORAGENT_TRI_NODE` 时仅统计
   该节点），多节点 `automatic_placement` 按单节点可用容量校验放置。PBS/Torque/Slurm 返回 unknown，
@@ -98,10 +98,10 @@ source_submission_ids，可在保留计划的情况下调整限额；省略字�
 可选 automatic_placement=true 只允许在用户授权位置内，从工作项明确给定的 candidates 选择。
 工作项还须声明 backend 和 CPU／内存需求。选择要求绑定存在、空闲资源已知且足够，排除暂停／过期
 观测，并扣除本次计划已分配的资源。记录所选路由与选择依据，实际准备时继续核验软件。
-目前 GPU 与非 Qrun 的可用容量未知，不能据此自动分配；显式选择 PBS／Torque／Slurm／TRI 仍可执行。
+不报告实时空闲容量的调度器（如 PBS／Torque／Slurm）不能据此自动放置，Qrun 资源池及 TRI 逐节点 CPU／内存／GPU 容量支持自动放置；显式选择 PBS／Torque／Slurm／TRI 仍可执行。
 资源快照是估计，不能保证立即开跑，也不会代替调度器的真实预留。
 
-依赖只有在上游 Job 成功、输出完成回收、当前科学验证 Result 引用了每个交接 Artifact 后才放行。
+依赖在上游 Job 成功、输出完成回收并满足其声明的 `acceptance` 验收门控后放行（`scientific_result` 要求当前科学验证 Result 引用每个交接 Artifact；`artifact_integrity` 直接核验已收集的固定 Artifact）。
 准备器自动将这些不可变内容暂存到 `inputs/artifacts/<artifact_id>/payload`，核对摘要，沿用现有
 Artifact 来源记录。数据经控制端回收与转发；不同机器路径相同不代表共享存储。
 rsync 使用摘要比较、部分传输文件和延迟发布；回收失败重试回收，不重跑已完成科学计算。

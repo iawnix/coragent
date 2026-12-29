@@ -19,8 +19,8 @@ artifact_create 保存新文本，artifact_register 导入文件，artifact_read
 1. 通过 bash 使用所选 executor 和 `--output prepared/request.json` 准备请求，并直接核对返回的 `summary`（`execution_target`、`backend`、`execution_argv`、`inputs`、`outputs`、`resources`）；除非排查异常，无需额外一轮读取完整请求 JSON。返回的 `request_file` 和 `request_sha256` 描述待提交工作，此时尚未执行科学计算。准备失败时先修正参数。科学计算无论预计耗时长短，都通过 Job 执行。
 2. `job_start({"node_id":"<node_id>","request_file":"<request_file>","request_sha256":"<request_sha256>"})`。不要添加请求中已固定的执行字段；需要修改时重新准备。`prepared_ref` 可以替代文件与摘要组合，不能同时传。Job 的 `timeout_seconds` 控制计算时限，bash 的 timeout 控制准备时限。
 3. `job_status({"job_id":"<job_start 返回的 job_id>"})` 查看执行状态，不收集文件，也不确认科学有效性。继续使用同一 Job ID，直到执行结束。实际返回的监控 event_id 也可用于选择对应 Job。
-4. `job_collect({"job_id":"<同一 job_id>"})` 保存可用产物与日志，包括失败 Job 的输出。检查 output_validation 和 result_receipt.collection_state，部分收集不等于完整证据。使用 `artifact_read({"artifact_id":"<所选 artifacts 条目的 artifact_id>"})` 或其返回的 artifact_ref 读取相关材料。
-5. 检查实际输出后，观察或思路调整用 `research_update` 的 note；形成值得固定并引用的结论时，改用 `research_result({"node_id":"<node_id>","conclusion":"<有依据的结论及局限>","evidence_refs":["<job_id>","<result_receipt.receipt_id>"],"files":[{"name":"<产物名称>","artifact_ref":"<所选 artifacts 条目的 artifact_ref>"}]})`。一个 Job 不要求一个 Result，同一发现不必在两种记录里重复写。特定检查的回执也可以放入 check_refs。inputs 只填写实际采用的固定 Result/Artifact；Job ID 或回执不能作为结果输入或文件附件。
+4. `job_collect({"job_id":"<同一 job_id>"})` 保存可用产物与日志，包括失败 Job 的输出。检查 output_validation 和 result_receipt.collection_state，部分收集不等于完整证据。使用 `artifact_read({"artifact_id":"<所选 artifacts 条目的 artifact_id>"})` 读取相关材料。
+5. 检查实际输出后，观察或思路调整用 `research_update` 的 note；形成值得固定并引用的结论时，改用 `research_result({"node_id":"<node_id>","conclusion":"<有依据的结论及局限>","evidence_refs":["<job_id>","<result_receipt.receipt_id>"],"files":[{"name":"<产物名称>","artifact_ref":"<所选 artifacts 条目的 artifact_id>"}]})`。一个 Job 不要求一个 Result，同一发现不必在两种记录里重复写。特定检查的回执也可以放入 check_refs。inputs 只填写实际采用的固定 Result/Artifact；Job ID 或回执不能作为结果输入或文件附件。
 
 撰写报告时，用 artifact_create 的 name 和实际文本 content 创建材料；导入已有文件时，用 artifact_register 的工作区文件 path。两者都会返回 artifact_id 和 artifact_ref，但登记本身不证明计算已执行。不要把 Job 原始输出重写成文本或去掉生产来源后登记，以绕过 job_collect。artifact_read 的 offset/limit 以字节计，继续读取时使用 next_offset。
 
@@ -28,6 +28,6 @@ research_update 用 node_id 与 note 解释变化；有可引用产出时，rese
 
 有意重复完全相同的计算时，用新的 work_id 准备请求，并提交包含匹配 predecessor_job_id、reason、budget 的 repeat。复用请求身份会复用 Job；duplicate_execution 通常应转为查询或收集返回的 Job。验证器 Job 必须使用已登记的 validator_id/version，并按输入角色规定的数量、顺序传 Artifact；collected_output 角色要求生产 Job 当前已收集的证据。job_probe 检查 execution target 基础设施，不验证科学软件；job_reconcile 恢复已有执行状态，不重新提交；job_cancel 后检查返回状态，unknown 不等于已经停止。
 
-每次计算在准备阶段通过 `--` 之前的 `--cpus`、`--job-memory-mb` 指定资源。配置值是默认值，不是上限。调整申请需重新准备，不要修改已固定请求，也不要因默认值较小而判定必须管理员扩容。容量、可用性和排队由所选执行目标的运行时或调度器处理。见[逐作业资源](../../../../docs/EXTERNAL_JOBS.zh-CN.md#逐作业资源)。
+每次计算在准备阶段通过 `--` 之前的 `--cpus`、`--job-memory-mb` 指定资源。配置值是默认值，不是上限。调整申请需重新准备，不要修改已固定请求，也不要因默认值较小而判定必须管理员扩容。容量、可用性和排队由所选执行目标的运行时或调度器处理。资源默认值与限额见[平台配置](../../execution-platforms/references/configuration.zh-CN.md)。
 
 发布结论的引用选择与修订见[研究证据](../../research-memory/references/evidence.zh-CN.md)，任务等待和取消见[任务生命周期](task-lifecycle.zh-CN.md)。

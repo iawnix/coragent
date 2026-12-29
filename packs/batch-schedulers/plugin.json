@@ -2,11 +2,15 @@
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "batch-schedulers",
   "version": "0.19.0",
-  "description": "",
+  "description": "External job adapters and skills for TRI, PBS, Torque, and Slurm batch schedulers.",
   "extensions": {
     "org.coragent": {
       "api": 1,
-      "display_name": "CoRAgent batch-schedulers plugin",
+      "display_name": "CoRAgent Batch Schedulers Plugin",
+      "resources": "resources.json",
+      "optional_requires": {
+        "qrun": "*"
+      },
       "skills": [
         "skills"
       ],
@@ -25,28 +29,32 @@
           "command": [
             "{python}",
             "{plugin}/scripts/tri.py"
-          ]
+          ],
+          "description": "External job adapter for TRI batch clusters."
         },
         "pbs": {
           "command": [
             "{python}",
             "{plugin}/scripts/batch.py",
             "pbs"
-          ]
+          ],
+          "description": "External job adapter for PBS batch clusters."
         },
         "torque": {
           "command": [
             "{python}",
             "{plugin}/scripts/batch.py",
             "torque"
-          ]
+          ],
+          "description": "External job adapter for Torque batch clusters."
         },
         "slurm": {
           "command": [
             "{python}",
             "{plugin}/scripts/batch.py",
             "slurm"
-          ]
+          ],
+          "description": "External job adapter for Slurm batch clusters."
         }
       }
     }
