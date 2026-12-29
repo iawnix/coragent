@@ -4,7 +4,7 @@ Start from the method Skill's instructions and selected software binding. Bind t
 
 For runner parameters, use `"$CORAGENT_PYTHON" -m research_agent.application.executors --executor <id> --version <version> --help`. This reads the pinned CLI contract without running science or contacting a compute target. Fixed input/output/executable flags are supplied by the preparer.
 
-If the recipe id is unknown, `executors --list --skill <name>` or `--list --backend <binding>` gives a concise index; `--details` includes full descriptors for diagnostics. This index covers predefined recipes, not all available methods or software. Optional `--config … --platform …` reports whether each recipe's binding is configured, without probing it. Check actual software with the [targeted environment check](runtime_environment.md). An absent recipe can use the task-specific script path below or a native command through a generic Job.
+If the recipe id is unknown, `executors --list --skill chemical/gaussian` or `--list --backend <binding>` gives a concise index; `--details` includes full descriptors for diagnostics. This index covers predefined recipes, not all available methods or software. Optional `--config … --platform …` reports whether each recipe's binding is configured, without probing it. Check actual software with the [targeted environment check](runtime_environment.md). An absent recipe can use the task-specific script path below or a native command through a generic Job.
 
 Preserve the prepared request_id when recovering the same submission. A lost tool response does not authorize a new ID; intentional recalculation uses a new request.
 
@@ -24,7 +24,7 @@ Prepare scientific Conda environments separately on their execution hosts and bi
 Use the research Node’s returned `work_dir` for task scripts and prepared requests.
 Save helper output with `--output <work_dir>/<cell>.json` (before `--`).
 The helper prints `request_file` and `request_sha256`; pass these unchanged to
-`job_start`, adding only optional `timeout_seconds`. Do not copy
+`job_start` with the target `node_id` and optional `timeout_seconds`. Do not copy
 individual command/input fields. Inspect the file if needed; changing it requires
 recomputing its digest. Repeated preparation of identical inputs/configuration
 preserves work_id/request_id. Use `--work-id` only for intentional new work.

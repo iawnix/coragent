@@ -7,6 +7,12 @@ import pwd
 from pathlib import PurePosixPath
 import re
 
+# Only allocation facts may cross the clean-environment boundary. The
+# transport does not select a scheduler or parse native resource syntax.
+SCHEDULER_ALLOCATION_VARIABLES = (
+    "CUDA_VISIBLE_DEVICES", "NVIDIA_VISIBLE_DEVICES", "ROCR_VISIBLE_DEVICES",
+    "SLURM_JOB_ID", "SLURM_NTASKS", "SLURM_NODELIST", "PBS_NODEFILE",
+)
 THREAD_VARIABLES = ('OMP_NUM_THREADS', 'MKL_NUM_THREADS', 'OPENBLAS_NUM_THREADS')
 ALLOCATION_VARIABLES = ('CORAGENT_JOB_CPUS', 'CORAGENT_JOB_MEMORY_MB')
 

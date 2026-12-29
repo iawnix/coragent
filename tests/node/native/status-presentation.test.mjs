@@ -259,8 +259,8 @@ test('monitor subscription refreshes on reconnect and cleans up its connection',
  peers[0].emit('notification',{method:'monitor/change',params:{workspace_id:'other',session_id:'s'}});assert.equal(updates,1);
  peers[0].emit('notification',{method:'monitor/change',params:{workspace_id:'w',session_id:'other'}});assert.equal(updates,1);
  peers[0].emit('notification',{method:'monitor/change',params:{workspace_id:'w',session_id:'s'}});assert.equal(updates,2);
- peers[0].emit('notification',{method:'monitor/event',params:{workspace_id:'w'}});assert.equal(updates,3);
- peers[0].close();await new Promise(r=>setTimeout(r,15));assert.equal(errors,1);assert.equal(peers.length,2);assert.equal(updates,4);
+ peers[0].emit('notification',{method:'monitor/event',params:{workspace_id:'w'}});assert.equal(updates,2);
+ peers[0].close();await new Promise(r=>setTimeout(r,15));assert.equal(errors,1);assert.equal(peers.length,2);assert.equal(updates,3);
  }finally{dispose();}
  assert.ok(peers.at(-1).closed);
 });

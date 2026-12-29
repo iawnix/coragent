@@ -155,7 +155,7 @@ def test_raw_job_submission_resolves_defaults_before_recording_attempt(tmp_path,
     config.write_text('[execution]\nschema_version = 2\ndefault_platform="local"\n[execution.platforms.local]\ndefault_scheduler = "main"\nschedulers.main.executor = "qrun"\nschedulers.main.handler = ["qrun", "handler"]\ntransport = "local"\nstorage.work_root = "/fixture/qrun/jobs"\n[execution.platforms.local.schedulers.main.submission.resources]\ncpus=1\nmemory_mb=256\nwalltime="00:00:15"\n')
     monkeypatch.setenv('CORAGENT_JOB_CONFIG', str(config))
     request = {'workspace_root': str(root), 'request_id': 'job_1',
-               'command': ['/bin/true'], 'metadata': {'resources': {'memory_mb': 128}}}
+               'command': ['/bin/true'], 'submission': {'resources': {'memory_mb': 128}}}
     result = dispatch('start', request)
     expected = {'cpus': 1, 'memory_mb': 128, 'walltime': '00:00:15'}
     assert result['metadata']['resources'] == expected
@@ -187,7 +187,7 @@ def test_runtime_and_schema_agree_on_scheduler_resource_errors(executor, transpo
         with pytest.raises(qrun.RequestError, match='Qrun'):
             qrun.Queue.validate_request(None, submission)
         return
-    with pytest.raises(ValueError, match='Qrun|use PBS|walltime'):
+    with pytest.raises(ValueError, match='Qrun|use select|walltime'):
         validate_job_config(config)
     assert list(Draft202012Validator(job_config_schema()).iter_errors(config))
 

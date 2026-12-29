@@ -2,12 +2,7 @@
 
 平台选择、软件环境、存储和多平台计划统一见`execution-platforms`。
 
-在所选平台的 `schedulers.<entry>` 下设置 `executor`、`handler` 和 `handler_environment`。
-handler argv 使用提交端实际的 Python 与脚本路径。将示例中的
-`/absolute/batch-schedulers-plugin` 替换为 `install.sh plugin list --json`
-返回的已安装插件不可变版本 `path`，handler 位于该目录下的 `scripts/`。本机平台从已安装 Skill 的实际路径
-定位脚本；SSH 平台则在远端提交主机安装独立 handler，配置远端绝对路径和 Python。
-控制端的 `CORAGENT_PACKAGE_ROOT` 不代表远端路径。
+本机托管插件使用 `adapter = "batch-schedulers.<名称>"` 解析并固定版本。SSH 提交还要在远端部署脚本，显式配置远端 `handler` 参数数组。Qrun 等独立程序使用安装时返回的 `handler`。
 
 例如，将以下 TRI 平台合并到安装配置中：
 
@@ -21,7 +16,7 @@ transport = "local"
 default_scheduler = "main"
 storage.work_root = "/absolute/shared/coragent-jobs"
 schedulers.main.executor = "tri"
-schedulers.main.handler = ["/usr/bin/python3", "/absolute/batch-schedulers-plugin/scripts/tri.py"]
+schedulers.main.adapter = "batch-schedulers.tri"
 
 [execution.platforms.compute.schedulers.main.handler_environment]
 TRI_SOCKET = "/absolute/runtime/tri/server.sock"

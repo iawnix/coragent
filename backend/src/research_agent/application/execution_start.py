@@ -292,11 +292,9 @@ def _stage_start(root, runtime, params, job_id, preparation=None, prepared_param
 
         # Registered entries carry their already resolved, verified submission.
         # Raw Jobs receive the same resolver before submission fingerprint commit.
-        requested = {key: value for key, value in metadata.items() if key in SUBMISSION_FIELDS}
-        if "submission" in prepared_params:
-            if requested:
-                raise ValueError("job_submission_ambiguous: use submission or metadata resource fields, not both")
-            requested = prepared_params["submission"]
+        if SUBMISSION_FIELDS.intersection(metadata):
+            raise ValueError("job_submission_invalid: put resource fields in submission, not metadata")
+        requested = prepared_params.get("submission")
         submission = resolve_submission(
             settings,
             _platform_name(prepared_params) or runtime.default,
@@ -319,9 +317,14 @@ def _stage_start(root, runtime, params, job_id, preparation=None, prepared_param
             metadata["execution_item"] = item
         prepared_params = {**prepared_params, "metadata": metadata}
     if params.get("node_id") is not None:
+        from research_agent.research import basis
         from research_agent.research.nodes import get_node
 
         node = get_node(root, params["node_id"])
+        # Session tools acknowledge visible plans through research_observe.
+        # This runs under the dispatch lock, after receipt replay.
+        if params.get("session_id"):
+            basis.check(root, node, params, {"plan"})
         metadata["research_binding"] = {"node_id": node["id"], "node_revision": node["revision"]}
         prepared_params = {**prepared_params, "metadata": metadata}
     try:

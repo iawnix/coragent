@@ -83,7 +83,18 @@ export interface ToolParameters {
     "request_file"?: string;
     "prepared_ref"?: string;
     "request_sha256"?: string;
-    "metadata"?: Record<string, unknown>;
+    "metadata"?: {
+      "execution_binding"?: never;
+      "resources"?: never;
+      "queue"?: never;
+      "queue_wait_seconds"?: never;
+      "account"?: never;
+      "qos"?: never;
+      "constraint"?: never;
+      "gres"?: never;
+      "extra_args"?: never;
+      [key: string]: unknown;
+    };
     "command"?: Array<string>;
     "cwd"?: string;
     "environment"?: Record<string, string>;

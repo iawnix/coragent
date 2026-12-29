@@ -642,7 +642,18 @@
           "patternProperties": {
             "^.*$": {}
           },
-          "description": "Direct submission execution metadata."
+          "description": "Direct submission annotations. Put resources and queue settings in submission.",
+          "properties": {
+            "execution_binding": false,
+            "resources": false,
+            "queue": false,
+            "queue_wait_seconds": false,
+            "account": false,
+            "qos": false,
+            "constraint": false,
+            "gres": false,
+            "extra_args": false
+          }
         },
         "command": {
           "type": "array",
@@ -830,32 +841,89 @@
             }
           },
           "additionalProperties": false,
-          "description": "Direct submission only: per-job queue/resources/site overrides."
+          "description": "Direct and validator submissions only. Per-job queue, resource and site overrides."
         }
       },
       "additionalProperties": false,
-      "anyOf": [
+      "allOf": [
         {
-          "required": [
-            "command"
-          ]
-        },
-        {
-          "required": [
-            "prepared_ref"
-          ]
-        },
-        {
-          "required": [
-            "request_file",
-            "request_sha256"
-          ]
-        },
-        {
-          "required": [
-            "validator_id",
-            "validator_version",
-            "input_artifact_ids"
+          "oneOf": [
+            {
+              "required": [
+                "command"
+              ],
+              "properties": {
+                "request_file": false,
+                "request_sha256": false,
+                "prepared_ref": false,
+                "validator_id": false,
+                "validator_version": false
+              }
+            },
+            {
+              "required": [
+                "prepared_ref"
+              ],
+              "properties": {
+                "command": false,
+                "inputs": false,
+                "outputs": false,
+                "environment": false,
+                "metadata": false,
+                "cwd": false,
+                "validator_id": false,
+                "validator_version": false,
+                "request_id": false,
+                "work_id": false,
+                "execution_target": false,
+                "input_artifact_ids": false,
+                "submission": false,
+                "workspace_id": false,
+                "request_file": false,
+                "request_sha256": false
+              }
+            },
+            {
+              "required": [
+                "request_file",
+                "request_sha256"
+              ],
+              "properties": {
+                "command": false,
+                "inputs": false,
+                "outputs": false,
+                "environment": false,
+                "metadata": false,
+                "cwd": false,
+                "validator_id": false,
+                "validator_version": false,
+                "request_id": false,
+                "work_id": false,
+                "execution_target": false,
+                "input_artifact_ids": false,
+                "submission": false,
+                "workspace_id": false,
+                "prepared_ref": false
+              }
+            },
+            {
+              "required": [
+                "validator_id",
+                "validator_version",
+                "input_artifact_ids"
+              ],
+              "properties": {
+                "command": false,
+                "inputs": false,
+                "outputs": false,
+                "environment": false,
+                "metadata": false,
+                "cwd": false,
+                "request_file": false,
+                "request_sha256": false,
+                "prepared_ref": false
+              }
+            }
           ]
         }
       ]

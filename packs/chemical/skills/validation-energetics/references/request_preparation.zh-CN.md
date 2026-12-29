@@ -4,7 +4,7 @@
 
 查看 runner 参数用 `"$CORAGENT_PYTHON" -m research_agent.application.executors --executor <id> --version <版本> --help`。它读取已固定的 CLI 契约，不执行科学计算或连接计算目标。固定的输入、输出、可执行文件参数由准备器提供。
 
-不清楚入口 id 时，`executors --list --skill <名称>` 或 `--list --backend <绑定>` 提供简短索引；诊断需要完整声明时加 `--details`。该索引只包含预设入口，不代表全部方法或软件。可选的 `--config … --platform …` 只显示入口的绑定是否已配置，不做实际探测。实际软件检查见[定向环境检查](runtime_environment.zh-CN.md)。没有预设入口时，可使用下述任务专用脚本，或通过通用 Job 运行原生命令。
+不清楚入口 id 时，`executors --list --skill chemical/gaussian` 或 `--list --backend <绑定>` 提供简短索引；诊断需要完整声明时加 `--details`。该索引只包含预设入口，不代表全部方法或软件。可选的 `--config … --platform …` 只显示入口的绑定是否已配置，不做实际探测。实际软件检查见[定向环境检查](runtime_environment.zh-CN.md)。没有预设入口时，可使用下述任务专用脚本，或通过通用 Job 运行原生命令。
 
 保留准备请求中的 request_id；同一次提交恢复时复用它，不因工具响应丢失而生成新 ID。明确重算时生成新请求。
 
@@ -22,7 +22,7 @@ helper 只封装当前计算，计算顺序由 Agent 决定，数值检查须结
 
 任务脚本与准备请求放在研究 Node 返回的 `work_dir` 下。
 在 `--` 前传 `--output <work_dir>/<cell>.json` 保存完整请求。脚本输出
-request_file/request_sha256，直接交给 job_start，只补可选 timeout_seconds；
+request_file/request_sha256，连同目标 `node_id` 交给 `job_start`，可选填 `timeout_seconds`；
 不要手抄 command/inputs。相同输入与配置保留 work_id/request_id，主动重新计算才用
 --work-id 指定新身份。修改请求文件后必须重新核对并计算摘要。
 

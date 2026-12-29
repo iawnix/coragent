@@ -157,6 +157,8 @@ def installed_catalogs(package_root=None, *, plugin_dirs=None, install_root=None
                         group_ids[kind].add(identity)
                         if kind == 'executors':
                             _executor(root, entry)
+                            if plugin_id and entry.get('skill') and not entry['skill'].startswith(plugin_id + '/'):
+                                entry['skill'] = plugin_id + '/' + entry['skill']
                         elif kind == 'validators':
                             _validator(root, entry)
                         else:

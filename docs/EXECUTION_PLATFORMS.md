@@ -22,7 +22,7 @@ storage.file_mode = "staged"
 
 [execution.platforms.FEDCluster.schedulers.tri]
 executor = "tri"
-handler = ["/ABS/python3", "/ABS/tri.py"]
+adapter = "batch-schedulers.tri"
 
 [execution.platforms.Com30]
 transport = "ssh"

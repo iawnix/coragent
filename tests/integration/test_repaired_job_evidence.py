@@ -23,6 +23,9 @@ def research_workspace(tmp_path, monkeypatch):
 
 
 def run_attempt(root, request):
+    session = request['session_id']
+    current = execute('research_read', root, {'ref': request['node_id'], 'session_id': session})
+    execute('research_observe', root, {'session_id': session, 'read_basis': current['read_basis']})
     receipt = execute('job_start', root, request)
     terminal = {'succeeded', 'failed', 'timed_out', 'cancelled'}
     try:

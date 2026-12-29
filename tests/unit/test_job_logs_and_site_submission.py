@@ -304,7 +304,11 @@ def test_site_submission_extra_args_security_and_scheduler_guards():
     # The core accepts opaque adapter configuration; native adapters enforce
     # their own batch-site semantics at submission time.
     batch = batch_module()
-    with pytest.raises(ValueError, match='use PBS select'):
+    for args in (["-W", "stagein=file"], ["-Wgroup_list=chem,depend=after:123"]):
+        with pytest.raises(ValueError, match="reserved PBS -W attribute"):
+            batch.submit_arguments("pbs", {"cwd": "/fixture", "script": "/fixture/run.sh",
+                "job_id": "job_1", "request_id": "request_1", "extra_args": args})
+    with pytest.raises(ValueError, match='use select'):
         validate_job_config(_batch_config('pbs', {
             'resources': {'select': '1:ncpus=2', 'gpus': 1}}))
     for scheduler, fields in (
@@ -419,3 +423,18 @@ def test_ssh_config_args_bypasses_unmapped_system_ssh_config_in_user_namespace(t
     assert environment.ssh_config_args() == ["-F", str(user_cfg)]
     argv = transport.SSHTransport({"ssh_host": "iaw.hpc"}).argv()
     assert argv == ["ssh", "-o", "ConnectTimeout=15", "-o", "BatchMode=yes", "-F", str(user_cfg), "iaw.hpc"]
+
+
+@pytest.mark.parametrize("executor", ["slurm", "torque"])
+def test_gpu_limits_apply_to_all_submission_forms(executor):
+    raw = _batch_config(executor, {})
+    entry = raw["execution"]["platforms"]["hpc"]["schedulers"]["main"]
+    entry["limits"] = {"gpus": 1}
+    config = validate_job_config(raw)
+    for request in [{"resources": {"gpus": 4}}, {"gres": "gpu:4"}, {"gres": "gpu:a100:4"}]:
+        with pytest.raises(ValueError, match="submission_resource_limit"):
+            resolve_submission(config, "hpc/main", requested=request)
+    assert resolve_submission(config, "hpc/main", requested={"resources": {"gpus": 1}})["resources"]["gpus"] == 1
+    entry["submission"] = {"gres": "gpu:4"}
+    with pytest.raises(ValueError, match="submission_resource_limit_unverifiable"):
+        validate_job_config(raw)

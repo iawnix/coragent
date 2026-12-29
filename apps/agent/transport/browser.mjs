@@ -141,11 +141,6 @@ export function createBrowserGateway({ peer, identity, authToken, host = "127.0.
       }
       return null;
     }
-    if (event.method === "monitor/event") {
-      return event.params.workspace_id === identity.workspace_id
-        && object(event.params.event)
-        && event.params.event.session_id === identity.session_id ? event : null;
-    }
     if (event.method === "session/event") {
       return event.params.workspace_id === identity.workspace_id
         && event.params.session_id === identity.session_id ? event : null;

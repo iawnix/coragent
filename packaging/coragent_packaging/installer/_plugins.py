@@ -517,6 +517,17 @@ def set_enabled(install_root, plugin_id, enabled, *, config_file=None):
 
 def _collect_adapter_pins(node, versions_root: Path, referenced: set[tuple[str, str]], keep_all_ids: set[str]) -> None:
     if isinstance(node, dict):
+        # Older local configurations point directly into .versions. These
+        # handlers must survive upgrades even without a session or adapter_pin.
+        handler = node.get('handler')
+        if isinstance(handler, list):
+            for arg in handler:
+                if isinstance(arg, str) and Path(arg).is_absolute():
+                    path = Path(os.path.normpath(arg))
+                    if path.is_relative_to(versions_root):
+                        parts = path.relative_to(versions_root).parts
+                        if len(parts) >= 2:
+                            referenced.add((parts[0], parts[1]))
         pin = node.get('adapter_pin')
         if isinstance(pin, dict):
             root_val = pin.get('root')
@@ -625,6 +636,14 @@ def gc_plugins(install_root, *, dry_run: bool = False, config_file=None):
                     dig = row.get(field)
                     if isinstance(dig, str) and dig.startswith('sha256:'):
                         referenced.add((pid, dig[7:]))
+
+    # Explicit handlers can be in either the source config or the last
+    # generated execution config, including during a pending reconfiguration.
+    _collect_adapter_pins(layout.effective_execution(), versions_root, referenced, keep_all_ids)
+    if layout.job_config.exists():
+        import tomllib
+        with layout.job_config.open('rb') as stream:
+            _collect_adapter_pins(tomllib.load(stream), versions_root, referenced, keep_all_ids)
 
     # 4. Recorded job adapter pins across workspaces (operations/jobs/*.json).
     #    Fail closed on unreadable/corrupt records so GC never removes pinned

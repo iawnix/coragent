@@ -10,8 +10,6 @@ export function subscribeMonitor({ connect, workspaceId, sessionId, onChange, on
         if (stopped || event.params?.workspace_id !== workspaceId) return;
         if (event.method === 'monitor/change') {
           if (event.params.session_id == null || event.params.session_id === sessionId) onChange();
-        } else if (event.method === 'monitor/event') {
-          onChange();
         }
       });
       connection.on('close', () => {

@@ -60,7 +60,12 @@
     },
     {
       "command": "job_start",
-      "params": {}
+      "params": {
+        "command": [
+          "true"
+        ],
+        "request_id": "job-example"
+      }
     },
     {
       "command": "job_status",

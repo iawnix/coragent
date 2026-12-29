@@ -15,8 +15,7 @@ Supported actions are `probe`, `submit`, `status`, `cancel` and `recover`.
 
 For CoRAgent and TRI on the same login node, set the platform's `transport="local"`
 and `storage.work_root` to a persistent directory shared with compute nodes.
-Set the scheduler entry's `handler` to the submission host's Python and this
-script's installed absolute path.
+Use `adapter="batch-schedulers.tri"` to pin the local plugin.
 See [target configuration](targets.md) for an example
 configuration. Research calculations continue through `job_start`, `job_status`,
 `job_reconcile` and `job_collect`.

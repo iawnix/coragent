@@ -60,7 +60,7 @@ Monitor 方法、请求字段、分页和 DTO 以[Monitor 合同](../contracts/m
 Task DTO 使用 `research_context`，其可用性、投影完整性及摘要状态
 含义见[研究上下文](RESEARCH_CONTEXT.zh-CN.md)。
 
-`monitor/event` 是刷新提示。`session/event` 与 attach/read 共用
+推荐显式 `monitor/subscribe` 并按 `monitor/change` 刷新。首次成功订阅会清空该连接全部旧式隐式订阅，未切换的客户端仍可接收 `monitor/event`。`session/event` 与 attach/read 共用
 `cursor: {epoch, sequence}`，包含 `view_frame`；frame.sequence 与 cursor.sequence
 相等，增量 base 指向上一帧。各客户端使用同一协议，不再提供独立终端事件通道。
 重连重新取得快照并丢弃不属于当前 epoch 的事件。

@@ -13,7 +13,7 @@ import tempfile
 from research_agent.foundation.io import file_sha256
 from .config_contract import SITE_SUBMISSION_FIELDS, SUBMISSION_FIELDS, validate_submission
 from .models import JobReceipt, JobState, JobStatus, TERMINAL_JOB_STATES
-from .process_environment import validate_environment
+from .process_environment import SCHEDULER_ALLOCATION_VARIABLES, validate_environment
 from .staged import StagedJobPlatform, _now
 
 
@@ -137,10 +137,7 @@ class ExternalJobPlatform(StagedJobPlatform):
         execution_id = secrets.token_hex(16)
         directory = self._remote_dir(spec, execution_id)
         wrapper, scratch, timeout = self._wrapper(spec, directory,
-            inherit_environment=(
-                "CUDA_VISIBLE_DEVICES", "NVIDIA_VISIBLE_DEVICES", "ROCR_VISIBLE_DEVICES",
-                "SLURM_JOB_ID", "SLURM_NTASKS", "SLURM_NODELIST", "PBS_NODEFILE",
-            ))
+            inherit_environment=SCHEDULER_ALLOCATION_VARIABLES)
         # In shared mode prepare only private execution controls; the ordinary
         # Job API has already placed immutable inputs in this directory.
         storage = self.stage_inputs(spec, directory) if self.shared else {}

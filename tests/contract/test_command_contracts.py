@@ -47,7 +47,7 @@ def test_transport_context_is_not_a_public_command_parameter():
 
 
 def test_model_schemas_do_not_accept_application_identity_fields():
-    shared = json.loads((ROOT / 'contracts/commands/shared.json').read_text())['tools']
+    shared = json.loads((ROOT / 'apps/agent/tools/tool-schemas.json').read_text())['tools']
     for key, schema in shared.items():
         assert not {'session_id', 'workspace_id', 'principal', 'read_basis', 'producer_token'} & schema['properties'].keys(), key
     schema = shared['research_create']
@@ -66,7 +66,7 @@ def test_generated_catalogs_and_examples_agree():
 
 
 def test_model_tool_constraints_survive_generation():
-    schema = json.loads((ROOT / 'contracts/commands/shared.json').read_text())['tools']['job_start']
+    schema = json.loads((ROOT / 'apps/agent/tools/tool-schemas.json').read_text())['tools']['job_start']
     validator = Draft202012Validator(schema)
     valid = {'node_id': 'node_' + 'a' * 32, 'request_file': 'reviewed.json', 'request_sha256': 'a' * 64}
     assert not list(validator.iter_errors(valid))

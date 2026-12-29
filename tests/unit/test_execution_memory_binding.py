@@ -28,6 +28,9 @@ def test_job_binds_one_node_revision_and_retries_do_not_rebind(tmp_path):
     node = created['node']
     request = {'workspace_root':str(tmp_path), 'request_id':'job_bound', 'node_id':node['id'], 'session_id':'original',
         'command':[sys.executable,'-c',"print('evidence')"]}
+    from research_agent.research import basis, retrieval
+    current = retrieval.read(tmp_path, ref=node['id'], session_id='original')
+    basis.observe(tmp_path, {'session_id': 'original', 'read_basis': current['read_basis']})
     first = dispatch('start', request)
     update(tmp_path, {'node_id':node['id'], 'note':'Revise after new information',
         'plan':'Second plan', 'status':'closed', 'read_basis':created['read_basis']})
@@ -104,3 +107,23 @@ def test_equal_bytes_from_another_material_do_not_prove_input_origin(tmp_path):
     links = list(graph(tmp_path)['relations'].values())
     assert any(link['source']==node['id'] and link['kind']=='uses' and link['target']==first['artifact_id'] for link in links)
     assert all(link['target'] != second['artifact_id'] for link in links)
+
+
+@pytest.mark.usefixtures("execution_target_fixture")
+def test_session_job_rejects_missing_or_stale_plan_before_dispatch(tmp_path):
+    from research_agent.research import basis, retrieval
+    workspace(tmp_path)
+    created = create(tmp_path, {"goal": "Check revision", "plan": "First plan"})
+    node_id = created["node"]["id"]
+    request = {"workspace_root": str(tmp_path), "request_id": "stale", "node_id": node_id,
+               "session_id": "reader", "command": ["true"]}
+    with pytest.raises(ValueError, match="node_read_required"):
+        dispatch("start", request)
+    read = retrieval.read(tmp_path, ref=node_id, session_id="reader")
+    basis.observe(tmp_path, {"read_basis": read["read_basis"], "session_id": "reader"})
+    update(tmp_path, {"node_id": node_id, "note": "change", "plan": "Second plan",
+                      "read_basis": created["read_basis"]})
+    with pytest.raises(ValueError, match="node_revision_conflict"):
+        dispatch("start", request)
+    assert not list((tmp_path / "operations/jobs").glob("*.json"))
+    assert not list((tmp_path / "runs/jobs").glob("*"))

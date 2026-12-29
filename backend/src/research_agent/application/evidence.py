@@ -140,21 +140,18 @@ def _dispatch(root, request):
         offset = params.get("offset", 0); limit = params.get("limit", 16000)
         if not isinstance(offset, int) or offset < 0: raise ValueError("offset must be non-negative")
         if type(limit) is not int or not 1 <= limit <= 1_000_000: raise ValueError("limit must be 1..1000000")
-        from research_agent.artifacts.registry import read_manifest
+        from research_agent.artifacts.registry import read_verified_slice
         try:
-            manifest = read_manifest(root, artifact_id)
+            manifest, content, next_offset = read_verified_slice(root, artifact_id, offset=offset, limit=limit)
         except FileNotFoundError as error:
             raise ValueError("artifact_not_found: no registered artifact in this workspace") from error
-        view, actual_sha, total_size = store.read_slice(artifact_id, offset=offset, limit=limit)
-        if manifest.get("sha256") != actual_sha or manifest.get("size_bytes") != total_size:
-            raise ValueError("artifact_integrity_mismatch: payload does not match manifest")
         return {
             "artifact_id": artifact_id,
             "location": manifest.get("location", str(root / "artifacts" / artifact_id / "payload")),
-            "sha256": actual_sha,
-            "size_bytes": total_size,
+            "sha256": manifest["sha256"],
+            "size_bytes": manifest["size_bytes"],
             "media_type": manifest.get("media_type", "application/octet-stream"),
-            "content": view.decode("utf-8", errors="replace"),
-            "next_offset": offset + len(view) if offset + len(view) < total_size else None,
+            "content": content,
+            "next_offset": next_offset,
         }
     raise ValueError("unsupported artifact operation: " + operation)

@@ -27,7 +27,7 @@ schedulers.main.executor = "tri"
 transport = "local"
 schedulers.main.cluster_name = "compute"
 storage.work_root = "/absolute/shared/coragent-jobs"
-schedulers.main.handler = ["/usr/bin/python3", "/absolute/batch-schedulers-plugin/scripts/tri.py"]
+schedulers.main.adapter = "batch-schedulers.tri"
 
 [execution.platforms.compute.schedulers.main.handler_environment]
 TRI_SOCKET = "/absolute/runtime/tri/server.sock"
@@ -38,9 +38,10 @@ memory_mb = 4096
 ```
 
 Replace example paths with this installation's paths and create `work_root`.
-Replace `/absolute/batch-schedulers-plugin` with the installed plugin's `path`
-from `install.sh plugin list --json`. For SSH, use the
-verified handler path on the submission host, which may have its own installation.
+The local `adapter` pins the installed plugin revision for recovery. SSH also
+requires an explicit `handler` pointing to the verified remote program.
+With `limits.gpus` set, use `submission.resources.gpus`. The entry rejects
+opaque `gres` strings because it cannot verify their GPU count.
 Add scientific software bindings under `execution.platforms.compute.bindings` as
 for other execution targets. `transport = "local"` means commands run on the
 CoRAgent host; the queue chooses the compute node. Multiple local command targets
@@ -79,7 +80,7 @@ schedulers.main.executor = "tri"
 transport = "local"
 storage.file_mode = "shared"
 storage.work_root = "/home/USER/DATA/coragent/workspaces"
-schedulers.main.handler = ["/usr/bin/python3", "/absolute/batch-schedulers-plugin/scripts/tri.py"]
+schedulers.main.adapter = "batch-schedulers.tri"
 ```
 
 Merge this target into `config.toml`; retain the required connection environment

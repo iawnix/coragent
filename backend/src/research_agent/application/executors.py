@@ -41,7 +41,16 @@ def list_recipes(*, executor=None, version=None, backend=None, skill=None, detai
         target = preparation_target(settings, target)
 
     recipes = []
-    for catalog in installed_catalogs():
+    catalogs = installed_catalogs()
+    # Short CLI filters remain valid only when they identify a single Skill.
+    if skill and '/' not in skill:
+        matches = {entry['skill'] for catalog in catalogs for entry in catalog['executors']
+                   if entry.get('skill', '').rsplit('/', 1)[-1] == skill}
+        if len(matches) > 1:
+            raise ValueError('ambiguous Skill: use ' + ' or '.join(sorted(matches)))
+        if matches:
+            skill = matches.pop()
+    for catalog in catalogs:
         for entry in catalog['executors']:
             if any(value is not None and entry.get(key) != value for key, value in
                    [('id', executor), ('version', version), ('backend', backend), ('skill', skill)]):
@@ -321,7 +330,7 @@ def main():
     parser.add_argument("-h", "--help", action="store_true", help="Show preparer help, or the selected executor's runner help")
     parser.add_argument("--list", action="store_true", help="List predefined recipes; this is not a software availability check")
     parser.add_argument("--details", action="store_true", help="Include full descriptors with --list")
-    parser.add_argument("--skill", help="Filter --list by associated Skill")
+    parser.add_argument("--skill", help="Filter --list by Skill name (plugin/skill for plugin Skills)")
     parser.add_argument("--config")
     parser.add_argument("--platform", help="Named execution platform")
     parser.add_argument("--scheduler-entry", help="Scheduler entry within the selected platform")
@@ -359,9 +368,13 @@ def main():
             parser.print_help()
         return
     if args.list:
-        resolved_config = resolve_job_config_path(args.config, required=bool(args.config)) if args.config is not None else None
-        print(json.dumps(list_recipes(executor=args.executor, version=args.version, backend=args.backend,
-            skill=args.skill, details=args.details, config=resolved_config, target=selection), indent=2))
+        try:
+            resolved_config = resolve_job_config_path(args.config, required=bool(args.config)) if args.config is not None else None
+            recipes = list_recipes(executor=args.executor, version=args.version, backend=args.backend,
+                skill=args.skill, details=args.details, config=resolved_config, target=selection)
+        except ValueError as exc:
+            parser.error(str(exc))
+        print(json.dumps(recipes, indent=2))
         return
     if args.details or args.skill:
         parser.error("--details and --skill require --list")

@@ -39,6 +39,12 @@ def configured(tmp_path, *, external=None):
     return path
 
 
+@pytest.mark.parametrize("binding", ["local", {"environment": "local"}, {"environment": [], "backend": "b", "runtime": "native"}])
+def test_malformed_prepared_binding_fails_before_configuration_lookup(binding):
+    with pytest.raises(ValueError, match="execution_binding_invalid"):
+        check_configuration({"metadata": {"execution_binding": binding}})
+
+
 def geometry(tmp_path):
     path = tmp_path / 'water.xyz'
     path.write_text('3\nwater\nO 0.0 0.0 0.0\nH 0.0 0.0 1.0\nH 0.0 1.0 0.0\n')

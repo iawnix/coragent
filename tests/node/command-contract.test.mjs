@@ -35,6 +35,24 @@ test("canonical command adapters reject obsolete fields instead of dropping them
   assert.deepEqual(validateCommandInvocation("job_collect", { job_id: "job_1" }), { command: "job_collect", params: { job_id: "job_1" } });
 });
 
+test("job_start rejects mixed request forms before transport", async () => {
+  const { validateCommandInvocation } = await import("../../apps/agent/tools/commands.mjs");
+  const tool = createPublicToolContracts(Type).job_start;
+  const direct = { node_id: "node_1", command: ["true"] };
+  const prepared = { node_id: "node_1", prepared_ref: "prepared_1" };
+  for (const args of [direct, prepared]) {
+    assert.equal(Value.Check(tool.parameters, args), true);
+    validateCommandInvocation("job_start", args);
+  }
+  for (const args of [{ ...direct, ...prepared }, { ...prepared, submission: {} },
+    { node_id: "node_1", request_file: "job.json", request_sha256: "bad" },
+    { ...direct, metadata: { resources: { cpus: 2 } } }, { ...direct, validator_version: "1" }]) {
+    assert.equal(Value.Check(tool.parameters, args), false);
+    assert.throws(() => validateCommandInvocation("job_start", args), /schema_field_invalid/);
+    assert.throws(() => validateToolArguments(tool, { type: "toolCall", id: "invalid", name: tool.name, arguments: args }));
+  }
+});
+
 test('task action contracts require their own payloads and reject ignored fields',()=>{
   const tools=createPublicToolContracts(Type);
   const check=(key,args)=>{

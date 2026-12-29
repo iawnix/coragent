@@ -540,8 +540,11 @@ through the normal error envelope.
 
 ## Notifications and reconnect
 
-A successful Monitor request subscribes that Host connection to existing
-workspace Job `monitor/event` notifications. Session changes use the existing
+For legacy clients, a successful Monitor query implicitly enables workspace
+Job `monitor/event` notifications. The first successful `monitor/subscribe`
+clears **all** implicit subscriptions on that connection. From then on only
+explicitly subscribed workspaces emit `monitor/change`, even after unsubscribing
+from every workspace. TUI and browser clients use explicit subscriptions. Session changes use the existing
 `session/attach` and `session/event` cursor/epoch mechanism. Notifications tell
 clients to refresh; they are not a second durable task-event log. After a Host
 epoch change or reconnect, read a new overview and preserve focus by stable

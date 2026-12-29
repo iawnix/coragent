@@ -26,7 +26,7 @@ schedulers.main.executor = "tri"
 transport = "local"
 schedulers.main.cluster_name = "compute"
 storage.work_root = "/absolute/shared/coragent-jobs"
-schedulers.main.handler = ["/usr/bin/python3", "/absolute/batch-schedulers-plugin/scripts/tri.py"]
+schedulers.main.adapter = "batch-schedulers.tri"
 
 [execution.platforms.compute.schedulers.main.handler_environment]
 TRI_SOCKET = "/absolute/runtime/tri/server.sock"
@@ -37,7 +37,7 @@ memory_mb = 4096
 ```
 
 将示例路径替换为本次安装的实际路径，并创建 `work_root`。
-`/absolute/batch-schedulers-plugin` 使用 `install.sh plugin list --json` 返回的已安装插件 `path`。
+本机入口使用 `adapter` 固定插件版本。配置 `limits.gpus` 后用 `submission.resources.gpus` 申请 GPU，无法核算数量的 `gres` 会被拒绝。
 使用 SSH 时必须选择提交主机上核验过的 handler 路径，该主机可以使用独立安装。
 科学软件配置与
 其它目标一样放在 `execution.platforms.compute.bindings` 中。`transport="local"`
@@ -69,7 +69,7 @@ schedulers.main.executor = "tri"
 transport = "local"
 storage.file_mode = "shared"
 storage.work_root = "/home/USER/DATA/coragent/workspaces"
-schedulers.main.handler = ["/usr/bin/python3", "/absolute/batch-schedulers-plugin/scripts/tri.py"]
+schedulers.main.adapter = "batch-schedulers.tri"
 ```
 
 将目标合并到 `config.toml`，补齐实际连接环境和计算软件绑定。PBS、Torque、Slurm
