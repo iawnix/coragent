@@ -367,6 +367,24 @@ and cannot launch work. Ordinary pruning retains these identity fences. CoRAgent
 uses this capability to resolve missing receipts without replaying a submission;
 older adapters without it remain `unknown` when no receipt is found.
 
+The daemon serves up to 16 concurrent requests with a Unix socket backlog of
+128 and a five-second deadline to read each request. Read-only calls use separate
+SQLite WAL snapshots. All entries in one `status_many` share a ledger snapshot.
+Usage files are sampled independently. The scheduler checks systemd units in
+batches of up to 128 and retains reservations for uncertain jobs.
+
+After startup, a background worker samples runtime health and configured GPU
+devices every ten seconds and refreshes after configuration changes. A `probe`
+reads the sample and queue overview without running systemctl or triggering
+dispatch. A failed or outdated sample, or 30 seconds without a completed
+scheduler cycle, makes the probe fail. Job status remains readable from the
+ledger during observation delays.
+
+One writer serializes submission, recovery fences and cancellation. The daemon
+acknowledges durable intent even while the scheduler is observing other jobs.
+Dispatch and termination can still wait for that cycle. Check
+`execution_finished` before assuming a cancelled job has exited.
+
 The client retries a full Unix socket accept queue only before connecting, within
 the request timeout. Connection failure before sending a submit is `not_submitted`;
 send/receive failures remain `unknown` and are never automatically replayed.
