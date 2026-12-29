@@ -440,7 +440,7 @@ def test_gpu_limits_apply_to_all_submission_forms(executor):
         validate_job_config(raw)
 
 
-@pytest.mark.parametrize("scope", ["platform", "scheduler", "binding"])
+@pytest.mark.parametrize("scope", ["platform", "scheduler", "binding", "platform_binding"])
 @pytest.mark.parametrize("limit, submission", [
     ("gpus", {"gres": "gpu:4"}),
     *[(key, {"resources": {"select": "1:ncpus=2"}}) for key in ("cpus", "memory_mb", "gpus")],
@@ -449,8 +449,9 @@ def test_editor_and_runtime_reject_unverifiable_limited_defaults(scope, limit, s
     raw = _batch_config("slurm" if "gres" in submission else "pbs", {})
     platform = raw["execution"]["platforms"]["hpc"]
     entry = platform["schedulers"]["main"]
-    if scope == "binding":
-        entry["bindings"] = {"test": {"command": "true", "submission": submission}}
+    if scope in ("binding", "platform_binding"):
+        owner = platform if scope == "platform_binding" else entry
+        owner["bindings"] = {"test": {"command": "true", "submission": submission}}
     else:
         (platform if scope == "platform" else entry)["submission"] = submission
     validator = Draft202012Validator(job_config_schema())
@@ -461,3 +462,41 @@ def test_editor_and_runtime_reject_unverifiable_limited_defaults(scope, limit, s
     assert not validator.is_valid(raw)
     with pytest.raises(ValueError, match="submission_resource_limit_unverifiable"):
         validate_job_config(raw)
+
+
+@pytest.mark.parametrize("submission", [{"gres": "gpu:4"}, {"resources": {"select": "1:ngpus=4"}}])
+def test_platform_binding_limits_require_the_matching_override_on_each_capped_entry(submission):
+    raw = _batch_config("slurm" if "gres" in submission else "pbs", {})
+    platform = raw["execution"]["platforms"]["hpc"]
+    platform["bindings"] = {"site.tool": {"command": "true", "submission": submission}}
+    entries = platform["schedulers"]
+    entries["limited"] = {**entries["main"], "limits": {"gpus": 1}, "bindings": {}}
+    overrides = entries["limited"]["bindings"]
+    generic = Draft202012Validator(job_config_schema())
+    named = Draft202012Validator(job_config_schema(binding_names=platform["bindings"]))
+    assert not generic.is_valid(raw)
+    assert not named.is_valid(raw)
+    overrides["other"] = {"command": "true"}
+    with pytest.raises(ValueError, match="submission_resource_limit_unverifiable"):
+        validate_job_config(raw)
+    assert not named.is_valid(raw)
+    overrides["site.tool"] = {"command": "true", "submission": {"resources": {"gpus": 1}}}
+    validate_job_config(raw)
+    generic.validate(raw)
+    named.validate(raw)
+    entries["main"]["limits"] = {"gpus": 1}
+    assert not generic.is_valid(raw)
+    assert not named.is_valid(raw)
+    with pytest.raises(ValueError, match="submission_resource_limit_unverifiable"):
+        validate_job_config(raw)
+
+
+def test_editor_schema_for_config_only_uses_platform_binding_names(tmp_path):
+    source = tmp_path / "job.toml"
+    source.write_text('[execution.platforms.hpc.bindings."site.tool"]\ncommand = "/private/runner"\n')
+    script = Path(__file__).resolve().parents[2] / "tools/update_job_schema.py"
+    output = subprocess.check_output([sys.executable, str(script), "--for-config", str(source)], text=True)
+    assert "/private/runner" not in output
+    schema = json.loads(output)
+    assert schema == job_config_schema(binding_names=["site.tool"])
+    Draft202012Validator.check_schema(schema)

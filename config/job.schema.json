@@ -1368,6 +1368,67 @@
               {
                 "if": {
                   "required": [
+                    "bindings"
+                  ],
+                  "properties": {
+                    "enabled": {
+                      "const": true
+                    },
+                    "bindings": {
+                      "not": {
+                        "additionalProperties": {
+                          "properties": {
+                            "submission": {
+                              "not": {
+                                "required": [
+                                  "gres"
+                                ]
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "schedulers": {
+                      "additionalProperties": {
+                        "if": {
+                          "required": [
+                            "limits"
+                          ],
+                          "properties": {
+                            "limits": {
+                              "anyOf": [
+                                {
+                                  "required": [
+                                    "gpus"
+                                  ]
+                                }
+                              ]
+                            }
+                          }
+                        },
+                        "then": {
+                          "required": [
+                            "bindings"
+                          ],
+                          "properties": {
+                            "bindings": {
+                              "minProperties": 1
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "required": [
                     "submission"
                   ],
                   "properties": {
@@ -1412,6 +1473,84 @@
                                   ]
                                 }
                               ]
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "required": [
+                    "bindings"
+                  ],
+                  "properties": {
+                    "enabled": {
+                      "const": true
+                    },
+                    "bindings": {
+                      "not": {
+                        "additionalProperties": {
+                          "properties": {
+                            "submission": {
+                              "not": {
+                                "required": [
+                                  "resources"
+                                ],
+                                "properties": {
+                                  "resources": {
+                                    "required": [
+                                      "select"
+                                    ]
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "schedulers": {
+                      "additionalProperties": {
+                        "if": {
+                          "required": [
+                            "limits"
+                          ],
+                          "properties": {
+                            "limits": {
+                              "anyOf": [
+                                {
+                                  "required": [
+                                    "cpus"
+                                  ]
+                                },
+                                {
+                                  "required": [
+                                    "memory_mb"
+                                  ]
+                                },
+                                {
+                                  "required": [
+                                    "gpus"
+                                  ]
+                                }
+                              ]
+                            }
+                          }
+                        },
+                        "then": {
+                          "required": [
+                            "bindings"
+                          ],
+                          "properties": {
+                            "bindings": {
+                              "minProperties": 1
                             }
                           }
                         }

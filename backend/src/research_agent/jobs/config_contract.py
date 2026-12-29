@@ -672,8 +672,10 @@ def execution_timeout(timeout, resources):
     return min(timeout, walltime) if timeout is not None else walltime
 
 
-def job_config_schema():
-    """Generate the public editor schema from the runtime's field vocabulary."""
+def job_config_schema(*, binding_names=()):
+    """Generate the editor schema, optionally checking named binding overrides."""
+    binding_names = sorted(set(binding_names))
+
     def record(properties, required=()):
         return {'type': 'object', 'properties': properties, 'required': list(required), 'additionalProperties': False}
     def text(pattern=None):
@@ -765,6 +767,23 @@ def job_config_schema():
             'if': {'required': ['submission'], 'properties': {'submission': forbidden}},
             'then': {'properties': {'schedulers': {'additionalProperties': {'not': capped}}}},
         })
+
+        # A capped scheduler must replace each incompatible platform binding.
+        # Standard JSON Schema cannot compare arbitrary keys across objects.
+        # Without concrete names we can still rule out absent or empty overrides.
+        incompatible = {'not': {'additionalProperties': allowed}}
+        overrides = [(incompatible, {'minProperties': 1})]
+        for name in binding_names:
+            conflict = {'required': [name], 'properties': {name: {'not': allowed}}}
+            overrides.append((conflict, {'required': [name]}))
+        for conflict, replacement in overrides:
+            scheduler_rule = {'if': capped, 'then': {
+                'required': ['bindings'], 'properties': {'bindings': replacement}}}
+            platform['allOf'].append({
+                'if': {'required': ['bindings'], 'properties': {
+                    'enabled': {'const': True}, 'bindings': conflict}},
+                'then': {'properties': {'schedulers': {'additionalProperties': scheduler_rule}}},
+            })
 
     execution = record({'schema_version': {'const': 2}, 'default_platform': text('^' + NAME_PATTERN + '$'),
                         'platforms': {'type': 'object', 'minProperties': 1,
