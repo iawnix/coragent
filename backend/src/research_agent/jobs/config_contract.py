@@ -24,9 +24,6 @@ _RESERVED_LONG_EXTRA_FLAGS = frozenset({
 _RESERVED_SHORT_EXTRA_FLAGS = frozenset({
     "-J", "-D", "-o", "-e", "-N", "-v", "-V", "-r", "-m", "-S", "-d", "-i",
 })
-_RESERVED_PBS_W_ATTRS = frozenset({
-    "stagein", "stageout", "depend", "umask", "sandbox", "prolog", "epilog",
-})
 _SCOPED_JOB_CONFIG = threading.local()
 TIMEOUT_LIMITS = {"connect_timeout_seconds": 300, "command_timeout_seconds": 3600,
                   "transfer_timeout_seconds": 86400}
@@ -568,6 +565,7 @@ def resolve_binding(config, environment, backend, *, runtime, requested=None):
             **{key: target[key] for key in ("ssh_host", "work_root") if key in target}}
 
 
+_ALLOCATION_LIMITS = ("cpus", "memory_mb", "gpus")
 SITE_SUBMISSION_FIELDS = ("account", "qos", "constraint", "gres", "extra_args")
 SUBMISSION_FIELDS = {"queue", "resources", "queue_wait_seconds", *SITE_SUBMISSION_FIELDS}
 
@@ -575,7 +573,7 @@ SUBMISSION_FIELDS = {"queue", "resources", "queue_wait_seconds", *SITE_SUBMISSIO
 def _validate_extra_args(value):
     if not isinstance(value, list) or len(value) > 32:
         raise ValueError("submission.extra_args must be an array of at most 32 arguments")
-    for idx, item in enumerate(value):
+    for item in value:
         if not isinstance(item, str) or not item or len(item) > 256 or any(ch in item for ch in "\n\r\0"):
             raise ValueError("submission.extra_args contains an invalid argument")
         head = item.split("=", 1)[0]
@@ -586,14 +584,6 @@ def _validate_extra_args(value):
             raise ValueError(f"submission.extra_args cannot override reserved scheduler flag: {head}")
         if any(item == flag or item.startswith(flag) for flag in _RESERVED_SHORT_EXTRA_FLAGS):
             raise ValueError(f"submission.extra_args cannot override reserved scheduler flag: {item[:2]}")
-        if item == "-W" or item.startswith("-W"):
-            spec = item[2:] if len(item) > 2 else (value[idx + 1] if idx + 1 < len(value) else "")
-            if not isinstance(spec, str):
-                continue
-            for part in spec.split(","):
-                attr = part.split("=", 1)[0].strip().lower()
-                if attr in _RESERVED_PBS_W_ATTRS:
-                    raise ValueError(f"submission.extra_args cannot override reserved PBS -W attribute: {attr}")
 
 
 def resolve_submission(config, environment, backend=None, *, requested=None):
@@ -611,7 +601,11 @@ def resolve_submission(config, environment, backend=None, *, requested=None):
     result = validate_submission(result,
                                allowed_queues=(target.get('allowed_queues', []), binding.get('allowed_queues', [])),
                                executor=target['executor'])
-    if 'select' in result['resources'] and {'cpus', 'memory_mb', 'gpus'} & target.get('limits', {}).keys():
+    # Native resource strings have no portable GPU count. A capped entry
+    # requires a verifiable allocation even when the value came from defaults.
+    if 'gres' in result and 'gpus' in target.get('limits', {}):
+        raise ValueError('submission_resource_limit_unverifiable: use resources.gpus instead of gres with a GPU limit')
+    if 'select' in result['resources'] and not target.get('limits', {}).keys().isdisjoint(_ALLOCATION_LIMITS):
         raise ValueError('submission_resource_limit_unverifiable: use explicit resources with entry allocation limits')
     for key, limit in target.get('limits', {}).items():
         amount = result['resources'].get(key)
@@ -651,7 +645,7 @@ def validate_submission(result, *, allowed_queues=(), executor=None):
         raise ValueError("submission.resources.select is invalid")
     if 'select' in resources:
         if {'cpus', 'memory_mb', 'gpus'} & resources.keys():
-            raise ValueError('use PBS select or cpus/memory_mb/gpus, not both')
+            raise ValueError('use select or cpus/memory_mb/gpus, not both')
     for field in ("cpus", "memory_mb", "gpus"):
         if field in resources and (type(resources[field]) is not int or resources[field] < 1):
             raise ValueError("submission.resources." + field + " must be positive")
@@ -678,8 +672,10 @@ def execution_timeout(timeout, resources):
     return min(timeout, walltime) if timeout is not None else walltime
 
 
-def job_config_schema():
-    """Generate the public editor schema from the runtime's field vocabulary."""
+def job_config_schema(*, binding_names=()):
+    """Generate the editor schema, optionally checking named binding overrides."""
+    binding_names = sorted(set(binding_names))
+
     def record(properties, required=()):
         return {'type': 'object', 'properties': properties, 'required': list(required), 'additionalProperties': False}
     def text(pattern=None):
@@ -755,6 +751,40 @@ def job_config_schema():
         {'if': {'properties': {'enabled': {'const': False}}, 'required': ['enabled']},
          'else': {'required': ['schedulers', 'default_scheduler'],
                   'properties': {'schedulers': {'minProperties': 1}}}}]
+    # Scheduler limits apply to its own defaults, local backend overrides,
+    # and defaults inherited by every scheduler on the platform.
+    entry['allOf'] = []
+    for fields, forbidden in (
+        (('gpus',), {'required': ['gres']}),
+        (_ALLOCATION_LIMITS, {'required': ['resources'], 'properties': {'resources': {'required': ['select']}}}),
+    ):
+        capped = {'required': ['limits'], 'properties': {
+            'limits': {'anyOf': [{'required': [key]} for key in fields]}}}
+        allowed = {'properties': {'submission': {'not': forbidden}}}
+        entry['allOf'].append({'if': capped, 'then': {'properties': {
+            **allowed['properties'], 'bindings': {'additionalProperties': allowed}}}})
+        platform['allOf'].append({
+            'if': {'required': ['submission'], 'properties': {'submission': forbidden}},
+            'then': {'properties': {'schedulers': {'additionalProperties': {'not': capped}}}},
+        })
+
+        # A capped scheduler must replace each incompatible platform binding.
+        # Standard JSON Schema cannot compare arbitrary keys across objects.
+        # Without concrete names we can still rule out absent or empty overrides.
+        incompatible = {'not': {'additionalProperties': allowed}}
+        overrides = [(incompatible, {'minProperties': 1})]
+        for name in binding_names:
+            conflict = {'required': [name], 'properties': {name: {'not': allowed}}}
+            overrides.append((conflict, {'required': [name]}))
+        for conflict, replacement in overrides:
+            scheduler_rule = {'if': capped, 'then': {
+                'required': ['bindings'], 'properties': {'bindings': replacement}}}
+            platform['allOf'].append({
+                'if': {'required': ['bindings'], 'properties': {
+                    'enabled': {'const': True}, 'bindings': conflict}},
+                'then': {'properties': {'schedulers': {'additionalProperties': scheduler_rule}}},
+            })
+
     execution = record({'schema_version': {'const': 2}, 'default_platform': text('^' + NAME_PATTERN + '$'),
                         'platforms': {'type': 'object', 'minProperties': 1,
                                       'propertyNames': {'pattern': '^' + NAME_PATTERN + '$'},

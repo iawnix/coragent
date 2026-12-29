@@ -175,11 +175,7 @@
             "type": "string"
           },
           "command": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Direct submission only: executable and arguments as an argv array, not a shell command string. Declare staged inputs and outputs. Omit with request_file or prepared_ref; submit their pinned command unchanged. Direct commands do not select a scientific Python/backend automatically. For a scientific Python script, prepare with executors --script <file.py> --backend <binding> and submit the returned request file/digest."
+            "$ref": "shared.json#/tools/job_start/properties/command"
           },
           "cwd": {
             "type": [
@@ -210,9 +206,43 @@
             ]
           },
           "metadata": {
-            "type": [
-              "object",
-              "null"
+            "description": "Direct annotations or a resolved executor payload verified against the current execution binding.",
+            "anyOf": [
+              {
+                "$ref": "shared.json#/tools/job_start/properties/metadata"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "execution_binding"
+                ],
+                "properties": {
+                  "execution_binding": {
+                    "type": "object",
+                    "required": [
+                      "environment",
+                      "backend",
+                      "runtime"
+                    ],
+                    "properties": {
+                      "environment": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "backend": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "runtime": {
+                        "enum": [
+                          "python",
+                          "native"
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
             ]
           },
           "workspace_id": {
@@ -231,31 +261,29 @@
             ]
           },
           "validator_id": {
-            "type": "string"
+            "$ref": "shared.json#/tools/job_start/properties/validator_id"
           },
           "input_artifact_ids": {
             "type": "array",
             "items": {
               "type": "string"
-            }
+            },
+            "minItems": 1
           },
           "repeat": {
             "$ref": "shared.json#/tools/job_start/properties/repeat"
           },
           "prepared_ref": {
-            "type": "string"
+            "$ref": "shared.json#/tools/job_start/properties/prepared_ref"
           },
           "validator_version": {
-            "type": "string"
+            "$ref": "shared.json#/tools/job_start/properties/validator_version"
           },
           "request_file": {
-            "type": "string"
+            "$ref": "shared.json#/tools/job_start/properties/request_file"
           },
           "request_sha256": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "$ref": "shared.json#/tools/job_start/properties/request_sha256"
           },
           "node_id": {
             "type": "string"
@@ -275,10 +303,20 @@
           }
         },
         "required": [],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "$ref": "shared.json#/definitions/job_start_modes"
+          }
+        ]
       },
       "examples": [
-        {}
+        {
+          "command": [
+            "true"
+          ],
+          "request_id": "job-example"
+        }
       ],
       "result": {
         "$ref": "results.json#/commands/job_start"

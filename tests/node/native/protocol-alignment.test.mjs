@@ -59,7 +59,7 @@ test('H6: browser gateway filters SSE notifications to its own workspace and ses
     check();
   });
 
-  const got = waitForCount(5);
+  const got = waitForCount(4);
   // Emit cross-session & cross-workspace events (must be dropped), unscoped monitor/change (must be redacted), + matching events (must arrive).
   await new Promise((r) => setTimeout(r, 30));
   peer.emit('notification', { method: 'monitor/event', params: { workspace_id: 'ws_a', event: { session_id: 'sess_other', id: 'e1' } } });
@@ -74,7 +74,7 @@ test('H6: browser gateway filters SSE notifications to its own workspace and ses
   await got;
   req.destroy();
 
-  assert.equal(received.length, 5);
+  assert.equal(received.length, 4);
   assert.equal(received[0].method, 'session/snapshot');
   assert.equal(received[1].method, 'monitor/change');
   assert.equal(received[1].params.kind, 'workspace');
@@ -84,10 +84,8 @@ test('H6: browser gateway filters SSE notifications to its own workspace and ses
   assert.equal(received[2].method, 'monitor/change');
   assert.equal(received[2].params.session_id, 'sess_1');
   assert.equal(received[2].params.job_id, 'job_own');
-  assert.equal(received[3].method, 'monitor/event');
-  assert.equal(received[3].params.event.id, 'e_match');
-  assert.equal(received[4].method, 'session/event');
-  assert.equal(received[4].params.session_id, 'sess_1');
+  assert.equal(received[3].method, 'session/event');
+  assert.equal(received[3].params.session_id, 'sess_1');
 });
 
 test('H5: Host Link accepts http://[::1]:port as loopback without rejecting scheme', async (t) => {

@@ -17,6 +17,18 @@ def read_manifest(root, artifact_id):
     return value
 
 
+def read_verified_slice(root, artifact_id, *, offset, limit):
+    """Read one bounded page and verify the complete payload against its manifest."""
+    from .store import PayloadStore
+    manifest = read_manifest(root, artifact_id)
+    view, digest, size = PayloadStore(Path(root) / "artifacts").read_slice(
+        artifact_id, offset=offset, limit=limit)
+    if manifest.get("sha256") != digest or manifest.get("size_bytes") != size:
+        raise ValueError("artifact_integrity_mismatch: payload does not match manifest")
+    end = offset + len(view)
+    return manifest, view.decode("utf-8", errors="replace"), end if end < size else None
+
+
 def register_manifest(root, value):
     artifact_id = value["artifact_id"]
     material = {"schema_version": "material/1", **value}

@@ -41,6 +41,21 @@ def test_compact_index_preserves_all_recipe_identities_and_gaussian(monkeypatch,
     filtered = json.loads(cli(executors, monkeypatch, capsys, '--list', '--skill', 'gaussian',
                               '--executor', 'chemical.gaussian-input', '--version', '1'))
     assert [r['id'] for r in filtered['recipes']] == ['chemical.gaussian-input']
+    assert filtered['recipes'][0]['skill'] == 'chemical/gaussian'
+    assert executors.list_recipes(skill='chemical/gaussian') == executors.list_recipes(skill='gaussian')
+
+
+def test_short_skill_filter_rejects_ambiguous_names(monkeypatch, capsys):
+    catalogs = [{"executors": [{"skill": name + "/demo", "id": name + ".example"}]}
+                for name in ("first", "second")]
+    monkeypatch.setattr(executors, "installed_catalogs", lambda: catalogs)
+    with pytest.raises(ValueError, match="ambiguous Skill"):
+        executors.list_recipes(skill="demo")
+    with pytest.raises(SystemExit) as caught:
+        cli(executors, monkeypatch, capsys, "--list", "--skill", "demo")
+    assert caught.value.code == 2
+    assert "use first/demo or second/demo" in capsys.readouterr().err
+    assert executors.list_recipes(skill="second/demo")["recipes"][0]["id"] == "second.example"
 
 
 def test_recipe_index_honors_binding_selection_without_probing(tmp_path, monkeypatch, capsys):

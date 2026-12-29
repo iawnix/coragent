@@ -697,3 +697,152 @@ def test_dev_audit_p0_p1_contract_and_loader_alignment(tmp_path, monkeypatch):
     (pkg / "skills/core/demo/INJECTED.md").write_text("rogue", encoding="utf-8")
     with pytest.raises(ResourceValidationError, match="unlisted package resource"):
         validate_resources(pkg)
+
+
+def test_gc_retains_legacy_handler_routes_and_config(tmp_path):
+    root, workspaces = tmp_path / "install", tmp_path / "workspaces"
+    config = root / "config/config.toml"
+    config.parent.mkdir(parents=True)
+    config.write_text(f'schema_version = 1\n[paths]\nworkspace_root = "{workspaces}"\n')
+    old, configured, unused, current = [
+        _plugins.install_plugin(root, str(_make_simple_plugin(tmp_path / marker, "batch", marker)))
+        for marker in ("old", "configured", "unused", "current")
+    ]
+    job = workspaces / "ws/operations/jobs/job_1.json"
+    job.parent.mkdir(parents=True)
+    alias = tmp_path / "alias"
+    alias.symlink_to(root, target_is_directory=True)
+    handler = alias / Path(old["path"]).relative_to(root) / "scripts/tri.py"
+    job.write_text(json.dumps({"route": {"handler": ["python3", str(handler)]}}))
+    with config.open("a") as stream:
+        stream.write(f'\n[execution]\nschema_version = 2\n[execution.platforms.site.schedulers.main]\nhandler = ["python3", "{configured["path"]}/scripts/tri.py"]\n')
+    result = _plugins.gc_plugins(root, dry_run=True)
+    assert result["removed"] == ["batch/" + unused["digest"][7:]]
+    assert sorted(result["kept"]) == sorted("batch/" + row["digest"][7:] for row in (old, configured, current))
+
+
+@pytest.mark.parametrize("source", ["platform", "generated", "job"])
+def test_gc_skips_ssh_handler_paths_but_retains_explicit_pins(tmp_path, source, monkeypatch):
+    root, workspaces = tmp_path / "install", tmp_path / "workspaces"
+    config = root / "config/config.toml"
+    config.parent.mkdir(parents=True)
+    config.write_text(f'schema_version = 1\n[paths]\nworkspace_root = "{workspaces}"\n')
+    layout = app_paths(root)
+    versions = layout.plugins / ".versions/batch"
+    pinned, remote, local = [versions / (letter * 64) for letter in "abc"]
+    for path in (pinned, remote, local):
+        path.mkdir(parents=True)
+    # A remote argv may coincide with a real local revision or an
+    # inaccessible local path. Neither is evidence of a local handler.
+    remote_only = tmp_path / "remote-only"
+    resolve = Path.resolve
+
+    def reject_remote_path(path, *args, **kwargs):
+        if path == remote_only:
+            pytest.fail("SSH path was resolved on the local machine")
+        return resolve(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "resolve", reject_remote_path)
+    argv = [str(remote_only), str(remote / "handler")]
+    if source != "job":
+        path = config if source == "platform" else layout.job_config
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a") as stream:
+            stream.write(f'[execution]\nschema_version = 2\n[execution.platforms.cluster]\n'
+                         f'transport = "ssh"\nssh_host = "example"\n'
+                         f'schedulers.main.handler = {json.dumps(argv)}\n')
+    job = workspaces / "ws/operations/jobs/job_1.json"
+    job.parent.mkdir(parents=True)
+    job.write_text(json.dumps({"route": {"transport": "ssh", "adapter": "batch.queue",
+        "handler": argv if source == "job" else ["remote"],
+        "adapter_pin": {"digest": "sha256:" + pinned.name}}}))
+    (job.parent / "job_2.json").write_text(json.dumps({
+        "route": {"transport": "local", "handler": [str(local / "handler")]}}))
+    result = _plugins.gc_plugins(root, dry_run=True)
+    assert result["removed"] == ["batch/" + remote.name]
+    assert sorted(result["kept"]) == ["batch/" + pinned.name, "batch/" + local.name]
+
+
+@pytest.mark.parametrize("kind", ["symlink", "dangling", "directory", "corrupt"])
+def test_gc_rejects_unsafe_generated_job_config_before_removing_revisions(tmp_path, kind):
+    root = tmp_path / "install"
+    layout = app_paths(root)
+    unused = layout.plugins / ".versions/batch" / ("a" * 64)
+    unused.mkdir(parents=True)
+    config = layout.job_config
+    config.parent.mkdir(parents=True, exist_ok=True)
+    if kind == "directory":
+        config.mkdir()
+    elif kind == "corrupt":
+        config.write_text("[execution")
+    else:
+        target = tmp_path / "other.toml"
+        if kind == "symlink":
+            target.write_text("[execution]")
+        config.symlink_to(target)
+    with pytest.raises(ValueError, match="cannot gc plugins while generated job config"):
+        _plugins.gc_plugins(root)
+    assert unused.is_dir()
+
+
+def test_gc_retains_generated_handler_while_source_config_changes(tmp_path):
+    root = tmp_path / "install"
+    layout = app_paths(root)
+    old = layout.plugins / ".versions/batch" / ("a" * 64)
+    old.mkdir(parents=True)
+    layout.job_config.parent.mkdir(parents=True, exist_ok=True)
+    layout.job_config.write_text(f'[execution.platforms.site.schedulers.main]\nhandler = ["{old}/handler"]\n')
+    assert _plugins.gc_plugins(root, dry_run=True)["kept"] == ["batch/" + old.name]
+
+
+def test_web_and_core_verify_the_whole_artifact_before_returning_a_page(tmp_path, monkeypatch):
+    from research_agent.application.api import execute
+    from research_agent.artifacts import PayloadStore
+    root = tmp_path / "study"
+    initialize_workspace(root, "study", "research")
+    admit_research_workspace(root)
+    artifact = execute("artifact_create", root, {"name": "example", "content": "original"})
+    ref = artifact["artifact_id"]
+    monkeypatch.setattr(PayloadStore, "read_bytes", lambda *a, **k: pytest.fail("unbounded read"))
+    def preview():
+        return web._route({"source_root": str(root)}, "artifact/" + ref, {"limit": "2"})
+    page = preview()
+    assert (page["content"], page["next_offset"]) == ("or", 2)
+    assert "location" not in page["manifest"]
+    (root / "artifacts" / ref / "payload").write_bytes(b"originaL")
+    with pytest.raises(web.ResearchWebError, match="artifact_integrity_mismatch"):
+        preview()
+    with pytest.raises(ValueError, match="artifact_integrity_mismatch"):
+        execute("artifact_read", root, {"artifact_id": ref, "limit": 2})
+
+
+def test_job_start_modes_match_public_and_backend_schemas():
+    tools = json.loads((ROOT / "apps/agent/tools/tool-schemas.json").read_text())["tools"]
+    commands = json.loads((ROOT / "backend/src/research_agent/application/command_catalog.json").read_text())["commands"]
+    file = {"request_file": "request.json", "request_sha256": "a" * 64}
+    direct = {"command": ["true"]}
+    prepared = {"prepared_ref": "prepared_1"}
+    validator = {"validator_id": "site.test", "validator_version": "1", "input_artifact_ids": ["art_1"]}
+    for schema in [tools["job_start"], next(c["schema"] for c in commands if c["id"] == "job_start")]:
+        check = Draft202012Validator(schema)
+        for mode in [direct, prepared, file, validator]:
+            check.validate({"node_id": "node_1", **mode})
+        for mixed in [direct | prepared, direct | validator, prepared | file, file | {"submission": {}},
+                      file | {"request_sha256": None}, file | {"request_sha256": "bad"},
+                      prepared | {"work_id": "work"}, direct | {"request_sha256": "a" * 64},
+                      direct | {"metadata": {"execution_binding": {"environment": "x"}}},
+                      direct | {"metadata": {"resources": {"gpus": 1}}}]:
+            assert not check.is_valid({"node_id": "node_1", **mixed})
+
+
+@pytest.mark.parametrize("args, expected", [
+    ({"prepared_ref": "prepared_1", "request_file": "job.json"}, "prepared_override_forbidden: remove top-level request_file"),
+    ({"command": ["true"], "request_file": "job.json"}, "prepared_override_forbidden: remove top-level command"),
+    ({"prepared_ref": "prepared_1", "command": []}, "prepared_override_forbidden: remove top-level command"),
+    ({"request_file": "job.json"}, "prepared_request_digest_required"),
+    ({"request_file": "job.json", "request_sha256": "bad"}, "schema_field_invalid: job_start request_sha256"),
+])
+def test_prepared_request_errors_prioritize_forbidden_fields(args, expected):
+    from research_agent.application.api import CommandError, validate_command_params
+    with pytest.raises(CommandError, match=expected):
+        validate_command_params("job_start", args)

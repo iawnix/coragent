@@ -129,20 +129,6 @@ def dispatch(operation: str, params: dict[str, Any]) -> dict[str, Any]:
             if key in params
         }
         controls = {key: params[key] for key in ("timeout_seconds", "repeat", "node_id") if key in params}
-        allowed = (
-            {*transport, *controls, "prepared_ref"}
-            if params.get("prepared_ref")
-            else {*transport, *controls, "request_file", "request_sha256"}
-        )
-        overrides = sorted(set(params) - allowed)
-        if overrides:
-            raise ValueError(
-                "prepared_override_forbidden: remove top-level "
-                + ", ".join(overrides)
-                + "; the prepared request already owns its execution fields and request_id/work_id. "
-                "Submit request_file + request_sha256 (or prepared_ref). "
-                "To change execution parameters, run the preparer again; do not strip fields from its output."
-            )
         if params.get("prepared_ref"):
             request = resolve_prepared_job(
                 root,
@@ -153,8 +139,6 @@ def dispatch(operation: str, params: dict[str, Any]) -> dict[str, Any]:
                 },
             )
         else:
-            if not isinstance(params.get("request_sha256"), str):
-                raise ValueError("prepared_request_digest_required")
             preparation = read_prepared_file(root, params)
             request = preparation["request"]
         params = {**request, **controls, **transport}

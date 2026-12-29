@@ -16,6 +16,11 @@ def check_configuration(params):
         if evidence_fields & metadata.keys():
             raise ValueError("execution_binding_required")
         return
+    # Prepared files and references are expanded after command validation.
+    if not isinstance(selected, dict) or not all(
+        isinstance(selected.get(key), str) and selected[key] for key in ("environment", "backend", "runtime")
+    ):
+        raise ValueError("execution_binding_invalid: prepare again with the current configuration")
     settings = load_job_config(resolve_job_config_path(required=True))
     configured = resolve_binding(settings, selected["environment"], selected["backend"], runtime=selected["runtime"])
     expected = resolve_binding(settings, selected["environment"], selected["backend"], runtime=selected["runtime"],

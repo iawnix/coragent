@@ -17,7 +17,7 @@ artifact_create 保存新文本，artifact_register 导入文件，artifact_read
 下面的工具调用顺序使用占位符，实际调用时替换为返回值：
 
 1. 通过 bash 使用所选 executor 和 `--output prepared/request.json` 准备请求，并直接核对返回的 `summary`（`execution_target`、`backend`、`execution_argv`、`inputs`、`outputs`、`resources`）；除非排查异常，无需额外一轮读取完整请求 JSON。返回的 `request_file` 和 `request_sha256` 描述待提交工作，此时尚未执行科学计算。准备失败时先修正参数。科学计算无论预计耗时长短，都通过 Job 执行。
-2. `job_start({"node_id":"<node_id>","request_file":"<request_file>","request_sha256":"<request_sha256>"})`。不要添加请求中已固定的执行字段；需要修改时重新准备。`prepared_ref` 可以替代文件与摘要组合，不能同时传。Job 的 `timeout_seconds` 控制计算时限，bash 的 timeout 控制准备时限。
+2. 会话提交前须已读取当前 Node 的 plan。收到 `node_revision_conflict` 时重新读取并核对方案。`job_start({"node_id":"<node_id>","request_file":"<request_file>","request_sha256":"<request_sha256>"})`。不要添加请求中已固定的执行字段；需要修改时重新准备。`prepared_ref` 可以替代文件与摘要组合，不能同时传。Job 的 `timeout_seconds` 控制计算时限，bash 的 timeout 控制准备时限。
 3. `job_status({"job_id":"<job_start 返回的 job_id>"})` 查看执行状态，不收集文件，也不确认科学有效性。继续使用同一 Job ID，直到执行结束。实际返回的监控 event_id 也可用于选择对应 Job。
 4. `job_collect({"job_id":"<同一 job_id>"})` 保存可用产物与日志，包括失败 Job 的输出。检查 output_validation 和 result_receipt.collection_state，部分收集不等于完整证据。使用 `artifact_read({"artifact_id":"<所选 artifacts 条目的 artifact_id>"})` 读取相关材料。
 5. 检查实际输出后，观察或思路调整用 `research_update` 的 note；形成值得固定并引用的结论时，改用 `research_result({"node_id":"<node_id>","conclusion":"<有依据的结论及局限>","evidence_refs":["<job_id>","<result_receipt.receipt_id>"],"files":[{"name":"<产物名称>","artifact_ref":"<所选 artifacts 条目的 artifact_id>"}]})`。一个 Job 不要求一个 Result，同一发现不必在两种记录里重复写。特定检查的回执也可以放入 check_refs。inputs 只填写实际采用的固定 Result/Artifact；Job ID 或回执不能作为结果输入或文件附件。

@@ -129,11 +129,11 @@ export async function startCoRAgentHost(options) {
           throw protocolError("invalid_params", `Cannot subscribe to more than ${MAX_MONITOR_SUBSCRIPTIONS_PER_CLIENT} workspaces per connection`);
         }
         for (const workspaceId of unique) await workspace(workspaceId);
+        // The first successful explicit subscription switches the entire
+        // connection, including workspaces queried before the switch.
         client.explicitMonitorSubscriptions = true;
-        for (const workspaceId of unique) {
-          client.monitorSubscriptions.add(workspaceId);
-          client.monitorWorkspaces.delete(workspaceId);
-        }
+        client.monitorWorkspaces.clear();
+        for (const workspaceId of unique) client.monitorSubscriptions.add(workspaceId);
       } else {
         for (const workspaceId of params.workspace_ids) {
           client.monitorSubscriptions.delete(workspaceId);

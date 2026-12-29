@@ -22,6 +22,13 @@ FEDCluster 使用 local + TRI；Com30 使用 SSH `agent.com30` + Qrun；
 按字段合并，再检查队列权限与入口限额。入口不能覆盖平台连接或 SSH 主机。
 CPU 表示逻辑 CPU，`memory_mb` 单位是 MiB。
 
+当入口没有覆盖任何软件绑定时，`config/job.schema.json` 会检查平台绑定中的 `gres`、`select`
+是否与入口限额冲突。有覆盖时，编辑器需要知道平台绑定的名称，才能判断哪些默认值仍然生效。
+在源码目录中，用包含完整执行配置的文件运行
+`python3 tools/update_job_schema.py --for-config job.toml > job.local.schema.json`，
+在编辑器中选用生成的 Schema。新增平台绑定名后重新生成即可。生成结果仅从配置中提取绑定名。
+运行时始终检查合并后的实际配置。
+
 Python 绑定明确 Conda 可执行程序、prefix 与 lock_ref；本地软件明确 command、
 activation_script 和 environment。平台的 `storage.scratch_root` 提供软件临时目录默认值。
 handler 凭据使用安装的凭据存储，平台查询不返回其值。

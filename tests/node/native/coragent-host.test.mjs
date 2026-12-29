@@ -316,6 +316,15 @@ test("Host relays real Job Monitor events and rejects old or mismatched identiti
   const notifications = [];
   env.client.on("notification", event => { if (event.method === "monitor/event") notifications.push(event.params.event); });
   await env.client.request("monitor/overview", TARGET);
+  // A legacy reader of A switching to explicit B must no longer receive A.
+  await env.client.request("workspace/create", { workspace_id: "project-b", workspace_mode: "research", request_id: "other-project" });
+  const switched = await connectHost({ socketPath: env.host.socketPath });
+  t.after(() => switched.close());
+  const switchedEvents = [];
+  switched.on("notification", event => switchedEvents.push(event.method));
+  await switched.request("monitor/overview", TARGET);
+  const subscription = await switched.request("monitor/subscribe", { workspace_ids: ["project-b"] });
+  assert.deepEqual(subscription.subscribed_workspace_ids, ["project-b"]);
   const job = await bridge.execute_command("job_start", { request_id: "monitor-fixture", session_id: "session-a",
     command: [process.env.CORAGENT_PYTHON, "-c", "print('monitor fixture')"], timeout_seconds: 5 });
   t.after(() => bridge.execute_command("job_cancel", { job_id: job.job_id }).catch(() => {}));
@@ -355,6 +364,7 @@ test("Host relays real Job Monitor events and rejects old or mismatched identiti
   await writeFile(join(oldRoot, "events", "evt_" + "a".repeat(32) + ".json"), JSON.stringify(event));
   await new Promise(resolve => setTimeout(resolve, 150));
   assert.equal(notifications.length, 1);
+  assert.deepEqual(switchedEvents, []);
 });
 
 test("Host owns replay cursors and rejects obsolete spellings", async t => {

@@ -3312,9 +3312,13 @@
           "command": {
             "type": "array",
             "items": {
-              "type": "string"
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 16384
             },
-            "description": "Direct submission only: executable and arguments as an argv array, not a shell command string. Declare staged inputs and outputs. Omit with request_file or prepared_ref; submit their pinned command unchanged. Direct commands do not select a scientific Python/backend automatically. For a scientific Python script, prepare with executors --script <file.py> --backend <binding> and submit the returned request file/digest."
+            "minItems": 1,
+            "maxItems": 256,
+            "description": "Direct submission only: executable argv array (not a shell string)."
           },
           "cwd": {
             "type": [
@@ -3345,9 +3349,58 @@
             ]
           },
           "metadata": {
-            "type": [
-              "object",
-              "null"
+            "description": "Direct annotations or a resolved executor payload verified against the current execution binding.",
+            "anyOf": [
+              {
+                "type": "object",
+                "patternProperties": {
+                  "^.*$": {}
+                },
+                "description": "Direct submission annotations. Put resources and queue settings in submission.",
+                "properties": {
+                  "execution_binding": false,
+                  "resources": false,
+                  "queue": false,
+                  "queue_wait_seconds": false,
+                  "account": false,
+                  "qos": false,
+                  "constraint": false,
+                  "gres": false,
+                  "extra_args": false
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "execution_binding"
+                ],
+                "properties": {
+                  "execution_binding": {
+                    "type": "object",
+                    "required": [
+                      "environment",
+                      "backend",
+                      "runtime"
+                    ],
+                    "properties": {
+                      "environment": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "backend": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "runtime": {
+                        "enum": [
+                          "python",
+                          "native"
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
             ]
           },
           "workspace_id": {
@@ -3381,13 +3434,17 @@
             ]
           },
           "validator_id": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "Registered validator identifier; pair with its exact validator_version and input_artifact_ids."
           },
           "input_artifact_ids": {
             "type": "array",
             "items": {
               "type": "string"
-            }
+            },
+            "minItems": 1
           },
           "repeat": {
             "type": "object",
@@ -3415,19 +3472,26 @@
             "description": "Authorize an identical rerun after predecessor settled (predecessor_job_id + reason)."
           },
           "prepared_ref": {
-            "type": "string"
+            "type": "string",
+            "pattern": "^prepared_[1-9][0-9]*$",
+            "description": "Existing prepared_* ref (alternative to request_file+request_sha256)."
           },
           "validator_version": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Exact registered version for validator_id, not an executor version or a software version guessed from its name."
           },
           "request_file": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "description": "Prepared request JSON path; pair with request_sha256 (mutually exclusive with direct command)."
           },
           "request_sha256": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "description": "Exact 64-character SHA-256 returned with request_file."
           },
           "node_id": {
             "type": "string"
@@ -3502,7 +3566,7 @@
               }
             },
             "additionalProperties": false,
-            "description": "Direct submission only: per-job queue/resources/site overrides."
+            "description": "Direct and validator submissions only. Per-job queue, resource and site overrides."
           },
           "execution_context": {
             "type": "object",
@@ -3648,7 +3712,89 @@
           }
         },
         "required": [],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "oneOf": [
+              {
+                "required": [
+                  "command"
+                ],
+                "properties": {
+                  "request_file": false,
+                  "request_sha256": false,
+                  "prepared_ref": false,
+                  "validator_id": false,
+                  "validator_version": false
+                }
+              },
+              {
+                "required": [
+                  "prepared_ref"
+                ],
+                "properties": {
+                  "command": false,
+                  "inputs": false,
+                  "outputs": false,
+                  "environment": false,
+                  "metadata": false,
+                  "cwd": false,
+                  "validator_id": false,
+                  "validator_version": false,
+                  "request_id": false,
+                  "work_id": false,
+                  "execution_target": false,
+                  "input_artifact_ids": false,
+                  "submission": false,
+                  "workspace_id": false,
+                  "request_file": false,
+                  "request_sha256": false
+                }
+              },
+              {
+                "required": [
+                  "request_file",
+                  "request_sha256"
+                ],
+                "properties": {
+                  "command": false,
+                  "inputs": false,
+                  "outputs": false,
+                  "environment": false,
+                  "metadata": false,
+                  "cwd": false,
+                  "validator_id": false,
+                  "validator_version": false,
+                  "request_id": false,
+                  "work_id": false,
+                  "execution_target": false,
+                  "input_artifact_ids": false,
+                  "submission": false,
+                  "workspace_id": false,
+                  "prepared_ref": false
+                }
+              },
+              {
+                "required": [
+                  "validator_id",
+                  "validator_version",
+                  "input_artifact_ids"
+                ],
+                "properties": {
+                  "command": false,
+                  "inputs": false,
+                  "outputs": false,
+                  "environment": false,
+                  "metadata": false,
+                  "cwd": false,
+                  "request_file": false,
+                  "request_sha256": false,
+                  "prepared_ref": false
+                }
+              }
+            ]
+          }
+        ]
       },
       "result": {
         "anyOf": [
@@ -5647,7 +5793,7 @@
               }
             },
             "additionalProperties": false,
-            "description": "Direct submission only: per-job queue/resources/site overrides."
+            "description": "Direct and validator submissions only. Per-job queue, resource and site overrides."
           },
           "session_id": {
             "type": [

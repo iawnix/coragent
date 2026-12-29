@@ -304,7 +304,11 @@ def test_site_submission_extra_args_security_and_scheduler_guards():
     # The core accepts opaque adapter configuration; native adapters enforce
     # their own batch-site semantics at submission time.
     batch = batch_module()
-    with pytest.raises(ValueError, match='use PBS select'):
+    for args in (["-W", "stagein=file"], ["-Wgroup_list=chem,depend=after:123"]):
+        with pytest.raises(ValueError, match="reserved PBS -W attribute"):
+            batch.submit_arguments("pbs", {"cwd": "/fixture", "script": "/fixture/run.sh",
+                "job_id": "job_1", "request_id": "request_1", "extra_args": args})
+    with pytest.raises(ValueError, match='use select'):
         validate_job_config(_batch_config('pbs', {
             'resources': {'select': '1:ncpus=2', 'gpus': 1}}))
     for scheduler, fields in (
@@ -419,3 +423,80 @@ def test_ssh_config_args_bypasses_unmapped_system_ssh_config_in_user_namespace(t
     assert environment.ssh_config_args() == ["-F", str(user_cfg)]
     argv = transport.SSHTransport({"ssh_host": "iaw.hpc"}).argv()
     assert argv == ["ssh", "-o", "ConnectTimeout=15", "-o", "BatchMode=yes", "-F", str(user_cfg), "iaw.hpc"]
+
+
+@pytest.mark.parametrize("executor", ["slurm", "torque"])
+def test_gpu_limits_apply_to_all_submission_forms(executor):
+    raw = _batch_config(executor, {})
+    entry = raw["execution"]["platforms"]["hpc"]["schedulers"]["main"]
+    entry["limits"] = {"gpus": 1}
+    config = validate_job_config(raw)
+    for request in [{"resources": {"gpus": 4}}, {"gres": "gpu:4"}, {"gres": "gpu:a100:4"}]:
+        with pytest.raises(ValueError, match="submission_resource_limit"):
+            resolve_submission(config, "hpc/main", requested=request)
+    assert resolve_submission(config, "hpc/main", requested={"resources": {"gpus": 1}})["resources"]["gpus"] == 1
+    entry["submission"] = {"gres": "gpu:4"}
+    with pytest.raises(ValueError, match="submission_resource_limit_unverifiable"):
+        validate_job_config(raw)
+
+
+@pytest.mark.parametrize("scope", ["platform", "scheduler", "binding", "platform_binding"])
+@pytest.mark.parametrize("limit, submission", [
+    ("gpus", {"gres": "gpu:4"}),
+    *[(key, {"resources": {"select": "1:ncpus=2"}}) for key in ("cpus", "memory_mb", "gpus")],
+])
+def test_editor_and_runtime_reject_unverifiable_limited_defaults(scope, limit, submission):
+    raw = _batch_config("slurm" if "gres" in submission else "pbs", {})
+    platform = raw["execution"]["platforms"]["hpc"]
+    entry = platform["schedulers"]["main"]
+    if scope in ("binding", "platform_binding"):
+        owner = platform if scope == "platform_binding" else entry
+        owner["bindings"] = {"test": {"command": "true", "submission": submission}}
+    else:
+        (platform if scope == "platform" else entry)["submission"] = submission
+    validator = Draft202012Validator(job_config_schema())
+    entry["limits"] = {"max_in_flight": 1}
+    validator.validate(raw)
+    validate_job_config(raw)
+    entry["limits"][limit] = 1
+    assert not validator.is_valid(raw)
+    with pytest.raises(ValueError, match="submission_resource_limit_unverifiable"):
+        validate_job_config(raw)
+
+
+@pytest.mark.parametrize("submission", [{"gres": "gpu:4"}, {"resources": {"select": "1:ngpus=4"}}])
+def test_platform_binding_limits_require_the_matching_override_on_each_capped_entry(submission):
+    raw = _batch_config("slurm" if "gres" in submission else "pbs", {})
+    platform = raw["execution"]["platforms"]["hpc"]
+    platform["bindings"] = {"site.tool": {"command": "true", "submission": submission}}
+    entries = platform["schedulers"]
+    entries["limited"] = {**entries["main"], "limits": {"gpus": 1}, "bindings": {}}
+    overrides = entries["limited"]["bindings"]
+    generic = Draft202012Validator(job_config_schema())
+    named = Draft202012Validator(job_config_schema(binding_names=platform["bindings"]))
+    assert not generic.is_valid(raw)
+    assert not named.is_valid(raw)
+    overrides["other"] = {"command": "true"}
+    with pytest.raises(ValueError, match="submission_resource_limit_unverifiable"):
+        validate_job_config(raw)
+    assert not named.is_valid(raw)
+    overrides["site.tool"] = {"command": "true", "submission": {"resources": {"gpus": 1}}}
+    validate_job_config(raw)
+    generic.validate(raw)
+    named.validate(raw)
+    entries["main"]["limits"] = {"gpus": 1}
+    assert not generic.is_valid(raw)
+    assert not named.is_valid(raw)
+    with pytest.raises(ValueError, match="submission_resource_limit_unverifiable"):
+        validate_job_config(raw)
+
+
+def test_editor_schema_for_config_only_uses_platform_binding_names(tmp_path):
+    source = tmp_path / "job.toml"
+    source.write_text('[execution.platforms.hpc.bindings."site.tool"]\ncommand = "/private/runner"\n')
+    script = Path(__file__).resolve().parents[2] / "tools/update_job_schema.py"
+    output = subprocess.check_output([sys.executable, str(script), "--for-config", str(source)], text=True)
+    assert "/private/runner" not in output
+    schema = json.loads(output)
+    assert schema == job_config_schema(binding_names=["site.tool"])
+    Draft202012Validator.check_schema(schema)

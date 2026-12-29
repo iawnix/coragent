@@ -6,26 +6,15 @@ Workspace/catalog envelopes do not create a separate research model.
 
 from __future__ import annotations
 
-from research_agent.foundation.protocol import WORKSPACE_ID_PATTERN
-
-import copy
-import json
-import posixpath
 import re
-import stat
 from pathlib import Path
 from typing import Any, Sequence
-from urllib.parse import unquote
 
-from research_agent.foundation.path_safety import has_symlink_component, lexical_path, path_has_symlink
-from research_agent.foundation.transactions import read_json
-from .workspace import WorkspaceModeError, validate_workspace_manifest
+from research_agent.foundation.job_observations import list_execution_summaries
+from research_agent.foundation.protocol import WORKSPACE_ID_PATTERN
 from . import retrieval
 from .records import workspace
-
 from .workspace_catalog import catalog_for_web, WorkspaceCatalogError
-
-
 
 PROVIDER_PROTOCOL = "research-memory-provider/1"
 ERROR_SCHEMA = "research-memory-error/1"
@@ -198,18 +187,14 @@ def _route(row: dict[str, Any], route: str, query: dict[str, str], *, reader=Non
                 return {key: val for key, val in payload.items() if key != "work_dir"}
             return payload
         if route.startswith("artifact/"):
-            from research_agent.artifacts import PayloadStore
-            from research_agent.artifacts.registry import read_manifest
+            from research_agent.artifacts.registry import read_verified_slice
             workspace(root)
-            artifact_id = route[9:]
-            manifest = read_manifest(root, artifact_id)
-            safe_manifest = {key: val for key, val in manifest.items() if key != "location"} if isinstance(manifest, dict) else manifest
-            data = PayloadStore(Path(root) / "artifacts").read_bytes(artifact_id)
             offset, limit = _int_query(query, "offset", 0), _int_query(query, "limit", 16000)
             if offset < 0 or not 1 <= limit <= 64000:
                 raise ResearchWebError("invalid artifact bounds")
-            return {"manifest": safe_manifest, "content": data[offset:offset + limit].decode("utf-8", errors="replace"),
-                    "next_offset": offset + limit if offset + limit < len(data) else None}
+            manifest, content, next_offset = read_verified_slice(root, route[9:], offset=offset, limit=limit)
+            return {"manifest": {key: val for key, val in manifest.items() if key != "location"},
+                    "content": content, "next_offset": next_offset}
         raise ResearchWebError(f"unknown workspace route: {route}")
     except ResearchWebError:
         raise
@@ -232,44 +217,7 @@ def _memory_read(root, *, ref=None, **kwargs):
     from .views import build_snapshot
     with TransactionCoordinator(root).locked():
         workspace(root)
-        jobs = _execution_summaries(root) if (ref is None or ref.startswith("node_")) else ()
+        jobs = list_execution_summaries(root) if (ref is None or ref.startswith("node_")) else ()
         if ref:
             return retrieval.read(root, ref=ref, jobs=jobs, **kwargs)
         return build_snapshot(root, jobs=jobs)
-
-
-def _execution_summaries(root: str | Path) -> list[dict[str, Any]]:
-    """Read persisted job observations for the read-only Web snapshot."""
-    root = Path(root)
-    jobs_dir = root / "operations/jobs"
-    executions_dir = root / "operations/executions"
-    if path_has_symlink(jobs_dir):
-        raise ResearchWebError("job_path_symlink")
-    if path_has_symlink(executions_dir):
-        raise ResearchWebError("execution_path_symlink")
-    if not jobs_dir.is_dir():
-        return []
-    output = []
-    for path in sorted(jobs_dir.glob("*.json")):
-        if path_has_symlink(path):
-            raise ResearchWebError("job_path_symlink")
-        intent = read_json(path)
-        if not isinstance(intent, dict):
-            continue
-        job_id = intent.get("job_id")
-        if not isinstance(job_id, str) or not re.fullmatch(r"job_[1-9][0-9]*", job_id):
-            continue
-        execution_path = executions_dir / (job_id + ".json")
-        if path_has_symlink(execution_path):
-            raise ResearchWebError("execution_path_symlink")
-        current = read_json(execution_path) if execution_path.exists() else {}
-        if not isinstance(current, dict):
-            current = {}
-        row = {key: current.get(key, intent.get(key)) for key in (
-            "job_id", "node_id", "node_revision", "state", "collection_state",
-            "latest_result_receipt_ref", "error", "execution_conflict")}
-        row["state"] = current.get("state", "unknown")
-        row["collection_state"] = current.get("collection_state", "not_collected")
-        output.append(row)
-    output.sort(key=lambda row: int(row["job_id"].split("_")[1]))
-    return output

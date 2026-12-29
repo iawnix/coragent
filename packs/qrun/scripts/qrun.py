@@ -3204,8 +3204,14 @@ def main(argv=None):
             connection.row_factory = sqlite3.Row
             connection.execute('PRAGMA busy_timeout=5000')
             try:
-                print(json.dumps([dict(row) for row in connection.execute(
-                    'SELECT CAST(seq AS TEXT) AS id,state,cpus,memory_mb,created_at,started_at,finished_at,error FROM jobs ORDER BY seq')]))
+                # Legacy ledger export keeps its array format. Stream rows so
+                # large histories do not require a second in-memory ledger.
+                rows = connection.execute(
+                    'SELECT CAST(seq AS TEXT) AS id,state,cpus,memory_mb,created_at,started_at,finished_at,error FROM jobs ORDER BY seq')
+                sys.stdout.write('[')
+                for index, row in enumerate(rows):
+                    sys.stdout.write((', ' if index else '') + json.dumps(dict(row)))
+                print(']')
             finally:
                 connection.close()
         else:

@@ -291,7 +291,9 @@ def test_gaussian_bidirectional_irc_parses_both_paths():
     assert parsed["path_directions"] == {"1": "forward", "2": "reverse"}
 
 
-def test_gaussian_relaxed_scan_real_ordering_and_hpmodes_and_cis_solvent(tmp_path: Path):
+def test_gaussian_relaxed_scan_real_ordering_and_hpmodes_and_cis_solvent(tmp_path: Path, monkeypatch):
+    # parse_log lazily imports its sibling gaussian_cclib.
+    monkeypatch.syspath_prepend(str(ROOT / "packs/chemical/scripts/gaussian"))
     gaussian_io = _load_module("test_gaussian_io_extra", "packs/chemical/scripts/gaussian/gaussian_io.py")
     # Real Gaussian relaxed scan prints SCF Done BEFORE Step number ... on scan point p.
     scan_log = tmp_path / "real_scan.log"

@@ -22,7 +22,7 @@ storage.file_mode = "staged"
 
 [execution.platforms.FEDCluster.schedulers.tri]
 executor = "tri"
-handler = ["/ABS/python3", "/ABS/tri.py"]
+adapter = "batch-schedulers.tri"
 
 [execution.platforms.Com30]
 transport = "ssh"
@@ -60,6 +60,14 @@ platform. Entries share `python`, `bindings`, `storage`, `submission` and `allow
 software binding replaces the whole binding; storage and resource defaults merge by field. Entries cannot
 override the platform transport or SSH endpoint. Queue permissions and entry resource limits apply after
 merging. CPUs are logical CPUs and `memory_mb` is MiB.
+
+The editor schema in `config/job.schema.json` checks inherited `gres` and `select` against
+scheduler limits when the entry has no binding overrides. When overrides exist, the editor
+needs the platform binding names to tell which defaults still apply. From a source checkout, run
+`python3 tools/update_job_schema.py --for-config job.toml > job.local.schema.json` using the
+complete execution configuration and select the resulting schema in your editor. Regenerate
+it after adding platform binding names. Only binding names from the input appear in the schema.
+The runtime always checks the merged configuration.
 
 Python bindings retain explicit Conda executable, prefix and lock reference. Native software uses command,
 activation script and environment variables. `storage.scratch_root` supplies a default for software scratch.

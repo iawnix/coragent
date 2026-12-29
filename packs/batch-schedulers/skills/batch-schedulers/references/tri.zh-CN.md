@@ -13,8 +13,7 @@
 `probe`、`submit`、`status`、`cancel` 和 `recover`。
 
 CoRAgent 与 TRI 位于同一登录节点时，平台使用 `transport="local"`，
-`storage.work_root` 指向与计算节点共享的持久目录。调度入口的 `handler`
-指定提交端 Python 和本脚本的安装绝对路径。配置示例见[目标配置](targets.zh-CN.md)。
+`storage.work_root` 指向与计算节点共享的持久目录。本机调度入口使用 `adapter="batch-schedulers.tri"`。配置示例见[目标配置](targets.zh-CN.md)。
 研究计算继续通过 `job_start`、`job_status`、`job_reconcile` 和 `job_collect` 管理。
 
 原生任务状态、取消确认和日志检查见[TRI 任务诊断](tri-diagnosis.zh-CN.md)；服务端与节点部署见[TRI 运维](tri-operations.zh-CN.md)。

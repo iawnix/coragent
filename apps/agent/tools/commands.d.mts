@@ -114,7 +114,26 @@ export interface CommandParameters {
     "outputs"?: Array<Record<string, unknown>>;
     "environment"?: Record<string, string>;
     "timeout_seconds"?: number | null;
-    "metadata"?: Record<string, unknown> | null;
+    "metadata"?: {
+      "execution_binding"?: never;
+      "resources"?: never;
+      "queue"?: never;
+      "queue_wait_seconds"?: never;
+      "account"?: never;
+      "qos"?: never;
+      "constraint"?: never;
+      "gres"?: never;
+      "extra_args"?: never;
+      [key: string]: unknown;
+    } | {
+      "execution_binding": {
+        "environment": string;
+        "backend": string;
+        "runtime": "python" | "native";
+        [key: string]: unknown;
+      };
+      [key: string]: unknown;
+    };
     "workspace_id"?: string;
     "work_id"?: string;
     "execution_target"?: {
@@ -132,7 +151,7 @@ export interface CommandParameters {
     "prepared_ref"?: string;
     "validator_version"?: string;
     "request_file"?: string;
-    "request_sha256"?: string | null;
+    "request_sha256"?: string;
     "node_id"?: string;
     "user_task_id"?: string | null;
     "submission"?: {
