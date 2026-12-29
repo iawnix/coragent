@@ -13,12 +13,10 @@ import mimetypes
 import os
 from pathlib import Path
 import re
-import shutil
 import stat
-import tempfile
 from typing import BinaryIO
 
-from research_agent.foundation.path_safety import PathSafetyError, lexical_path, path_has_symlink
+from research_agent.foundation.path_safety import lexical_path, path_has_symlink
 
 
 _ARTIFACT_ID = re.compile(r"^art_[1-9][0-9]*$")
@@ -358,16 +356,6 @@ class PayloadStore:
             raise ArtifactPayloadError(f"artifact payload already exists with different content: {artifact_id}")
         return self._receipt(artifact_id, path, existing_digest, existing_size, media_type, source_name)
 
-    def _validate_payload(self, path: Path) -> None:
-        if path_has_symlink(path):
-            raise ArtifactPayloadError(f"artifact payload contains a symbolic link: {path}")
-        try:
-            mode = path.lstat().st_mode
-        except FileNotFoundError as exc:
-            raise ArtifactPayloadError(f"artifact payload does not exist: {path}") from exc
-        if not stat.S_ISREG(mode):
-            raise ArtifactPayloadError(f"artifact payload must be a regular file: {path}")
-
     @staticmethod
     def _validate_id(artifact_id: str) -> None:
         if not isinstance(artifact_id, str) or not _ARTIFACT_ID.fullmatch(artifact_id):
@@ -378,23 +366,8 @@ class PayloadStore:
         if expected is not None and expected != actual:
             raise ArtifactPayloadError(f"artifact digest mismatch: expected {expected}, got {actual}")
 
-    @staticmethod
-    def _replace_regular(temporary: str, destination: Path) -> None:
-        if destination.is_symlink():
-            raise ArtifactPayloadError(f"refusing to replace symbolic link: {destination}")
-        if destination.exists() and not destination.is_file():
-            raise ArtifactPayloadError(f"payload destination must be a regular file: {destination}")
-        os.replace(temporary, destination)
-        destination.chmod(0o600)
-
-
 def _digest_bytes(payload: bytes) -> str:
     return "sha256:" + hashlib.sha256(payload).hexdigest()
-
-
-def _digest_path(path: Path) -> tuple[str, int]:
-    with path.open("rb") as handle:
-        return _digest_stream(handle)
 
 
 def _digest_stream(handle: BinaryIO) -> tuple[str, int]:

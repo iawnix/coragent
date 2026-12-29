@@ -118,7 +118,7 @@ def _validate(spec):
     if source["mol"] is None:
         raise ValueError("a mapped molecular graph is required")
     fragments, owners = _fragment_data(source)
-    ids, coords, mol = source["ids"], source["coordinates"], source["mol"]
+    ids, mol = source["ids"], source["mol"]
     edges = {tuple(sorted((bond.GetBeginAtomIdx(), bond.GetEndAtomIdx()))): bond.GetBondTypeAsDouble()
              for bond in mol.GetBonds()}
     changes = []

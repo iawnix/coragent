@@ -12,7 +12,6 @@ from functools import lru_cache
 import base64
 import copy
 import hashlib
-import importlib.util
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -215,7 +214,6 @@ def _plan(args, package, plugin_dirs):
     condas = assignments(getattr(args, 'job_conda', None), '--job-conda')
     if (roots.keys() | condas.keys()) - settings['targets'].keys():
         raise ValueError('software root or Conda target is not configured')
-    identity = digest(os.fsencode(root))[:16]
     default_store = str(Path.home() / 'soft/compute-envs')
     rows, selected_targets = [], set(getattr(args, 'verify_job_target', None) or [])
     for selection in dict.fromkeys(selections):

@@ -39,13 +39,6 @@ def read_manifest(root, *, attach=False):
     return manifest
 
 
-def workspace_id_for(root):
-    try:
-        return read_manifest(root)["workspace_id"]
-    except (OSError, ValueError) as exc:
-        raise WorkspaceCatalogError("workspace is not an initialized CoRAgent workspace") from exc
-
-
 class WorkspaceCatalog:
     SCHEMA = "coragent-workspace-catalog/1"
 
