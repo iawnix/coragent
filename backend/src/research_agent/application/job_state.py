@@ -1,8 +1,7 @@
 """Runtime-owned Job observations and automatic research journal entries."""
 from pathlib import Path
-from research_agent.foundation.job_observations import list_execution_summaries
+from research_agent.foundation.job_observations import execution, list_execution_summaries
 from research_agent.foundation.transactions import TransactionCoordinator, read_json, write_json, workspace_transaction
-from research_agent.foundation.path_safety import path_has_symlink
 from datetime import datetime, timezone
 from research_agent.jobs.models import ACTIVE_JOB_STATES, JobState, TERMINAL_JOB_STATES
 from research_agent.research.operational_ids import allocate_id
@@ -10,13 +9,6 @@ from research_agent.research.operational_ids import allocate_id
 TERMINAL = TERMINAL_JOB_STATES
 KNOWN_JOB_STATES = frozenset(JobState) | {'started'}
 PRE_RUNNING_STATES = frozenset({'created', 'started', 'submitted', 'queued', 'held'})
-
-
-def execution(root, job_id):
-    path = Path(root) / 'operations/executions' / (job_id + '.json')
-    if path_has_symlink(path):
-        raise ValueError('reference_symlink')
-    return read_json(path)
 
 
 def list_executions(root, *, session_id=None, user_task_id=None, limit=50, cursor=None):

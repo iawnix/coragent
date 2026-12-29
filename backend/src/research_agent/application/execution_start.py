@@ -272,6 +272,16 @@ def _check_admission_limits(
     return None
 
 
+def _checked_node(root, params):
+    from research_agent.research import basis
+    from research_agent.research.nodes import get_node
+
+    node = get_node(root, params["node_id"])
+    if params.get("session_id"):
+        basis.check(root, node, params, {"plan"})
+    return node
+
+
 def _stage_start(root, runtime, params, job_id, preparation=None, prepared_params=None, *, settings=None):
     staging_root = root / "runs/jobs" / job_id
     if {"input_evidence_basis", "research_binding", "user_task_id", "execution_item"} & set(params.get("metadata") or {}):
@@ -317,14 +327,8 @@ def _stage_start(root, runtime, params, job_id, preparation=None, prepared_param
             metadata["execution_item"] = item
         prepared_params = {**prepared_params, "metadata": metadata}
     if params.get("node_id") is not None:
-        from research_agent.research import basis
-        from research_agent.research.nodes import get_node
-
-        node = get_node(root, params["node_id"])
-        # Session tools acknowledge visible plans through research_observe.
-        # This runs under the dispatch lock, after receipt replay.
-        if params.get("session_id"):
-            basis.check(root, node, params, {"plan"})
+        # The plan may have changed while probes ran outside the lock.
+        node = _checked_node(root, params)
         metadata["research_binding"] = {"node_id": node["id"], "node_revision": node["revision"]}
         prepared_params = {**prepared_params, "metadata": metadata}
     try:
@@ -475,8 +479,11 @@ def _start(root, runtime, params, preparation=None, *, prepared_repeat=False, se
             params = {**params, "request_id": params["request_id"] + ":repeat:" + repeat_digest}
             params["job_id"] = allocate_id(root, "job", params["request_id"])
         replay = _admit_start(root, params)
-    if replay is not None:
-        return replay
+        if replay is not None:
+            return replay
+        # Reject unread or stale plans before validator staging or target probes.
+        if params.get("session_id") and params.get("node_id") is not None:
+            _checked_node(root, params)
     # Target subprocesses and SSH must never hold the State transaction lock.
     if params.get("validator_id"):
         from .validators import prepare

@@ -710,12 +710,47 @@ def test_gc_retains_legacy_handler_routes_and_config(tmp_path):
     ]
     job = workspaces / "ws/operations/jobs/job_1.json"
     job.parent.mkdir(parents=True)
-    job.write_text(json.dumps({"route": {"handler": ["python3", old["path"] + "/scripts/tri.py"]}}))
+    alias = tmp_path / "alias"
+    alias.symlink_to(root, target_is_directory=True)
+    handler = alias / Path(old["path"]).relative_to(root) / "scripts/tri.py"
+    job.write_text(json.dumps({"route": {"handler": ["python3", str(handler)]}}))
     with config.open("a") as stream:
         stream.write(f'\n[execution]\nschema_version = 2\n[execution.platforms.site.schedulers.main]\nhandler = ["python3", "{configured["path"]}/scripts/tri.py"]\n')
     result = _plugins.gc_plugins(root, dry_run=True)
     assert result["removed"] == ["batch/" + unused["digest"][7:]]
     assert sorted(result["kept"]) == sorted("batch/" + row["digest"][7:] for row in (old, configured, current))
+
+
+@pytest.mark.parametrize("kind", ["symlink", "dangling", "directory", "corrupt"])
+def test_gc_rejects_unsafe_generated_job_config_before_removing_revisions(tmp_path, kind):
+    root = tmp_path / "install"
+    layout = app_paths(root)
+    unused = layout.plugins / ".versions/batch" / ("a" * 64)
+    unused.mkdir(parents=True)
+    config = layout.job_config
+    config.parent.mkdir(parents=True, exist_ok=True)
+    if kind == "directory":
+        config.mkdir()
+    elif kind == "corrupt":
+        config.write_text("[execution")
+    else:
+        target = tmp_path / "other.toml"
+        if kind == "symlink":
+            target.write_text("[execution]")
+        config.symlink_to(target)
+    with pytest.raises(ValueError, match="cannot gc plugins while generated job config"):
+        _plugins.gc_plugins(root)
+    assert unused.is_dir()
+
+
+def test_gc_retains_generated_handler_while_source_config_changes(tmp_path):
+    root = tmp_path / "install"
+    layout = app_paths(root)
+    old = layout.plugins / ".versions/batch" / ("a" * 64)
+    old.mkdir(parents=True)
+    layout.job_config.parent.mkdir(parents=True, exist_ok=True)
+    layout.job_config.write_text(f'[execution.platforms.site.schedulers.main]\nhandler = ["{old}/handler"]\n')
+    assert _plugins.gc_plugins(root, dry_run=True)["kept"] == ["batch/" + old.name]
 
 
 def test_web_and_core_verify_the_whole_artifact_before_returning_a_page(tmp_path, monkeypatch):
@@ -756,3 +791,16 @@ def test_job_start_modes_match_public_and_backend_schemas():
                       direct | {"metadata": {"execution_binding": {"environment": "x"}}},
                       direct | {"metadata": {"resources": {"gpus": 1}}}]:
             assert not check.is_valid({"node_id": "node_1", **mixed})
+
+
+@pytest.mark.parametrize("args, expected", [
+    ({"prepared_ref": "prepared_1", "request_file": "job.json"}, "prepared_override_forbidden: remove top-level request_file"),
+    ({"command": ["true"], "request_file": "job.json"}, "prepared_override_forbidden: remove top-level command"),
+    ({"prepared_ref": "prepared_1", "command": []}, "prepared_override_forbidden: remove top-level command"),
+    ({"request_file": "job.json"}, "prepared_request_digest_required"),
+    ({"request_file": "job.json", "request_sha256": "bad"}, "schema_field_invalid: job_start request_sha256"),
+])
+def test_prepared_request_errors_prioritize_forbidden_fields(args, expected):
+    from research_agent.application.api import CommandError, validate_command_params
+    with pytest.raises(CommandError, match=expected):
+        validate_command_params("job_start", args)

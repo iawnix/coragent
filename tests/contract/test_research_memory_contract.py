@@ -89,6 +89,11 @@ def test_web_snapshot_rejects_dangling_execution_symlink(tmp_path):
     }), encoding='utf-8')
     (root / 'operations/executions/job_1.json').symlink_to(tmp_path / 'missing_target.json')
 
+    from research_agent.application.job_state import execution, list_execution_summaries
+    with pytest.raises(ValueError, match='execution_path_symlink'):
+        execution(root, 'job_1')
+    with pytest.raises(ValueError, match='execution_path_symlink'):
+        list_execution_summaries(root)
     with pytest.raises(ResearchWebError, match='execution_path_symlink'):
         handle_request(
             state,

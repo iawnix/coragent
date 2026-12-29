@@ -438,3 +438,26 @@ def test_gpu_limits_apply_to_all_submission_forms(executor):
     entry["submission"] = {"gres": "gpu:4"}
     with pytest.raises(ValueError, match="submission_resource_limit_unverifiable"):
         validate_job_config(raw)
+
+
+@pytest.mark.parametrize("scope", ["platform", "scheduler", "binding"])
+@pytest.mark.parametrize("limit, submission", [
+    ("gpus", {"gres": "gpu:4"}),
+    *[(key, {"resources": {"select": "1:ncpus=2"}}) for key in ("cpus", "memory_mb", "gpus")],
+])
+def test_editor_and_runtime_reject_unverifiable_limited_defaults(scope, limit, submission):
+    raw = _batch_config("slurm" if "gres" in submission else "pbs", {})
+    platform = raw["execution"]["platforms"]["hpc"]
+    entry = platform["schedulers"]["main"]
+    if scope == "binding":
+        entry["bindings"] = {"test": {"command": "true", "submission": submission}}
+    else:
+        (platform if scope == "platform" else entry)["submission"] = submission
+    validator = Draft202012Validator(job_config_schema())
+    entry["limits"] = {"max_in_flight": 1}
+    validator.validate(raw)
+    validate_job_config(raw)
+    entry["limits"][limit] = 1
+    assert not validator.is_valid(raw)
+    with pytest.raises(ValueError, match="submission_resource_limit_unverifiable"):
+        validate_job_config(raw)

@@ -565,6 +565,7 @@ def resolve_binding(config, environment, backend, *, runtime, requested=None):
             **{key: target[key] for key in ("ssh_host", "work_root") if key in target}}
 
 
+_ALLOCATION_LIMITS = ("cpus", "memory_mb", "gpus")
 SITE_SUBMISSION_FIELDS = ("account", "qos", "constraint", "gres", "extra_args")
 SUBMISSION_FIELDS = {"queue", "resources", "queue_wait_seconds", *SITE_SUBMISSION_FIELDS}
 
@@ -604,7 +605,7 @@ def resolve_submission(config, environment, backend=None, *, requested=None):
     # requires a verifiable allocation even when the value came from defaults.
     if 'gres' in result and 'gpus' in target.get('limits', {}):
         raise ValueError('submission_resource_limit_unverifiable: use resources.gpus instead of gres with a GPU limit')
-    if 'select' in result['resources'] and {'cpus', 'memory_mb', 'gpus'} & target.get('limits', {}).keys():
+    if 'select' in result['resources'] and not target.get('limits', {}).keys().isdisjoint(_ALLOCATION_LIMITS):
         raise ValueError('submission_resource_limit_unverifiable: use explicit resources with entry allocation limits')
     for key, limit in target.get('limits', {}).items():
         amount = result['resources'].get(key)
@@ -748,6 +749,23 @@ def job_config_schema():
         {'if': {'properties': {'enabled': {'const': False}}, 'required': ['enabled']},
          'else': {'required': ['schedulers', 'default_scheduler'],
                   'properties': {'schedulers': {'minProperties': 1}}}}]
+    # Scheduler limits apply to its own defaults, local backend overrides,
+    # and defaults inherited by every scheduler on the platform.
+    entry['allOf'] = []
+    for fields, forbidden in (
+        (('gpus',), {'required': ['gres']}),
+        (_ALLOCATION_LIMITS, {'required': ['resources'], 'properties': {'resources': {'required': ['select']}}}),
+    ):
+        capped = {'required': ['limits'], 'properties': {
+            'limits': {'anyOf': [{'required': [key]} for key in fields]}}}
+        allowed = {'properties': {'submission': {'not': forbidden}}}
+        entry['allOf'].append({'if': capped, 'then': {'properties': {
+            **allowed['properties'], 'bindings': {'additionalProperties': allowed}}}})
+        platform['allOf'].append({
+            'if': {'required': ['submission'], 'properties': {'submission': forbidden}},
+            'then': {'properties': {'schedulers': {'additionalProperties': {'not': capped}}}},
+        })
+
     execution = record({'schema_version': {'const': 2}, 'default_platform': text('^' + NAME_PATTERN + '$'),
                         'platforms': {'type': 'object', 'minProperties': 1,
                                       'propertyNames': {'pattern': '^' + NAME_PATTERN + '$'},

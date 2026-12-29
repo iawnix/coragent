@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import re
 from importlib.resources import files
+from itertools import chain
 from pathlib import Path
 from typing import Any
 
@@ -58,20 +59,24 @@ def validate_command_params(command: str, value: dict[str, Any], *, transport_fi
     if missing:
         raise CommandError(f"{command} requires {', '.join(missing)}")
     parameters = {key: item for key, item in value.items() if key not in transport_fields}
-    error = next(COMMAND_VALIDATORS[command].iter_errors(parameters), None)
+    errors = COMMAND_VALIDATORS[command].iter_errors(parameters)
+    error = next(errors, None)
     if error is not None:
-        if command == "job_start" and parameters.get("request_file") and parameters.get("request_sha256") is None:
-            raise CommandError("prepared_request_digest_required")
-        if command == "job_start" and not error.absolute_path and error.validator == "oneOf":
-            # Preserve actionable prepared-request errors at the schema boundary.
-            for selector in ("prepared_ref", "request_file"):
-                if not parameters.get(selector):
+        if command == "job_start" and ("prepared_ref" in parameters or "request_file" in parameters):
+            # A forbidden override may itself be malformed. Report the fields
+            # to remove before diagnosing individual values or a missing digest.
+            modes = next((item.validator_value for item in chain((error,), errors)
+                          if not item.absolute_path and item.validator == "oneOf"), ())
+            for branch in modes:
+                if not ({"prepared_ref", "request_file"} & parameters.keys() & set(branch["required"])):
                     continue
-                branch = next(mode for mode in error.validator_value if selector in mode["required"])
-                overrides = sorted(parameters.keys() & branch["properties"].keys())
+                overrides = sorted(key for key, rule in branch["properties"].items()
+                                   if rule is False and key in parameters)
                 if overrides:
                     raise CommandError("prepared_override_forbidden: remove top-level " + ", ".join(overrides)
                                        + "; prepare again to change execution parameters")
+            if parameters.get("request_file") and parameters.get("request_sha256") is None:
+                raise CommandError("prepared_request_digest_required")
         location = ".".join(map(str, error.absolute_path)) or "parameters"
         raise CommandError(f"schema_field_invalid: {command} {location} violates {error.validator}")
 

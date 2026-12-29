@@ -1097,6 +1097,116 @@
                         "adapter"
                       ]
                     }
+                  ],
+                  "allOf": [
+                    {
+                      "if": {
+                        "required": [
+                          "limits"
+                        ],
+                        "properties": {
+                          "limits": {
+                            "anyOf": [
+                              {
+                                "required": [
+                                  "gpus"
+                                ]
+                              }
+                            ]
+                          }
+                        }
+                      },
+                      "then": {
+                        "properties": {
+                          "submission": {
+                            "not": {
+                              "required": [
+                                "gres"
+                              ]
+                            }
+                          },
+                          "bindings": {
+                            "additionalProperties": {
+                              "properties": {
+                                "submission": {
+                                  "not": {
+                                    "required": [
+                                      "gres"
+                                    ]
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "if": {
+                        "required": [
+                          "limits"
+                        ],
+                        "properties": {
+                          "limits": {
+                            "anyOf": [
+                              {
+                                "required": [
+                                  "cpus"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "memory_mb"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "gpus"
+                                ]
+                              }
+                            ]
+                          }
+                        }
+                      },
+                      "then": {
+                        "properties": {
+                          "submission": {
+                            "not": {
+                              "required": [
+                                "resources"
+                              ],
+                              "properties": {
+                                "resources": {
+                                  "required": [
+                                    "select"
+                                  ]
+                                }
+                              }
+                            }
+                          },
+                          "bindings": {
+                            "additionalProperties": {
+                              "properties": {
+                                "submission": {
+                                  "not": {
+                                    "required": [
+                                      "resources"
+                                    ],
+                                    "properties": {
+                                      "resources": {
+                                        "required": [
+                                          "select"
+                                        ]
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
                   ]
                 }
               },
@@ -1213,6 +1323,99 @@
                   "properties": {
                     "schedulers": {
                       "minProperties": 1
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "required": [
+                    "submission"
+                  ],
+                  "properties": {
+                    "submission": {
+                      "required": [
+                        "gres"
+                      ]
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "schedulers": {
+                      "additionalProperties": {
+                        "not": {
+                          "required": [
+                            "limits"
+                          ],
+                          "properties": {
+                            "limits": {
+                              "anyOf": [
+                                {
+                                  "required": [
+                                    "gpus"
+                                  ]
+                                }
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "required": [
+                    "submission"
+                  ],
+                  "properties": {
+                    "submission": {
+                      "required": [
+                        "resources"
+                      ],
+                      "properties": {
+                        "resources": {
+                          "required": [
+                            "select"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "schedulers": {
+                      "additionalProperties": {
+                        "not": {
+                          "required": [
+                            "limits"
+                          ],
+                          "properties": {
+                            "limits": {
+                              "anyOf": [
+                                {
+                                  "required": [
+                                    "cpus"
+                                  ]
+                                },
+                                {
+                                  "required": [
+                                    "memory_mb"
+                                  ]
+                                },
+                                {
+                                  "required": [
+                                    "gpus"
+                                  ]
+                                }
+                              ]
+                            }
+                          }
+                        }
+                      }
                     }
                   }
                 }

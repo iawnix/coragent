@@ -6,6 +6,13 @@ from .path_safety import path_has_symlink
 from .transactions import read_json
 
 
+def execution(root, job_id):
+    path = Path(root) / 'operations/executions' / (job_id + '.json')
+    if path_has_symlink(path):
+        raise ValueError('execution_path_symlink')
+    return read_json(path)
+
+
 def list_execution_summaries(root: str | Path) -> list[dict]:
     """Read persisted job observations for research views, including interrupted dispatches."""
     root = Path(root)
@@ -29,10 +36,10 @@ def list_execution_summaries(root: str | Path) -> list[dict]:
         # the matching observation within this directory.
         if job_id != path.stem or not re.fullmatch(r"job_[A-Za-z0-9_-]+", job_id):
             continue
-        execution_path = executions_dir / (job_id + ".json")
-        if path_has_symlink(execution_path):
-            raise ValueError("execution_path_symlink")
-        current = read_json(execution_path) if execution_path.exists() else {}
+        try:
+            current = execution(root, job_id)
+        except FileNotFoundError:
+            current = {}
         if not isinstance(current, dict):
             current = {}
         row = {key: current.get(key, intent.get(key)) for key in (

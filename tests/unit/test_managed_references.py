@@ -184,6 +184,8 @@ def test_registry_index_and_snapshot_recover_as_one_transaction(tmp_path, monkey
 @pytest.mark.parametrize("change, error", [
     ({"request_sha256": "0" * 64}, "prepared_request_changed"),
     ({"request_sha256": None}, "prepared_request_digest_required"),
+    ({"request_sha256": None, "command": []}, "prepared_override_forbidden: remove top-level command"),
+    ({"metadata": {"resources": {"cpus": 1}}}, "prepared_override_forbidden: remove top-level metadata"),
     ({"command": ["false"]}, "prepared_override_forbidden"),
     ({"request_id": "replacement"}, "prepared_override_forbidden: remove top-level request_id"),
 ])

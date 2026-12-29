@@ -110,8 +110,15 @@ def test_equal_bytes_from_another_material_do_not_prove_input_origin(tmp_path):
 
 
 @pytest.mark.usefixtures("execution_target_fixture")
-def test_session_job_rejects_missing_or_stale_plan_before_dispatch(tmp_path):
+def test_session_job_rejects_missing_or_stale_plan_before_dispatch(tmp_path, monkeypatch):
+    from research_agent.application import execution_environment, validators
     from research_agent.research import basis, retrieval
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("unread plans must fail before validator preparation or binding probes")
+
+    monkeypatch.setattr(validators, "prepare", unexpected)
+    monkeypatch.setattr(execution_environment, "check_binding", unexpected)
     workspace(tmp_path)
     created = create(tmp_path, {"goal": "Check revision", "plan": "First plan"})
     node_id = created["node"]["id"]
@@ -119,6 +126,10 @@ def test_session_job_rejects_missing_or_stale_plan_before_dispatch(tmp_path):
                "session_id": "reader", "command": ["true"]}
     with pytest.raises(ValueError, match="node_read_required"):
         dispatch("start", request)
+    validator = {key: value for key, value in request.items() if key != "command"}
+    validator.update(validator_id="site.test", validator_version="1", input_artifact_ids=["art_1"])
+    with pytest.raises(ValueError, match="node_read_required"):
+        dispatch("start", validator)
     read = retrieval.read(tmp_path, ref=node_id, session_id="reader")
     basis.observe(tmp_path, {"read_basis": read["read_basis"], "session_id": "reader"})
     update(tmp_path, {"node_id": node_id, "note": "change", "plan": "Second plan",
@@ -126,4 +137,29 @@ def test_session_job_rejects_missing_or_stale_plan_before_dispatch(tmp_path):
     with pytest.raises(ValueError, match="node_revision_conflict"):
         dispatch("start", request)
     assert not list((tmp_path / "operations/jobs").glob("*.json"))
+    assert not list((tmp_path / "runs/jobs").glob("*"))
+
+
+@pytest.mark.usefixtures("execution_target_fixture")
+def test_session_job_rechecks_plan_after_unlocked_probe(tmp_path, monkeypatch):
+    from research_agent.application import execution_environment
+    from research_agent.research import basis, retrieval
+
+    workspace(tmp_path)
+    created = create(tmp_path, {"goal": "Check revision", "plan": "First plan"})
+    node_id = created["node"]["id"]
+    read = retrieval.read(tmp_path, ref=node_id, session_id="reader")
+    basis.observe(tmp_path, {"session_id": "reader", "read_basis": read["read_basis"]})
+
+    def change_during_probe(params, *, probe):
+        assert probe
+        update(tmp_path, {"node_id": node_id, "note": "change", "plan": "Second plan",
+                          "read_basis": created["read_basis"]})
+
+    monkeypatch.setattr(execution_environment, "check_binding", change_during_probe)
+    with pytest.raises(ValueError, match="node_revision_conflict"):
+        dispatch("start", {"workspace_root": str(tmp_path), "request_id": "changed", "node_id": node_id,
+                           "session_id": "reader", "command": ["true"]})
+    assert not list((tmp_path / "operations/jobs").glob("*.json"))
+    assert not list((tmp_path / "operations/staging").glob("*.json"))
     assert not list((tmp_path / "runs/jobs").glob("*"))

@@ -23,7 +23,7 @@ from research_agent.configuration.configuration import atomic_write
 from research_agent.foundation.plugins import (
     PLUGIN_ID_PATTERN, discover_plugins, verify_plugin,
 )
-from research_agent.foundation.path_safety import path_has_symlink
+from research_agent.foundation.path_safety import path_has_symlink, physical_path
 from research_agent.foundation.plugin_manifest import portable_manifest
 from coragent_packaging.installer import _configuration
 
@@ -524,6 +524,13 @@ def _collect_adapter_pins(node, versions_root: Path, referenced: set[tuple[str, 
             for arg in handler:
                 if isinstance(arg, str) and Path(arg).is_absolute():
                     path = Path(os.path.normpath(arg))
+                    # An installation can also be reached via a parent alias.
+                    # Resolve the original argv so symlinks before ".." count.
+                    if not path.is_relative_to(versions_root) or ".." in Path(arg).parts:
+                        try:
+                            path = Path(arg).resolve()
+                        except (OSError, RuntimeError, ValueError) as error:
+                            raise ValueError("cannot gc plugins while a handler path is unresolved") from error
                     if path.is_relative_to(versions_root):
                         parts = path.relative_to(versions_root).parts
                         if len(parts) >= 2:
@@ -563,7 +570,10 @@ def gc_plugins(install_root, *, dry_run: bool = False, config_file=None):
     - active or disabled plugin selectors (plugins/*.json),
     - persisted session bindings (sessions/*/*/extensions.json),
     - managed resource pins (state/installation/resources.json),
-    - recorded workspace job adapter_pin entries (operations/jobs/*.json).
+    - explicit handlers in source and generated execution configuration,
+    - recorded workspace job adapter pins and legacy handler paths.
+
+    Abort before deletion if the generated Job configuration is unsafe or unreadable.
     """
     layout = app_paths(install_root, config_file=config_file)
     versions_root = layout.plugins / '.versions'
@@ -640,10 +650,15 @@ def gc_plugins(install_root, *, dry_run: bool = False, config_file=None):
     # Explicit handlers can be in either the source config or the last
     # generated execution config, including during a pending reconfiguration.
     _collect_adapter_pins(layout.effective_execution(), versions_root, referenced, keep_all_ids)
-    if layout.job_config.exists():
-        import tomllib
-        with layout.job_config.open('rb') as stream:
-            _collect_adapter_pins(tomllib.load(stream), versions_root, referenced, keep_all_ids)
+    import tomllib
+    try:
+        job_config = physical_path(layout.job_config, label="generated job config", regular_file=True)
+        if job_config.exists():
+            with job_config.open('rb') as stream:
+                generated = tomllib.load(stream)
+            _collect_adapter_pins(generated, versions_root, referenced, keep_all_ids)
+    except (OSError, ValueError) as error:
+        raise ValueError(f'cannot gc plugins while generated job config is invalid: {layout.job_config}') from error
 
     # 4. Recorded job adapter pins across workspaces (operations/jobs/*.json).
     #    Fail closed on unreadable/corrupt records so GC never removes pinned
