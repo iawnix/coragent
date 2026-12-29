@@ -18,6 +18,7 @@ import { wrapToolForHarness } from "../../../apps/agent/tools/envelope.mjs";
 import { createToolExecutionContext } from "../../../apps/agent/tools/context.mjs";
 import { projectUserTask } from "../../../apps/agent/tasks/projection.mjs";
 import { codingExecutionContext } from "../../../apps/agent/tasks/execution-plan.mjs";
+import { sessionWorkReasons } from "../../../apps/agent/runtime/session-work.mjs";
 
 const { admitSubmission } = await import(pathToFileURL(join(pinnedPiSource(), "packages/durable/src/harness/submissions.ts")).href);
 async function fixture(t, storage = new MemoryStorage(), controllerOptions = {}, beforeRequest) {
@@ -2342,4 +2343,312 @@ test("transient job_list timeout during final completion retries cleanly without
     f.kernel.execute_command = originalQuery;
     releaseDelivery?.();
   }
+});
+
+test("final completion invalidates if an owned Job acquires execution_conflict during artifact_read", async t => {
+  const f = await fixture(t);
+  const task = await f.begin();
+  f.jobStates.set("job_1", { state: "succeeded", collection_state: "complete", execution_conflict: null });
+
+  let enteredDelivery, releaseDelivery;
+  const inDelivery = new Promise(resolve => { enteredDelivery = resolve; });
+  f.faux.setResponses([
+    async () => ({
+      ...fauxAssistantMessage(""),
+      stopReason: "toolUse",
+      content: [{
+        type: "toolCall",
+        id: "propose-conflict-during-artifact-read",
+        name: "task_update",
+        arguments: {
+          action: "propose_completion",
+          expected_revision: (await f.controller.current(context)).revision,
+          completion_outcome: "full",
+          completion: [f.assess(task, ["result_1"], "met")],
+        },
+      }],
+    }),
+    () => new Promise(resolve => {
+      enteredDelivery();
+      releaseDelivery = () => resolve(fauxAssistantMessage("Final report delivered."));
+    }),
+  ]);
+
+  await f.admission.submitUser({ requestId: "close-conflict-during-read", content: "Deliver the final findings." }, context);
+  await inDelivery;
+  assert.equal((await f.controller.current(context)).state, "completing");
+
+  const original = f.kernel.execute_command;
+  let injectedConflict = false;
+  f.kernel.execute_command = async (command, params) => {
+    const result = await original(command, params);
+    if (command === "artifact_read" && !injectedConflict) {
+      injectedConflict = true;
+      f.jobStates.set("job_1", {
+        state: "failed",
+        collection_state: "failed",
+        execution_conflict: {
+          kind: "job_terminal_conflict",
+          message: "Late conflict recorded during artifact_read re-verification",
+        },
+      });
+    }
+    return result;
+  };
+
+  try {
+    releaseDelivery();
+    await f.conversation.waitForIdle(context);
+    await f.controller.reconcile();
+  } finally {
+    f.kernel.execute_command = original;
+    releaseDelivery?.();
+  }
+
+  assert.equal(injectedConflict, true);
+  const after = await f.controller.current(context);
+  assert.equal(after.state, "active");
+  assert.notEqual(after.state, "completed");
+  assert.notEqual(after.state, "partial");
+  assert.equal(after.completion, null);
+  assert.ok(after.audit.some(entry => entry.action === "completion_invalidated"));
+  assert.match(after.reason, /conflicted Jobs/i);
+});
+
+test("transient artifact_read timeout during final completion retries cleanly without restarting or repeating delivery", async t => {
+  const f = await fixture(t);
+  const task = await f.begin();
+  f.jobStates.set("job_1", { state: "succeeded", collection_state: "complete", execution_conflict: null });
+
+  let enteredDelivery, releaseDelivery;
+  const inDelivery = new Promise(resolve => { enteredDelivery = resolve; });
+  let modelCalls = 0;
+  f.faux.setResponses([
+    async () => {
+      modelCalls += 1;
+      return {
+        ...fauxAssistantMessage(""),
+        stopReason: "toolUse",
+        content: [{
+          type: "toolCall",
+          id: "propose-artifact-timeout",
+          name: "task_update",
+          arguments: {
+            action: "propose_completion",
+            expected_revision: (await f.controller.current(context)).revision,
+            completion_outcome: "full",
+            completion: [f.assess(task, ["result_1"], "met")],
+          },
+        }],
+      };
+    },
+    () => new Promise(resolve => {
+      modelCalls += 1;
+      enteredDelivery();
+      releaseDelivery = () => resolve(fauxAssistantMessage("Final report delivered once."));
+    }),
+  ]);
+
+  await f.admission.submitUser({ requestId: "close-with-artifact-timeout", content: "Deliver the final findings." }, context);
+  await inDelivery;
+  assert.equal((await f.controller.current(context)).state, "completing");
+
+  const original = f.kernel.execute_command;
+  let failArtifactRead = true;
+  let failedCalls = 0;
+  f.kernel.execute_command = async (command, params) => {
+    if (command === "artifact_read" && failArtifactRead) {
+      failedCalls += 1;
+      throw Object.assign(new Error("artifact_read timed out"), { code: "kernel_request_timeout" });
+    }
+    return original(command, params);
+  };
+
+  try {
+    releaseDelivery();
+    await f.conversation.waitForIdle(context);
+    await f.controller.reconcile();
+
+    assert.ok(failedCalls >= 1);
+    const mid = await f.controller.current(context, { includeExecution: false });
+    assert.equal(mid.state, "completing");
+    assert.ok(mid.completion);
+    assert.equal(mid.audit.some(entry => entry.action === "completion_invalidated"), false);
+    assert.equal(modelCalls, 2);
+
+    failArtifactRead = false;
+    await f.controller.reconcile();
+    const done = await f.controller.current(context);
+    assert.equal(done.state, "completed");
+    assert.equal(modelCalls, 2);
+  } finally {
+    f.kernel.execute_command = original;
+    releaseDelivery?.();
+  }
+});
+
+test("transient verifyEvidence job_list timeout during final completion retries cleanly without restarting or repeating delivery", async t => {
+  const f = await fixture(t);
+  const task = await f.begin();
+  f.jobStates.set("job_1", { state: "succeeded", collection_state: "complete", execution_conflict: null });
+
+  const baseExecute = f.kernel.execute_command;
+  let failVerifyEvidenceJobList = false;
+  let failedCalls = 0;
+  let jobListCallsDuringReconcile = 0;
+  let trackingReconcile = false;
+  f.kernel.execute_command = async (command, params) => {
+    if (command === "job_status") {
+      const value = f.jobStates.get(params.job_id);
+      return typeof value === "string" ? { job_id: params.job_id, state: value } : { job_id: params.job_id, ...value };
+    }
+    if (command === "job_list" && trackingReconcile) {
+      jobListCallsDuringReconcile += 1;
+      if (failVerifyEvidenceJobList) {
+        failedCalls += 1;
+        throw Object.assign(new Error("verifyEvidence job_list timed out"), { code: "kernel_request_timeout" });
+      }
+    }
+    return baseExecute(command, params);
+  };
+
+  let enteredDelivery, releaseDelivery;
+  const inDelivery = new Promise(resolve => { enteredDelivery = resolve; });
+  let modelCalls = 0;
+  f.faux.setResponses([
+    async () => {
+      modelCalls += 1;
+      return {
+        ...fauxAssistantMessage(""),
+        stopReason: "toolUse",
+        content: [{
+          type: "toolCall",
+          id: "propose-job-evidence-timeout",
+          name: "task_update",
+          arguments: {
+            action: "propose_completion",
+            expected_revision: (await f.controller.current(context)).revision,
+            completion_outcome: "full",
+            completion: [f.assess(task, ["result_1", "job_1"], "met")],
+          },
+        }],
+      };
+    },
+    () => new Promise(resolve => {
+      modelCalls += 1;
+      enteredDelivery();
+      releaseDelivery = () => resolve(fauxAssistantMessage("Final report with job evidence delivered once."));
+    }),
+  ]);
+
+  try {
+    await f.admission.submitUser({ requestId: "close-with-job-evidence-timeout", content: "Deliver findings citing job_1." }, context);
+    await inDelivery;
+    assert.equal((await f.controller.current(context)).state, "completing");
+
+    trackingReconcile = true;
+    failVerifyEvidenceJobList = true;
+    releaseDelivery();
+    await f.conversation.waitForIdle(context);
+    await f.controller.reconcile();
+
+    assert.ok(failedCalls >= 1);
+    const mid = await f.controller.current(context, { includeExecution: false });
+    assert.equal(mid.state, "completing");
+    assert.ok(mid.completion);
+    assert.equal(mid.audit.some(entry => entry.action === "completion_invalidated"), false);
+    assert.equal(modelCalls, 2);
+
+    // Recover: verifyEvidence calls job_list and post-assessment final check calls job_list again.
+    jobListCallsDuringReconcile = 0;
+    failVerifyEvidenceJobList = false;
+    await f.controller.reconcile();
+    assert.ok(jobListCallsDuringReconcile >= 2);
+    const done = await f.controller.current(context, { includeExecution: false });
+    assert.equal(done.state, "completed");
+    assert.equal(modelCalls, 2);
+  } finally {
+    f.kernel.execute_command = baseExecute;
+    releaseDelivery?.();
+  }
+});
+
+test("disabled automatic continuation settles delivered completing tasks, clears finalization, and allows hibernation without launching new inputs", async t => {
+  const f = await fixture(t, new MemoryStorage(), { enabled: false });
+  const task = await f.begin();
+  f.jobStates.set("job_1", { state: "succeeded", collection_state: "complete", execution_conflict: null });
+
+  let modelCalls = 0;
+  f.faux.setResponses([
+    async () => {
+      modelCalls += 1;
+      return {
+        ...fauxAssistantMessage(""),
+        stopReason: "toolUse",
+        content: [{
+          type: "toolCall",
+          id: "propose-disabled-auto-complete",
+          name: "task_update",
+          arguments: {
+            action: "propose_completion",
+            expected_revision: (await f.controller.current(context)).revision,
+            completion_outcome: "full",
+            completion: [f.assess(task, ["result_1"], "met")],
+          },
+        }],
+      };
+    },
+    () => {
+      modelCalls += 1;
+      return fauxAssistantMessage("Final report delivered while automatic continuation is disabled.");
+    },
+  ]);
+
+  await f.admission.submitUser({ requestId: "close-disabled-auto", content: "Deliver final findings." }, context);
+  await f.conversation.waitForIdle(context);
+
+  const before = await f.controller.current(context, { includeExecution: false });
+  assert.equal(before.state, "completing");
+  const delivery = await (await f.harness.submission(before.completion_submission_id, context)).status(context);
+  assert.equal(delivery.status, "done");
+  const [indexBefore, liveBefore, inboxBefore] = await Promise.all([
+    f.harness.snapshot(UserTasks, f.conversation.id, context),
+    f.harness.snapshot(LiveDoc, f.conversation.id, context),
+    f.harness.snapshot(InboxDoc, f.conversation.id, context),
+  ]);
+  assert.deepEqual(
+    sessionWorkReasons({
+      index: indexBefore,
+      task: before,
+      live: liveBefore,
+      inbox: inboxBefore,
+      completionSubmission: delivery,
+      automaticContinuationEnabled: false,
+    }),
+    ["finalization"],
+  );
+
+  // Reconcile must locally verify and settle to completed without submitting any automatic input.
+  await f.controller.reconcile();
+  await f.controller.reconcile();
+  const after = await f.controller.current(context, { includeExecution: false });
+  assert.equal(after.state, "completed");
+  assert.equal(modelCalls, 2);
+
+  const [indexAfter, liveAfter, inboxAfter] = await Promise.all([
+    f.harness.snapshot(UserTasks, f.conversation.id, context),
+    f.harness.snapshot(LiveDoc, f.conversation.id, context),
+    f.harness.snapshot(InboxDoc, f.conversation.id, context),
+  ]);
+  assert.deepEqual(
+    sessionWorkReasons({
+      index: indexAfter,
+      task: after,
+      live: liveAfter,
+      inbox: inboxAfter,
+      completionSubmission: delivery,
+      automaticContinuationEnabled: false,
+    }),
+    [],
+  );
 });
