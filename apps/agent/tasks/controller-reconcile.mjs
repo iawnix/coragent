@@ -560,13 +560,19 @@ export function createTaskReconciler({
       if (!["done", "unanswered"].includes(delivery.status)) return;
       let assessmentError = null;
       if (delivery.status === "done") {
+        let jobs;
+        try {
+          jobs = await ownedJobs(task.user_task_id);
+        } catch (error) {
+          lastError = { code: error.code || "job_list_failed", message: error.message };
+          return;
+        }
         try {
           for (const item of task.completion) {
             const checked = await verifyAssessment(kernel, task, item, verifyEvidence, ctx);
             requireValue(JSON.stringify(checked.evidence_identities) === JSON.stringify(item.evidence_identities),
               "task_evidence_changed", "Fixed acceptance evidence changed after the completion proposal");
           }
-          const jobs = await ownedJobs(task.user_task_id);
           requireValue(jobs.every(job => ["succeeded", "failed", "timed_out", "cancelled"].includes(job.state)),
             "task_jobs_unsettled", "Reconcile outstanding Jobs before closing the task");
           requireValue(jobs.every(job => !job.execution_conflict),

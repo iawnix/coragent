@@ -88,7 +88,12 @@ export function projectUsage(ledger) {
  * Cache only document decoding, bounded by bytes and entries; SQLite next_seq,
  * read in the transaction, invalidates it even on WAL reuse/checkpoint.
  */
-export function createSessionReadModel({ sourceRoot, queryWorkspace, jobMonitors, maxCacheBytes = 16 * 1024 * 1024, maxCacheEntries = 512 }) {
+export function createSessionReadModel({ sourceRoot, queryWorkspace, jobMonitors, maxCacheBytes = 16 * 1024 * 1024, maxCacheEntries = 512, automaticContinuationEnabled }) {
+  const isAutomaticContinuationEnabled = () => (
+    automaticContinuationEnabled !== undefined
+      ? Boolean(automaticContinuationEnabled)
+      : process.env.CORAGENT_AUTOMATIC_CONTINUATION !== "0"
+  );
   const cache = new Map();
   let bytes = 0, delta;
   function remember(key, value) {
@@ -218,7 +223,8 @@ export function createSessionReadModel({ sourceRoot, queryWorkspace, jobMonitors
         return { task, seq: store.seq, reasons: sessionWorkReasons({ index, task,
           live: store.doc("pi.live"), inbox: store.doc("pi.inbox"), pendingExecution: store.pendingExecution(),
           latestUserSubmission: latest, completionSubmission,
-          userRecoveryAttempt: task?.execution_recovery ? store.doc("coragent.task-user-recovery", task.user_task_id) : null }),
+          userRecoveryAttempt: task?.execution_recovery ? store.doc("coragent.task-user-recovery", task.user_task_id) : null,
+          automaticContinuationEnabled: isAutomaticContinuationEnabled() }),
           ...(metadata ? { updated_at: store.activity(), model: store.doc("pi.agent")?.model ?? null } : {}) };
       });
     } catch (cause) {

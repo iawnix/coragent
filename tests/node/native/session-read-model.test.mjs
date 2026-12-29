@@ -323,3 +323,25 @@ test("read-model messages preserves retained lower-ID entries after a chunked co
   assert.equal(page2.last_entry, final.id);
   assert.equal(page2.next_cursor, null);
 });
+
+test("readModel respects CORAGENT_AUTOMATIC_CONTINUATION=0 for hibernation and startup recovery", async t => {
+  const f = await fixture(t);
+  await f.begin();
+  const prev = process.env.CORAGENT_AUTOMATIC_CONTINUATION;
+  try {
+    process.env.CORAGENT_AUTOMATIC_CONTINUATION = "1";
+    assert.deepEqual(await f.reader.work(f.summary), ["continuation"]);
+    process.env.CORAGENT_AUTOMATIC_CONTINUATION = "0";
+    assert.deepEqual(await f.reader.work(f.summary), []);
+    assert.deepEqual((await f.reader.recovery(f.summary)).reasons, []);
+    // Pending user input must still prevent hibernation when continuation is disabled.
+    await f.conversation.commit(async tx => {
+      const inbox = await tx.doc(InboxDoc, f.conversation.id);
+      inbox.items.push({ id: 99, mode: "followUp", text: "queued user message" });
+    }, context);
+    assert.deepEqual(await f.reader.work(f.summary), ["queued_input"]);
+  } finally {
+    if (prev === undefined) delete process.env.CORAGENT_AUTOMATIC_CONTINUATION;
+    else process.env.CORAGENT_AUTOMATIC_CONTINUATION = prev;
+  }
+});

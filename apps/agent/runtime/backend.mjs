@@ -31,7 +31,8 @@ export async function createCoRAgentHarnessBackend(options = {}) {
   const workspaceCatalog = options.workspaceCatalog || createWorkspaceCatalog(workspaceRoot);
   const readModel = createSessionReadModel({ sourceRoot,
     queryWorkspace: (workspaceId, command, params) => workspaceCatalog.query(workspaceId, command, params),
-    jobMonitors: workspaceId => workspaceCatalog.jobMonitors(workspaceId) });
+    jobMonitors: workspaceId => workspaceCatalog.jobMonitors(workspaceId),
+    ...(options.automaticContinuationEnabled !== undefined ? { automaticContinuationEnabled: options.automaticContinuationEnabled } : {}) });
   const catalog = createSessionCatalog(sessionDir);
   const summaries = new Map((await catalog.list()).map(item => [`${item.workspaceId}/${item.id}`, item]));
   const bindings = new Map(), pending = new Map(), removals = new Map(), hibernations = new Map(), cachedOverviews = new Map();

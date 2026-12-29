@@ -2268,3 +2268,78 @@ test("final completion invalidates if an owned Job acquires execution_conflict d
   assert.ok(after.audit.some(entry => entry.action === "completion_invalidated"));
   assert.match(after.reason, /conflicted Jobs/i);
 });
+
+test("transient job_list timeout during final completion retries cleanly without restarting or repeating delivery", async t => {
+  const f = await fixture(t);
+  const task = await f.begin();
+  f.jobStates.set("job_1", { state: "succeeded", collection_state: "complete", execution_conflict: null });
+
+  let enteredDelivery, releaseDelivery;
+  const inDelivery = new Promise(resolve => { enteredDelivery = resolve; });
+  let modelCalls = 0;
+  f.faux.setResponses([
+    async () => {
+      modelCalls += 1;
+      return {
+        ...fauxAssistantMessage(""),
+        stopReason: "toolUse",
+        content: [{
+          type: "toolCall",
+          id: "propose-call-timeout",
+          name: "task_update",
+          arguments: {
+            action: "propose_completion",
+            expected_revision: (await f.controller.current(context)).revision,
+            completion_outcome: "full",
+            completion: [f.assess(task, ["result_1"], "met")],
+          },
+        }],
+      };
+    },
+    () => new Promise(resolve => {
+      modelCalls += 1;
+      enteredDelivery();
+      releaseDelivery = () => resolve(fauxAssistantMessage("Final report delivered once."));
+    }),
+  ]);
+
+  await f.admission.submitUser({ requestId: "close-with-transient-timeout", content: "Deliver the final findings." }, context);
+  await inDelivery;
+  assert.equal((await f.controller.current(context)).state, "completing");
+
+  // Simulate a transient job_list timeout during finalization check.
+  const originalQuery = f.kernel.execute_command;
+  let failJobList = true;
+  let failedCalls = 0;
+  f.kernel.execute_command = async (command, params) => {
+    if (command === "job_list" && failJobList) {
+      failedCalls += 1;
+      throw Object.assign(new Error("job_list timed out"), { code: "request_timeout" });
+    }
+    return originalQuery(command, params);
+  };
+
+  try {
+    releaseDelivery();
+    await f.conversation.waitForIdle(context);
+    await f.controller.reconcile();
+
+    // Transient read failure must keep the completion proposal intact and issue zero new model calls.
+    assert.ok(failedCalls >= 1);
+    const mid = await f.controller.current(context, { includeExecution: false });
+    assert.equal(mid.state, "completing");
+    assert.ok(mid.completion);
+    assert.equal(mid.audit.some(entry => entry.action === "completion_invalidated"), false);
+    assert.equal(modelCalls, 2);
+
+    // Next reconcile succeeds and transitions cleanly to completed with no extra model calls.
+    failJobList = false;
+    await f.controller.reconcile();
+    const done = await f.controller.current(context);
+    assert.equal(done.state, "completed");
+    assert.equal(modelCalls, 2);
+  } finally {
+    f.kernel.execute_command = originalQuery;
+    releaseDelivery?.();
+  }
+});
