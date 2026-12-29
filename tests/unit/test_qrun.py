@@ -1052,9 +1052,11 @@ def test_unknown_started_job_cancel_does_not_loop_and_resolve_releases_budget(po
     queue.tick()
     assert status(queue, first)['state'] == 'unknown'
     assert runtime.stops == []
+    queue.schedule_changed.clear()
     resolved = queue.handle({'schema_version': qrun.PROTOCOL, 'action': 'resolve_job',
                              'identifier': '1', 'state': 'failed', 'reason': 'verified gone'})
     assert resolved['resolved'] is True
+    assert queue.schedule_changed.is_set()
     assert resolved['job']['state'] == 'failed'
     assert resolved['job']['error'] == 'verified gone'
     queue.tick()

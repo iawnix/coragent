@@ -248,6 +248,9 @@ validation. Qrun supports 1–256 requests and reuses one queue view.
 An adapter can additionally return `diagnostics.status_many: true` on a successful
 status response to allow subsequent polls to share a request across workspaces.
 The Host learns this capability in memory for the recorded execution route.
+Confirmed routes also skip the extra capability probe for batches within one
+workspace. A successful live response without the opt-in clears this hint.
+Cached terminal records, local settlements and transport errors leave it unchanged.
 The worker rechecks the route, workspace, monitor and receipt before sending
 the batch. Each result commits in its own workspace transaction. Identical
 local Job or monitor IDs in two workspaces stay distinct.
@@ -256,8 +259,9 @@ Without this opt-in, batches stay within one workspace and adapters without
 batch support receive individual calls. A failed batch is never immediately
 replayed as individual requests. Oversized request batches are split before
 transport. An explicit `response_too_large` read error also splits the batch.
-The Host defaults to 64 Jobs per request. A healthy poll may join another
-poll up to 5% of the interval early, capped at 250 ms. Retries keep their backoff.
+The Host defaults to 64 Jobs per request. Due polls and retries take priority.
+A healthy poll can fill a remaining slot up to 5% of the interval early,
+capped at 250 ms. Retries keep their backoff.
 See [runtime policies](RUNTIME_POLICIES.md).
 
 

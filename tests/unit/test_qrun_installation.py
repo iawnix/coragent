@@ -293,3 +293,17 @@ def test_managed_handler_upgrade_rollback_and_ownership(managed):
     with pytest.raises(ValueError, match='changed outside'):
         perform(managed, 'install')
     assert launcher.read_text() == '# externally modified'
+
+
+def test_launcher_syncs_file_then_parent_directory(tmp_path, monkeypatch):
+    synced = []
+    launcher = tmp_path / 'handler.py'
+    fsync = qrun.os.fsync
+
+    def record_sync(fd):
+        synced.append((qrun.os.fstat(fd).st_ino, launcher.exists()))
+        fsync(fd)
+
+    monkeypatch.setattr(qrun.os, 'fsync', record_sync)
+    qrun._write_launcher(launcher, 'print("ok")')
+    assert synced == [(launcher.stat().st_ino, False), (tmp_path.stat().st_ino, True)]

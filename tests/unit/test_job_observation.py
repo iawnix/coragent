@@ -349,7 +349,7 @@ def test_shared_endpoint_preserves_workspace_identity_and_isolates_bad_entries(t
     def invoke(platform, request):
         calls.append(request)
         return {'results': [{'scheduler_id': '0', 'state': 'running', 'diagnostics': {'status_many': True}},
-                            {'scheduler_id': '1', 'state': 'queued', 'diagnostics': {'status_many': True}},
+                            {'scheduler_id': '1', 'state': 'queued'},
                             {'scheduler_id': 'wrong', 'state': 'running'}]}
 
     monkeypatch.setattr(ExternalJobPlatform, '_invoke', invoke)
@@ -361,7 +361,9 @@ def test_shared_endpoint_preserves_workspace_identity_and_isolates_bad_entries(t
     assert [call['action'] for call in calls] == ['status_many']
     assert [req['scheduler_id'] for req in calls[0]['requests']] == ['0', '1', '4']
     assert writes == [(roots[0], 'running'), (roots[1], 'queued'), (roots[4], 'unknown')]
-    assert result[0]['monitors'][0]['status_many']
+    assert result[0]['monitors'][0]['status_many'] is True
+    assert result[1]['monitors'][0]['status_many'] is False
+    assert 'status_many' not in result[4]['monitors'][0]
     assert result[2]['registration_errors'] == ['monitor_route_or_workspace_changed']
     assert result[3]['registration_errors'] == ['monitor_receipt_mismatch']
     assert 'identity mismatch' in result[4]['monitors'][0]['error']
@@ -370,3 +372,29 @@ def test_shared_endpoint_preserves_workspace_identity_and_isolates_bad_entries(t
         with pytest.raises(ValueError):
             bridge_worker.dispatch('job_manager', {**payload, 'args': {**payload['args'], 'items': bad}})
     assert len(calls) == 1
+
+
+def test_removed_monitor_is_ignored_before_and_during_binding_read(tmp_path, monkeypatch):
+    workspace(tmp_path)
+    folder = monitor(tmp_path, 1, 'same/main')
+    endpoint = job_manager.command(tmp_path, 'observations', {})['observations'][0]['endpoint']
+    item = {'workspace': str(tmp_path), 'monitor_id': 'monitor_1'}
+    batch = {'endpoint': endpoint, 'items': [item]}
+    empty = {'monitors': [], 'registration_errors': []}
+    binding = folder / 'binding.json'
+    original = job_manager.read_binding
+
+    def remove_on_read(path):
+        path.unlink()
+        return original(path)
+
+    monkeypatch.setattr(job_manager, 'read_binding', remove_on_read)
+    assert binding.is_file()
+    for _ in range(2):
+        assert job_manager.command(tmp_path, 'tick_batch', batch) == {'items': [{**item, **empty}]}
+    assert job_manager.command(tmp_path, 'tick', {'monitor_ids': ['monitor_1']}) == empty
+    bad_id = r'monitor_1\child'
+    with pytest.raises(ValueError, match='monitor'):
+        job_manager.command(tmp_path, 'tick_batch', {**batch, 'items': [{**item, 'monitor_id': bad_id}]})
+    with pytest.raises(ValueError, match='monitor'):
+        job_manager.command(tmp_path, 'tick', {'monitor_ids': [bad_id]})

@@ -157,6 +157,15 @@ def read_cgroup_oom_kills(group):
         return None
 
 
+def replace_durably(temporary, path):
+    os.replace(temporary, path)
+    dir_fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(dir_fd)
+    finally:
+        os.close(dir_fd)
+
+
 def atomic_json(path, value):
     path = Path(path)
     fd, tmp_name = tempfile.mkstemp(prefix='.' + path.name + '.', dir=path.parent)
@@ -167,12 +176,7 @@ def atomic_json(path, value):
             json.dump(value, stream, sort_keys=True)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temporary, path)
-        dir_fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            os.fsync(dir_fd)
-        finally:
-            os.close(dir_fd)
+        replace_durably(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
 
@@ -1302,6 +1306,7 @@ class Queue(LedgerQueries):
                 'state': target_state, 'exit_code': job.get('exit_code'), 'error': reason,
                 'finished_at': now(), 'descendants_reaped': True, 'resolved': True})
             self.update(job, state=target_state, error=reason, finished_at=now(), cleaned=1)
+            self.schedule_changed.set()
             return {'job': self.view().job(job, detail=True), 'resolved': True}
         if action == 'prune':
             keep_days = request.get('keep_days')
@@ -1978,7 +1983,7 @@ def _write_launcher(launcher, source):
             os.fchmod(fd, 0o700)
             stream.flush()
             os.fsync(fd)
-        os.replace(name, launcher)
+        replace_durably(name, launcher)
     finally:
         Path(name).unlink(missing_ok=True)
 

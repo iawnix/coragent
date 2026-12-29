@@ -650,3 +650,28 @@ test("shared endpoint batches only advertised routes and scopes repeated monitor
   assert.equal(health.at(-1).scheduling.errors, 1);
   assert.match(JSON.stringify(health.at(-1).last_observation_error), /fixture error/u);
 });
+
+test("confirmed workspace batches keep their capability through local results until a live denial", async () => {
+  const calls = [];
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 3000);
+  const observations = ["monitor_1", "monitor_2"].map(monitor_id => ({ monitor_id, endpoint: "same" }));
+  try {
+    await runJobWorkerLoops({ intervalMs: 50, once: false }, controller.signal, {
+      listWorkspaces: async () => [{ source_root: "/one" }],
+      async runJson(command, workspace, args) {
+        if (command === "observations") return { observations };
+        if (command === "pending") return { deliveries: [] };
+        calls.push(command);
+        const monitors = observations.map(({ monitor_id }, i) => ({
+          monitor_id, ...(calls.length === 3 ? { status_many: false } : i === 0 ? { status_many: true } : {}),
+        }));
+        if (calls.length === 4) controller.abort();
+        if (command === "tick") return { monitors };
+        return { items: args.items.map((item, i) => ({ ...item, monitors: [monitors[i]] })) };
+      },
+      async publishHealth() {},
+    });
+  } finally { clearTimeout(timeout); }
+  assert.deepEqual(calls, ["tick", "tick_batch", "tick_batch", "tick"]);
+});

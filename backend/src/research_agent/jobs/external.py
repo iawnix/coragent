@@ -268,6 +268,9 @@ class ExternalJobPlatform(StagedJobPlatform):
                 if saved.get("job_id") == receipt.job_id and saved_state in TERMINAL:
                     if self.shared and saved_state == JobState.SUCCEEDED:
                         self.shared.check_receipt(receipt, success=True)
+                    # A saved terminal result cannot advertise or revoke a live capability.
+                    if isinstance(saved.get("diagnostics"), dict):
+                        saved["diagnostics"].pop("status_many", None)
                     return JobStatus(**{**saved, "state": saved_state})
             except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
                 return JobStatus(receipt.job_id, JobState.UNKNOWN, self.name, error=str(exc))
@@ -347,6 +350,7 @@ class ExternalJobPlatform(StagedJobPlatform):
             if self.shared and state == JobState.SUCCEEDED:
                 self.shared.check_receipt(receipt, success=True)
             diagnostics = dict(value.get("diagnostics", {}))
+            diagnostics["status_many"] = diagnostics.get("status_many") is True
             if self._cancellation_acknowledged(receipt):
                 diagnostics["cancellation_acknowledged"] = True
             status = JobStatus(receipt.job_id, state, self.name, exit_code=code,

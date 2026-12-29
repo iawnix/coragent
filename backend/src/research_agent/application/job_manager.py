@@ -126,7 +126,7 @@ def _command(root,base,action,args):
 
 def _valid_monitor_id(value):
     return (isinstance(value, str) and value and value not in {'.', '..'}
-            and '/' not in value and '\0' not in value)
+            and '/' not in value and '\\' not in value and '\0' not in value)
 
 
 def _tick(root, base, args):
@@ -169,6 +169,8 @@ def _tick_batch(root, args):
             binding = target / 'operations/monitors' / mid / 'binding.json'
             if path_has_symlink(binding):
                 raise ValueError('monitor_path_symlink')
+            if not binding.is_file():
+                continue
             if target not in identities:
                 manifest = validate_workspace_manifest(read(target / 'workspace_manifest.json'), target,
                                                        require_ready=True, validate_documents=False)
@@ -187,8 +189,9 @@ def _record_status(root, result, row, receipt, status):
         'status': value, 'receipt': receipt.__dict__ if receipt else None})
     if value['state'] == JobState.UNKNOWN.value and value['error']:
         observed['error'] = value['error']
-    if (value.get('diagnostics') or {}).get('status_many') is True:
-        observed['status_many'] = True
+    status_many = (value.get('diagnostics') or {}).get('status_many')
+    if isinstance(status_many, bool):
+        observed['status_many'] = status_many
     result['monitors'].append(observed)
 
 
@@ -206,7 +209,11 @@ def _observe(entries, timeout, *, endpoint=None, identities=None):
     groups = {}
     for root, path, result in entries:
         try:
-            row = read_binding(path)
+            try:
+                row = read_binding(path)
+            except FileNotFoundError:
+                # The inventory may have changed since discovery or is_file().
+                continue
             if row['monitor_id'] != path.parent.name:
                 raise ValueError('monitor_binding_mismatch')
             intent = read(root / 'operations/jobs' / (row['job_id'] + '.json'))

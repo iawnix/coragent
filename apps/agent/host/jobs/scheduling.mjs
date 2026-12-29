@@ -41,26 +41,34 @@ export function createObservationScheduler({ observe, observeBatch, onResult, si
   const pump = () => {
     clearTimeout(timer);
     while (!stopped && !signal.aborted && operations.size < concurrency) {
-      const index = queue.findIndex(key => {
+      const started = now();
+      const firstKey = queue.find(key => {
         const entry = entries.get(key);
-        return entry.due <= now() && !running.has(key)
+        return entry.due <= started && !running.has(key)
           && (endpoints.get(endpointOf(entry.item)) || 0) < endpointConcurrency;
       });
-      if (index === -1) break;
-      const first = entries.get(queue[index]), endpoint = endpointOf(first.item);
-      // Merge slightly staggered successful polls. Never pull retries forward.
-      const share = first.item.endpoint && canShareEndpoint(endpoint);
-      const windowMs = share && Number.isFinite(intervalMs) ? Math.min(250, intervalMs / 20) : 0;
-      const keys = queue.filter(key => {
-        const entry = entries.get(key);
-        const due = entry.due <= now() + (entry.failures ? 0 : windowMs);
-        return !running.has(key) && due && endpointOf(entry.item) === endpoint
-          && (entry.item.workspace === first.item.workspace || (share && entry.item.endpoint === endpoint));
-      }).slice(0, observeBatch ? batchSize : 1);
+      if (firstKey === undefined) break;
+      const first = entries.get(firstKey), endpoint = endpointOf(first.item);
+      const keys = [firstKey];
+      if (observeBatch && batchSize > 1) {
+        const share = first.item.endpoint && canShareEndpoint(endpoint);
+        const windowMs = share && Number.isFinite(intervalMs) ? Math.min(250, intervalMs / 20) : 0;
+        // Fill spare capacity with early polls only after all due work, including retries.
+        const early = [];
+        for (const key of queue) {
+          if (key === firstKey || running.has(key)) continue;
+          const entry = entries.get(key);
+          if (endpointOf(entry.item) !== endpoint) continue;
+          if (entry.item.workspace !== first.item.workspace && !(share && entry.item.endpoint === endpoint)) continue;
+          if (entry.due <= started) keys.push(key);
+          else if (!entry.failures && entry.due <= started + windowMs && early.length < batchSize - 1) early.push(key);
+          if (keys.length === batchSize) break;
+        }
+        keys.push(...early.slice(0, batchSize - keys.length));
+      }
       const selected = new Set(keys);
       queue = [...queue.filter(key => !selected.has(key)), ...keys];
       const batch = keys.map(key => entries.get(key));
-      const started = now();
       for (const [i, entry] of batch.entries()) {
         totals.max_wait_ms = Math.max(totals.max_wait_ms, started - entry.due);
         running.set(keys[i], entry);

@@ -334,7 +334,8 @@ export async function runJobWorkerLoops(options, signal, { listWorkspaces, runJs
     observeBatch(items) {
       const first = items[0];
       const timeout_seconds = policy.observationTimeoutSeconds;
-      if (items.every(item => item.workspace === first.workspace)) {
+      if (items.length === 1 || (!batchEndpoints.has(first.endpoint)
+          && items.every(item => item.workspace === first.workspace))) {
         return runJson("tick", first.workspace, { monitor_ids: items.map(item => item.monitor_id), timeout_seconds });
       }
       return runJson("tick_batch", first.workspace, {
@@ -352,10 +353,10 @@ export async function runJobWorkerLoops(options, signal, { listWorkspaces, runJs
         ...(response.registration_errors || []), ...(monitor?.error ? [monitor.error] : [])];
       const key = JSON.stringify([item.workspace, item.monitor_id]);
       if (!observationKeys.has(key)) return;
-      // A transport failure says nothing about capabilities. Keep retries batched.
+      // Local settlements, cached results and transport errors have no live capability evidence.
       if (item.endpoint && monitor && !errors.length) {
         if (monitor.status_many === true) batchEndpoints.add(item.endpoint);
-        else batchEndpoints.delete(item.endpoint);
+        else if (monitor.status_many === false) batchEndpoints.delete(item.endpoint);
       }
       recordErrors(observationErrors, item.workspace, `monitor:${item.monitor_id}`, errors);
       if (!errors.length) {
