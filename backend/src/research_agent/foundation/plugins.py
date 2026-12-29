@@ -96,6 +96,8 @@ def resolve_plugin_env_additions(
     override_key = f"CORAGENT_PLUGIN_{re.sub(r'[^A-Za-z0-9]+', '_', plugin_id).upper()}_CONFIG"
     override = source_env.get(override_key, "").strip()
     config_root = Path(config_dir) if config_dir else None
+    if override and declaration.get("config_environment"):
+        additions[override_key] = override
     for reference in declaration.get("config_environment", []):
         section, field = reference.split(".")
         section_info = plugin.get("config_sections", {}).get(section)
@@ -104,7 +106,7 @@ def resolve_plugin_env_additions(
         candidates: list[Path] = []
         if override:
             candidates.append(Path(override))
-        if config_root:
+        elif config_root:
             candidates.append(config_root / section_info["generated_filename"])
         for path in candidates:
             if not path.exists() and not path.is_symlink():
@@ -449,7 +451,7 @@ def discover_plugin_roots(*, package_root=None, install_root=None, plugin_dirs=N
         if env_dirs is not None:
             plugin_dirs = [item for item in env_dirs.split(os.pathsep) if item.strip()]
         else:
-            selected = install_root or os.environ.get(INSTALL_ROOT_ENV)
+            selected = os.environ.get(INSTALL_ROOT_ENV)
             plugin_dirs = [Path(selected).expanduser() / "plugins"] if selected else []
     roots = []
     def failed(identity, error):

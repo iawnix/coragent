@@ -2,7 +2,8 @@
 
 [简体中文](QRUN.zh-CN.md)
 
-Qrun (Queue + Run) is a single-host CPU/memory FIFO queue. CoRAgent owns scientific
+Qrun (Queue + Run) is a single-host CPU/memory/GPU queue with configurable
+scheduling policy (`fifo`, `fifo-skip-unfit`, or `backfill`). CoRAgent owns scientific
 Jobs, staging and collection; Qrun owns admission, reservations and execution records.
 The same Python 3.11+ program runs locally and over SSH. Modern Linux hosts use
 user systemd and cgroup v2. Older hosts, including CentOS 7, can use the unprivileged
@@ -237,8 +238,9 @@ resources, FIFO predecessor, exceeding reduced budget, or ready).
 
 `pause` persists across daemon restarts while observation, cancellation and existing jobs
 continue. Online budget reductions leave running jobs intact and report overcommitment;
-new dispatch waits for capacity. Oversized queued jobs remain in strict FIFO and can block
-followers until capacity increases or the operator cancels them. Portable CPU capacity
+new dispatch waits for capacity. Under strict `fifo`, oversized queued jobs block
+followers until capacity increases, the operator cancels them, or a non-blocking
+scheduling policy (`fifo-skip-unfit` / `backfill`) is configured. Portable CPU capacity
 cannot exceed the process's allowed logical CPUs; memory cannot exceed physical RAM.
 **Code upgrades still require a drained queue; ordinary budget changes do not.**
 
@@ -263,8 +265,8 @@ for confirmation. `--help` and `--help-all` are text discovery interfaces, even 
 
 ### Operator JSON and exit codes
 
-`status`, `resources`, `jobs`, `show`, `logs`, `watch`, `pause`, `resume`, `config` and
-`cancel` support `--json`. Success retains every existing top-level result field and adds
+`status`, `resources`, `jobs`, `show`, `logs`, `watch`, `sub`, `wait`, `pause`, `resume`, `config`,
+`cancel`, and `resolve` support `--json`. Success retains every existing top-level result field and adds
 `cli_version: "qrun-cli/1"`, `ok: true`, and `command` (the invoked CLI command).
 Errors use the same CLI version, `ok: false`, `command`, and an `error` object with
 `code`, `message`, `retryable`, `action_outcome`, and `recovery`. Parse errors have
@@ -406,8 +408,9 @@ Operator commands and handler requests share the queue implementation:
 | `show ID` | `show`: `identifier` |
 | `logs ID` | `logs`: `identifier`, `stream`, `bytes`, optional `offset`, `identity` |
 | `pause`, `resume` | `pause`, `resume` |
-| `config` | `overview` for reads; `configure` with `cpus` and/or `memory_mb` for changes |
+| `config` | `overview` for reads; `configure` with `cpus`, `memory_mb`, `gpus`, `gpu_ids`, `scheduling_policy`, `reserve_after_seconds`, and/or `pin_cpus` for changes |
 | `cancel ID` | `cancel_job`: `identifier` (handler `cancel` uses a full job identity) |
+| `resolve ID` | `resolve_job`: `identifier`, `state`, `reason` |
 
 Every handler request includes `schema_version`. Direct handler calls require a running
 daemon; the read-only offline fallback belongs to the operator CLI. `maintenance`, `serve`,

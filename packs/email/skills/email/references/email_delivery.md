@@ -16,7 +16,7 @@ research records, classify scientific status, validate a report manifest, or
 choose a delivery event. A caller that needs those actions owns them and may
 store the transport receipt as one of its own evidence references.
 
-Chemical report delivery records its receipt through the application layer on the
-controller. If updating the research journal fails after SMTP accepted the message,
-the result remains `sent` and includes `journal_error`. Recover the research
+Domain report callers that journal delivery receipts through the controller must
+preserve the transport outcome: if updating the research journal fails after SMTP
+accepted the message, the transport receipt remains `sent`. Recover the research
 projection from the existing receipt; do not send a second message to repair it.

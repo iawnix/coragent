@@ -63,9 +63,6 @@
               "null"
             ]
           },
-          "job_id": {
-            "type": "string"
-          },
           "sha256": {
             "type": "string"
           },
@@ -95,10 +92,13 @@
             "pattern": "^art_[1-9][0-9]*$"
           },
           "offset": {
-            "type": "integer"
+            "type": "integer",
+            "minimum": 0
           },
           "limit": {
-            "type": "integer"
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000
           }
         },
         "required": [

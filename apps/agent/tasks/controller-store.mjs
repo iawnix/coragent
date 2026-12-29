@@ -233,7 +233,14 @@ export function createTaskStore({ harness, conversation, admission, kernel, quer
     requireValue(Array.isArray(refs) && refs.length > 0, "task_evidence_required", "Completion and progress require evidence references");
     requireValue(!refs.some(ref => ref.startsWith("job_result_")), "task_evidence_invalid",
       "Job result receipts are not task evidence references; cite the owning job_id or collected Artifact/Result references");
-    const jobs = refs.some(ref => ref.startsWith("job_")) ? await ownedJobs(userTaskId) : [];
+    let jobs = [];
+    if (refs.some(ref => ref.startsWith("job_"))) {
+      try { jobs = await ownedJobs(userTaskId); }
+      catch (error) {
+        if (error && typeof error === "object") error.transient_read = true;
+        throw error;
+      }
+    }
     const identities = await Promise.all([...new Set(refs)].map(async ref => {
       ctx?.abortSignal?.throwIfAborted();
       if (/^art_[1-9][0-9]*$/.test(ref)) {
@@ -284,6 +291,9 @@ export function createTaskStore({ harness, conversation, admission, kernel, quer
     if (task && !terminal.has(task.state)) {
       task.state = "paused";
       task.reason = reason;
+      task.block_details = null;
+      task.wait = null;
+      task.execution_recovery = null;
       task.control_epoch += 1;
       changed(task, "pause", "user", reason);
     }

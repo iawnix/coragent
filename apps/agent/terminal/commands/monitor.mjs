@@ -30,7 +30,7 @@ export function formatTask(task) {
     '', `/monitor task ${task.user_task_id}`,
     `/monitor jobs --task ${task.user_task_id}`,
     `/monitor runs --task ${task.user_task_id}`,
-    ...(['active', 'waiting', 'blocked'].includes(task.state) ? [`/monitor task pause ${task.user_task_id}`] : []),
+    ...(['active', 'waiting', 'blocked', 'completing'].includes(task.state) ? [`/monitor task pause ${task.user_task_id}`] : []),
     ...(['paused', 'blocked', 'partial'].includes(task.state) || task.execution_recovery?.state === 'attention_required' ? [`/monitor task resume ${task.user_task_id}`] : []),
   ].join('\n');
 }
@@ -60,7 +60,9 @@ export function continuationDetail(response) {
 function formatOverview(response) {
   const { task, jobs } = response;
   const counts = jobs?.counts || {};
-  const jobSummary = `${text(counts.running)} running · ${text(counts.queued)} queued · ${text(counts.total)} total`;
+  const jobSummary = counts.unknown > 0
+    ? `${text(counts.running)} running · ${text(counts.queued)} queued · ${text(counts.unknown)} unknown · ${text(counts.total)} total`
+    : `${text(counts.running)} running · ${text(counts.queued)} queued · ${text(counts.total)} total`;
   const scopeLabel = jobs?.scope === 'task' ? 'Task jobs' : 'Session jobs';
   const command = jobs?.scope === 'task' && task ? `/monitor jobs --task ${task.user_task_id}` : '/monitor jobs';
   const detail = continuationDetail(response);
@@ -145,12 +147,12 @@ export function formatMonitor(method, response, params = {}) {
     case 'monitor/job/read':
     case 'monitor/job/cancel':
       return [`Job: ${response.job.job_id}`, `Execution: ${text(response.job.state)}`,
-        `Collection: ${text(response.job.collection_state)}`,
-        `User task: ${text(response.job.user_task_id)}`, `Platform: ${text(response.job.platform)}`,
+        ...(method === 'monitor/job/read' || response.job.collection_state !== undefined ? [`Collection: ${text(response.job.collection_state)}`] : []),
+        ...(method === 'monitor/job/read' || response.job.user_task_id !== undefined ? [`User task: ${text(response.job.user_task_id)}`] : []),
+        `Platform: ${text(response.job.platform)}`,
         ...(response.job.error ? [`Error: ${text(response.job.error)}`] : []),
         ...(response.job.latest_result_receipt_ref ? [`Receipt ref: ${text(response.job.latest_result_receipt_ref)}`] : []),
         ...(response.job.artifact_refs?.length ? [`Artifacts: ${response.job.artifact_refs.join(', ')}`] : []),
-        ...(response.job.result_receipt ? ['Receipt:\n' + formatFields(response.job.result_receipt)] : []),
         ...(!['succeeded', 'failed', 'cancelled', 'timed_out'].includes(response.job.state) ? ['', `/monitor job cancel ${response.job.job_id}`] : [])].join('\n');
     case 'monitor/runs':
       return lines(response.items.map(run => `${run.run_id} · ${text(({user_message: "User message", job_event: "Job event", task_continue: "Continue task", execution_retry: "Retry execution", final_response_retry: "Retry final response", initial_submission_retry: "Retry initial response"})[run.reason])} · ${text(run.state)} · ${text(run.generation_count)} model calls`))

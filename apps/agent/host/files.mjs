@@ -15,7 +15,7 @@ export function createHostFiles({ workspace, python }) {
       if (Object.keys(params).some(key => !allowed.has(key))) throw protocolError('invalid_params', 'Unsupported file parameter');
       const root = await workspace(params.workspace_id);
       if (!bridge || bridge.isClosed?.()) {
-        bridge = create_jsonl_subprocess_transport({ command: python });
+        bridge = create_jsonl_subprocess_transport({ command: python, timeout_ms: 30_000 });
       }
       try {
         return await bridge.request('workspace_files', { ...params, workspace_root: root, operation: method.slice(6) });

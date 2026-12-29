@@ -2,11 +2,12 @@
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "qrun",
   "version": "0.19.0",
-  "description": "",
+  "description": "Standalone single-host CPU/memory/GPU queue pool provider and external job handler.",
   "extensions": {
     "org.coragent": {
       "api": 1,
-      "display_name": "CoRAgent Qrun",
+      "display_name": "CoRAgent Qrun Plugin",
+      "resources": "resources.json",
       "skills": [
         "skills"
       ],

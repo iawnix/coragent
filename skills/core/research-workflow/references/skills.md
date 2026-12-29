@@ -9,4 +9,4 @@ An invalid tool argument or missing path is a correctable local error. Inspect t
 Discovery uses the English `SKILL.md`. `SKILL.zh-CN.md` is a translation and does not automatically replace the entrypoint based on user language. Read it explicitly when useful; respond in the user's requested language.
 
 
-For TRI, PBS, Torque or Slurm resource selection, target configuration and queue diagnosis, use `batch-schedulers`.
+For site-specific batch scheduler resource selection, target configuration and queue diagnosis, use an installed scheduler Skill when available.

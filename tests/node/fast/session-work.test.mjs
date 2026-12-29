@@ -33,3 +33,29 @@ test("queued execution and waiting recovery cannot hibernate, attention required
     task: { state: "completing", execution_recovery: { state: "attention_required" }, continuation: { reservation: { request_id: "r1" } } },
   }), ["continuation_settlement"]);
 });
+
+test("disabled automatic continuation allows idle active tasks to hibernate while retaining queued, cancellation, and settlement work", () => {
+  assert.deepEqual(sessionWorkReasons({
+    task: { state: "active", execution_recovery: null, continuation: { reservation: null } },
+    automaticContinuationEnabled: false,
+  }), []);
+  assert.deepEqual(sessionWorkReasons({
+    task: { state: "active", execution_recovery: null, continuation: { reservation: null } },
+    inbox: { items: [{ mode: "followUp" }] },
+    automaticContinuationEnabled: false,
+  }), ["queued_input"]);
+  assert.deepEqual(sessionWorkReasons({
+    task: { state: "active", execution_recovery: null, continuation: { reservation: null } },
+    index: { job_cancellations: ["req_1"] },
+    automaticContinuationEnabled: false,
+  }), ["cancellation"]);
+  assert.deepEqual(sessionWorkReasons({
+    task: { state: "active", execution_recovery: null, continuation: { reservation: { request_id: "r1" } } },
+    automaticContinuationEnabled: false,
+  }), ["continuation_settlement"]);
+  assert.deepEqual(sessionWorkReasons({
+    task: { state: "active", control_epoch: 2, execution_recovery: { submission_id: 7, state: "retrying" }, continuation: { reservation: null } },
+    userRecoveryAttempt: { submission_id: 9, control_epoch: 2, failed_submission_id: 7 },
+    automaticContinuationEnabled: false,
+  }), ["input_settlement"]);
+});

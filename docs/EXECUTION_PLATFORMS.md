@@ -69,7 +69,7 @@ Keep handler credentials in the installation credential store; discovery does no
 
 - `job_platforms` lists platforms, entries, software bindings, effective storage, submission defaults, limits
   and whether storage/software values came from the platform or entry. Binding presence is not readiness.
-- `job_resolve_target` resolves the structured selection and pins its route digest.
+- Internal command `job_resolve_target` (invoked by the Task Controller, not exposed as a direct model tool) resolves the structured selection and pins its route digest.
 - `job_resources` queries the selected handler. Qrun reports pool capacity, reservation, free capacity,
   observed usage and enforcement. TRI reports per-node capacity, reservation and free capacity (excluding
   offline/held nodes, honoring `CORAGENT_TRI_NODE` when pinned), and multi-node `automatic_placement`
@@ -150,12 +150,10 @@ Optional `automatic_placement=true` permits selection only among an item's expli
 the task's authorized placements. The item declares `backend` and CPU/memory requirements. Selection
 requires a configured binding and known sufficient free capacity, excludes paused/stale observations,
 and accounts for other items placed in that plan. The selected route and observation reason are recorded.
-Software is verified during preparation. GPU capacity and non-Qrun capacity are currently unknown, so
-these cannot justify automatic placement; explicitly selected PBS/Torque/Slurm/TRI entries remain usable.
+Software is verified during preparation. Schedulers that do not report live free capacity (such as PBS/Torque/Slurm) cannot justify automatic placement, whereas Qrun pool capacity and TRI per-node CPU/memory/GPU capacity support automatic placement; explicitly selected PBS/Torque/Slurm/TRI entries remain usable.
 Resource snapshots are estimates, not reservations or guarantees of immediate execution.
 
-Dependencies are released only after a successful Job is collected and a current scientific Result cites
-every selected output Artifact. The preparer stages these immutable payloads at
+Dependencies are released after a successful Job is collected and its declared `acceptance` gate is satisfied (`scientific_result` requires a current scientific Result citing every selected output Artifact; `artifact_integrity` verifies fixed collected Artifacts directly). The preparer stages these immutable payloads at
 `inputs/artifacts/<artifact_id>/payload`, verifies their hashes and records existing Artifact provenance.
 The controller relays inputs and collected outputs; equal remote path strings do not imply shared storage.
 Rsync uses checksums, partial transfer files and delayed publication. Retry collection after transfer failure;

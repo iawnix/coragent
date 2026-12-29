@@ -25,9 +25,9 @@ paths. work_root holds Job directories; scratch_root holds temporary data. Colle
 immutable artifacts before using them on another platform. Never assume a remote path exists locally.
 
 Basic handler readiness, software readiness and compute-node readiness are distinct observations.
-Check software with `"$CORAGENT_PYTHON" -m research_agent.application.environment_check --config "$CORAGENT_JOB_CONFIG" --platform Com30 --scheduler-entry qrun --backend my_solver`. A successful login-host probe does not
+Check software with `"$CORAGENT_PYTHON" -m research_agent.application.environment_check --config "$CORAGENT_JOB_CONFIG" --platform <platform> --scheduler-entry <entry> --backend my_solver`. A successful login-host probe does not
 establish node visibility or license availability.
 
 Changing defaults does not retarget submitted Jobs. Prepared requests must be prepared again after relevant
 configuration changes. Removing an entry must not delete shared environments or unfinished Job data.
-Qrun may be installer-owned; existing PBS/Slurm/TRI services remain external services.
+Installer-owned queue pool providers are managed by the installer; existing site batch schedulers remain external services.

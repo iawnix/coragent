@@ -21,6 +21,8 @@ sources; it does not contact SMTP or send a test message.
 
 ## Message workflow
 
+Prefer the installed `email` plugin tools (`check`, `prepare`, `send`) when available in the session tool list so execution runs through the Harness task gate with configured credential injection; otherwise invoke the local CLI below.
+
 1. Write a `ts-email-message/1` request with a stable `message_id`, subject, body, attachment references/digests, and caller metadata.
 2. Run `check` against `CORAGENT_PLUGIN_EMAIL_CONFIG` to confirm the configured recipient and transport.
 3. Run `prepare` to pin the recipient and attachment files. Review the prepared message before delivery.

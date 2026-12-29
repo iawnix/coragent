@@ -320,7 +320,7 @@
       },
       "examples": [
         {
-          "node_id": "node_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "node_id": "node_1",
           "note": "A new observation"
         }
       ],
@@ -416,7 +416,7 @@
       },
       "examples": [
         {
-          "node_id": "node_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "node_id": "node_1",
           "conclusion": "The calculation supports this candidate"
         }
       ],

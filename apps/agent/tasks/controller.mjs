@@ -251,13 +251,19 @@ export function createTaskController({
         return copy(task);
       }, ctx);
     },
-    async list(ctx, { limit = 25, cursor } = {}) {
+    async list(ctx, { limit = 25, cursor, includeExecution = true } = {}) {
       const index = await harness.snapshot(UserTasks, conversation.id, ctx);
       const offset = cursor === undefined ? 0 : Number(cursor);
       requireValue(Number.isSafeInteger(offset) && offset >= 0, "invalid_cursor", "Task cursor must be a nonnegative integer");
       const ids = [...(index?.ids || [])].reverse();
       return {
-        items: await Promise.all(ids.slice(offset, offset + limit).map(id => read({ user_task_id: id }, ctx))),
+        items: await Promise.all(ids.slice(offset, offset + limit).map(id => (
+          includeExecution ? read({ user_task_id: id }, ctx)
+            : harness.snapshot(UserTask, conversation.id, id, ctx).then(value => {
+                requireValue(value?.user_task_id, "task_not_found", "User task does not exist in this conversation");
+                return copy(taskRecord(value));
+              })
+        ))),
         next_cursor: offset + limit < ids.length ? String(offset + limit) : null,
       };
     },

@@ -6,7 +6,7 @@ Set `executor`, `handler` and `handler_environment` under the selected platform'
 `schedulers.<entry>` configuration. Handler argv uses the submission host's actual Python
 and script paths. Replace `/absolute/batch-schedulers-plugin` in the examples with
 the installed plugin's immutable `path` returned by `install.sh plugin list --json`.
-Handlers live under `batch-schedulers/scripts/` within that plugin root.
+Handlers live under `scripts/` within that plugin root.
 For a local platform, resolve the script from the installed Skill path. For SSH, install
 the standalone handler on the remote submission host and configure its remote absolute
 path and Python; the controller's `CORAGENT_PACKAGE_ROOT` does not identify a remote path.
@@ -23,7 +23,7 @@ transport = "local"
 default_scheduler = "main"
 storage.work_root = "/absolute/shared/coragent-jobs"
 schedulers.main.executor = "tri"
-schedulers.main.handler = ["/usr/bin/python3", "/absolute/batch-schedulers-plugin/batch-schedulers/scripts/tri.py"]
+schedulers.main.handler = ["/usr/bin/python3", "/absolute/batch-schedulers-plugin/scripts/tri.py"]
 
 [execution.platforms.compute.schedulers.main.handler_environment]
 TRI_SOCKET = "/absolute/runtime/tri/server.sock"

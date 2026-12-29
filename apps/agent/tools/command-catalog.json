@@ -3748,6 +3748,30 @@
           {
             "type": "object",
             "properties": {
+              "job_id": {
+                "type": "string"
+              },
+              "state": {
+                "const": "failed"
+              },
+              "error": {
+                "type": "string"
+              },
+              "error_code": {
+                "const": "dispatch_abandoned_by_operator"
+              }
+            },
+            "required": [
+              "job_id",
+              "state",
+              "error",
+              "error_code"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
               "accepted": {
                 "const": false
               },
@@ -3857,7 +3881,18 @@
             "description": "Optional bounded short wait (0-30 seconds) before returning if the Job is still active. Useful for fast local Jobs; for longer Jobs omit this and use task_update action=wait."
           }
         },
-        "required": [],
+        "anyOf": [
+          {
+            "required": [
+              "job_id"
+            ]
+          },
+          {
+            "required": [
+              "event_id"
+            ]
+          }
+        ],
         "additionalProperties": false
       },
       "result": {
@@ -3969,6 +4004,49 @@
             }
           },
           "execution_conflict": {
+            "x-typescript-type": "JsonValue"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "operator_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "operator_request_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "settled_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "late_receipt": {
             "x-typescript-type": "JsonValue"
           }
         },
@@ -4096,6 +4174,9 @@
           },
           "finished": {
             "type": "boolean"
+          },
+          "execution_conflict": {
+            "x-typescript-type": "JsonValue"
           }
         },
         "required": [
@@ -4136,7 +4217,18 @@
             "type": "string"
           }
         },
-        "required": [],
+        "anyOf": [
+          {
+            "required": [
+              "job_id"
+            ]
+          },
+          {
+            "required": [
+              "event_id"
+            ]
+          }
+        ],
         "additionalProperties": false
       },
       "result": {
@@ -4254,6 +4346,49 @@
                 }
               },
               "execution_conflict": {
+                "x-typescript-type": "JsonValue"
+              },
+              "error_code": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "operator_reason": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "operator_request_id": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "settled_at": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "late_receipt": {
                 "x-typescript-type": "JsonValue"
               }
             },
@@ -4677,7 +4812,18 @@
             "type": "string"
           }
         },
-        "required": [],
+        "anyOf": [
+          {
+            "required": [
+              "job_id"
+            ]
+          },
+          {
+            "required": [
+              "event_id"
+            ]
+          }
+        ],
         "additionalProperties": false
       },
       "result": {
@@ -4789,6 +4935,49 @@
             }
           },
           "execution_conflict": {
+            "x-typescript-type": "JsonValue"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "operator_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "operator_request_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "settled_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "late_receipt": {
             "x-typescript-type": "JsonValue"
           }
         },
@@ -4945,7 +5134,7 @@
               },
               "queue": {
                 "type": "object",
-                "description": "Qrun queue budget, reservations, host samples and dispatch state."
+                "description": "Queue budget, reservations, host samples and dispatch state."
               }
             },
             "required": [
@@ -5003,7 +5192,18 @@
             "type": "string"
           }
         },
-        "required": [],
+        "anyOf": [
+          {
+            "required": [
+              "job_id"
+            ]
+          },
+          {
+            "required": [
+              "event_id"
+            ]
+          }
+        ],
         "additionalProperties": false
       },
       "result": {
@@ -5115,6 +5315,49 @@
             }
           },
           "execution_conflict": {
+            "x-typescript-type": "JsonValue"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "operator_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "operator_request_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "settled_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "late_receipt": {
             "x-typescript-type": "JsonValue"
           }
         },
@@ -5567,8 +5810,7 @@
           "reason": {
             "enum": [
               "already_delivered",
-              "attention_required",
-              "paused"
+              "attention_required"
             ]
           },
           "delivery_token": {
@@ -5606,7 +5848,8 @@
           },
           "user_task_id": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "pattern": "^task_[1-9][0-9]*$"
           },
           "limit": {
             "type": "integer",
@@ -5652,6 +5895,32 @@
                 "collection_state": {
                   "type": "string",
                   "minLength": 1
+                },
+                "observation_gap": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "since": {
+                          "type": "string"
+                        },
+                        "receipt_missing": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "since",
+                        "receipt_missing"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "execution_conflict": {
+                  "x-typescript-type": "JsonValue"
                 }
               },
               "required": [
@@ -5973,7 +6242,6 @@
       "allowed": [
         "content",
         "name",
-        "job_id",
         "sha256",
         "media_type"
       ],
@@ -6001,9 +6269,6 @@
               "string",
               "null"
             ]
-          },
-          "job_id": {
-            "type": "string"
           },
           "sha256": {
             "type": "string"
@@ -6120,10 +6385,13 @@
             "pattern": "^art_[1-9][0-9]*$"
           },
           "offset": {
-            "type": "integer"
+            "type": "integer",
+            "minimum": 0
           },
           "limit": {
-            "type": "integer"
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000
           }
         },
         "required": [

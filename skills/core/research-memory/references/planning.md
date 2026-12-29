@@ -10,10 +10,10 @@ A useful check is whether the goal still holds after changing the program, geome
 
 | Study | Initial question | Work within that question |
 | --- | --- | --- |
-| Molecular property | What property does this system have under the stated conditions? | Input preparation, convergence repair, repeat calculation |
-| Competing reaction paths | Which path is favored under the stated conditions, and is the evidence sufficient? | Candidate structures, optimization, frequency/IRC checks, energies and retries |
-| Periodic DFT | What physical difference does the comparison establish? | k-point/cutoff convergence and parameter tables |
-| MD/free energy | What state difference or free-energy estimate is supported? | Equilibration, sampling checks, replicate trajectories and statistical windows |
+| System property | What property does this system have under the stated conditions? | Input preparation, convergence repair, repeat calculation |
+| Competing hypotheses | Which candidate mechanism or route is favored under the stated conditions, and is the evidence sufficient? | Candidate generation, refinement, validation checks, comparisons and retries |
+| Parameter convergence | What physical difference does the comparison establish? | Grid/mesh/cutoff convergence and parameter tables |
+| Trajectory/sampling | What state difference or statistical estimate is supported? | Equilibration, sampling checks, replicate runs and statistical windows |
 | Model fitting | Which model supports the intended prediction? | Data checks, parameter searches and repeated fits |
 | Theory/derivation | Does the proposed conclusion follow under the stated assumptions? | Lemmas, approximation checks and local revisions; Jobs are optional |
 

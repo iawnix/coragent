@@ -20,6 +20,34 @@ import {
   changed,
 } from "./controller-store.mjs";
 
+const TRANSIENT_COMPLETION_READ_CODES = new Set([
+  "kernel_request_timeout",
+  "request_timeout",
+  "kernel_request_busy",
+  "kernel_request_write_error",
+  "kernel_stdin_error",
+  "kernel_process_error",
+  "kernel_process_exit",
+  "kernel_recovery_exhausted",
+  "transport_closed",
+  "invalid_kernel_response",
+  "invalid_kernel_protocol",
+  "ETIMEDOUT",
+  "ECONNRESET",
+  "EPIPE",
+  "EAGAIN",
+  "EBUSY",
+  "ABORT_ERR",
+]);
+
+function isTransientCompletionReadError(error, ctx) {
+  if (!error) return false;
+  if (ctx?.abortSignal?.aborted || error.name === "AbortError") return true;
+  if (error.retryable === true || error.transient_read === true) return true;
+  if (error.action_outcome === "unknown" || error.details?.action_outcome === "unknown") return true;
+  return TRANSIENT_COMPLETION_READ_CODES.has(error.code);
+}
+
 export function createTaskReconciler({
   store,
   harness,
@@ -203,6 +231,7 @@ export function createTaskReconciler({
           && task.control_epoch === basis.control_epoch && task.revision === basis.revision,
         "task_superseded", "Task continuation basis changed");
       } else if (task) {
+        if (task.state === "blocked") throw taskError("task_blocked", "Task is blocked and does not accept automatic events");
         requireValue(["active", "waiting"].includes(task.state), "task_paused", "Task does not accept automatic events");
         requireValue(task.revision === basis.task_revision && task.control_epoch === basis.control_epoch,
           "task_superseded", "Task event assessment changed before admission");
@@ -552,7 +581,6 @@ export function createTaskReconciler({
     catch { return; } // The independent task store already holds the failure.
     await settleInputRecovery(ctx);
     task = await getCurrent(ctx);
-    if (!enabled) return;
     if (task.execution_recovery?.reason === "runtime_transport") return;
     if (task.state === "completing") {
       const delivery = await (await harness.submission(task.completion_submission_id, ctx)).status(ctx);
@@ -565,7 +593,28 @@ export function createTaskReconciler({
             requireValue(JSON.stringify(checked.evidence_identities) === JSON.stringify(item.evidence_identities),
               "task_evidence_changed", "Fixed acceptance evidence changed after the completion proposal");
           }
-        } catch (error) { assessmentError = error; }
+        } catch (error) {
+          if (isTransientCompletionReadError(error, ctx)) {
+            lastError = { code: error.code || "completion_verification_transient_error", message: error.message };
+            return;
+          }
+          assessmentError = error;
+        }
+        if (!assessmentError) {
+          let jobs;
+          try {
+            jobs = await ownedJobs(task.user_task_id);
+          } catch (error) {
+            lastError = { code: error.code || "job_list_failed", message: error.message };
+            return;
+          }
+          try {
+            requireValue(jobs.every(job => ["succeeded", "failed", "timed_out", "cancelled"].includes(job.state)),
+              "task_jobs_unsettled", "Reconcile outstanding Jobs before closing the task");
+            requireValue(jobs.every(job => !job.execution_conflict),
+              "task_jobs_unsettled", "Reconcile conflicted Jobs before closing the task");
+          } catch (error) { assessmentError = error; }
+        }
       }
       await conversation.commit(async tx => {
         const { task: current } = await currentTx(tx);
@@ -590,26 +639,29 @@ export function createTaskReconciler({
         if (current.continuation.reservation?.submission_id === delivery.id) current.continuation.reservation = null;
       }, ctx);
     } else {
-      await conversation.commit(async tx => {
-        const { task: current } = await currentTx(tx);
-        if (current.revision !== task.revision || !["active", "waiting"].includes(current.state)) return;
-        const reservation = current.continuation.reservation;
-        if (!reservation) return;
-        const record = await tx.submissionByRequest(conversation.id, reservation.request_id);
-        if (!["done", "unanswered"].includes(record?.status)) return;
-        if (reservation.control_epoch === current.control_epoch) {
-          if (record.status === "unanswered") recordExecutionFailure(current, record, "research");
-          else {
-            current.execution_recovery = null;
-            if (reservation.progress_version === current.progress_version) current.continuation.no_progress += 1;
+      if (task.continuation.reservation) {
+        await conversation.commit(async tx => {
+          const { task: current } = await currentTx(tx);
+          if (current.revision !== task.revision || !["active", "waiting"].includes(current.state)) return;
+          const reservation = current.continuation.reservation;
+          if (!reservation) return;
+          const record = await tx.submissionByRequest(conversation.id, reservation.request_id);
+          if (!["done", "unanswered"].includes(record?.status)) return;
+          if (reservation.control_epoch === current.control_epoch) {
+            if (record.status === "unanswered") recordExecutionFailure(current, record, "research");
+            else {
+              current.execution_recovery = null;
+              if (reservation.progress_version === current.progress_version) current.continuation.no_progress += 1;
+            }
           }
-        }
-        current.continuation.reservation = null;
-        changed(current, "reconcile", "task_controller", current.reason);
-      }, ctx);
+          current.continuation.reservation = null;
+          changed(current, "reconcile", "task_controller", current.reason);
+        }, ctx);
+      }
       if (task.state === "waiting") return;
     }
     task = await getCurrent(ctx);
+    if (!enabled) return;
     if (!["active", "completing"].includes(task.state)) return;
     if (task.execution_recovery?.state === "running") {
       await conversation.commit(async tx => {

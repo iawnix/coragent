@@ -332,3 +332,114 @@ def test_late_receipt_after_operator_settlement_cancels_and_records_conflict(tmp
     assert json.loads(
         (tmp_path / "operations/executions/job_1.json").read_text()
     )["execution_conflict"] == "late_receipt_after_operator_settlement"
+
+
+def test_settle_orphan_concurrent_second_check_returns_idempotent_receipt(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+    from research_agent.application import execution
+
+    _orphan(tmp_path, job_id="job_1")
+    _monitor(tmp_path, job_id="job_1")
+    monkeypatch.setattr(
+        "research_agent.application.execution._recorded_job_manager",
+        lambda *_: SimpleNamespace(platforms={"local/main": SimpleNamespace(recover_receipt=lambda *_: None)}),
+    )
+
+    real_lease = __import__(
+        "research_agent.application.execution_staging", fromlist=["acquire_dispatch_lease"]
+    ).acquire_dispatch_lease
+
+    @contextmanager
+    def racing_lease(root, job_id, *, message):
+        # Simulate a concurrent settlement committing between the first check and lease acquisition.
+        execution._commit_orphan_settlement(root, {
+            "intent": json.loads((root / "operations/jobs/job_1.json").read_text()),
+            "reason": "lost owner",
+            "operator_request_id": "op_race",
+            "request_id": "job.orphan_settlement:job_1:op_race",
+        })
+        with real_lease(root, job_id, message=message):
+            yield
+
+    monkeypatch.setattr("research_agent.application.execution_staging.acquire_dispatch_lease", racing_lease)
+    result = dispatch("settle_orphan", {
+        "workspace_root": str(tmp_path), "job_id": "job_1",
+        "reason": "lost owner", "request_id": "op_race",
+    })
+    assert result["settled"] is True
+    assert result["idempotent"] is True
+    assert result["request_id"] == "op_race"
+    assert result["session_id"] == "session_1"
+
+
+def test_settle_orphan_idempotent_replay_survives_corrupt_or_missing_binding(tmp_path, monkeypatch):
+    _orphan(tmp_path, job_id="job_1")
+    _monitor(tmp_path, job_id="job_1")
+    monkeypatch.setattr(
+        "research_agent.application.execution._recorded_job_manager",
+        lambda *_: SimpleNamespace(platforms={"local/main": SimpleNamespace(recover_receipt=lambda *_: None)}),
+    )
+
+    first = dispatch("settle_orphan", {
+        "workspace_root": str(tmp_path), "job_id": "job_1",
+        "reason": "lost owner", "request_id": "op_corrupt_1",
+    })
+    assert first["session_id"] == "session_1"
+
+    # Corrupt binding.json after settlement; idempotent replay must still succeed using persisted record.
+    binding_path = tmp_path / "operations/monitors/monitor_1/binding.json"
+    binding_path.write_text('{"schema_version": "broken/999"}\n', encoding="utf-8")
+    replayed_corrupt = dispatch("settle_orphan", {
+        "workspace_root": str(tmp_path), "job_id": "job_1",
+        "reason": "lost owner", "request_id": "op_corrupt_1",
+    })
+    assert replayed_corrupt["settled"] is True
+    assert replayed_corrupt["idempotent"] is True
+    assert replayed_corrupt["session_id"] == "session_1"
+
+    # Delete binding.json altogether; idempotent replay still succeeds.
+    binding_path.unlink()
+    replayed_missing = dispatch("settle_orphan", {
+        "workspace_root": str(tmp_path), "job_id": "job_1",
+        "reason": "lost owner", "request_id": "op_corrupt_1",
+    })
+    assert replayed_missing["settled"] is True
+    assert replayed_missing["idempotent"] is True
+    assert replayed_missing["session_id"] == "session_1"
+
+    # Legacy settled record without owner_session_id still replays cleanly without session_id.
+    exec_path = tmp_path / "operations/executions/job_1.json"
+    stored = json.loads(exec_path.read_text(encoding="utf-8"))
+    stored.pop("owner_session_id", None)
+    stored.pop("owner_user_task_id", None)
+    exec_path.write_text(json.dumps(stored), encoding="utf-8")
+    replayed_legacy = dispatch("settle_orphan", {
+        "workspace_root": str(tmp_path), "job_id": "job_1",
+        "reason": "lost owner", "request_id": "op_corrupt_1",
+    })
+    assert replayed_legacy["settled"] is True
+    assert replayed_legacy["idempotent"] is True
+    assert "session_id" not in replayed_legacy
+
+
+def test_settle_orphan_request_id_matches_host_validation_bounds(tmp_path, monkeypatch):
+    _orphan(tmp_path, job_id="job_1")
+    monkeypatch.setattr(
+        "research_agent.application.execution._recorded_job_manager",
+        lambda *_: SimpleNamespace(platforms={"local/main": SimpleNamespace(recover_receipt=lambda *_: None)}),
+    )
+
+    for bad_id in (" op_1", "op_1 ", "\top_1\n", "a" * 201, " " + "a" * 200):
+        with pytest.raises(ValueError, match="operator_request_id_required"):
+            dispatch("settle_orphan", {
+                "workspace_root": str(tmp_path), "job_id": "job_1",
+                "reason": "lost owner", "request_id": bad_id,
+            })
+
+    exact_200 = "a" * 200
+    result = dispatch("settle_orphan", {
+        "workspace_root": str(tmp_path), "job_id": "job_1",
+        "reason": "lost owner", "request_id": exact_200,
+    })
+    assert result["settled"] is True
+    assert result["request_id"] == exact_200

@@ -192,6 +192,7 @@ type UserTask = {
     phase: "research" | "delivery";
     failures: number;
     submission_id: number | null;
+    retry_submission_id?: number | null;
     control_epoch: number;
     reason: string;
     detail: string | null;
@@ -203,10 +204,12 @@ type UserTask = {
     policy: "keep" | "cancel";
     discovery_pending?: boolean;
     pending: string[];
-    receipts: Record<string, Job>;
+    receipts: Record<string, JobStatus>;
     uncertain: string[];
+    acknowledged?: string[];
     errors: Record<string, { code: string; message: string }>;
   };
+  wait_recoveries?: Record<string, string>;
   continuation: {
     sequence: number;
     reservation: {
@@ -215,9 +218,10 @@ type UserTask = {
       control_epoch: number;
       progress_version: number;
     } | null;
+    wait_hint?: { control_epoch: number; job_ids: string[] };
     no_progress: number; // advisory; never automatically blocks research
   };
-  audit: { action: string; actor: string; reason: string | null; revision: number; at: string }[];
+  audit: { action: string; actor: string; reason: string | null; revision: number; at: string; [key: string]: unknown }[];
   created_at: string;
   updated_at: string;
 };
@@ -261,7 +265,7 @@ type Overview = {
   task: TaskSummary | null;
   jobs: {
     scope: "task" | "session";
-    counts: { running: number; queued: number; total: number };
+    counts: { running: number; queued: number; unknown: number; total: number };
     active: { job_id: string; state: string }[]; // At most five active jobs.
     active_omitted: number;
   };
@@ -362,6 +366,23 @@ type Usage = {
   reason?: "usage_unavailable" | "usage_corrupt";
   totals: TokenTotals | null;
   models: Record<string, TokenTotals>;
+  tools?: Record<string, TokenTotals>;
+};
+type SettleOrphanResult = {
+  job_id: string;
+  state: "failed";
+  settled: true;
+  idempotent: boolean;
+  settled_at: string | null;
+  request_id: string;
+  session_id?: string;
+  user_task_id?: string;
+};
+type MonitorSubscription = {
+  schema_version: "coragent-monitor-subscription/1";
+  epoch: string;
+  subscribed_workspace_ids: string[];
+  workspace_cursors: { epoch: string; workspaces: Record<string, number> };
 };
 type FleetUsage = {
   schema_version: "coragent-usage/1";
@@ -441,14 +462,16 @@ durable state, or scheduling behavior.
 
 Job counts include every page for the current task within the authenticated
 session. With no current task they cover the session instead. Total includes
-ended jobs; queued includes created, submitted, started, queued, and held observations.
-The active preview includes only running or queued jobs, with at most five entries;
+ended jobs; queued includes created, submitted, started, queued, and held observations;
+unknown counts observations whose remote status is currently unknown.
+The active preview includes running, queued, and unknown jobs, with at most five entries;
 `active_omitted` counts additional active jobs. Fetch full pages using
 `monitor/jobs` with the same task scope. These reads are not atomic across pages.
 
-`Job` is the existing Job observation/receipt DTO returned by `job_list`,
-`job_status`, and `job_cancel`, with immutable `session_id` and `user_task_id`
-association on listed observations. It is not a separately maintained Monitor
+`monitor/jobs` and `monitor/job/read` return persisted `job-execution/1` observation
+records (including `collection_state`, immutable `session_id`/`user_task_id` association,
+and optional `observation_gap`/`execution_conflict`), whereas `monitor/job/cancel` returns
+the `JobStatus` DTO from `job_cancel`. Neither is a separately maintained Monitor
 Job lifecycle. Missing collection or scientific-analysis evidence must not be
 presented as successful analysis merely because execution succeeded.
 

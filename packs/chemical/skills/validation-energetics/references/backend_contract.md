@@ -16,6 +16,6 @@ job_probe checks the selected platform, not scientific readiness. The configured
 
 Use the existing node_id. Record observations, scientific criteria and next-step decisions in a research_update note, or publish a reusable conclusion with research_result, citing collected materials and limitations. Do not duplicate the same finding in both records or task progress. A completed computation does not establish a scientific conclusion or require a new Node or Result.
 
-artifact_derive records a derivation descriptor; it does not execute analysis. Run a Skill script then register its actual output. artifact_link persists evidence relations. Changed scientific inputs/settings create a new Job; recovery of an uncertain submission uses job_reconcile, not automatic resubmission.
+Run a Skill script or managed Job and preserve its actual outputs through `job_collect` or `artifact_register`, then cite the verified Artifacts in `research_update` or `research_result`. Changed scientific inputs/settings create a new Job; recovery of an uncertain submission uses job_reconcile, not automatic resubmission.
 
 The catalog constrains selected registered helpers only. Generic `job_start` also accepts explicit command, inputs, outputs, and `execution_target: {platform, scheduler_entry}` consistent with the Task binding; task-specific Python methods can use the preparer's `--script` and `--backend` without a new catalog entry.

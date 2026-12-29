@@ -141,25 +141,18 @@ def resolve_request(request):
         result = {'schema_version': 'coragent-capabilities/1', 'plugins': [describe(p) for p in plugins],
                   'diagnostics': binding['diagnostics'], 'digest': binding['digest'], 'binding_path': str(path)}
     elif request.get('action') == 'environment':
+        from research_agent.foundation.plugins import resolve_plugin_env_additions
         plugin = verify_plugin(request['root'])
         expected_digest = request.get('expected_digest')
         if not isinstance(expected_digest, str) or not expected_digest or plugin['digest'] != expected_digest:
             raise ValueError('plugin revision changed')
         tool = next(t for t in plugin['tools'] if t['name'] == request['tool'])
-        result = {}
-        for reference in tool.get('config_environment', []):
-            section, field = reference.split('.')
-            path = Path(request['config_dir']) / plugin['config_sections'][section]['generated_filename']
-            if not path.exists() and not path.is_symlink():
-                continue
-            if path_has_symlink(path) or not path.is_file() or path.stat().st_mode & 0o077:
-                raise ValueError('plugin configuration must be a private regular file')
-            variable = tomllib.loads(path.read_text()).get(field)
-            if variable is not None:
-                if not isinstance(variable, str) or not _CONFIG_ENV_VAR_PATTERN.fullmatch(variable) or _is_restricted_config_env(variable):
-                    raise ValueError('invalid configured credential environment variable')
-                if variable in os.environ:
-                    result[variable] = os.environ[variable]
+        result = resolve_plugin_env_additions(
+            plugin,
+            {'config_environment': tool.get('config_environment', [])},
+            plugin['id'],
+            config_dir=request.get('config_dir'),
+        )
     elif request.get('action') == 'mcp_configuration':
         plugin = verify_plugin(request['root'])
         expected_digest = request.get('expected_digest')

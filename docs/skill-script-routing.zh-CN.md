@@ -54,6 +54,10 @@
 
 [gaussian](../packs/chemical/skills/gaussian/SKILL.zh-CN.md) · [操作入口](../packs/chemical/skills/gaussian/references/commands.zh-CN.md)
 
+## pyscf
+
+[pyscf](../packs/chemical/skills/pyscf/SKILL.zh-CN.md) · [操作入口](../packs/chemical/skills/pyscf/references/commands.zh-CN.md)
+
 ## xtb
 
 [xtb](../packs/chemical/skills/xtb/SKILL.zh-CN.md) · [操作入口](../packs/chemical/skills/xtb/references/commands.zh-CN.md)

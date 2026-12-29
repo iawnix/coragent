@@ -6,7 +6,7 @@ export const formatTokens = value => Number.isFinite(value)
   ? value >= 1e6 ? `${(value / 1e6).toFixed(1)}m` : value >= 1e3 ? `${(value / 1e3).toFixed(1)}k` : `${Math.round(value)}` : 'Unknown';
 
 export function usageTotals(ledger) {
-  const rows = Object.values(ledger?.models || {});
+  const rows = [...Object.values(ledger?.models || {}), ...Object.values(ledger?.tools || {})];
   if (!rows.length) return null;
   const keys = ['input', 'output', 'cacheRead', 'cacheWrite', 'reasoning', 'totalTokens'];
   return Object.fromEntries(keys.map(key => [key, rows.every(row => Number.isFinite(row[key]))
@@ -39,9 +39,12 @@ export function activityStatus({ monitor, monitorError, sessionId, now = Date.no
   const taskState = detail ? 'Unknown' : scoped.task ? taskStateLabel(scoped.task.state) : 'None';
   const running = detail ? null : scoped.jobs?.counts?.running ?? null;
   const queued = detail ? null : scoped.jobs?.counts?.queued ?? null;
-  const jobSummary = running === null || queued === null ? 'Unknown' : `${running} running, ${queued} queued`;
+  const unknown = detail ? null : scoped.jobs?.counts?.unknown ?? 0;
+  const jobSummary = running === null || queued === null
+    ? 'Unknown'
+    : unknown > 0 ? `${running} running, ${queued} queued, ${unknown} unknown` : `${running} running, ${queued} queued`;
   return { text: `Monitor: ${connection} · Task: ${taskState} · Job: ${jobSummary}`,
-    connection, color, taskState, jobSummary, detail, running, queued };
+    connection, color, taskState, jobSummary, detail, running, queued, unknown };
 }
 
 export function createStatusPresentation({ session, theme, truncateToWidth, visibleWidth, ring = true,
@@ -104,7 +107,7 @@ export function createStatusPresentation({ session, theme, truncateToWidth, visi
   const activity = { invalidate() {}, render(width) {
     if (width <= 0) return [];
     const state = activityStatus({ monitor, monitorError, sessionId: session.sessionId });
-    if (!state.detail && state.taskState === 'None' && state.running === 0 && state.queued === 0) return [];
+    if (!state.detail && state.taskState === 'None' && state.running === 0 && state.queued === 0 && state.unknown === 0) return [];
     const text = monochrome ? state.text
       : `${theme.fg('muted', 'Monitor: ')}${theme.fg(state.color, state.connection)}${theme.fg('muted', state.text.slice(`Monitor: ${state.connection}`.length))}`;
     return [truncateToWidth(` ${text}`, width)];

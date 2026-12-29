@@ -46,10 +46,10 @@ export function createMonitorQueries({ controller, harness, conversation, queryK
   }
   const handlers = {
     "monitor/overview": async (params, context) => {
-      const [task, live] = await Promise.all([controller.current(context), harness.snapshot(LiveDoc, conversation.id, context)]);
+      const [task, live] = await Promise.all([controller.current(context, { includeExecution: false }), harness.snapshot(LiveDoc, conversation.id, context)]);
       const initialRecovery = task ? null : (await harness.snapshot(UserTasks, conversation.id, context))?.initial_recovery ?? null;
       const jobScope = task ? { user_task_id: task.user_task_id } : {};
-      const counts = { running: 0, queued: 0, total: 0 };
+      const counts = { running: 0, queued: 0, unknown: 0, total: 0 };
       const active = [], queued = new Set(["queued", "held", "submitted", "started", "created"]);
       let page = await scopedJobs({ ...jobScope, limit: 100 });
       do {
@@ -57,18 +57,19 @@ export function createMonitorQueries({ controller, harness, conversation, queryK
           counts.total += 1;
           if (job.state === "running") counts.running += 1;
           if (queued.has(job.state)) counts.queued += 1;
-          if ((job.state === "running" || queued.has(job.state)) && active.length < 5) active.push({ job_id: job.job_id, state: job.state });
+          if (job.state === "unknown") counts.unknown += 1;
+          if ((job.state === "running" || queued.has(job.state) || job.state === "unknown") && active.length < 5) active.push({ job_id: job.job_id, state: job.state });
         }
         page = page.next_cursor ? await scopedJobs({ ...jobScope, limit: 100, cursor: page.next_cursor }) : null;
       } while (page);
       return { schema_version: "coragent-monitor/2", workspace_id: workspaceId, session_id: sessionId,
         task: projectMonitorTask(task),
-        jobs: { scope: task ? "task" : "session", counts, active, active_omitted: counts.running + counts.queued - active.length },
+        jobs: { scope: task ? "task" : "session", counts, active, active_omitted: counts.running + counts.queued + counts.unknown - active.length },
         execution: { state: live?.run ? "running" : "idle", run_id: live?.run ? String(live.run.inputs[0]) : null },
         continuation: projectMonitorContinuation(task, controller.health(), Date.now(), initialRecovery), updated_at: new Date().toISOString() };
     },
     "monitor/tasks": async (params, context) => {
-      const page = await controller.list(context, params);
+      const page = await controller.list(context, { ...params, includeExecution: false });
       return { items: page.items.map(task => projectMonitorTask(task, { list: true })), next_cursor: page.next_cursor };
     },
     "monitor/task/read": async (params, context) => {

@@ -18,14 +18,14 @@ When an unbound Task needs calculation, bind its default and explicitly permitte
 {
   "action": "bind_execution",
   "expected_revision": 1,
-  "execution_target": {"platform": "Com30", "scheduler_entry": "qrun"},
-  "execution_intent": {"source_submission_id": "1", "source_text": "Use Com30 with Qrun"},
+  "execution_target": {"platform": "compute-a", "scheduler_entry": "pool"},
+  "execution_intent": {"source_submission_id": "1", "source_text": "Use compute-a pool"},
   "execution_policy": {
     "placements": [
-      {"target": {"platform": "Com30", "scheduler_entry": "qrun"},
-       "intent": {"source_submission_id": "1", "source_text": "Use Com30 with Qrun"}},
-      {"target": {"platform": "FEDCluster", "scheduler_entry": "tri"},
-       "intent": {"source_submission_id": "1", "source_text": "Use FEDCluster with Tri"}}
+      {"target": {"platform": "compute-a", "scheduler_entry": "pool"},
+       "intent": {"source_submission_id": "1", "source_text": "Use compute-a pool"}},
+      {"target": {"platform": "cluster-b", "scheduler_entry": "main"},
+       "intent": {"source_submission_id": "1", "source_text": "Use cluster-b main"}}
     ],
     "max_in_flight": 4,
     "max_attempts": null,
@@ -93,9 +93,9 @@ For optional automatic placement set execution_policy.automatic_placement=true. 
 and candidates instead of target. Every candidate must belong to the pinned policy. Selection requires
 known sufficient free CPU/memory and a configured backend, excludes paused/stale observations, and accounts
 for earlier allocations in the same plan. It records a placement_reason; preparation still verifies software.
-Unknown capacity (schedulers that do not report live per-node/pool availability) cannot justify automatic placement; Qrun pool capacity and TRI per-node CPU/memory/GPU capacity support automatic placement.
-Use explicit placement for those entries. max_in_flight limits admission in the workspace; the underlying
-scheduler/Qrun pool controls shared capacity across workspaces.
+Unknown capacity (schedulers that do not report live per-node/pool availability) cannot justify automatic placement; scheduler adapters that report live pool or per-node CPU/memory/GPU availability support automatic placement.
+Use explicit placement for entries without live capacity reporting. max_in_flight limits admission in the workspace; the underlying
+scheduler or queue pool controls shared capacity across workspaces.
 
 Task limits default to null (no extra task cap). The example explicitly opts into four concurrent Jobs.
 `max_attempts` is the legacy name for cumulative Jobs, including successful work; it is independent of

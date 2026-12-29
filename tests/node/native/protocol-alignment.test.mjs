@@ -59,11 +59,14 @@ test('H6: browser gateway filters SSE notifications to its own workspace and ses
     check();
   });
 
-  const got = waitForCount(3);
-  // Emit cross-session & cross-workspace events (must be dropped) + matching events (must arrive).
+  const got = waitForCount(5);
+  // Emit cross-session & cross-workspace events (must be dropped), unscoped monitor/change (must be redacted), + matching events (must arrive).
   await new Promise((r) => setTimeout(r, 30));
   peer.emit('notification', { method: 'monitor/event', params: { workspace_id: 'ws_a', event: { session_id: 'sess_other', id: 'e1' } } });
   peer.emit('notification', { method: 'monitor/event', params: { workspace_id: 'ws_other', event: { session_id: 'sess_1', id: 'e2' } } });
+  peer.emit('notification', { method: 'monitor/change', params: { workspace_id: 'ws_a', session_id: 'sess_other', job_id: 'job_other', state: 'failed', kind: 'job' } });
+  peer.emit('notification', { method: 'monitor/change', params: { workspace_id: 'ws_a', session_id: null, job_id: 'job_secret', user_task_id: 'task_9', state: 'failed', kind: 'job', cursor: { epoch: 'e1', sequence: 2 } } });
+  peer.emit('notification', { method: 'monitor/change', params: { workspace_id: 'ws_a', session_id: 'sess_1', job_id: 'job_own', state: 'failed', kind: 'job', cursor: { epoch: 'e1', sequence: 3 } } });
   peer.emit('notification', { method: 'session/event', params: { workspace_id: 'ws_a', session_id: 'sess_other' } });
   peer.emit('notification', { method: 'session/event', params: { workspace_id: 'ws_a', session_id: 'sess_other', frame: {} } });
   peer.emit('notification', { method: 'monitor/event', params: { workspace_id: 'ws_a', event: { session_id: 'sess_1', id: 'e_match' } } });
@@ -71,12 +74,20 @@ test('H6: browser gateway filters SSE notifications to its own workspace and ses
   await got;
   req.destroy();
 
-  assert.equal(received.length, 3);
+  assert.equal(received.length, 5);
   assert.equal(received[0].method, 'session/snapshot');
-  assert.equal(received[1].method, 'monitor/event');
-  assert.equal(received[1].params.event.id, 'e_match');
-  assert.equal(received[2].method, 'session/event');
+  assert.equal(received[1].method, 'monitor/change');
+  assert.equal(received[1].params.kind, 'workspace');
+  assert.equal(received[1].params.job_id, null);
+  assert.equal(received[1].params.user_task_id, null);
+  assert.equal(received[1].params.state, null);
+  assert.equal(received[2].method, 'monitor/change');
   assert.equal(received[2].params.session_id, 'sess_1');
+  assert.equal(received[2].params.job_id, 'job_own');
+  assert.equal(received[3].method, 'monitor/event');
+  assert.equal(received[3].params.event.id, 'e_match');
+  assert.equal(received[4].method, 'session/event');
+  assert.equal(received[4].params.session_id, 'sess_1');
 });
 
 test('H5: Host Link accepts http://[::1]:port as loopback without rejecting scheme', async (t) => {

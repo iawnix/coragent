@@ -248,7 +248,7 @@ export async function resolveExecutionPlan(kernel, draft, policy, previous, jobs
     const submitted = jobs.some(job => job.execution_item?.id === old.id);
     if ((submitted || old.completion) && (!current || comparable(current) !== comparable(old))) {
       const reason = !current ? "removed" : "modified";
-      fail(`Submitted or completed items cannot be changed or removed (item ${old.id} was ${reason}; retain prior submitted/completed items verbatim when appending or revising pending items)`);
+      fail(`Submitted or completed items cannot be changed or removed (item ${old.id} was ${reason}; do not modify submitted/completed items—omitted committed items are retained automatically)`);
     }
     if (current) current.completion = old.completion;
   }

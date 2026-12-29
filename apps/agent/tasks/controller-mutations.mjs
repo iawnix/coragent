@@ -286,6 +286,8 @@ export function createTaskMutations({
           await verifyEvidence(stop.evidence_refs, ctx, { completion: true, userTaskId: basis.user_task_id });
         }
       }
+      requireValue(jobs.every(job => !job.execution_conflict),
+        "task_jobs_unsettled", "Reconcile conflicted Jobs before closing the task");
     }
     if (params.action === "wait") {
       requireValue(typeof params.next_action === "string" && params.next_action.trim(),

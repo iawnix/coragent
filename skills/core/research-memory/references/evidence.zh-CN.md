@@ -17,10 +17,10 @@
 | research_update.assessment_ref | 同一 Node 下已有的 Result 或由 Agent 撰写的笔记/记录。 |
 | research_result.supersedes | 同一 Node 下需要明确修正的旧 Result。 |
 
-根据用户请求解析出候选结构时，可在 evidence_refs 中引用结构 Artifact 和原始用户消息。不要把用户消息放进 inputs。例如（将所有示例 ID 替换为实际返回的引用）：
+根据用户请求解析出候选输入时，可在 evidence_refs 中引用对应 Artifact 和原始用户消息。不要把用户消息放进 inputs。例如（将所有示例 ID 替换为实际返回的引用）：
 
 ```json
-{"node_id":"node_...","conclusion":"已解析出候选结构，反应机理仍未确定。","evidence_refs":["art_...","user_..."]}
+{"node_id":"node_...","conclusion":"已解析出候选输入，底层机理仍未确定。","evidence_refs":["art_...","user_..."]}
 ```
 
 ## 修订与复核

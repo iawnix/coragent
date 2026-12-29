@@ -18,7 +18,7 @@ export interface WorkspaceInitializeRequest {
 export interface WorkspaceManifestLike {
   readonly workspace_mode: WorkspaceMode;
   readonly memory_scope?: "session";
-  readonly research_memory_scope?: "none" | "workspace";
+  readonly research_memory_scope?: "workspace";
   readonly workspace_id?: string;
   readonly state?: string;
   readonly [key: string]: unknown;

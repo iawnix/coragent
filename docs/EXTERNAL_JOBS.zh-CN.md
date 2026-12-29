@@ -26,7 +26,7 @@ schedulers.main.executor = "tri"
 transport = "local"
 schedulers.main.cluster_name = "compute"
 storage.work_root = "/absolute/shared/coragent-jobs"
-schedulers.main.handler = ["/usr/bin/python3", "/absolute/batch-schedulers-plugin/batch-schedulers/scripts/tri.py"]
+schedulers.main.handler = ["/usr/bin/python3", "/absolute/batch-schedulers-plugin/scripts/tri.py"]
 
 [execution.platforms.compute.schedulers.main.handler_environment]
 TRI_SOCKET = "/absolute/runtime/tri/server.sock"
@@ -69,7 +69,7 @@ schedulers.main.executor = "tri"
 transport = "local"
 storage.file_mode = "shared"
 storage.work_root = "/home/USER/DATA/coragent/workspaces"
-schedulers.main.handler = ["/usr/bin/python3", "/absolute/batch-schedulers-plugin/batch-schedulers/scripts/tri.py"]
+schedulers.main.handler = ["/usr/bin/python3", "/absolute/batch-schedulers-plugin/scripts/tri.py"]
 ```
 
 将目标合并到 `config.toml`，补齐实际连接环境和计算软件绑定。PBS、Torque、Slurm

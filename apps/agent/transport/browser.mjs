@@ -118,18 +118,39 @@ export function createBrowserGateway({ peer, identity, authToken, host = "127.0.
       send(status, { error: rpcErrorFields(error) });
     }
   });
-  const matchesSession = event => {
-    if (!object(event) || !object(event.params)) return false;
+  const projectNotification = event => {
+    if (!object(event) || !object(event.params)) return null;
+    if (event.method === "monitor/change") {
+      if (event.params.workspace_id !== identity.workspace_id) return null;
+      if (event.params.session_id === identity.session_id) return event;
+      if (event.params.session_id == null) {
+        return {
+          method: "monitor/change",
+          params: {
+            workspace_id: event.params.workspace_id,
+            cursor: event.params.cursor ?? null,
+            kind: "workspace",
+            event_id: null,
+            session_id: null,
+            user_task_id: null,
+            job_id: null,
+            state: null,
+            updated_at: event.params.updated_at ?? null,
+          },
+        };
+      }
+      return null;
+    }
     if (event.method === "monitor/event") {
       return event.params.workspace_id === identity.workspace_id
         && object(event.params.event)
-        && event.params.event.session_id === identity.session_id;
+        && event.params.event.session_id === identity.session_id ? event : null;
     }
     if (event.method === "session/event") {
       return event.params.workspace_id === identity.workspace_id
-        && event.params.session_id === identity.session_id;
+        && event.params.session_id === identity.session_id ? event : null;
     }
-    return false;
+    return null;
   };
   const deliver = (stream, subscription, event) => {
     if (!streams.has(stream) || stream.destroyed || stream.writableEnded) return;
@@ -151,15 +172,16 @@ export function createBrowserGateway({ peer, identity, authToken, host = "127.0.
     stream.write(`data: ${JSON.stringify(event)}\n\n`);
   };
   const notify = event => {
-    if (!matchesSession(event)) return;
+    const projected = projectNotification(event);
+    if (!projected) return;
     for (const [stream, subscription] of streams) {
       if (subscription.pending) {
-        subscription.bytes += Buffer.byteLength(JSON.stringify(event));
+        subscription.bytes += Buffer.byteLength(JSON.stringify(projected));
         if (subscription.bytes > 1024 * 1024 || subscription.pending.length >= 1024) {
           streams.delete(stream); stream.destroy(); continue;
         }
-        subscription.pending.push(event);
-      } else deliver(stream, subscription, event);
+        subscription.pending.push(projected);
+      } else deliver(stream, subscription, projected);
     }
   };
   peer.on("notification", notify);
@@ -215,7 +237,7 @@ async function main(args) {
   const peer = await connectHost({ socketPath: options.connect.slice(7) });
   try {
     await peer.request("session/attach", identity);
-    await peer.request("monitor/overview", identity);
+    await peer.request("monitor/subscribe", { workspace_ids: [identity.workspace_id] });
     const server = createBrowserGateway({ peer, identity, authToken, host: options.host });
     await new Promise((done, fail) => { server.once("error", fail); server.listen(Number(options.port), options.host, done); });
     server.once("close", () => peer.close());

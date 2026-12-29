@@ -24,8 +24,8 @@ work_root 保存 Job 工作目录，scratch_root 保存临时数据。跨平台�
 不能假定远端路径在本机存在。
 
 handler 可达、软件可用和计算节点可执行是不同检查。软件检查命令为
-`"$CORAGENT_PYTHON" -m research_agent.application.environment_check --config "$CORAGENT_JOB_CONFIG" --platform Com30 --scheduler-entry qrun --backend my_solver`。
+`"$CORAGENT_PYTHON" -m research_agent.application.environment_check --config "$CORAGENT_JOB_CONFIG" --platform <platform> --scheduler-entry <entry> --backend my_solver`。
 登录端检查成功不代表计算节点可见软件或许可证可用。
 
 改变默认值不迁移已提交 Job；相关配置改变后重新准备尚未提交的请求。
-删除入口不能连带删除共享环境或未完成作业的数据。Qrun 可以归安装器管理，既有 PBS／Slurm／TRI 服务属于外部服务。
+删除入口不能连带删除共享环境或未完成作业的数据。安装器管理的队列池由安装器维护，站点既有批量调度器仍属于外部服务。

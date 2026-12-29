@@ -1,6 +1,7 @@
 # Qrun 本机与 SSH 执行
 
-Qrun 在执行主机上提供持久化的单个 CPU／内存 FIFO 资源池。
+Qrun 在执行主机上提供持久化的单个 CPU／内存／GPU 资源池，支持可配置调度策略
+（`fifo`、`fifo-skip-unfit` 或 `backfill`）。
 配置 `executor="qrun"`，独立选择 `transport="local"` 或 `transport="ssh"`。
 已安装的独立 handler 使用与集群适配器相同的外部 Job 协议，无需在 Skill 中另写一份脚本。
 
@@ -41,8 +42,8 @@ walltime = "01:00:00"
 ## 提交、观察与恢复
 
 普通 CoRAgent 计算使用 `job_start`、`job_status`、`job_reconcile`、`job_cancel`、
-`job_collect`。每次提交明确申请正数 CPU 和内存，不超过池总容量。
-Qrun 不支持命名队列、GPU 分配或 PBS select。
+`job_collect`。每次提交明确申请正数 CPU 和内存，不超过池总容量（配置了 GPU 池时可按需申请 GPU）。
+Qrun 不支持命名队列或 PBS `select` 语法。
 
 Qrun 作业编号为池内递增数字，例如 `12`；回执的 `scheduler_id` 为字符串 `"12"`。
 同时保留目标／资源池身份。CoRAgent 工作区的 `job_id` 是另一种身份：CoRAgent Job
@@ -75,7 +76,9 @@ qrun cancel 12 --json
 预算、预留、可派发属于调度账本；主机可用量和实际采样用量是不同指标。
 starting/running/stopping/unknown 都保留预留。OFFLINE/stale 是历史证据，不是实时进程检查。
 通过 show 的 wait_reason 判断暂停、资源不足、fifo 前序阻塞（blocked_by 也是数字编号）、
-超过缩容后容量或等待派发。严格 FIFO 不回填。取消已接受不等于已停止，要通过 show 确认 `job.execution_finished`、终态和 `cleaned`。
+超过缩容后容量或等待派发。严格 `fifo` 不回填；需要跳过过大队首或回填时可配置
+`--scheduling-policy fifo-skip-unfit` 或 `backfill`（配合 `--reserve-after-seconds`）。
+确认底层进程状态后，运维可通过 `qrun resolve` 人工核销 `unknown` 作业。取消已接受不等于已停止，要通过 show 确认 `job.execution_finished`、终态和 `cleaned`。
 `online=true` 只表示联系到了守护进程，不是逐进程存活保证；状态都来自账本。
 缺失／过期采样不代表零：检查 `job_usage.complete` 和可空的 `total_cpu_cores`、
 `total_memory_mb`，兼容保留的 CPU／内存采样之和可能只覆盖部分作业。
@@ -87,7 +90,7 @@ starting/running/stopping/unknown 都保留预留。OFFLINE/stale 是历史证�
 ## 队列控制
 
 `pause`/`resume` 控制新作业派发，运行中作业和回收继续。
-`config --cpus N --memory-mb M` 在线调整预算，不杀已有作业。
+`config --cpus N --memory-mb M`（及可选的 `--gpus`、`--gpu-ids`、`--scheduling-policy`、`--reserve-after-seconds`、`--pin-cpus`）在线调整预算与策略，不杀已有作业。
 缩容可能产生超预算预留，或超过容量的 FIFO 队首；修改共享池前说明这一影响。
 portable 的 cron 会重新启动已退出服务，所以 service stop 只是临时停止。
 代码升级需要排空，日常预算调整无需排空。

@@ -14,7 +14,7 @@ def main():
     context = request['context']
     root = Path(context['workspace_root'])
     config_dir = context.get('config_dir')
-    if isinstance(config_dir, str) and config_dir:
+    if isinstance(config_dir, str) and config_dir and not os.environ.get('CORAGENT_PLUGIN_EMAIL_CONFIG', '').strip():
         os.environ['CORAGENT_PLUGIN_EMAIL_CONFIG'] = str(Path(config_dir) / 'smtp.toml')
     args = request['arguments']
     if request['tool'] == 'check':

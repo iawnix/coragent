@@ -18,14 +18,14 @@
     {
       "command": "research_update",
       "params": {
-        "node_id": "node_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "node_id": "node_1",
         "note": "A new observation"
       }
     },
     {
       "command": "research_result",
       "params": {
-        "node_id": "node_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "node_id": "node_1",
         "conclusion": "The calculation supports this candidate"
       }
     },
@@ -64,7 +64,9 @@
     },
     {
       "command": "job_status",
-      "params": {}
+      "params": {
+        "job_id": "job_1"
+      }
     },
     {
       "command": "job_logs",
@@ -76,11 +78,15 @@
     },
     {
       "command": "job_collect",
-      "params": {}
+      "params": {
+        "job_id": "job_1"
+      }
     },
     {
       "command": "job_cancel",
-      "params": {}
+      "params": {
+        "job_id": "job_1"
+      }
     },
     {
       "command": "job_probe",
@@ -88,7 +94,9 @@
     },
     {
       "command": "job_reconcile",
-      "params": {}
+      "params": {
+        "job_id": "job_1"
+      }
     },
     {
       "command": "job_prepare",

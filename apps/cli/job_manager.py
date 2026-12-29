@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generic Job monitor CLI used by the Host wake worker."""
+"""Standalone Job monitor CLI for operator diagnostics and tests (Host wake worker uses bridge_worker)."""
 import argparse
 import json
 from pathlib import Path
@@ -13,10 +13,11 @@ from research_agent.jobs.command_scope import cancel_observation_on_signal
 
 def main():
     p=argparse.ArgumentParser()
-    p.add_argument('command',choices=['observations','tick','pending','claim','event','complete','health','list','status'])
+    p.add_argument('command',choices=['observations','tick','tick_batch','pending','claim','event','complete','health','list','status','settle_orphan'])
     p.add_argument('--root',required=True)
-    for name in ['monitor-id','event-id','request-id','channel','claim-token','error']:p.add_argument('--'+name)
+    for name in ['monitor-id','event-id','request-id','channel','claim-token','error','job-id','reason','endpoint']:p.add_argument('--'+name)
     p.add_argument('--monitor-ids', type=json.loads)
+    p.add_argument('--items', type=json.loads)
     p.add_argument('--timeout-seconds',type=float,default=0)
     p.add_argument('--delivered',action='store_true')
     a=p.parse_args()

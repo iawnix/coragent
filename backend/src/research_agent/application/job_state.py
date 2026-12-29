@@ -1,5 +1,6 @@
 """Runtime-owned Job observations and automatic research journal entries."""
 from pathlib import Path
+import re
 from research_agent.foundation.transactions import TransactionCoordinator, read_json, write_json, workspace_transaction
 from research_agent.foundation.path_safety import path_has_symlink
 from datetime import datetime, timezone
@@ -9,6 +10,7 @@ from research_agent.research.operational_ids import allocate_id
 TERMINAL = TERMINAL_JOB_STATES
 KNOWN_JOB_STATES = frozenset(JobState) | {'started'}
 PRE_RUNNING_STATES = frozenset({'created', 'started', 'submitted', 'queued', 'held'})
+_JOB_ID_PATTERN = re.compile(r'^job_[1-9][0-9]*$')
 
 
 def execution(root, job_id):
@@ -20,11 +22,25 @@ def execution(root, job_id):
 
 def list_execution_summaries(root):
     """Read local observations, including interrupted dispatches, for research views."""
+    root = Path(root)
+    jobs_dir = root / 'operations/jobs'
+    executions_dir = root / 'operations/executions'
+    if path_has_symlink(jobs_dir) or path_has_symlink(executions_dir):
+        raise ValueError('reference_symlink')
+    if not jobs_dir.is_dir():
+        return []
     rows = []
-    for path in sorted((Path(root) / 'operations/jobs').glob('*.json')):
+    for path in sorted(jobs_dir.glob('*.json')):
+        if path_has_symlink(path):
+            raise ValueError('reference_symlink')
         intent = read_json(path)
+        if not isinstance(intent, dict):
+            continue
+        job_id = intent.get('job_id')
+        if not isinstance(job_id, str) or not job_id:
+            continue
         try:
-            current = execution(root, intent['job_id'])
+            current = execution(root, job_id)
         except FileNotFoundError:
             current = {}
         row = {key: current.get(key, intent.get(key)) for key in (
@@ -33,6 +49,8 @@ def list_execution_summaries(root):
         row['state'] = current.get('state', 'unknown')
         row['collection_state'] = current.get('collection_state', 'not_collected')
         rows.append(row)
+    rows.sort(key=lambda item: (0, int(item['job_id'].split('_')[1]), item['job_id'])
+              if _JOB_ID_PATTERN.fullmatch(item['job_id']) else (1, 0, item['job_id']))
     return rows
 
 

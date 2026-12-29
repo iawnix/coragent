@@ -304,11 +304,24 @@
             "description": "Optional bounded short wait (0-30 seconds) before returning if the Job is still active. Useful for fast local Jobs; for longer Jobs omit this and use task_update action=wait."
           }
         },
-        "required": [],
+        "anyOf": [
+          {
+            "required": [
+              "job_id"
+            ]
+          },
+          {
+            "required": [
+              "event_id"
+            ]
+          }
+        ],
         "additionalProperties": false
       },
       "examples": [
-        {}
+        {
+          "job_id": "job_1"
+        }
       ],
       "result": {
         "$ref": "results.json#/commands/job_status"
@@ -388,11 +401,24 @@
             "type": "string"
           }
         },
-        "required": [],
+        "anyOf": [
+          {
+            "required": [
+              "job_id"
+            ]
+          },
+          {
+            "required": [
+              "event_id"
+            ]
+          }
+        ],
         "additionalProperties": false
       },
       "examples": [
-        {}
+        {
+          "job_id": "job_1"
+        }
       ],
       "result": {
         "$ref": "results.json#/commands/job_collect"
@@ -412,11 +438,24 @@
             "type": "string"
           }
         },
-        "required": [],
+        "anyOf": [
+          {
+            "required": [
+              "job_id"
+            ]
+          },
+          {
+            "required": [
+              "event_id"
+            ]
+          }
+        ],
         "additionalProperties": false
       },
       "examples": [
-        {}
+        {
+          "job_id": "job_1"
+        }
       ],
       "result": {
         "$ref": "results.json#/commands/job_cancel"
@@ -508,11 +547,24 @@
             "type": "string"
           }
         },
-        "required": [],
+        "anyOf": [
+          {
+            "required": [
+              "job_id"
+            ]
+          },
+          {
+            "required": [
+              "event_id"
+            ]
+          }
+        ],
         "additionalProperties": false
       },
       "examples": [
-        {}
+        {
+          "job_id": "job_1"
+        }
       ],
       "result": {
         "$ref": "results.json#/commands/job_reconcile"
@@ -620,7 +672,8 @@
           },
           "user_task_id": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "pattern": "^task_[1-9][0-9]*$"
           },
           "limit": {
             "type": "integer",

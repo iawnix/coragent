@@ -35,7 +35,7 @@ Gaussian 用于优化、单点、QST/TS、频率、IRC、松弛扫描、电子�
 "$CORAGENT_PYTHON" -m research_agent.application.executors --config "$CORAGENT_JOB_CONFIG" --executor chemical.gaussian-input --version 1 --input input=ts.gjf --collect results/ts.chk --output prepared/ts.json -- --method M062X --basis '6-31G**' --charge 0 --multiplicity 1 --validation none
 ```
 
-可用 `--validation opt|sp|frequency|minimum|saddle|irc` 选择计算输出的检查类型；`--validation none` 只是不选择这些任务特定的输出检查，不会关闭输入验证。输入要有完整 Link1 元数据和末尾空白段。QST2/QST3 使用 [candidate-generation](../reaction-mechanism/SKILL.zh-CN.md) 的 `chemical.qst-prepare@1` 序列化映射结构，每套结构都有独立的标题、电子态和坐标块。将生成的输入交给 `chemical.gaussian-input@1` 准备，再用 `job_start` 提交准备好的请求，随后检查 `gaussian.out`、`parsed.json`、checkpoint、几何和验证字段。
+可用 `--validation opt|sp|frequency|minimum|saddle|irc` 选择计算输出的检查类型；`--validation none` 只是不选择这些任务特定的输出检查，不会关闭输入验证。输入要有完整 Link1 元数据和末尾空白段。QST2/QST3 使用 [reaction-mechanism](../reaction-mechanism/SKILL.zh-CN.md) 的 `chemical.qst-prepare@1` 序列化映射结构，每套结构都有独立的标题、电子态和坐标块。将生成的输入交给 `chemical.gaussian-input@1` 准备，再用 `job_start` 提交准备好的请求，随后检查 `gaussian.out`、`parsed.json`、checkpoint、几何和验证字段。
 
 准备阶段检查 section 结构、QST 块、声明的电子态与资源，以及显式笛卡尔几何。输入被拒绝后应修正并重新准备，不要改成直接 shell 提交来绕过检查。检查通过不代表 TS 猜测在化学上合理；应复用已优化片段，在放置时保持片段内部几何，编辑后检查反应中心角度和接触，见[反应几何](../reaction-mechanism/SKILL.zh-CN.md)。
 

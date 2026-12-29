@@ -236,7 +236,7 @@ test('Monitor overview counts every scoped job page and previews only active wor
     }
     const jobs = response.result.jobs;
     assert.equal(jobs.scope, current ? 'task' : 'session');
-    assert.deepEqual(jobs.counts, { running: 2, queued: 4, total: 8 });
+    assert.deepEqual(jobs.counts, { running: 2, queued: 4, unknown: 0, total: 8 });
     assert.equal(jobs.active.length, 5);
     assert.equal(jobs.active_omitted, 1);
     assert.equal(jobs.active.some(job => ['succeeded', 'failed'].includes(job.state)), false);

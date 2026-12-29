@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import threading
 import time
 from pathlib import Path
@@ -416,6 +417,8 @@ def _settled_orphan_response(job_id: str, settled: dict[str, Any], request_id: s
         raise ValueError(
             f"orphan_request_id_reused: request_id {request_id} was already used for {job_id} with a different reason"
         )
+    owner_session_id = settled.get("owner_session_id")
+    owner_task_id = settled.get("owner_user_task_id")
     return {
         "job_id": job_id,
         "state": "failed",
@@ -423,6 +426,8 @@ def _settled_orphan_response(job_id: str, settled: dict[str, Any], request_id: s
         "idempotent": True,
         "settled_at": settled.get("settled_at"),
         "request_id": existing_request_id,
+        **({"session_id": owner_session_id} if isinstance(owner_session_id, str) else {}),
+        **({"user_task_id": owner_task_id} if isinstance(owner_task_id, str) else {}),
     }
 
 
@@ -438,10 +443,12 @@ def settle_orphan(root: Path, params: dict[str, Any]) -> dict[str, Any]:
     request_id = params.get("request_id")
     if not isinstance(reason, str) or not reason.strip() or len(reason) > 4000:
         raise ValueError("operator_reason_required: provide 1–4000 non-whitespace characters")
-    if not isinstance(request_id, str) or not request_id.strip() or len(request_id) > 200:
+    if (
+        not isinstance(request_id, str)
+        or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,199}", request_id)
+    ):
         raise ValueError("operator_request_id_required")
     reason_clean = reason.strip()
-    request_id = request_id.strip()
     intent_path = root / _intent_path(root, job_id)
     if not intent_path.is_file() or intent_path.is_symlink():
         raise JobSelectionError("job_not_found", "unknown exact Job ID")
@@ -500,19 +507,30 @@ def _commit_orphan_settlement(root: Path, request: dict[str, Any]) -> dict[str, 
         return _settled_orphan_response(job_id, current, op_request_id, request["reason"])
     if current.get("state") not in {None, "unknown", "submitted"}:
         raise ValueError("orphan_state_observed: reconcile the existing execution before settling")
+    from .job_manager import read_binding, read_delivery
+    matched_bindings: list[tuple[Path, dict[str, Any]]] = []
+    owner_session_id: str | None = None
+    owner_task_id: str | None = None
+    for binding_path in (root / "operations/monitors").glob("*/binding.json"):
+        binding = read_binding(binding_path)
+        if binding["job_id"] != job_id:
+            continue
+        if owner_session_id is None and isinstance(binding.get("session_id"), str):
+            owner_session_id = binding["session_id"]
+        if owner_task_id is None and isinstance(binding.get("user_task_id"), str):
+            owner_task_id = binding["user_task_id"]
+        matched_bindings.append((binding_path, binding))
     settled_at = now_iso()
     updated = {**current, **{key: intent.get(key) for key in ("node_id", "node_revision") if key in intent},
                "state": "failed", "error": "dispatch abandoned by operator",
                "error_code": "dispatch_abandoned_by_operator", "operator_reason": request["reason"],
                "operator_request_id": op_request_id, "settled_at": settled_at,
-               "execution_conflict": None}
+               "execution_conflict": None,
+               **({"owner_session_id": owner_session_id} if owner_session_id is not None else {}),
+               **({"owner_user_task_id": owner_task_id} if owner_task_id is not None else {})}
     updated.pop("observation_gap", None)
     write_json(execution_path, updated)
-    from .job_manager import read_binding, read_delivery
-    for binding_path in (root / "operations/monitors").glob("*/binding.json"):
-        binding = read_binding(binding_path)
-        if binding["job_id"] != job_id:
-            continue
+    for binding_path, binding in matched_bindings:
         binding["last_state"] = "failed"
         binding["sequence"] = max(1, int(binding.get("sequence") or 0) + 1)
         write_json(binding_path, binding)
@@ -527,7 +545,9 @@ def _commit_orphan_settlement(root: Path, request: dict[str, Any]) -> dict[str, 
                   "operator_request_id": op_request_id}, node_id=updated.get("node_id"), node_revision=updated.get("node_revision"),
                   identity=["orphan_settled", job_id, op_request_id])
     return {"job_id": job_id, "state": "failed", "settled": True, "idempotent": False,
-            "settled_at": settled_at, "request_id": op_request_id}
+            "settled_at": settled_at, "request_id": op_request_id,
+            **({"session_id": owner_session_id} if owner_session_id is not None else {}),
+            **({"user_task_id": owner_task_id} if owner_task_id is not None else {})}
 
 
 def now_iso() -> str:

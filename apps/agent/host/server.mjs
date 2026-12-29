@@ -154,6 +154,8 @@ export async function startCoRAgentHost(options) {
       if (params.workspace_id) {
         emitMonitorChange(params.workspace_id, {
           kind: "job",
+          session_id: result?.session_id ?? null,
+          user_task_id: result?.user_task_id ?? null,
           job_id: params.job_id ?? result?.job_id ?? null,
           state: result?.state ?? "failed",
         });

@@ -570,7 +570,6 @@ def _start(root, runtime, params, preparation=None, *, prepared_repeat=False, se
                 conflict_err.details = {
                     "job_id": spec.job_id,
                     "conflict": "late_receipt_after_operator_settlement",
-                    "action_outcome": "conflicted",
                     "retryable_without_change": False,
                     **({"cancel_error": cancel_error} if cancel_error is not None else {}),
                 }

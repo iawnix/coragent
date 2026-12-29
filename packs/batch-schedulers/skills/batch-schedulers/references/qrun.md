@@ -1,6 +1,7 @@
 # Qrun local and SSH execution
 
-Qrun is one persistent FIFO CPU/memory pool on an execution host. Use
+Qrun is one persistent CPU/memory/GPU pool on an execution host with configurable
+scheduling policy (`fifo`, `fifo-skip-unfit`, or `backfill`). Use
 `executor="qrun"` with either `transport="local"` or `transport="ssh"`.
 Its installed standalone handler implements the same external-Job protocol as
 the cluster adapters; no separate Skill script is needed.
@@ -46,7 +47,8 @@ explicitly; installing Core alone does not provision a Qrun pool.
 
 Use `job_start`, `job_status`, `job_reconcile`, `job_cancel` and `job_collect` for
 ordinary CoRAgent calculations. Every submission must request positive CPUs and
-memory within pool capacity. No named queue, GPU allocation or PBS select exists.
+memory within pool capacity (and optional `--gpus` when the pool manages GPUs).
+No named queue or PBS `select` syntax exists.
 
 Qrun job IDs are increasing numbers within a pool, such as `12`; the receipt's
 `scheduler_id` is the string `"12"`. Always retain its target/pool identity.
@@ -87,7 +89,10 @@ Budget, reserved and free are scheduler accounting; host availability and sample
 usage are different observations. Starting/running/stopping/unknown jobs retain
 reservations. OFFLINE/stale output is saved evidence, not a current process check.
 Inspect show's wait_reason: paused, insufficient_resources, fifo (blocked_by is
-another numeric ID), exceeds_capacity or ready. Strict FIFO does not backfill.
+another numeric ID), exceeds_capacity or ready. Strict `fifo` does not backfill;
+configure `--scheduling-policy fifo-skip-unfit` or `backfill` (with optional
+`--reserve-after-seconds`) when non-blocking dispatch is desired. Use `qrun resolve`
+only for audited operator resolution of `unknown` jobs after verifying process state.
 Cancellation acceptance is not completion; check `job.execution_finished`, terminal
 state and `cleaned` with `show`. `online=true` confirms daemon contact, not per-process
 liveness; all states are ledger observations. Missing/stale samples are not zero:
@@ -102,8 +107,9 @@ success.
 ## Queue controls
 
 Use `pause`/`resume` to control dispatch; running jobs and cleanup continue.
-`config --cpus N --memory-mb M` resizes the live budget without killing running
-jobs. Shrinkage can leave overcommitment or an oversized FIFO head; explain that
+`config --cpus N --memory-mb M` (plus optional `--gpus`, `--gpu-ids`,
+`--scheduling-policy`, `--reserve-after-seconds`, and `--pin-cpus`) resizes or
+updates the live pool configuration without killing running jobs. Shrinkage can leave overcommitment or an oversized FIFO head; explain that
 before changing a shared pool. `service stop` is temporary under portable cron.
 Code upgrades require a drained queue; budget changes do not.
 

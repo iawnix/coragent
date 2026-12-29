@@ -10,7 +10,7 @@ export function createWorkspaceCatalog(workspaceRoot, { python } = {}) {
   let bridge;
   const control = async (method, params) => {
     if (!bridge || bridge.isClosed?.()) {
-      bridge = create_jsonl_subprocess_transport({ ...(python ? { command: python } : {}) });
+      bridge = create_jsonl_subprocess_transport({ ...(python ? { command: python } : {}), timeout_ms: 60_000 });
     }
     try {
       return await bridge.request(method, params);

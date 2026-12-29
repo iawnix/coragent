@@ -88,7 +88,12 @@ export function projectUsage(ledger) {
  * Cache only document decoding, bounded by bytes and entries; SQLite next_seq,
  * read in the transaction, invalidates it even on WAL reuse/checkpoint.
  */
-export function createSessionReadModel({ sourceRoot, queryWorkspace, jobMonitors, maxCacheBytes = 16 * 1024 * 1024, maxCacheEntries = 512 }) {
+export function createSessionReadModel({ sourceRoot, queryWorkspace, jobMonitors, maxCacheBytes = 16 * 1024 * 1024, maxCacheEntries = 512, automaticContinuationEnabled }) {
+  const isAutomaticContinuationEnabled = () => (
+    automaticContinuationEnabled !== undefined
+      ? Boolean(automaticContinuationEnabled)
+      : process.env.CORAGENT_AUTOMATIC_CONTINUATION !== "0"
+  );
   const cache = new Map();
   let bytes = 0, delta;
   function remember(key, value) {
@@ -218,7 +223,8 @@ export function createSessionReadModel({ sourceRoot, queryWorkspace, jobMonitors
         return { task, seq: store.seq, reasons: sessionWorkReasons({ index, task,
           live: store.doc("pi.live"), inbox: store.doc("pi.inbox"), pendingExecution: store.pendingExecution(),
           latestUserSubmission: latest, completionSubmission,
-          userRecoveryAttempt: task?.execution_recovery ? store.doc("coragent.task-user-recovery", task.user_task_id) : null }),
+          userRecoveryAttempt: task?.execution_recovery ? store.doc("coragent.task-user-recovery", task.user_task_id) : null,
+          automaticContinuationEnabled: isAutomaticContinuationEnabled() }),
           ...(metadata ? { updated_at: store.activity(), model: store.doc("pi.agent")?.model ?? null } : {}) };
       });
     } catch (cause) {
@@ -293,14 +299,14 @@ export function createSessionReadModel({ sourceRoot, queryWorkspace, jobMonitors
       throw cause;
     }
     if (state.live?.run || state.pendingExecution || hasPendingInput(state.inbox?.items)) return { action: "wake" };
-    if (state.index?.automatic_suppressed || state.task?.state === "paused") {
-      return { action: "defer", code: "task_paused", message: "Task is paused; Job wake deferred without opening Worker" };
+    if (state.index?.automatic_suppressed || state.task?.state === "paused" || state.task?.state === "completing") {
+      return { action: "defer", code: "task_paused", message: "Task is paused or completing; Job wake deferred without opening Worker" };
     }
     if (state.task?.state === "blocked") {
       return { action: "defer", code: "task_blocked", message: "Task is blocked; Job wake deferred without opening Worker" };
     }
-    if (state.task?.execution_recovery?.state === "attention_required") {
-      return { action: "defer", code: "task_execution_recovery", message: "Execution recovery needs attention; Job wake deferred without opening Worker" };
+    if (state.task?.execution_recovery) {
+      return { action: "defer", code: "task_execution_recovery", message: "Execution recovery is pending or needs attention; Job wake deferred without opening Worker" };
     }
     if (state.task?.state === "waiting" && state.task.wait?.job_ids?.length && ["all", "any"].includes(state.task.wait.mode)) {
       const jobs = new Map();
