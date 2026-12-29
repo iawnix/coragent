@@ -515,12 +515,17 @@ def set_enabled(install_root, plugin_id, enabled, *, config_file=None):
     return {'id': plugin_id, 'enabled': enabled}
 
 
-def _collect_adapter_pins(node, versions_root: Path, referenced: set[tuple[str, str]], keep_all_ids: set[str]) -> None:
+def _collect_adapter_pins(node, versions_root: Path, referenced: set[tuple[str, str]], keep_all_ids: set[str],
+                          *, transport=None) -> None:
     if isinstance(node, dict):
+        # Platforms own the transport, while persisted Job routes store it
+        # alongside handler. SSH argv belongs to the remote filesystem.
+        if node.get('transport') in ('local', 'ssh'):
+            transport = node['transport']
         # Older local configurations point directly into .versions. These
         # handlers must survive upgrades even without a session or adapter_pin.
         handler = node.get('handler')
-        if isinstance(handler, list):
+        if transport != 'ssh' and isinstance(handler, list):
             for arg in handler:
                 if isinstance(arg, str) and Path(arg).is_absolute():
                     path = Path(os.path.normpath(arg))
@@ -546,10 +551,10 @@ def _collect_adapter_pins(node, versions_root: Path, referenced: set[tuple[str, 
             if isinstance(digest_val, str) and digest_val.startswith('sha256:') and isinstance(node.get('adapter'), str):
                 referenced.add((node['adapter'].rpartition('.')[0], digest_val[7:]))
         for val in node.values():
-            _collect_adapter_pins(val, versions_root, referenced, keep_all_ids)
+            _collect_adapter_pins(val, versions_root, referenced, keep_all_ids, transport=transport)
     elif isinstance(node, list):
         for item in node:
-            _collect_adapter_pins(item, versions_root, referenced, keep_all_ids)
+            _collect_adapter_pins(item, versions_root, referenced, keep_all_ids, transport=transport)
 
 
 def _dir_size(path: Path) -> int:
@@ -570,7 +575,7 @@ def gc_plugins(install_root, *, dry_run: bool = False, config_file=None):
     - active or disabled plugin selectors (plugins/*.json),
     - persisted session bindings (sessions/*/*/extensions.json),
     - managed resource pins (state/installation/resources.json),
-    - explicit handlers in source and generated execution configuration,
+    - local handlers in source and generated execution configuration,
     - recorded workspace job adapter pins and legacy handler paths.
 
     Abort before deletion if the generated Job configuration is unsafe or unreadable.

@@ -721,6 +721,48 @@ def test_gc_retains_legacy_handler_routes_and_config(tmp_path):
     assert sorted(result["kept"]) == sorted("batch/" + row["digest"][7:] for row in (old, configured, current))
 
 
+@pytest.mark.parametrize("source", ["platform", "generated", "job"])
+def test_gc_skips_ssh_handler_paths_but_retains_explicit_pins(tmp_path, source, monkeypatch):
+    root, workspaces = tmp_path / "install", tmp_path / "workspaces"
+    config = root / "config/config.toml"
+    config.parent.mkdir(parents=True)
+    config.write_text(f'schema_version = 1\n[paths]\nworkspace_root = "{workspaces}"\n')
+    layout = app_paths(root)
+    versions = layout.plugins / ".versions/batch"
+    pinned, remote, local = [versions / (letter * 64) for letter in "abc"]
+    for path in (pinned, remote, local):
+        path.mkdir(parents=True)
+    # A remote argv may coincide with a real local revision or an
+    # inaccessible local path. Neither is evidence of a local handler.
+    remote_only = tmp_path / "remote-only"
+    resolve = Path.resolve
+
+    def reject_remote_path(path, *args, **kwargs):
+        if path == remote_only:
+            pytest.fail("SSH path was resolved on the local machine")
+        return resolve(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "resolve", reject_remote_path)
+    argv = [str(remote_only), str(remote / "handler")]
+    if source != "job":
+        path = config if source == "platform" else layout.job_config
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a") as stream:
+            stream.write(f'[execution]\nschema_version = 2\n[execution.platforms.cluster]\n'
+                         f'transport = "ssh"\nssh_host = "example"\n'
+                         f'schedulers.main.handler = {json.dumps(argv)}\n')
+    job = workspaces / "ws/operations/jobs/job_1.json"
+    job.parent.mkdir(parents=True)
+    job.write_text(json.dumps({"route": {"transport": "ssh", "adapter": "batch.queue",
+        "handler": argv if source == "job" else ["remote"],
+        "adapter_pin": {"digest": "sha256:" + pinned.name}}}))
+    (job.parent / "job_2.json").write_text(json.dumps({
+        "route": {"transport": "local", "handler": [str(local / "handler")]}}))
+    result = _plugins.gc_plugins(root, dry_run=True)
+    assert result["removed"] == ["batch/" + remote.name]
+    assert sorted(result["kept"]) == ["batch/" + pinned.name, "batch/" + local.name]
+
+
 @pytest.mark.parametrize("kind", ["symlink", "dangling", "directory", "corrupt"])
 def test_gc_rejects_unsafe_generated_job_config_before_removing_revisions(tmp_path, kind):
     root = tmp_path / "install"
