@@ -1,6 +1,5 @@
 """Host-owned workspace identity and research memory initialization."""
 from __future__ import annotations
-import json
 from datetime import datetime, timezone
 from pathlib import Path
 from research_agent.foundation.protocol import WORKSPACE_ID_PATTERN
@@ -8,7 +7,6 @@ from research_agent.foundation.path_safety import lexical_path, path_has_symlink
 from research_agent.foundation.transactions import TransactionCoordinator, read_json, write_json, workspace_transaction
 
 MANIFEST_SCHEMA = "research_workspace/3"
-WORKSPACE_MODE = "research"
 WORKSPACE_STATES = frozenset({"ready", "admission_pending"})
 DIRECTORIES = ("inputs", "artifacts", "runs", "research", "operations", "reports")
 
@@ -116,10 +114,6 @@ def admit_research_workspace(root):
     if path_has_symlink(root):
         raise WorkspaceModeError("workspace_root_symlink")
     return _admit(root, {})
-
-def read_workspace_mode(root):
-    with TransactionCoordinator(root).locked():
-        return validate_workspace_manifest(read_json(Path(root) / "workspace_manifest.json"), root)["workspace_mode"]
 
 def _reject_nested_workspace(path: Path, manifest_path: Path) -> None:
     """Reject creating a workspace below or above another workspace root."""

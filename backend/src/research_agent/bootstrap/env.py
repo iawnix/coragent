@@ -9,9 +9,9 @@ from __future__ import annotations
 
 from .layout import paths as app_paths
 from research_agent.foundation.path_safety import (
-    PACKAGE_ROOT_OVERRIDE,
+    PACKAGE_ROOT_OVERRIDE,  # noqa: F401 - re-exported for runtime bootstrap callers
     RuntimeEnvironmentError,
-    package_root_from_file,
+    package_root_from_file,  # noqa: F401 - compatibility import for entrypoint callers
     resolve_package_root,
 )
 
@@ -175,13 +175,6 @@ def _is_python_payload_path(path: PurePosixPath) -> bool:
         and not any(part.endswith(".egg-info") for part in path.parts)
         and path.suffix in PYTHON_PAYLOAD_SUFFIXES
     )
-
-
-def _workspace_root(workspace_root: str | Path | None = None) -> Path | None:
-    root = workspace_root or os.environ.get(WORKSPACE_ROOT_OVERRIDE)
-    if not root:
-        return None
-    return Path(root).expanduser().resolve()
 
 
 def default_runtime_home(

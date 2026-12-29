@@ -108,7 +108,7 @@ def validate_web_manifest(value: object) -> dict[str, Any]:
     if not isinstance(entrypoint.get("path"), str) or entrypoint["path"] != "bin/coragent-web":
         raise SuiteReleaseError("Web component entrypoint path is invalid")
     archive = validate_file_descriptor(manifest.get("archive"), "web archive", key="filename")
-    source = validate_source(manifest.get("source"), "web source")
+    validate_source(manifest.get("source"), "web source")
     expected_release_id = f"{version}-sha256-{archive['sha256'][:16]}"
     if release_id != expected_release_id:
         raise SuiteReleaseError("web release_id does not match component version and archive digest")

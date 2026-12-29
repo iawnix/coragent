@@ -557,7 +557,7 @@ def optimization_phase(lines: list[str]):
         for i in range(start + 1, len(lines)):
             if not re.search(r'Step number\s+1\s+out of a maximum of\s+2\s*$', lines[i]):
                 continue
-            prefix, tail = lines[start:i], lines[i:]
+            tail = lines[i:]
             # Under #/#N (non-#P), Gaussian omits "Leave Link 716" lines while
             # still running the post-frequency 2-step Berny diagnostic.
             if (any('Stationary point found' in line for line in lines[:start])
