@@ -1964,11 +1964,20 @@ def handle_stdio(root):
 
 def _handler_source():
     # Keep one implementation of the wire protocol in the single-file distribution.
-    # Extract it at install time, never on a request or in the scheduler.
-    import inspect
-    transport = '\n'.join(inspect.getsource(item) for item in (QueryError, socket_path, client, handle_stdio))
+    # Extract directly from __file__ so dynamic loaders without sys.modules still work.
+    import ast
+    source = Path(__file__).read_text(encoding='utf-8')
+    nodes = {
+        node.name: ast.get_source_segment(source, node)
+        for node in ast.parse(source).body
+        if isinstance(node, (ast.ClassDef, ast.FunctionDef))
+    }
+    names = ('QueryError', 'socket_path', 'client', 'handle_stdio')
+    if any(not nodes.get(name) for name in names):
+        raise RuntimeError('cannot extract Qrun standalone handler transport')
+    transport = '\n\n\n'.join(nodes[name] for name in names) + '\n'
     return ('import errno, hashlib, json, os, socket, sys, time\nfrom pathlib import Path\n'
-            f'PROTOCOL = {PROTOCOL!r}\nMAX_MESSAGE = {MAX_MESSAGE}\n' + transport +
+            f'PROTOCOL = {PROTOCOL!r}\nMAX_MESSAGE = {MAX_MESSAGE}\n\n\n' + transport +
             '\nif len(sys.argv) == 4 and sys.argv[1] == "--state-dir" and sys.argv[3] == "handler":\n'
             '    os.umask(0o077)\n'
             '    handle_stdio(Path(sys.argv[2]).expanduser().resolve())\n'

@@ -307,3 +307,24 @@ def test_launcher_syncs_file_then_parent_directory(tmp_path, monkeypatch):
     monkeypatch.setattr(qrun.os, 'fsync', record_sync)
     qrun._write_launcher(launcher, 'print("ok")')
     assert synced == [(launcher.stat().st_ino, False), (tmp_path.stat().st_ino, True)]
+
+
+def test_install_works_when_qrun_is_dynamically_loaded_without_sys_modules(tmp_path, monkeypatch):
+    import importlib.util
+    import runpy
+    import sys
+
+    monkeypatch.setenv('XDG_CONFIG_HOME', str(tmp_path / 'config'))
+    spec = importlib.util.spec_from_file_location('unregistered_qrun_module', qrun.__file__)
+    dynamic = importlib.util.module_from_spec(spec)
+    assert spec.name not in sys.modules
+    spec.loader.exec_module(dynamic)
+    assert dynamic._handler_source() == qrun._handler_source()
+
+    root, work = tmp_path / 'pool', tmp_path / 'work'
+    record = dynamic.install(root, 1, 512, [str(work)], runtime='portable', start=False)
+    launcher = Path(record['handler'][2])
+    compile(launcher.read_text(encoding='utf-8'), str(launcher), 'exec')
+
+    ns = runpy.run_path(qrun.__file__)
+    assert ns['_handler_source']() == qrun._handler_source()
