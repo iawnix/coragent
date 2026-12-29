@@ -614,3 +614,39 @@ test("runJobWorkerLoops does not apply exponential backoff when Host defers deli
   assert.equal(delivered, true);
   assert.ok(snapshots.every(s => s.scheduling.delivery_backoff_batches === 0));
 });
+
+test("shared endpoint batches only advertised routes and scopes repeated monitor IDs by workspace", async () => {
+  const controller = new AbortController();
+  const workspaces = ["/one", "/two", "/legacy"];
+  const calls = [], health = [];
+  const timeout = setTimeout(() => controller.abort(), 3000);
+  try {
+    await runJobWorkerLoops({ intervalMs: 100, once: false }, controller.signal, {
+      listWorkspaces: async () => workspaces.map(source_root => ({ source_root })),
+      async runJson(command, workspace, args) {
+        if (command === "observations") return { observations: [
+          { monitor_id: "monitor_1", endpoint: workspace === "/legacy" ? "other" : "shared" },
+        ] };
+        if (command === "pending") return { deliveries: [] };
+        if (command === "tick") {
+          calls.push(workspace);
+          return { monitors: [{ monitor_id: "monitor_1", status_many: workspace !== "/legacy" }] };
+        }
+        assert.equal(command, "tick_batch");
+        calls.push(args);
+        return { items: [...args.items].reverse().map(item => ({ ...item, monitors: [
+          { monitor_id: item.monitor_id, status_many: true, error: item.workspace === "/two" ? "fixture error" : null },
+        ] })) };
+      },
+      async publishHealth(value) {
+        health.push(value);
+        if (value.last_observation_error) controller.abort();
+      },
+    });
+  } finally { clearTimeout(timeout); }
+  const batch = calls.find(call => call.endpoint === "shared");
+  assert.ok(batch);
+  assert.deepEqual(batch.items.map(item => item.workspace).sort(), ["/one", "/two"]);
+  assert.equal(health.at(-1).scheduling.errors, 1);
+  assert.match(JSON.stringify(health.at(-1).last_observation_error), /fixture error/u);
+});

@@ -765,6 +765,7 @@ def test_cancel_invalidates_launch_plan_and_fences_inflight_start(pool, monkeypa
     queue.tick()
     queue.tick()
     assert runtime.starts == [queue.rows()[0]['id']]
+    assert not (queue.directory(queue.rows()[1]) / 'run.json').exists()
     assert all(status(service, req)['state'] == 'cancelled' for req in (first, second))
 
 
@@ -1440,3 +1441,108 @@ def test_status_many_preserves_identity_checks_and_uses_one_view(pool, monkeypat
     assert not runtime.starts
     with pytest.raises(qrun.RequestError):
         queue.handle({'schema_version': qrun.PROTOCOL, 'action': 'status_many', 'requests': [requests[0]]})
+
+
+def test_installed_transport_runs_without_loading_daemon_program(tmp_path, monkeypatch):
+    monkeypatch.setenv('XDG_RUNTIME_DIR', os.environ['CORAGENT_TEST_SOCKET_ROOT'])
+    monkeypatch.setenv('XDG_CONFIG_HOME', str(tmp_path / 'config'))
+    root, work = tmp_path / 'queue', tmp_path / 'work'
+    installed = qrun.install(root, 1, 512, [str(work)], start=False)
+    req = request(work, cpus=1, memory=256)
+    # A transport request must never import or exec the CLI/daemon.
+    Path(installed['program']).write_text('raise RuntimeError("loaded daemon")')
+
+    def invoke(value):
+        return json.loads(subprocess.run(installed['handler'], input=json.dumps(value), text=True,
+                                         capture_output=True, check=True, timeout=5).stdout)
+
+    assert invoke(req)['error']['action_outcome'] == 'not_submitted'
+    with daemon(root):
+        identifier = invoke(req)['scheduler_id']
+        assert invoke(req)['scheduler_id'] == identifier
+        item = {**req, 'action': 'status', 'scheduler_id': identifier}
+        assert invoke(item)['diagnostics']['status_many'] is True
+        answers = invoke({**item, 'action': 'status_many', 'requests': [item, item]})
+        assert [row['scheduler_id'] for row in answers['results']] == [identifier, identifier]
+        assert invoke({**item, 'action': 'cancel'})['accepted']
+
+
+def test_saturated_server_returns_to_supervision_before_accept(tmp_path, monkeypatch):
+    monkeypatch.setenv('XDG_RUNTIME_DIR', os.environ['CORAGENT_TEST_SOCKET_ROOT'])
+    address = qrun.socket_path(tmp_path)
+    accepted = threading.Event()
+
+    class Handler(qrun.socketserver.BaseRequestHandler):
+        def handle(self):
+            accepted.set()
+
+    monkeypatch.setattr(qrun.QueueServer, 'worker_count', 1)
+    try:
+        with qrun.QueueServer(str(address), Handler) as server, socket.socket(socket.AF_UNIX) as peer:
+            server.timeout = .05
+            server.slots.acquire()
+            peer.connect(str(address))
+            with ThreadPoolExecutor(1) as executor:
+                try:
+                    executor.submit(server.handle_request).result(timeout=2)
+                    assert not accepted.is_set()
+                finally:
+                    server.slots.release()
+            server.handle_request()
+            assert accepted.wait(2)
+            assert server.slots.acquire(timeout=2)
+            assert peer.recv(1) == b''
+            server.slots.release()
+    finally:
+        address.unlink(missing_ok=True)
+
+
+def test_repeated_cancel_and_deactivation_keep_one_durable_state(pool, monkeypatch):
+    queue, runtime, work = pool
+    service = qrun.QueueService(queue)
+    req = request(work)
+    service.handle(req)
+    assert queue.schedule_changed.is_set()
+    queue.schedule_changed.clear()
+    queue.tick()
+    service.handle({**req, 'action': 'probe'})
+    assert not queue.schedule_changed.is_set()
+    monkeypatch.setattr(runtime, 'stop', lambda job: None)
+    cancel = {**req, 'action': 'cancel'}
+    service.handle(cancel)
+    assert queue.schedule_changed.is_set()
+    queue.tick()
+    job = queue.rows()[0]
+    assert job['state'] == 'stopping'
+    fence = queue.directory(job) / 'cancel.json'
+    body = fence.read_bytes()
+    writes = queue.connection.total_changes
+    queue.schedule_changed.clear()
+    service.handle(cancel)
+    queue.tick()
+    assert not queue.schedule_changed.is_set()
+    assert queue.connection.total_changes == writes
+    assert fence.read_bytes() == body
+    assert queue.rows()[0]['state'] == 'stopping'
+
+
+def test_configuration_publishes_pin_setting_before_new_identity(pool, monkeypatch):
+    queue, _, _ = pool
+    old_config = queue.config
+    updates = []
+
+    class RuntimeWithPin:
+        @property
+        def pin_cpus(self):
+            return False
+
+        @pin_cpus.setter
+        def pin_cpus(self, value):
+            updates.append((value, queue.config is old_config))
+
+    monkeypatch.setattr(qrun, 'Systemd', RuntimeWithPin)
+    queue.runtime = RuntimeWithPin()
+    queue.config['pin_cpus'] = True
+    queue.handle({'schema_version': qrun.PROTOCOL, 'action': 'configure', 'pin_cpus': False})
+    assert updates == [(False, True)]
+    assert queue.config is not old_config

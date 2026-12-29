@@ -4,6 +4,7 @@ import json
 import re
 import time
 import uuid
+from dataclasses import dataclass
 from types import SimpleNamespace
 from research_agent.jobs import JobState, TERMINAL_JOB_STATES
 from datetime import datetime, timezone
@@ -73,11 +74,17 @@ def command(root, action, args):
     root=Path(root).resolve();base=root/'operations/monitors'
     if action == 'tick':
         return _tick(root, base, args)
+    if action == 'tick_batch':
+        return _tick_batch(root, args)
     if action == 'settle_orphan':
         from .execution import settle_orphan
         return settle_orphan(root, {**args, 'workspace_root': str(root)})
     with TransactionCoordinator(root).locked():
         return _command(root,base,action,args)
+
+
+def _endpoint(intent):
+    return digest([intent['platform'], intent.get('route'), intent.get('target_config_digest')])
 
 
 def _command(root,base,action,args):
@@ -97,7 +104,7 @@ def _command(root,base,action,args):
                 if intent['schema_version'] != 'job_intent/4' or intent['job_id'] != binding['job_id']:
                     raise ValueError('monitor_job_intent_mismatch')
                 observations.append({'monitor_id': binding['monitor_id'], 'platform': intent['platform'],
-                                     'endpoint': digest([intent['platform'], intent.get('route'), intent.get('target_config_digest')])})
+                                     'endpoint': _endpoint(intent)})
             except Exception as error:
                 errors.append(f'{path.parent.name}: {error}')
         return {'observations': observations, 'registration_errors': errors}
@@ -117,68 +124,143 @@ def _command(root,base,action,args):
     return _delivery_command(root,base,action,args)
 
 
+def _valid_monitor_id(value):
+    return (isinstance(value, str) and value and value not in {'.', '..'}
+            and '/' not in value and '\0' not in value)
+
+
 def _tick(root, base, args):
-    from research_agent.jobs.command_scope import observation_deadline
     selected = args.get('monitor_ids')
     if selected is not None:
-        if (not isinstance(selected, list) or not selected or len(selected) > 256
-                or any(not isinstance(value, str) or not value or value in {'.', '..'}
-                       or '/' in value or '\\' in value or '\0' in value for value in selected)):
+        if (not isinstance(selected, list) or not 1 <= len(selected) <= 256
+                or not all(map(_valid_monitor_id, selected))):
             raise ValueError('monitor_ids must contain 1–256 monitor identities')
-        # Selected batches must not rescan the entire monitor directory.
         bindings = [base / value / 'binding.json' for value in dict.fromkeys(selected)]
         bindings = [path for path in bindings if path.is_file()]
     else:
         bindings = sorted(base.glob('*/binding.json'))
-    errors, observed, groups = [], [], {}
-    def commit(row, receipt, status):
-        status_value = {key: getattr(status, key, None) for key in ('exit_code', 'started_at', 'finished_at', 'error', 'diagnostics')}
-        status_value['state'] = status.state.value
-        result = _commit_observation(root, {'monitor_id': row['monitor_id'],
-            'status': status_value, 'receipt': receipt.__dict__ if receipt else None})
-        if status_value['state'] == JobState.UNKNOWN.value and status_value['error']:
-            result['error'] = status_value['error']
-        observed.append(result)
-    for p in bindings:
+    result = {'monitors': [], 'registration_errors': []}
+    _observe([(root, path, result) for path in bindings], args.get('timeout_seconds', 0))
+    return result
+
+
+def _tick_batch(root, args):
+    """The trusted Host sends only workspace paths, monitor ids and a route digest."""
+    from research_agent.foundation.path_safety import path_has_symlink
+    from research_agent.research.workspace import validate_workspace_manifest
+    items, endpoint = args.get('items'), args.get('endpoint')
+    if (not isinstance(items, list) or not 1 <= len(items) <= 256
+            or not isinstance(endpoint, str) or not re.fullmatch(r'sha256:[a-f0-9]{64}', endpoint)):
+        raise ValueError('invalid observation batch')
+    entries, results, seen, identities = [], [], set(), {}
+    for item in items:
+        if not isinstance(item, dict) or not _valid_monitor_id(item.get('monitor_id')):
+            raise ValueError('invalid monitor identity')
+        workspace, mid = item.get('workspace'), item['monitor_id']
+        if not isinstance(workspace, str) or not Path(workspace).is_absolute() or '..' in Path(workspace).parts:
+            raise ValueError('invalid observation workspace')
+        target = Path(workspace)
+        if (not results and target != root) or (target, mid) in seen:
+            raise ValueError('invalid or duplicate observation target')
+        seen.add((target, mid))
+        result = {'workspace': workspace, 'monitor_id': mid, 'monitors': [], 'registration_errors': []}
+        results.append(result)
         try:
-            row = read_binding(p)
+            binding = target / 'operations/monitors' / mid / 'binding.json'
+            if path_has_symlink(binding):
+                raise ValueError('monitor_path_symlink')
+            if target not in identities:
+                manifest = validate_workspace_manifest(read(target / 'workspace_manifest.json'), target,
+                                                       require_ready=True, validate_documents=False)
+                identities[target] = manifest['workspace_id']
+            entries.append((target, binding, result))
+        except Exception as exc:
+            result['registration_errors'].append(str(exc))
+    _observe(entries, args.get('timeout_seconds', 0), endpoint=endpoint, identities=identities)
+    return {'items': results}
+
+
+def _record_status(root, result, row, receipt, status):
+    value = {key: getattr(status, key, None) for key in ('exit_code', 'started_at', 'finished_at', 'error', 'diagnostics')}
+    value['state'] = status.state.value
+    observed = _commit_observation(root, {'monitor_id': row['monitor_id'],
+        'status': value, 'receipt': receipt.__dict__ if receipt else None})
+    if value['state'] == JobState.UNKNOWN.value and value['error']:
+        observed['error'] = value['error']
+    if (value.get('diagnostics') or {}).get('status_many') is True:
+        observed['status_many'] = True
+    result['monitors'].append(observed)
+
+
+@dataclass(frozen=True)
+class _Observation:
+    root: Path
+    result: dict
+    binding: dict
+    receipt: object
+    platform: object
+
+
+def _observe(entries, timeout, *, endpoint=None, identities=None):
+    from research_agent.jobs.command_scope import observation_deadline
+    groups = {}
+    for root, path, result in entries:
+        try:
+            row = read_binding(path)
+            if row['monitor_id'] != path.parent.name:
+                raise ValueError('monitor_binding_mismatch')
+            intent = read(root / 'operations/jobs' / (row['job_id'] + '.json'))
+            route = _endpoint(intent)
+            if endpoint is not None and (route != endpoint or row['workspace_id'] != identities[root]
+                                         or intent['workspace_id'] != identities[root]
+                                         or intent['job_id'] != row['job_id']):
+                raise ValueError('monitor_route_or_workspace_changed')
             runtime = _recorded_job_manager(root, row['job_id'])
             try:
                 receipt = _receipt(root, {'job_id': row['job_id']}, runtime=runtime)
             except FileNotFoundError:
                 from .execution import _operator_settled_execution
                 if _operator_settled_execution(root, row['job_id']) is not None:
-                    observed.append({'monitor_id': row['monitor_id'], 'state': 'failed'})
+                    result['monitors'].append({'monitor_id': row['monitor_id'], 'state': 'failed'})
                     continue
-                commit(row, None, SimpleNamespace(state=JobState.UNKNOWN, exit_code=None,
+                _record_status(root, result, row, None, SimpleNamespace(state=JobState.UNKNOWN, exit_code=None,
                     error='dispatch intent has no receipt; reconcile required'))
                 continue
-            intent = read(root / 'operations/jobs' / (row['job_id'] + '.json'))
-            route = digest([intent['platform'], intent.get('route'), intent.get('target_config_digest')])
-            groups.setdefault(route, []).append((row, receipt, runtime))
+            if endpoint is not None and (receipt.workspace_id != identities[root] or receipt.job_id != row['job_id']
+                                         or receipt.platform != intent['platform']
+                                         or Path(receipt.cwd).resolve() != Path(intent['cwd']).resolve()
+                                         or not Path(receipt.cwd).resolve().is_relative_to(root / 'runs/jobs' / row['job_id'])):
+                raise ValueError('monitor_receipt_mismatch')
+            platform = runtime._platform(receipt.platform)
+            groups.setdefault(route, []).append(_Observation(root, result, row, receipt, platform))
         except Exception as exc:
-            errors.append(str(exc))
+            result['registration_errors'].append(str(exc))
     for group in groups.values():
-        with observation_deadline(args.get('timeout_seconds', 0)):
-            # The durable route (including pinned adapter/config) must match.
-            platform = group[0][2]._platform(group[0][1].platform)
+        with observation_deadline(timeout):
+            platform = group[0].platform
             for offset in range(0, len(group), 256):
                 batch = group[offset:offset + 256]
                 try:
-                    receipts = [entry[1] for entry in batch]
-                    statuses = (platform.statuses(receipts) if len(receipts) > 1 and hasattr(platform, 'statuses')
-                                else [platform.status(r) for r in receipts])
+                    receipts = [entry.receipt for entry in batch]
+                    if len(receipts) == 1 or not hasattr(platform, 'statuses'):
+                        statuses = [platform.status(r) for r in receipts]
+                    elif endpoint is not None:
+                        statuses = platform.statuses(receipts, batch_confirmed=True)
+                    else:
+                        statuses = platform.statuses(receipts)
                     if len(statuses) != len(batch):
                         raise ValueError('incomplete batch status response')
-                    for (row, receipt, _), status in zip(batch, statuses):
-                        try:
-                            commit(row, receipt, status)
-                        except Exception as exc:
-                            errors.append(f"{row['monitor_id']}: {exc}")
                 except Exception as exc:
-                    errors.append(str(exc))
-    return {'monitors': observed, 'registration_errors': errors}
-
+                    # Single-workspace ticks share one response. Host batches
+                    # carry a separate response for every workspace/monitor.
+                    for entry in (batch if endpoint else batch[:1]):
+                        entry.result['registration_errors'].append(str(exc))
+                    continue
+                for entry, status in zip(batch, statuses):
+                    try:
+                        _record_status(entry.root, entry.result, entry.binding, entry.receipt, status)
+                    except Exception as exc:
+                        entry.result['registration_errors'].append(f"{entry.binding['monitor_id']}: {exc}")
 
 
 @workspace_transaction('job.monitor_observation')

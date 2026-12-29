@@ -17,7 +17,7 @@ export function interleaveWorkspaces(items) {
 }
 
 /** Capacity counts observation requests; each request may carry several Jobs. */
-export function createObservationScheduler({ observe, observeBatch, onResult, signal, intervalMs,
+export function createObservationScheduler({ observe, observeBatch, onResult, signal, intervalMs, canShareEndpoint = () => false,
   concurrency = jobPolicy().concurrency, endpointConcurrency = concurrency, batchSize = 1, backoffMaxMs = 300_000, now = Date.now }) {
   const entries = new Map(), running = new Map(), endpoints = new Map();
   const operations = new Set();
@@ -48,10 +48,14 @@ export function createObservationScheduler({ observe, observeBatch, onResult, si
       });
       if (index === -1) break;
       const first = entries.get(queue[index]), endpoint = endpointOf(first.item);
+      // Merge slightly staggered successful polls. Never pull retries forward.
+      const share = first.item.endpoint && canShareEndpoint(endpoint);
+      const windowMs = share && Number.isFinite(intervalMs) ? Math.min(250, intervalMs / 20) : 0;
       const keys = queue.filter(key => {
         const entry = entries.get(key);
-        return !running.has(key) && entry.due <= now() && endpointOf(entry.item) === endpoint
-          && entry.item.workspace === first.item.workspace;
+        const due = entry.due <= now() + (entry.failures ? 0 : windowMs);
+        return !running.has(key) && due && endpointOf(entry.item) === endpoint
+          && (entry.item.workspace === first.item.workspace || (share && entry.item.endpoint === endpoint));
       }).slice(0, observeBatch ? batchSize : 1);
       const selected = new Set(keys);
       queue = [...queue.filter(key => !selected.has(key)), ...keys];

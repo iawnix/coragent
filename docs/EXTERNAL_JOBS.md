@@ -245,11 +245,19 @@ with one normal status object or structured error per request. Each entry retain
 scheduler identity, request fingerprint, terminal evidence, and shared-storage
 validation. Qrun supports 1–256 requests and reuses one queue view.
 
-Without the capability, the controller uses individual status calls. A failed
-batch is not blindly retried as individual requests. Oversized request batches
-are split before transport; an explicit `response_too_large` read error also
-splits the batch. The Host defaults to 64 Jobs per batch, grouped by workspace
-and durable execution route. This bounds each request, not the number of Jobs.
+An adapter can additionally return `diagnostics.status_many: true` on a successful
+status response to allow subsequent polls to share a request across workspaces.
+The Host learns this capability in memory for the recorded execution route.
+The worker rechecks the route, workspace, monitor and receipt before sending
+the batch. Each result commits in its own workspace transaction. Identical
+local Job or monitor IDs in two workspaces stay distinct.
+
+Without this opt-in, batches stay within one workspace and adapters without
+batch support receive individual calls. A failed batch is never immediately
+replayed as individual requests. Oversized request batches are split before
+transport. An explicit `response_too_large` read error also splits the batch.
+The Host defaults to 64 Jobs per request. A healthy poll may join another
+poll up to 5% of the interval early, capped at 250 ms. Retries keep their backoff.
 See [runtime policies](RUNTIME_POLICIES.md).
 
 

@@ -1073,7 +1073,7 @@ class LedgerQueries:
                 'running' if job['state'] == 'stopping' else job['state'],
                 'execution_finished': job['state'] in TERMINAL, 'exit_code': job['exit_code'],
                 'started_at': job['started_at'], 'finished_at': job['finished_at'], 'error': job['error'],
-                'diagnostics': {'executor': 'qrun', 'unit': job['unit'], 'cancel_requested': bool(job['cancel']),
+                'diagnostics': {'executor': 'qrun', 'status_many': True, 'unit': job['unit'], 'cancel_requested': bool(job['cancel']),
                                 'resources': res_info,
                                 'usage': view.usage(job),
                                 'wait_seconds': age(job['created_at'], job['started_at'] or job['finished_at']),
@@ -1126,6 +1126,7 @@ class Queue(LedgerQueries):
         # schedule_lock first. Submit, cancel and recovery need only the writer.
         self.stopping = False
         self.schedule_lock = threading.Lock()
+        self.schedule_changed = threading.Event()
         self.writer = threading.RLock()
         self.connection = sqlite3.connect(self.root / 'queue.sqlite3', check_same_thread=False)
         self.connection.row_factory = sqlite3.Row
@@ -1224,6 +1225,8 @@ class Queue(LedgerQueries):
             return self.read(request)
         if action in {'pause', 'resume'}:
             atomic_json(self.root / 'control.json', {'paused': action == 'pause', 'changed_at': now()})
+            if action == 'resume':
+                self.schedule_changed.set()
             return self.view(health).query({'action': 'overview'})
         if action == 'configure':
             config = dict(self.config)
@@ -1266,9 +1269,11 @@ class Queue(LedgerQueries):
                         code='invalid_arguments',
                     )
             atomic_json(self.root / 'config.json', config)
-            self.config = config
             if isinstance(self.runtime, Systemd):
                 self.runtime.pin_cpus = bool(config.get('pin_cpus', False))
+            # Publish the config identity only after its runtime settings.
+            self.config = config
+            self.schedule_changed.set()
             return self.view(health).query({'action': 'overview'})
         if action == 'resolve_job':
             job = self.by_number(request)
@@ -1345,6 +1350,7 @@ class Queue(LedgerQueries):
                     VALUES (?,?,?,?,?,?,?,?,?,?)''', (identifier, request['request_id'], self.fingerprint(request),
                     json.dumps(request), 'queued', resources['cpus'], resources['memory_mb'],
                     resources.get('gpus', 0), 'coragent-qrun-' + identifier[3:] + '.service', now()))
+            self.schedule_changed.set()
             return {'scheduler_id': str(inserted.lastrowid)}
         if action == 'recover':
             if 'fence_if_missing' in request and type(request['fence_if_missing']) is not bool:
@@ -1375,13 +1381,17 @@ class Queue(LedgerQueries):
             if job['state'] not in TERMINAL:
                 if job['state'] == 'queued':
                     self.update(job, cancel=1, state='cancelled', finished_at=now())
+                    self.schedule_changed.set()
                 else:
-                    self.update(job, cancel=1)
+                    if not job['cancel']:
+                        self.update(job, cancel=1)
+                        self.schedule_changed.set()
                     # The launcher can be outside the writer while the request
                     # arrives. Fence a late wrapper before acknowledging cancel.
                     directory = self.directory(job)
+                    directory.mkdir(mode=0o700, exist_ok=True)
                     with lock(directory / 'launch.lock'):
-                        if not (directory / 'started.json').exists():
+                        if not (directory / 'started.json').exists() and not (directory / 'cancel.json').exists():
                             atomic_json(directory / 'cancel.json', {'requested_at': now()})
             return {'scheduler_id': request.get('scheduler_id', str(job['seq'])), 'accepted': True}
         raise RequestError('unsupported action')
@@ -1428,8 +1438,9 @@ class Queue(LedgerQueries):
             if not job['cancel']:
                 self.mark_unknown(job, 'unit unavailable; allocation retained')
         else:
-            if job['state'] != 'running' or job['error'] is not None or not job['started_at']:
-                self.update(job, state='running', error=None, started_at=job['started_at'] or now())
+            state = 'stopping' if job['cancel'] and job['state'] == 'stopping' else 'running'
+            if job['state'] != state or job['error'] is not None or not job['started_at']:
+                self.update(job, state=state, error=None, started_at=job['started_at'] or now())
             if result is not None:
                 # The wrapper exited but a descendant escaped its process group.
                 # Stop the entire cgroup before freeing the allocation.
@@ -1449,11 +1460,16 @@ class Queue(LedgerQueries):
                     self.mark_unknown(job, 'unit unavailable after start; allocation retained; run qrun resolve after verifying exit')
             else:
                 self.runtime.stop(job)
-                self.update(job, state='stopping')
+                if job['state'] != 'stopping':
+                    self.update(job, state='stopping')
 
     def tick(self):
         with self.schedule_lock:
             self._tick()
+
+    def _still_queued(self, job):
+        return self.connection.execute(
+            "SELECT 1 FROM jobs WHERE seq=? AND state='queued' AND cancel=0", (job['seq'],)).fetchone()
 
     def _tick(self):
         jobs = self.active_and_queued_rows()
@@ -1493,6 +1509,11 @@ class Queue(LedgerQueries):
         pool_gpus = self.config.get('gpus', 0)
         _, _, ready_plans = plan_queue(self.config, rows, online=True, paused=False)
         for job, assigned_gpus, assigned_cpus in ready_plans:
+            with self.writer:
+                if self.stopping or read_control(self.root)['paused']:
+                    return
+                if not self._still_queued(job):
+                    continue
             directory = self.directory(job)
             directory.mkdir(mode=0o700, exist_ok=True)
             run_payload = json.loads(job['request'])
@@ -1506,9 +1527,7 @@ class Queue(LedgerQueries):
             with self.writer:
                 if self.stopping or read_control(self.root)['paused']:
                     return
-                if not self.connection.execute(
-                        "SELECT 1 FROM jobs WHERE seq=? AND state='queued' AND cancel=0",
-                        (job['seq'],)).fetchone():
+                if not self._still_queued(job):
                     continue
                 self.update(job, state='starting', boot=boot_id(),
                             gpu_ids=json.dumps(assigned_gpus) if assigned_gpus else None,
@@ -1617,9 +1636,10 @@ class QueueService:
 
     def schedule(self):
         while not self.stop.is_set() and not self.queue.stopping:
+            self.queue.schedule_changed.clear()
             self.queue.tick()
             self.last_tick = time.monotonic()
-            self.stop.wait(.25)
+            self.queue.schedule_changed.wait(.25)
 
     def sample(self):
         while not self.stop.is_set():
@@ -1659,13 +1679,19 @@ class QueueServer(socketserver.UnixStreamServer):
         self.workers = ThreadPoolExecutor(max_workers=self.worker_count, thread_name_prefix='qrun-rpc')
         super().__init__(*args, **kwargs)
 
-    def process_request(self, request, client_address):
-        self.slots.acquire()
+    def get_request(self):
+        # BaseServer treats an OSError here as a missed accept. Return to the
+        # supervision loop periodically even when all RPC slots are occupied.
+        if not self.slots.acquire(timeout=self.timeout if self.timeout is not None else .25):
+            raise BlockingIOError(errno.EAGAIN, 'Qrun workers busy')
         try:
-            self.workers.submit(self.dispatch, request, client_address)
+            return super().get_request()
         except BaseException:
             self.slots.release()
             raise
+
+    def process_request(self, request, client_address):
+        self.workers.submit(self.dispatch, request, client_address)
 
     def dispatch(self, request, client_address):
         try:
@@ -1673,8 +1699,14 @@ class QueueServer(socketserver.UnixStreamServer):
         except Exception:
             self.handle_error(request, client_address)
         finally:
-            self.slots.release()
             self.shutdown_request(request)
+
+    def shutdown_request(self, request):
+        # Also covers rejected peers and failed worker submission in BaseServer.
+        try:
+            super().shutdown_request(request)
+        finally:
+            self.slots.release()
 
     def server_close(self):
         super().server_close()
@@ -1750,6 +1782,7 @@ def serve(root):
                     finally:
                         queue.stopping = True
                         service.stop.set()
+                        queue.schedule_changed.set()
                         service.refresh.set()
         finally:
             (root / 'daemon.pid').unlink(missing_ok=True)
@@ -1907,16 +1940,65 @@ def unit_text(root, executable):
             '\n[Install]\nWantedBy=default.target\n')
 
 
+def handle_stdio(root):
+    """One external request. The installed transport has no scheduler imports."""
+    try:
+        raw = sys.stdin.buffer.read(MAX_MESSAGE + 1)
+        if len(raw) > MAX_MESSAGE:
+            raise ValueError('Qrun request too large')
+        request = json.loads(raw)
+        if not isinstance(request, dict):
+            raise ValueError('Qrun request must be an object')
+        answer = client(root, request)
+    except (OSError, ValueError, RuntimeError) as exc:
+        error = exc.error if isinstance(exc, QueryError) else {'code': 'qrun_unavailable',
+            'message': str(exc), 'retryable': True, 'action_outcome': 'unknown'}
+        answer = {'schema_version': PROTOCOL, 'error': error}
+    print(json.dumps(answer))
+
+
+def _handler_source():
+    # Keep one implementation of the wire protocol in the single-file distribution.
+    # Extract it at install time, never on a request or in the scheduler.
+    import inspect
+    transport = '\n'.join(inspect.getsource(item) for item in (QueryError, socket_path, client, handle_stdio))
+    return ('import errno, hashlib, json, os, socket, sys, time\nfrom pathlib import Path\n'
+            f'PROTOCOL = {PROTOCOL!r}\nMAX_MESSAGE = {MAX_MESSAGE}\n' + transport +
+            '\nif len(sys.argv) == 4 and sys.argv[1] == "--state-dir" and sys.argv[3] == "handler":\n'
+            '    os.umask(0o077)\n'
+            '    handle_stdio(Path(sys.argv[2]).expanduser().resolve())\n'
+            '    raise SystemExit(0)\n')
+
+
+def _write_launcher(launcher, source):
+    fd, name = tempfile.mkstemp(dir=launcher.parent, prefix='.handler-')
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as stream:
+            stream.write(source)
+            os.fchmod(fd, 0o700)
+            stream.flush()
+            os.fsync(fd)
+        os.replace(name, launcher)
+    finally:
+        Path(name).unlink(missing_ok=True)
+
+
 def _write_stable_wrappers(root, *, strict_handler=False):
     launcher = root / 'handler.py'
-    source = ('import json,os,sys\nfrom pathlib import Path\n'
+    legacy = ('import json,os,sys\nfrom pathlib import Path\n'
               'p=Path(__file__).resolve().parent\n'
               'r=json.loads((p/"installation.json").read_text())\n'
               'os.execv(sys.executable,[sys.executable,"-B",r["program"],*sys.argv[1:]])\n')
-    if launcher.is_symlink() or (strict_handler and launcher.exists() and launcher.read_text() != source):
+    source = _handler_source() + legacy
+    if launcher.is_symlink():
         raise ValueError('Qrun handler launcher changed outside the installer')
-    launcher.write_text(source)
-    launcher.chmod(0o700)
+    if strict_handler and launcher.exists():
+        previous = read_json(root / 'installation.json', {})
+        current = launcher.read_bytes()
+        if (current not in (source.encode(), legacy.encode())
+                and hashlib.sha256(current).hexdigest() != previous.get('handler_sha256')):
+            raise ValueError('Qrun handler launcher changed outside the installer')
+    _write_launcher(launcher, source)
     bin_dir = root / 'bin'
     bin_dir.mkdir(exist_ok=True, mode=0o700)
     cli = bin_dir / 'qrun'
@@ -1986,13 +2068,14 @@ def _install_locked(root, cpus, memory_mb, work_roots, *, start=True, owner=None
     destination.write_text(json.dumps({'runtime': mode, 'program': str(binary)}) if mode == 'portable' else unit_text(root, binary))
     launcher, cli = _write_stable_wrappers(root, strict_handler=bool(owner))
     record = {'unit': unit, 'unit_path': str(destination), 'program': str(binary),
-              'cli': str(cli),
+              'cli': str(cli), 'handler_sha256': hashlib.sha256(launcher.read_bytes()).hexdigest(),
               'handler': [sys.executable, '-B', str(launcher), '--state-dir', str(root), 'handler'], 'runtime': mode}
     if owner:
         record.update(owner=owner, registered=start,
                       unit_sha256=hashlib.sha256(destination.read_bytes()).hexdigest())
     atomic_json(manifest, record)
-    _prune_old_programs(root, binary)
+    if not owner:
+        _prune_old_programs(root, binary)
     return record
 
 
@@ -2299,6 +2382,8 @@ def _restore_files(root, snapshot):
         else:
             Path(record['unit_path']).write_text(snapshot['unit_text'])
         atomic_json(root / 'config.json', snapshot['config'])
+        if snapshot.get('handler_source') is not None:
+            _write_launcher(root / 'handler.py', snapshot['handler_source'])
         atomic_json(root / 'installation.json', record)
     else:
         if snapshot.get('unit_path'):
@@ -2339,6 +2424,7 @@ def maintain(root, request):
             return {'restored': False}
         if operation == 'commit':
             (root / 'maintenance-snapshot.json').unlink(missing_ok=True)
+            _prune_old_programs(root, old['program'])
             return {'committed': True}
         previous_config = json.loads((root / 'config.json').read_text()) if old else None
         want_pin_cpus = bool(request.get('pin_cpus', (previous_config or {}).get('pin_cpus', False)))
@@ -2357,7 +2443,11 @@ def maintain(root, request):
             values = dict(line.split('=', 1) for line in observation.splitlines() if '=' in line)
             active = values.get('ActiveState') in {'active', 'activating', 'reloading'}
             enabled = values.get('UnitFileState') in {'enabled', 'enabled-runtime'}
+        launcher = root / 'handler.py'
+        if operation == 'install' and launcher.is_symlink():
+            raise ValueError('Qrun handler launcher changed outside the installer')
         snapshot = {'record': old, 'active': active, 'enabled': enabled,
+                    'handler_source': launcher.read_text() if old and operation == 'install' and launcher.is_file() else None,
                     'unit_text': Path(old['unit_path']).read_text() if old and not old.get('removed') else '',
                     'config': previous_config}
         unit = 'coragent-qrun-queue-' + hashlib.sha256(str(root).encode()).hexdigest()[:20] + '.service'
@@ -3105,13 +3195,7 @@ def main(argv=None):
             finally:
                 connection.close()
         else:
-            raw = sys.stdin.buffer.read(MAX_MESSAGE + 1)
-            if len(raw) > MAX_MESSAGE:
-                raise ValueError('Qrun request too large')
-            request = json.loads(raw)
-            if not isinstance(request, dict):
-                raise ValueError('Qrun request must be an object')
-            print(json.dumps(client(root, request)))
+            handle_stdio(root)
     except KeyboardInterrupt:
         if json_requested:
             display(cli_error(RuntimeError('Command interrupted; query state to determine whether an in-flight operation applied'),
@@ -3119,11 +3203,6 @@ def main(argv=None):
             return 130
         return 0
     except (OSError, ValueError, RuntimeError, sqlite3.Error, subprocess.SubprocessError) as exc:
-        if args.action == 'handler':
-            error = exc.error if isinstance(exc, QueryError) else {'code': 'qrun_unavailable',
-                'message': str(exc), 'retryable': True, 'action_outcome': 'unknown'}
-            print(json.dumps({'schema_version': PROTOCOL, 'error': error}))
-            return 0
         if json_requested:
             display(cli_error(exc, args.action), as_json=True)
             return 1

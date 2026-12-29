@@ -311,3 +311,62 @@ def test_bridge_worker_job_manager_dispatch_and_sigterm_reaps_threaded_process_g
                 os.kill(int(child_file.read_text()), signal.SIGKILL)
             except ProcessLookupError:
                 pass
+
+
+def test_shared_endpoint_preserves_workspace_identity_and_isolates_bad_entries(tmp_path, monkeypatch):
+    from research_agent.application import bridge_worker
+    from research_agent.research.workspace import initialize_workspace, admit_research_workspace
+    from research_agent.jobs.external import ExternalJobPlatform
+    roots = [tmp_path / f'work-{index}' for index in range(5)]
+    items = []
+    calls, writes = [], []
+    for index, root in enumerate(roots):
+        identity = f'ws_jobs_{index}'
+        initialize_workspace(root, identity, 'research')
+        admit_research_workspace(root)
+        folder = monitor(root, 1, 'same/main')
+        cwd = root / 'runs/jobs/job_1'
+        cwd.mkdir(parents=True)
+        binding = json.loads((folder / 'binding.json').read_text())
+        binding['workspace_id'] = identity
+        (folder / 'binding.json').write_text(json.dumps(binding))
+        intent = {'schema_version': 'job_intent/4', 'platform': 'same/main', 'job_id': 'job_1',
+                  'workspace_id': identity, 'cwd': str(cwd), 'target_config_digest': 'target',
+                  'target_scope': 'local', 'target_driver': 'external', 'cluster_name': None,
+                  'route': {'handler': ['fixture'], 'transport': 'local', 'work_root': str(tmp_path / 'work')}}
+        if index == 0:
+            endpoint = job_manager._endpoint(intent)
+        if index == 2:
+            intent['route']['handler'] = ['different']
+        (root / 'operations/jobs/job_1.json').write_text(json.dumps(intent))
+        receipt = {'job_id': 'job_1', 'workspace_id': identity if index != 3 else 'stale',
+                   'platform': intent['platform'], 'submitted_at': 'now', 'command': [], 'cwd': str(cwd),
+                   'metadata': {'scheduler_id': str(index), 'target_config_digest': 'target',
+                                'external_request': {'job_id': 'job_1', 'request_id': identity}}}
+        (cwd / 'receipt.json').write_text(json.dumps(receipt))
+        items.append({'workspace': str(root), 'monitor_id': 'monitor_1'})
+
+    def invoke(platform, request):
+        calls.append(request)
+        return {'results': [{'scheduler_id': '0', 'state': 'running', 'diagnostics': {'status_many': True}},
+                            {'scheduler_id': '1', 'state': 'queued', 'diagnostics': {'status_many': True}},
+                            {'scheduler_id': 'wrong', 'state': 'running'}]}
+
+    monkeypatch.setattr(ExternalJobPlatform, '_invoke', invoke)
+    monkeypatch.setattr(job_manager, '_commit_observation', lambda root, req:
+        writes.append((root, req['status']['state'])) or {'monitor_id': req['monitor_id']})
+    payload = {'workspace_root': str(roots[0]), 'action': 'tick_batch',
+               'args': {'items': items, 'endpoint': endpoint}}
+    result = bridge_worker.dispatch('job_manager', payload)['items']
+    assert [call['action'] for call in calls] == ['status_many']
+    assert [req['scheduler_id'] for req in calls[0]['requests']] == ['0', '1', '4']
+    assert writes == [(roots[0], 'running'), (roots[1], 'queued'), (roots[4], 'unknown')]
+    assert result[0]['monitors'][0]['status_many']
+    assert result[2]['registration_errors'] == ['monitor_route_or_workspace_changed']
+    assert result[3]['registration_errors'] == ['monitor_receipt_mismatch']
+    assert 'identity mismatch' in result[4]['monitors'][0]['error']
+    assert not result[0]['registration_errors'] and not result[1]['registration_errors']
+    for bad in [items[:1] * 2, items * 60, [{**items[0], 'monitor_id': '../other'}]]:
+        with pytest.raises(ValueError):
+            bridge_worker.dispatch('job_manager', {**payload, 'args': {**payload['args'], 'items': bad}})
+    assert len(calls) == 1

@@ -71,7 +71,14 @@ def test_submitted_job_uses_recorded_route_after_current_handler_changes(tmp_pat
     config.write_text(config.read_text().replace('schedulers.main.executor = "qrun"',
         'schedulers.main.executor = "external"\nschedulers.main.handler = ["/does/not/exist"]'))
     assert dispatch('status', {'workspace_root': str(tmp_path), 'job_id': first['job_id']})['state'] != 'unknown'
-    assert dispatch('cancel', {'workspace_root': str(tmp_path), 'job_id': first['job_id']})['state'] in {'cancelled', 'running', 'succeeded'}
+    # A durable cancel can race the transition from submitted to running.
+    identity = {'workspace_root': str(tmp_path), 'job_id': first['job_id']}
+    result = dispatch('cancel', identity)
+    deadline = time.monotonic() + 5
+    while result['state'] in {'submitted', 'running'} and time.monotonic() < deadline:
+        time.sleep(.05)
+        result = dispatch('status', identity)
+    assert result['state'] in {'cancelled', 'succeeded'}
 
 
 @pytest.mark.usefixtures("execution_target_fixture")
