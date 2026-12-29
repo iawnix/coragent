@@ -1,4 +1,5 @@
 import { verifyAssessment } from "./assessment.mjs";
+import { jobWaitDecision } from "./record.mjs";
 import { retryableSubmission, recoveryReady, recoveryAttemptsAvailable, classifyExecutionFailure } from "./recovery.mjs";
 import { hasPendingInput } from "../runtime/admission/input.mjs";
 import {
@@ -85,7 +86,7 @@ export function createTaskReconciler({
         delete current.cancel_jobs.errors.discovery;
         current.cancel_jobs.discovery_pending = false;
         current.cancel_jobs.pending = [...new Set([...current.cancel_jobs.pending,
-          ...jobs.filter(job => !jobFinished.has(job.state) || job.state === "unknown").map(job => job.job_id)])];
+          ...jobs.filter(job => !jobFinished.has(job.state)).map(job => job.job_id)])];
         if (!current.cancel_jobs.pending.length && !current.cancel_jobs.uncertain.length) {
           const index = await tx.doc(UserTasks, conversation.id);
           index.cancellation_tasks = index.cancellation_tasks.filter(id => id !== task.user_task_id);
@@ -141,7 +142,7 @@ export function createTaskReconciler({
         }
         current.cancel_jobs.pending = current.cancel_jobs.pending.filter(id => id !== jobId);
         current.cancel_jobs.uncertain = current.cancel_jobs.uncertain.filter(id => id !== jobId);
-        if (!jobFinished.has(result.state) || result.state === "unknown") {
+        if (!jobFinished.has(result.state)) {
           if (!acknowledged && result.state !== "unknown") {
             current.cancel_jobs.pending.push(jobId);
           } else {
@@ -209,6 +210,7 @@ export function createTaskReconciler({
         requireValue(owners.every(owner => owner === task.user_task_id), "task_event_obsolete", "Events belong to a different user task");
         const deferred = pendingJobEvents(task, identity.event_ids);
         if (deferred) throw taskError(deferred.code, deferred.message);
+        if (basis.wait_recoveries) rememberRecoveries(task, basis.wait_recoveries);
         task.state = "active";
         task.wait = null;
       }
@@ -320,34 +322,44 @@ export function createTaskReconciler({
     }, ctx);
   }
 
-  async function waitReady(task) {
+  function rememberRecoveries(task, recoveries) {
+    task.wait_recoveries = { ...task.wait_recoveries, ...recoveries };
+  }
+
+  async function checkWait(task) {
     // Job Manager owns remote observation. Waiting and event admission consume
     // the same durable Job records as Monitor, without another scheduler poll.
     const jobs = new Map((await ownedJobs(task.user_task_id)).map(job => [job.job_id, job]));
-    const finished = jobId => jobFinished.has(jobs.get(jobId)?.state);
-    return task.wait.mode === "any" ? task.wait.job_ids.some(finished) : task.wait.job_ids.every(finished);
+    return jobWaitDecision(task, jobs, now());
   }
 
   async function settleWait(ctx) {
     const basis = await getCurrent(ctx);
     if (basis?.state !== "waiting") return basis;
-    let ready;
+    let decision;
     try {
-      ready = await waitReady(basis);
+      decision = await checkWait(basis);
     } catch (error) {
       ctx?.abortSignal?.throwIfAborted();
       // A failed local observation must not advance the wait or block user controls.
       lastError = { code: error.code || "task_wait_observation_failed", message: error.message };
       return getCurrent(ctx);
     }
-    if (!ready) return basis;
+    if (!decision.ready) return basis;
     await conversation.commit(async tx => {
       const { task } = await currentTx(tx);
       if (task?.user_task_id !== basis.user_task_id || task.revision !== basis.revision
         || task.control_epoch !== basis.control_epoch || task.state !== "waiting") return;
       task.state = "active";
       task.wait = null;
-      changed(task, "wait_ready", "runtime", "The explicit Job wait has completed");
+      if (decision.recoveries) {
+        rememberRecoveries(task, decision.recoveries);
+        changed(task, "wait_reconcile", "runtime", "Job observation needs reconciliation", {
+          job_ids: Object.keys(decision.recoveries),
+        });
+      } else {
+        changed(task, "wait_ready", "runtime", "The explicit Job wait has completed");
+      }
     }, ctx);
     return getCurrent(ctx);
   }
@@ -639,6 +651,10 @@ export function createTaskReconciler({
       return;
     }
     const requestId = `task:${task.user_task_id}:continue:${task.continuation.sequence + 1}`;
+    const lastChange = task.audit.at(-1);
+    const waitHint = lastChange?.action === "wait_reconcile"
+      ? `Job status is uncertain for ${lastChange.job_ids.join(", ")}. Reconcile the original dispatch before proceeding. Do not assume completion or resubmit. `
+      : "";
     try {
       await admission.submitInternal({
         requestId,
@@ -650,6 +666,7 @@ export function createTaskReconciler({
         content: task.state === "completing"
           ? "Recover only the final response for the existing completion proposal. Read the retained evidence if needed and deliver the final explanation. Do not repeat scientific calculations, writes, emails or other external deliveries. The runtime will complete the task after this response is recorded."
           : "Continue the existing authorized user task using the runtime task snapshot. This is an internal continuation, not new user authorization. Work until verified completion, a concrete Job wait, or an explicit blocker. "
+          + waitHint
           + "User-directed stops must be persisted with task_update action=apply_user_control when consuming the actual user instruction; this internal input is not control authorization. Job cancellation and Node status alone do not stop the task. "
           + (task.continuation.no_progress > 0 ? "Recent runs recorded no new evidence. Reassess the approach and remaining independent work; this count does not establish a research blocker. " : "")
           + (task.execution_recovery ? "The previous execution failed. Inspect existing tool and Job receipts before continuing; do not replay completed or uncertain external actions." : ""),
@@ -684,7 +701,7 @@ export function createTaskReconciler({
 
   return {
     policy,
-    waitReady,
+    checkWait,
     settleWait,
     settleCancellations,
     settleJobCancellation,

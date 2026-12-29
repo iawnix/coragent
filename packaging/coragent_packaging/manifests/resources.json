@@ -25,8 +25,8 @@
     "skills/core/research-workflow/references/jobs-and-artifacts.zh-CN.md": "sha256:cb10e2bb586b7c1aa339238666122f57f5504effd0e45f69e8b005124693f9e4",
     "skills/core/research-workflow/references/skills.md": "sha256:c27408adc6d03da78d38fef3ded16e45554a26fc80e8b214dd3f18a317eef035",
     "skills/core/research-workflow/references/skills.zh-CN.md": "sha256:0c84b000421a7368f3ff573adeff13adbab615612248a96e529346efa55ad706",
-    "skills/core/research-workflow/references/task-lifecycle.md": "sha256:23b7e14845bf2c39c99d43ca6cfc6731cee3a9352fdd5077c3d88aaa9b401c1c",
-    "skills/core/research-workflow/references/task-lifecycle.zh-CN.md": "sha256:9f17d1c9c3d094ee8a1f8add32c59f24f19fe2fb8b936c32de98d1a726e60ad9",
+    "skills/core/research-workflow/references/task-lifecycle.md": "sha256:ed4b6339a85b1287e53a64f5c85ae991c4c57fb6baac7a8e1a9d6175c42e4be7",
+    "skills/core/research-workflow/references/task-lifecycle.zh-CN.md": "sha256:5515826a92e43a493a6878c43e70c202e7d2f10e7b9ef4cf1a725a1cf3e5e6dd",
     "apps/agent/prompts/coragent.md": "sha256:8b6a09c2d7712c722aa6aab2562f196b6460a47d63654a3b048acdea01582f8e",
     "apps/agent/prompts/coragent.zh-CN.md": "sha256:db79ef4920d1f6345822cdee929dbe05f45eded971e43794dd2463d154f01680"
   }

@@ -96,6 +96,16 @@ def _observe(root, request):
     if old['state'] == 'running' and state in PRE_RUNNING_STATES:
         return None
     updated = {**old, **{k: status.get(k) for k in ('state', 'exit_code', 'started_at', 'finished_at', 'error')}}
+    # One identity per uninterrupted gap, even if the transport error changes.
+    # The timestamp belongs to the local observer, independent of scheduler clocks.
+    if state == 'unknown':
+        gap = old.get('observation_gap') or {}
+        updated['observation_gap'] = {
+            'since': gap.get('since') or datetime.now(timezone.utc).isoformat(),
+            'receipt_missing': request.get('receipt_missing', False),
+        }
+    else:
+        updated.pop('observation_gap', None)
     if value.get('_reconciled') and state != 'unknown':
         updated['execution_conflict'] = None
     if 'output_validation' in value:
@@ -112,8 +122,8 @@ def _observe(root, request):
                   references=[job_id, *updated.get('artifact_refs', [])], data=updated, node_id=old.get('node_id'), node_revision=old.get('node_revision'))
 
 
-def observe_execution(root, receipt, value):
-    return _observe(root, {'job_id': receipt.job_id, 'value': value})
+def observe_execution(root, receipt, value, *, receipt_missing=False):
+    return _observe(root, {'job_id': receipt.job_id, 'value': value, 'receipt_missing': receipt_missing})
 
 
 def execution_observation(root, receipt, status):

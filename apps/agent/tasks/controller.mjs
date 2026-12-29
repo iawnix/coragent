@@ -176,9 +176,10 @@ export function createTaskController({
       if (!eligible.length) return { events: [], basis: {} };
       const deferred = pendingJobEvents(task, eligible.map(event => event.event_id));
       if (deferred) return { events: [], basis: {}, deferred };
+      const basis = task ? { task_revision: task.revision, control_epoch: task.control_epoch } : {};
       if (task?.state === "waiting") {
-        const ready = await reconciler.waitReady(task);
-        if (!ready) return {
+        const decision = await reconciler.checkWait(task);
+        if (!decision.ready) return {
           events: [],
           basis: {},
           deferred: {
@@ -188,8 +189,9 @@ export function createTaskController({
             mode: task.wait.mode,
           },
         };
+        if (decision.recoveries) basis.wait_recoveries = decision.recoveries;
       }
-      return { events: eligible, basis: task ? { task_revision: task.revision, control_epoch: task.control_epoch } : {} };
+      return { events: eligible, basis };
     },
     async current(ctx, { includeExecution = true } = {}) {
       const task = await getCurrent(ctx);

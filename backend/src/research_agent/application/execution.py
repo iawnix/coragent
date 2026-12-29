@@ -299,7 +299,7 @@ def dispatch(operation: str, params: dict[str, Any]) -> dict[str, Any]:
                 "platform": intent["platform"],
                 "error": "durable dispatch intent has no receipt; no automatic resubmission",
             }
-            observe_execution(root, SimpleNamespace(**intent), value)
+            observe_execution(root, SimpleNamespace(**intent), value, receipt_missing=True)
             return value
         elif operation == "logs":
             from ..jobs.log_reader import empty_log_chunk

@@ -196,7 +196,7 @@ def _commit_observation(root, request):
         if receipt.job_id!=row['job_id']:
             raise ValueError('monitor_binding_mismatch')
         from .job_state import observe_execution
-        conflict = observe_execution(root,receipt,request['status'])
+        conflict = observe_execution(root, receipt, request['status'], receipt_missing=not request['receipt'])
         if conflict:
             status.state = "unknown"
             status.error = "job_terminal_conflict: explicit reconciliation required"

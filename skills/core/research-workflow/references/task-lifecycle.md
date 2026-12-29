@@ -14,6 +14,8 @@ When Jobs run, continue any independent authorized work. Follow `job_status` pol
 
 Choose `all` or `any` according to which completions enable the next action. `next_action` is required for every wait and replaces the previous action atomically with the wait; write the concrete follow-up for these Jobs, including the evidence to inspect and the decision it enables. Monitor supplies execution facts; check the task, relevant Jobs and current instructions after waking. A terminal process still needs collection and scientific inspection. Do not reread unchanged status/logs or send unchanged progress on every wake.
 
+An `unknown` Job may still be running. Monitor retries transient observation failures. A missing receipt or persistent loss of status can interrupt a wait once per incident for reconciliation. Check the original Job with `job_reconcile` before deciding how to continue. Preserve the original dispatch identity and avoid duplicate submissions.
+
 A missing result or uncertain method is work to do. Inspect available inputs and choose a bounded first experiment before declaring research blocked. Use `action=block` only when no independent authorized work can proceed. Provide `block_kind`, a concrete `reason` explaining that exhaustion, and `resume_when` describing what would unblock work. `execution_failure`, `budget_exhausted`, `scientific_dead_end` and `resource_unavailable` require `evidence_refs`. `missing_user_input` is only for indispensable information unavailable from existing sources, not optional preferences or unfinished analysis.
 
 A failed candidate is local evidence. Classify it, preserve the result and append an independent item
