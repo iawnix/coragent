@@ -366,6 +366,7 @@ class PayloadStore:
         if expected is not None and expected != actual:
             raise ArtifactPayloadError(f"artifact digest mismatch: expected {expected}, got {actual}")
 
+
 def _digest_bytes(payload: bytes) -> str:
     return "sha256:" + hashlib.sha256(payload).hexdigest()
 

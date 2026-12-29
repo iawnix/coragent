@@ -7,7 +7,6 @@ from research_agent.foundation.path_safety import lexical_path, path_has_symlink
 from research_agent.foundation.transactions import TransactionCoordinator, read_json, write_json, workspace_transaction
 
 MANIFEST_SCHEMA = "research_workspace/3"
-WORKSPACE_MODE = "research"
 WORKSPACE_STATES = frozenset({"ready", "admission_pending"})
 DIRECTORIES = ("inputs", "artifacts", "runs", "research", "operations", "reports")
 
