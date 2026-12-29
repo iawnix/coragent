@@ -793,6 +793,139 @@ test("concrete Job waits do not generate inputs and reconcile already finished J
   assert.equal((await controller.current(context)).continuation.sequence, 1);
 });
 
+test("unknown observations do not spend model turns and real completion still wakes any", async t => {
+  const { controller, begin, jobStates, conversation, faux } = await fixture(t);
+  const task = await begin();
+  jobStates.set("job_1", "running");
+  jobStates.set("job_2", "running");
+  const waiting = await controller.update({ expected_revision: task.revision, action: "wait",
+    next_action: "Collect the first result.", wait: { mode: "any", job_ids: ["job_1", "job_2"] } }, "wait", context);
+  const events = [{ event_id: "event_1", event: { user_task_id: task.user_task_id } }];
+  for (const state of ["unknown", { state: "unknown", observation_gap: { since: new Date().toISOString() } }, "running"]) {
+    jobStates.set("job_1", state);
+    await controller.reconcile();
+    assert.equal((await controller.prepareJobEvents(events, context)).deferred.code, "task_waiting");
+    assert.deepEqual(await controller.current(context), waiting);
+  }
+  jobStates.set("job_1", "unknown");
+  jobStates.set("job_2", "failed");
+  faux.setResponses([fauxAssistantMessage("Inspect the failed calculation")]);
+  await controller.reconcile();
+  await conversation.waitForIdle(context);
+  assert.equal((await controller.current(context)).continuation.sequence, 1);
+});
+
+test("persistent uncertainty permits one recovery per gap across re-waits and restart", async t => {
+  let now = Date.parse("2026-01-01T00:00:00Z");
+  const f = await fixture(t, new MemoryStorage(), { enabled: false, now: () => now });
+  let task = await f.begin();
+  const wait = request => f.controller.update({ expected_revision: task.revision, action: "wait",
+    next_action: "Inspect both results.", wait: { mode: "all", job_ids: ["job_1", "job_2"] } }, request, context);
+  const lost = { state: "unknown", observation_gap: { since: new Date(now).toISOString() } };
+  f.jobStates.set("job_1", lost);
+  f.jobStates.set("job_2", "succeeded");
+  task = await wait("wait");
+  now += 299_999;
+  await f.controller.reconcile();
+  assert.equal((await f.controller.current(context)).state, "waiting");
+  now++;
+  await f.controller.reconcile();
+  task = await f.controller.current(context);
+  assert.equal(task.state, "active");
+  assert.equal(task.audit.at(-1).action, "wait_reconcile");
+  assert.deepEqual(task.audit.at(-1).job_ids, ["job_1"]);
+  task = await wait("wait-again");
+  await f.reopen();
+  now += 3_600_000;
+  f.jobStates.set("job_1", { ...lost, error: "different timeout" });
+  await f.controller.reconcile();
+  assert.deepEqual(await f.controller.current(context), task);
+  f.jobStates.set("job_1", { state: "unknown", observation_gap: {
+    since: new Date(now).toISOString(), receipt_missing: true,
+  } });
+  await f.controller.reconcile();
+  task = await f.controller.current(context);
+  assert.equal(task.audit.at(-1).action, "wait_reconcile", "a new missing receipt needs prompt recovery");
+  task = await wait("wait-for-terminal");
+  f.jobStates.set("job_1", "cancelled");
+  await f.controller.reconcile();
+  assert.equal((await f.controller.current(context)).audit.at(-1).action, "wait_ready");
+});
+
+test("a missing receipt keeps its one-time recovery hint through continuation cleanup", async t => {
+  const f = await fixture(t);
+  await f.begin();
+  const submit = t.mock.method(f.admission, "submitInternal");
+  const run = async () => {
+    f.faux.setResponses([fauxAssistantMessage("Inspect existing evidence")]);
+    await f.controller.reconcile();
+    await f.conversation.waitForIdle(context);
+    return f.controller.current(context);
+  };
+  const task = await run();
+  assert.ok(task.continuation.reservation);
+  const since = new Date().toISOString();
+  f.jobStates.set("job_1", { state: "unknown", observation_gap: { since, receipt_missing: true } });
+  await f.controller.update({ expected_revision: task.revision, action: "wait",
+    next_action: "Check the dispatch.", wait: { mode: "any", job_ids: ["job_1"] } }, "wait", context);
+
+  const recovered = await run();
+  assert.deepEqual(recovered.wait_recoveries, { job_1: since });
+  assert.match(submit.mock.calls[1].arguments[0].content, /Job status is uncertain for job_1\. Reconcile the original dispatch/);
+  const next = await run();
+  assert.equal(next.continuation.sequence, 3);
+  assert.doesNotMatch(submit.mock.calls[2].arguments[0].content, /Job status is uncertain/);
+});
+
+for (const superseded of [false, true]) test(`deferred recovery hint survives restart only for the same control epoch (superseded=${superseded})`, async t => {
+  const f = await fixture(t);
+  const task = await f.begin();
+  f.jobStates.set("job_1", { state: "unknown", observation_gap: {
+    since: new Date().toISOString(), receipt_missing: true,
+  } });
+  await f.controller.update({ expected_revision: task.revision, action: "wait",
+    next_action: "Check the dispatch.", wait: { mode: "any", job_ids: ["job_1"] } }, "wait", context);
+  const submit = t.mock.method(f.admission, "submitInternal");
+  submit.mock.mockImplementationOnce(async () => { throw Object.assign(new Error("busy"), { code: "busy" }); });
+  await f.controller.reconcile();
+  assert.equal((await f.controller.current(context)).continuation.sequence, 0);
+  await f.reopen();
+  if (superseded) {
+    f.faux.setResponses([fauxAssistantMessage("Inspect new evidence")]);
+    await f.admission.submitUser({ requestId: "new-input", content: "Review the updated report" }, context);
+    await f.conversation.waitForIdle(context);
+  }
+  f.faux.setResponses([fauxAssistantMessage("Continue the research")]);
+  await f.controller.reconcile();
+  await f.conversation.waitForIdle(context);
+  assert.equal((await f.controller.current(context)).continuation.sequence, 1);
+  assert.equal(submit.mock.calls[1].arguments[0].content.includes("Job status is uncertain for job_1"), !superseded);
+});
+
+test("Monitor admission consumes the same recovery as controller reconciliation", async t => {
+  const f = await fixture(t);
+  let task = await f.begin();
+  f.jobStates.set("job_1", { state: "unknown", observation_gap: {
+    since: new Date().toISOString(), receipt_missing: true,
+  } });
+  const wait = request => f.controller.update({ expected_revision: task.revision, action: "wait",
+    next_action: "Check the recovered receipt.", wait: { mode: "any", job_ids: ["job_1"] } }, request, context);
+  task = await wait("wait");
+  const events = [{ event_id: "event_1", event: { user_task_id: task.user_task_id } }];
+  const { basis } = await f.controller.prepareJobEvents(events, context);
+  f.faux.setResponses([fauxAssistantMessage("Checked the original dispatch")]);
+  await f.admission.submitInternal({ requestId: "monitor-recovery", producer: "job_manager",
+    content: "Check the missing receipt", identity: { event_ids: ["event_1"] },
+    basis: { ...basis, task_owners: [task.user_task_id] } }, context);
+  await f.conversation.waitForIdle(context);
+  task = await f.controller.current(context);
+  assert.equal(task.state, "active");
+  task = await wait("recheck");
+  await f.controller.reconcile();
+  assert.equal((await f.controller.prepareJobEvents(events, context)).deferred.code, "task_waiting");
+  assert.equal((await f.controller.current(context)).continuation.sequence, 1);
+});
+
 test("Job wait and next action persist together without retaining an earlier continuation", async t => {
   const env = await fixture(t, new MemoryStorage(), { enabled: false });
   let task = await env.begin({ next_action: "Inspect job_a and choose a transition-state candidate." });

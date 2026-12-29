@@ -299,7 +299,7 @@ def dispatch(operation: str, params: dict[str, Any]) -> dict[str, Any]:
                 "platform": intent["platform"],
                 "error": "durable dispatch intent has no receipt; no automatic resubmission",
             }
-            observe_execution(root, SimpleNamespace(**intent), value)
+            observe_execution(root, SimpleNamespace(**intent), value, receipt_missing=True)
             return value
         elif operation == "logs":
             from ..jobs.log_reader import empty_log_chunk
@@ -506,6 +506,7 @@ def _commit_orphan_settlement(root: Path, request: dict[str, Any]) -> dict[str, 
                "error_code": "dispatch_abandoned_by_operator", "operator_reason": request["reason"],
                "operator_request_id": op_request_id, "settled_at": settled_at,
                "execution_conflict": None}
+    updated.pop("observation_gap", None)
     write_json(execution_path, updated)
     from .job_manager import read_binding, read_delivery
     for binding_path in (root / "operations/monitors").glob("*/binding.json"):

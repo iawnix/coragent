@@ -8,7 +8,7 @@ import pytest
 from tests.unit.test_job_recovery import workspace
 from research_agent.application.api import execute
 from research_agent.application.execution import dispatch, _receipt
-from research_agent.application.job_state import execution, observe_execution
+from research_agent.application.job_state import execution, observe_execution, register_execution
 from research_agent.application.job_manager import command, assess
 from research_agent.application.memory_context import read
 from research_agent.research.nodes import create, update
@@ -74,6 +74,24 @@ def test_terminal_conflict_is_preserved_until_reconciled(tmp_path):
     assert execution(tmp_path,job['job_id'])['execution_conflict'] is None
 
 
+def test_unknown_observations_keep_one_gap_until_an_authoritative_status(tmp_path):
+    workspace(tmp_path)
+    receipt = SimpleNamespace(job_id='job_1', command=['true'], metadata={})
+    register_execution(tmp_path, receipt, 'local')
+    observe_execution(tmp_path, receipt, {'state': 'running'})
+    observe_execution(tmp_path, receipt, {'state': 'unknown', 'error': 'timeout'})
+    first = execution(tmp_path, 'job_1')['observation_gap']
+    assert first['since'] and not first['receipt_missing']
+    observe_execution(tmp_path, receipt, {'state': 'unknown', 'error': 'connection reset'})
+    assert execution(tmp_path, 'job_1')['observation_gap'] == first
+    observe_execution(tmp_path, receipt, {'state': 'running'})
+    assert 'observation_gap' not in execution(tmp_path, 'job_1')
+    observe_execution(tmp_path, receipt, {'state': 'unknown'})
+    assert execution(tmp_path, 'job_1')['observation_gap']['since'] != first['since']
+    observe_execution(tmp_path, receipt, {'state': 'succeeded'})
+    assert 'observation_gap' not in execution(tmp_path, 'job_1')
+
+
 @pytest.mark.usefixtures("execution_target_fixture")
 def test_lost_submission_receipt_never_resubmits(tmp_path, monkeypatch):
     from research_agent.jobs import ExternalJobPlatform
@@ -81,11 +99,17 @@ def test_lost_submission_receipt_never_resubmits(tmp_path, monkeypatch):
     calls=[]
     def lost(self,spec): calls.append(spec.job_id); raise RuntimeError('lost')
     monkeypatch.setattr(ExternalJobPlatform,'start',lost)
-    request={'workspace_root':str(tmp_path),'request_id':'job_uncertain','command':['true']}
+    request={'workspace_root':str(tmp_path),'request_id':'job_uncertain','command':['true'],'session_id':'session'}
     with pytest.raises(RuntimeError): dispatch('start',request)
     assert dispatch('start',request)['state']=='unknown'
     assert len(calls)==1
+    observation = command(tmp_path, 'tick', {})
+    assert observation['monitors'][0]['state'] == 'unknown'
+    gap = execution(tmp_path, 'job_1')['observation_gap']
+    assert gap['receipt_missing']
     assert dispatch('status',{'workspace_root':str(tmp_path),'job_id':'job_1'})['state']=='unknown'
+    assert execution(tmp_path, 'job_1')['observation_gap'] == gap
+    assert calls == ['job_1']
     assert read(tmp_path)['running_jobs'][0]['state']=='unknown'
 
 

@@ -211,6 +211,35 @@ test("startup and hibernation verify waiting Job ownership and recover already s
   assert.deepEqual(await f.reader.work(f.summary), ["wait_ready"]);
 });
 
+test("Host work and wake preflight distinguish observation loss from completion", async t => {
+  const f = await fixture(t);
+  const { task } = await f.begin();
+  const change = fn => f.conversation.commit(async tx => {
+    fn(await tx.doc(UserTask, f.conversation.id, task.user_task_id, null));
+  }, context);
+  await change(value => {
+    value.state = "waiting";
+    value.wait = { mode: "all", job_ids: ["job_1"] };
+  });
+  f.monitors.push({ workspace_id: "workspace", session_id: "session", user_task_id: task.user_task_id,
+    job_id: "job_1", wake_policy: "next_run" });
+  const job = f.jobs[0];
+  job.state = "unknown";
+  assert.deepEqual(await f.reader.work(f.summary), [], "legacy unknown does not count as completion");
+  job.observation_gap = { since: new Date().toISOString() };
+  assert.deepEqual(await f.reader.work(f.summary), ["wait_observation"]);
+  assert.equal((await f.reader.wakePreflight(f.summary)).code, "task_waiting");
+  job.observation_gap.since = new Date(Date.now() - 600_000).toISOString();
+  assert.deepEqual(await f.reader.work(f.summary), ["wait_reconcile"]);
+  assert.equal((await f.reader.wakePreflight(f.summary)).action, "wake");
+  await change(value => { value.wait_recoveries = { job_1: job.observation_gap.since }; });
+  assert.deepEqual(await f.reader.work(f.summary), []);
+  assert.equal((await f.reader.wakePreflight(f.summary)).code, "task_waiting");
+  job.state = "succeeded";
+  assert.deepEqual(await f.reader.work(f.summary), ["wait_ready"]);
+  assert.equal((await f.reader.wakePreflight(f.summary)).action, "wake");
+});
+
 test("finished user recovery and continuation reservations remain startup work before reconciliation", async t => {
   const f = await fixture(t);
   const { task, source } = await f.begin();

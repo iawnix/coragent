@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { loadPi } from "./source.mjs";
 import { messagePage, messagePageStartId } from "./message-page.mjs";
 import { createMonitorQueries, decodeRunCursor } from "../tasks/monitor-queries.mjs";
-import { taskRecord, jobFinished } from "../tasks/record.mjs";
+import { taskRecord, jobWaitDecision } from "../tasks/record.mjs";
 import { projectExecutionPlan, projectExecutionUsage } from "../tasks/execution-plan.mjs";
 import { createClientQueries } from "./services/queries.mjs";
 import { sessionWorkReasons } from "./session-work.mjs";
@@ -242,9 +242,13 @@ export function createSessionReadModel({ sourceRoot, queryWorkspace, jobMonitors
         for (const job of page.jobs) jobs.set(job.job_id, job);
         cursor = page.next_cursor;
       } while (cursor);
-      const ready = jobId => jobFinished.has(jobs.get(jobId)?.state);
-      if (task.wait.mode === "any" ? task.wait.job_ids.some(ready) : task.wait.job_ids.every(ready)) {
-        state.reasons.push("wait_ready");
+      const decision = jobWaitDecision(task, jobs);
+      if (decision.ready) {
+        state.reasons.push(decision.recoveries ? "wait_reconcile" : "wait_ready");
+      } else if (decision.pendingGrace) {
+        // The unknown event may already have been acknowledged. Keep the
+        // controller timer until the gap closes or one recovery becomes due.
+        state.reasons.push("wait_observation");
       } else {
         const { monitors } = await jobMonitors(summary.workspaceId);
         if (task.wait.job_ids.some(jobId => !jobs.has(jobId) || !monitors.some(monitor => monitor.job_id === jobId
@@ -307,11 +311,7 @@ export function createSessionReadModel({ sourceRoot, queryWorkspace, jobMonitors
         for (const job of page.jobs) jobs.set(job.job_id, job);
         cursor = page.next_cursor;
       } while (cursor);
-      const ready = jobId => jobFinished.has(jobs.get(jobId)?.state);
-      const satisfied = state.task.wait.mode === "any"
-        ? state.task.wait.job_ids.some(ready)
-        : state.task.wait.job_ids.every(ready);
-      if (!satisfied) {
+      if (!jobWaitDecision(state.task, jobs).ready) {
         return { action: "defer", code: "task_waiting", message: "Waiting task has unfinished Job dependencies; wake deferred" };
       }
     }
