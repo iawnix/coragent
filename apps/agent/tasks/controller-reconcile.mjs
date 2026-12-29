@@ -258,6 +258,8 @@ export function createTaskReconciler({
         return;
       }
       const task = await tx.doc(UserTask, conversation.id, control.user_task_id, null);
+      // Consume the hint only when the automatic input is durably admitted.
+      delete task.continuation.wait_hint;
       task.continuation.sequence += 1;
       task.continuation.reservation = {
         submission_id: id,
@@ -354,10 +356,11 @@ export function createTaskReconciler({
       task.wait = null;
       if (decision.recoveries) {
         rememberRecoveries(task, decision.recoveries);
-        changed(task, "wait_reconcile", "runtime", "Job observation needs reconciliation", {
-          job_ids: Object.keys(decision.recoveries),
-        });
+        const job_ids = Object.keys(decision.recoveries);
+        task.continuation.wait_hint = { control_epoch: task.control_epoch, job_ids };
+        changed(task, "wait_reconcile", "runtime", "Job observation needs reconciliation", { job_ids });
       } else {
+        delete task.continuation.wait_hint;
         changed(task, "wait_ready", "runtime", "The explicit Job wait has completed");
       }
     }, ctx);
@@ -651,9 +654,9 @@ export function createTaskReconciler({
       return;
     }
     const requestId = `task:${task.user_task_id}:continue:${task.continuation.sequence + 1}`;
-    const lastChange = task.audit.at(-1);
-    const waitHint = lastChange?.action === "wait_reconcile"
-      ? `Job status is uncertain for ${lastChange.job_ids.join(", ")}. Reconcile the original dispatch before proceeding. Do not assume completion or resubmit. `
+    const pending = task.continuation.wait_hint;
+    const waitHint = pending?.control_epoch === task.control_epoch
+      ? `Job status is uncertain for ${pending.job_ids.join(", ")}. Reconcile the original dispatch before proceeding. Do not assume completion or resubmit. `
       : "";
     try {
       await admission.submitInternal({

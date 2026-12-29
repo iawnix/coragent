@@ -852,6 +852,56 @@ test("persistent uncertainty permits one recovery per gap across re-waits and re
   assert.equal((await f.controller.current(context)).audit.at(-1).action, "wait_ready");
 });
 
+test("a missing receipt keeps its one-time recovery hint through continuation cleanup", async t => {
+  const f = await fixture(t);
+  await f.begin();
+  const submit = t.mock.method(f.admission, "submitInternal");
+  const run = async () => {
+    f.faux.setResponses([fauxAssistantMessage("Inspect existing evidence")]);
+    await f.controller.reconcile();
+    await f.conversation.waitForIdle(context);
+    return f.controller.current(context);
+  };
+  const task = await run();
+  assert.ok(task.continuation.reservation);
+  const since = new Date().toISOString();
+  f.jobStates.set("job_1", { state: "unknown", observation_gap: { since, receipt_missing: true } });
+  await f.controller.update({ expected_revision: task.revision, action: "wait",
+    next_action: "Check the dispatch.", wait: { mode: "any", job_ids: ["job_1"] } }, "wait", context);
+
+  const recovered = await run();
+  assert.deepEqual(recovered.wait_recoveries, { job_1: since });
+  assert.match(submit.mock.calls[1].arguments[0].content, /Job status is uncertain for job_1\. Reconcile the original dispatch/);
+  const next = await run();
+  assert.equal(next.continuation.sequence, 3);
+  assert.doesNotMatch(submit.mock.calls[2].arguments[0].content, /Job status is uncertain/);
+});
+
+for (const superseded of [false, true]) test(`deferred recovery hint survives restart only for the same control epoch (superseded=${superseded})`, async t => {
+  const f = await fixture(t);
+  const task = await f.begin();
+  f.jobStates.set("job_1", { state: "unknown", observation_gap: {
+    since: new Date().toISOString(), receipt_missing: true,
+  } });
+  await f.controller.update({ expected_revision: task.revision, action: "wait",
+    next_action: "Check the dispatch.", wait: { mode: "any", job_ids: ["job_1"] } }, "wait", context);
+  const submit = t.mock.method(f.admission, "submitInternal");
+  submit.mock.mockImplementationOnce(async () => { throw Object.assign(new Error("busy"), { code: "busy" }); });
+  await f.controller.reconcile();
+  assert.equal((await f.controller.current(context)).continuation.sequence, 0);
+  await f.reopen();
+  if (superseded) {
+    f.faux.setResponses([fauxAssistantMessage("Inspect new evidence")]);
+    await f.admission.submitUser({ requestId: "new-input", content: "Review the updated report" }, context);
+    await f.conversation.waitForIdle(context);
+  }
+  f.faux.setResponses([fauxAssistantMessage("Continue the research")]);
+  await f.controller.reconcile();
+  await f.conversation.waitForIdle(context);
+  assert.equal((await f.controller.current(context)).continuation.sequence, 1);
+  assert.equal(submit.mock.calls[1].arguments[0].content.includes("Job status is uncertain for job_1"), !superseded);
+});
+
 test("Monitor admission consumes the same recovery as controller reconciliation", async t => {
   const f = await fixture(t);
   let task = await f.begin();

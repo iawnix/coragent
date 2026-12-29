@@ -43,9 +43,18 @@ def _monitor(root: Path, job_id="job_1"):
     }))
 
 
-def test_settle_orphan_records_audited_failure_and_keeps_outbox(tmp_path, monkeypatch):
+@pytest.mark.parametrize("with_gap", [False, True])
+def test_settle_orphan_records_audited_failure_and_keeps_outbox(tmp_path, monkeypatch, with_gap):
     _orphan(tmp_path)
     _monitor(tmp_path)
+    execution_path = tmp_path / "operations/executions/job_1.json"
+    if with_gap:
+        execution_path.parent.mkdir(exist_ok=True)
+        execution_path.write_text(json.dumps({
+            "schema_version": "job-execution/1", "job_id": "job_1", "platform": "local/main",
+            "state": "unknown", "collection_state": "not_collected",
+            "observation_gap": {"since": "2026-12-19T00:00:00Z", "receipt_missing": True},
+        }))
     monkeypatch.setattr("research_agent.application.execution._recorded_job_manager",
                         lambda *_: SimpleNamespace(platforms={"local/main": SimpleNamespace(recover_receipt=lambda *_: None)}))
 
@@ -53,7 +62,8 @@ def test_settle_orphan_records_audited_failure_and_keeps_outbox(tmp_path, monkey
                                          "reason": "dispatch owner was retired", "request_id": "op_1"})
 
     assert result["state"] == "failed" and result["settled"] is True
-    execution = json.loads((tmp_path / "operations" / "executions" / "job_1.json").read_text())
+    execution = json.loads(execution_path.read_text())
+    assert "observation_gap" not in execution
     assert execution["error_code"] == "dispatch_abandoned_by_operator"
     assert execution["operator_reason"] == "dispatch owner was retired"
     binding = json.loads((tmp_path / "operations/monitors/monitor_1/binding.json").read_text())
@@ -78,7 +88,8 @@ def test_settle_orphan_records_audited_failure_and_keeps_outbox(tmp_path, monkey
         res = dispatch(op, {"workspace_root": str(tmp_path), "job_id": "job_1"})
         assert res["state"] == "failed"
         assert res["error_code"] == "dispatch_abandoned_by_operator"
-    after = json.loads((tmp_path / "operations" / "executions" / "job_1.json").read_text())
+    after = json.loads(execution_path.read_text())
+    assert "observation_gap" not in after
     assert after["state"] == "failed"
     assert after["execution_conflict"] is None
 
