@@ -263,3 +263,47 @@ def test_existing_unrelated_directory_cannot_be_adopted_and_purged(managed):
         perform(managed, 'install')
     assert unrelated.read_text() == 'must survive'
     assert state['calls'] == []
+
+
+def test_managed_handler_upgrade_rollback_and_ownership(managed):
+    root, _, _, _ = managed
+    first = perform(managed, 'install')
+    perform(managed, 'commit')
+    launcher = Path(first['handler'][2])
+    source = launcher.read_text()
+    assert source.startswith(qrun._handler_source())
+    legacy = source.removeprefix(qrun._handler_source())
+    # Simulate the old launcher and a previous daemon version.
+    launcher.write_text(legacy)
+    old_binary = root / 'qrun-previous.py'
+    Path(first['program']).rename(old_binary)
+    manifest = json.loads((root / 'installation.json').read_text())
+    manifest.pop('handler_sha256')
+    manifest['program'] = str(old_binary)
+    qrun.atomic_json(root / 'installation.json', manifest)
+    second = perform(managed, 'install')
+    assert second['handler'] == first['handler']
+    assert launcher.read_text() == source and old_binary.exists()
+    perform(managed, 'restore')
+    assert launcher.read_text() == legacy and old_binary.exists()
+    perform(managed, 'install')
+    perform(managed, 'commit')
+    assert not old_binary.exists()
+    launcher.write_text('# externally modified')
+    with pytest.raises(ValueError, match='changed outside'):
+        perform(managed, 'install')
+    assert launcher.read_text() == '# externally modified'
+
+
+def test_launcher_syncs_file_then_parent_directory(tmp_path, monkeypatch):
+    synced = []
+    launcher = tmp_path / 'handler.py'
+    fsync = qrun.os.fsync
+
+    def record_sync(fd):
+        synced.append((qrun.os.fstat(fd).st_ino, launcher.exists()))
+        fsync(fd)
+
+    monkeypatch.setattr(qrun.os, 'fsync', record_sync)
+    qrun._write_launcher(launcher, 'print("ok")')
+    assert synced == [(launcher.stat().st_ino, False), (tmp_path.stat().st_ino, True)]

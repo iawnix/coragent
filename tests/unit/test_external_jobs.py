@@ -1042,3 +1042,22 @@ def test_public_acceptance_command_works_without_importing_installer_into_core(q
     assert report['schema_version'] == 'coragent-job-readiness/1'
     assert report['configuration_sha256']
     assert report['external_services'] == 'not_checked'
+
+
+@pytest.mark.parametrize('previous', [None, False, True])
+def test_cached_terminal_status_cannot_change_live_batch_capabilities(queue, tmp_path, monkeypatch, previous):
+    config, _ = queue
+    platform = ExternalJobPlatform(config)
+    receipt = platform.start(spec(tmp_path, command=('/bin/true',)))
+    diagnostics = {'detail': 'saved'}
+    if previous is not None:
+        diagnostics['status_many'] = previous
+    path = Path(receipt.cwd) / 'status.json'
+    path.write_text(json.dumps({'job_id': receipt.job_id, 'state': 'failed', 'platform': receipt.platform,
+                                'diagnostics': diagnostics}))
+    rejected = replace(receipt, metadata={**receipt.metadata, 'submission_error': {'message': 'rejected'}})
+    monkeypatch.setattr(platform, '_invoke', lambda _: pytest.fail('unexpected handler request'))
+    cached, rejected_status = platform.statuses([receipt, rejected], batch_confirmed=True)
+    assert cached.diagnostics == {'detail': 'saved'}
+    assert 'status_many' not in rejected_status.diagnostics
+    assert json.loads(path.read_text())['diagnostics'] == diagnostics

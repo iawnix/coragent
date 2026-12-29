@@ -268,6 +268,9 @@ class ExternalJobPlatform(StagedJobPlatform):
                 if saved.get("job_id") == receipt.job_id and saved_state in TERMINAL:
                     if self.shared and saved_state == JobState.SUCCEEDED:
                         self.shared.check_receipt(receipt, success=True)
+                    # A saved terminal result cannot advertise or revoke a live capability.
+                    if isinstance(saved.get("diagnostics"), dict):
+                        saved["diagnostics"].pop("status_many", None)
                     return JobStatus(**{**saved, "state": saved_state})
             except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
                 return JobStatus(receipt.job_id, JobState.UNKNOWN, self.name, error=str(exc))
@@ -279,7 +282,7 @@ class ExternalJobPlatform(StagedJobPlatform):
             return cached
         return self._status_response(receipt, lambda: self._invoke(self._request(receipt, "status")))
 
-    def statuses(self, receipts):
+    def statuses(self, receipts, *, batch_confirmed=False):
         """Optional batch capability; never retry a failed batch as individual queries."""
         results = [self._cached_status(receipt) for receipt in receipts]
         pending = [(index, receipt) for index, receipt in enumerate(receipts) if results[index] is None]
@@ -291,11 +294,12 @@ class ExternalJobPlatform(StagedJobPlatform):
             # Split read-only batches without imposing a Job count quota.
             if len(pending) > 1 and (len(pending) > 256 or len(json.dumps(requests).encode()) > 64 * 1024):
                 middle = len(receipts) // 2
-                return self.statuses(receipts[:middle]) + self.statuses(receipts[middle:])
-            if len(pending) > 1 and not hasattr(self, "_status_many_supported"):
+                return (self.statuses(receipts[:middle], batch_confirmed=batch_confirmed)
+                        + self.statuses(receipts[middle:], batch_confirmed=batch_confirmed))
+            if len(pending) > 1 and not batch_confirmed and not hasattr(self, "_status_many_supported"):
                 probe = self._invoke({"schema_version": PROTOCOL, "action": "probe"})
                 self._status_many_supported = "status_many" in probe.get("capabilities", [])
-            if len(pending) == 1 or not self._status_many_supported:
+            if len(pending) == 1 or (not batch_confirmed and not self._status_many_supported):
                 for index, receipt in pending:
                     results[index] = self.status(receipt)
                 return results
@@ -311,7 +315,8 @@ class ExternalJobPlatform(StagedJobPlatform):
             if (isinstance(exc, ExternalHandlerError) and exc.details.get("code") == "response_too_large"
                     and len(receipts) > 1):
                 middle = len(receipts) // 2
-                return self.statuses(receipts[:middle]) + self.statuses(receipts[middle:])
+                return (self.statuses(receipts[:middle], batch_confirmed=batch_confirmed)
+                        + self.statuses(receipts[middle:], batch_confirmed=batch_confirmed))
             for index, receipt in pending:
                 results[index] = JobStatus(receipt.job_id, JobState.UNKNOWN, self.name, error=str(exc))
         return results
@@ -345,6 +350,7 @@ class ExternalJobPlatform(StagedJobPlatform):
             if self.shared and state == JobState.SUCCEEDED:
                 self.shared.check_receipt(receipt, success=True)
             diagnostics = dict(value.get("diagnostics", {}))
+            diagnostics["status_many"] = diagnostics.get("status_many") is True
             if self._cancellation_acknowledged(receipt):
                 diagnostics["cancellation_acknowledged"] = True
             status = JobStatus(receipt.job_id, state, self.name, exit_code=code,

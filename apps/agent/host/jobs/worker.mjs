@@ -190,7 +190,7 @@ export function createJobManagerBridge({
     if (closed) throw new Error("Job Manager bridge is closed");
     const payload = { workspace_root: workspace, action: command, args };
     let value;
-    if (command !== "tick") {
+    if (command !== "tick" && command !== "tick_batch") {
       value = await requestControl("job_manager", payload);
     } else {
       const transport = getTick();
@@ -307,6 +307,8 @@ export async function runJobWorkerLoops(options, signal, { listWorkspaces, runJs
   const deliveryBackoff = new Map();
   let observationKeys = new Set();
   const observedSincePoll = new Set();
+  // Only share routes after the remote handler explicitly advertises status_many.
+  const batchEndpoints = new Set();
   let healthWrite = Promise.resolve();
   const recordErrors = (records, workspace, key, errors) => {
     const identity = JSON.stringify([workspace, key]);
@@ -328,16 +330,34 @@ export async function runJobWorkerLoops(options, signal, { listWorkspaces, runJs
   const scheduler = createObservationScheduler({ signal, intervalMs: options.once ? Infinity : options.intervalMs,
     concurrency: policy.concurrency, endpointConcurrency: policy.endpointConcurrency,
     batchSize: policy.batchSize, backoffMaxMs: policy.backoffMaxMs,
-    observeBatch: items => runJson("tick", items[0].workspace, {
-      monitor_ids: items.map(item => item.monitor_id),
-      timeout_seconds: policy.observationTimeoutSeconds,
-    }),
+    canShareEndpoint: endpoint => batchEndpoints.has(endpoint),
+    observeBatch(items) {
+      const first = items[0];
+      const timeout_seconds = policy.observationTimeoutSeconds;
+      if (items.length === 1 || (!batchEndpoints.has(first.endpoint)
+          && items.every(item => item.workspace === first.workspace))) {
+        return runJson("tick", first.workspace, { monitor_ids: items.map(item => item.monitor_id), timeout_seconds });
+      }
+      return runJson("tick_batch", first.workspace, {
+        endpoint: first.endpoint, timeout_seconds,
+        items: items.map(({ workspace, monitor_id }) => ({ workspace, monitor_id })),
+      });
+    },
     onResult(item, result, error) {
       if (signal.aborted) return;
-      const errors = error ? [monitorCommandError(error)] : [
-        ...(result.registration_errors || []), ...(result.monitors || []).filter(row => row.monitor_id === item.monitor_id).map(row => row.error).filter(Boolean)];
+      const response = result?.items
+        ? result.items.find(row => row.workspace === item.workspace && row.monitor_id === item.monitor_id)
+        : result;
+      const monitor = response?.monitors?.find(row => row.monitor_id === item.monitor_id);
+      const errors = error ? [monitorCommandError(error)] : !response ? ["missing observation response"] : [
+        ...(response.registration_errors || []), ...(monitor?.error ? [monitor.error] : [])];
       const key = JSON.stringify([item.workspace, item.monitor_id]);
       if (!observationKeys.has(key)) return;
+      // Local settlements, cached results and transport errors have no live capability evidence.
+      if (item.endpoint && monitor && !errors.length) {
+        if (monitor.status_many === true) batchEndpoints.add(item.endpoint);
+        else if (monitor.status_many === false) batchEndpoints.delete(item.endpoint);
+      }
       recordErrors(observationErrors, item.workspace, `monitor:${item.monitor_id}`, errors);
       if (!errors.length) {
         health.last_successful_observation = new Date().toISOString();
@@ -381,6 +401,8 @@ export async function runJobWorkerLoops(options, signal, { listWorkspaces, runJs
           } catch (error) { recordErrors(observationErrors, workspace, "inventory", [monitorCommandError(error)]); }
         });
         const observations = [...inventory.values()].flat();
+        const activeEndpoints = new Set(observations.map(row => row.endpoint));
+        for (const endpoint of batchEndpoints) if (!activeEndpoints.has(endpoint)) batchEndpoints.delete(endpoint);
         observationKeys = new Set(observations.map(row => JSON.stringify([row.workspace, row.monitor_id])));
         for (const key of observedSincePoll) if (!observationKeys.has(key)) observedSincePoll.delete(key);
         scheduler.update(observations);

@@ -76,7 +76,7 @@ def test_qrun_corrupt_control_and_resolve_and_missing_exit_code(tmp_path, monkey
         "command",
         lambda _argv: subprocess.CompletedProcess(
             ["systemctl"], 0,
-            stdout="LoadState=loaded\nActiveState=failed\nSubState=failed\nResult=signal\nDescription=Qrun qr-1\nControlGroup=\n",
+            stdout="Id=coragent-qrun-1.service\nLoadState=loaded\nActiveState=failed\nSubState=failed\nResult=signal\nDescription=Qrun qr-1\nControlGroup=\n",
             stderr="",
         ),
     )

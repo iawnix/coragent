@@ -477,14 +477,15 @@ def test_launcher_client_command_passes_log_diagnostic_file(tmp_path: Path, monk
 
 
 def test_qrun_configure_validation_raises_structured_request_error(tmp_path: Path):
+    from contextlib import closing
     from tests.support.qrun_module import qrun
 
-    queue = object.__new__(qrun.Queue)
-    queue.root = tmp_path
-    queue.config = {"cpus": 2, "memory_mb": 1024, "runtime": "portable", "work_root": str(tmp_path)}
-    queue.host_sampler = type("S", (), {"sample": staticmethod(lambda: {"memory_total_mb": 2048})})()
-    with pytest.raises(qrun.RequestError) as exc_info:
-        queue.handle({"schema_version": qrun.PROTOCOL, "action": "configure", "cpus": 0})
+    root = tmp_path / "pool"
+    qrun.initialize(root, 2, 1024, [str(tmp_path / "work")])
+    with closing(qrun.Queue(root)) as queue:
+        with pytest.raises(qrun.RequestError) as exc_info:
+            queue.handle({"schema_version": qrun.PROTOCOL, "action": "configure", "cpus": 0})
+        assert queue.config["cpus"] == 2
     assert exc_info.value.code == "invalid_arguments"
     assert exc_info.value.outcome == "not_submitted"
 

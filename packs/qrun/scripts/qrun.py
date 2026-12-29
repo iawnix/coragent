@@ -11,7 +11,8 @@ import argparse
 import ctypes
 import errno
 from collections import Counter
-from contextlib import contextmanager, nullcontext
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, contextmanager, nullcontext
 from datetime import datetime, timezone
 import fcntl
 import hashlib
@@ -32,6 +33,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 PROTOCOL = "coragent-external-job/1"
@@ -42,6 +44,8 @@ ACTIVE = {"starting", "running", "stopping", "unknown"}
 MAX_MESSAGE = 1024 * 1024
 DAEMON_CHILDREN = {}
 READ_ACTIONS = {'overview', 'resources', 'jobs', 'show', 'logs'}
+PENDING_SQL = "state NOT IN ('succeeded','failed','cancelled','timed_out') OR cleaned=0"
+SNAPSHOT_ACTIONS = READ_ACTIONS | {'probe', 'status', 'status_many'}
 
 
 def now():
@@ -153,6 +157,15 @@ def read_cgroup_oom_kills(group):
         return None
 
 
+def replace_durably(temporary, path):
+    os.replace(temporary, path)
+    dir_fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(dir_fd)
+    finally:
+        os.close(dir_fd)
+
+
 def atomic_json(path, value):
     path = Path(path)
     fd, tmp_name = tempfile.mkstemp(prefix='.' + path.name + '.', dir=path.parent)
@@ -163,12 +176,7 @@ def atomic_json(path, value):
             json.dump(value, stream, sort_keys=True)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temporary, path)
-        dir_fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            os.fsync(dir_fd)
-        finally:
-            os.close(dir_fd)
+        replace_durably(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
 
@@ -232,10 +240,42 @@ class Systemd:
         if result.returncode:
             raise RuntimeError('user systemd manager unavailable')
 
-    def inspect(self, job):
-        result = self.command(['systemctl', '--user', 'show', job['unit'],
-            '--property=LoadState,ActiveState,SubState,Result,ExecMainCode,ExecMainStatus,Description,ControlGroup'])
-        values = dict(line.split('=', 1) for line in result.stdout.splitlines() if '=' in line)
+    def unit_snapshot(self, units):
+        # Bound argv and isolate a failed systemctl invocation to its own chunk.
+        snapshot = {}
+        for offset in range(0, len(units), 128):
+            batch = units[offset:offset + 128]
+            try:
+                result = self.command(['systemctl', '--user', 'show', *batch,
+                    '--property=Id,LoadState,ActiveState,SubState,Result,ExecMainCode,ExecMainStatus,Description,ControlGroup'])
+            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+                # TimeoutExpired includes the entire batch argv. Keep each
+                # job's persisted error bounded and free of other unit IDs.
+                error = f'cannot observe systemd unit ({type(exc).__name__})'
+                snapshot.update(dict.fromkeys(batch, error))
+                continue
+            # Match explicit identities, never output order. Missing or ambiguous
+            # records must keep their allocation until a later observation.
+            records = {}
+            for block in result.stdout.split('\n\n'):
+                values = dict(line.split('=', 1) for line in block.splitlines() if '=' in line)
+                unit = values.get('Id')
+                if unit in batch:
+                    # Preserve explicit not-found observations even on versions
+                    # of systemctl that exit nonzero for missing units.
+                    valid = not result.returncode or values.get('LoadState') == 'not-found'
+                    records[unit] = values if valid and unit not in records else None
+            snapshot.update(records)
+        return snapshot
+
+    def inspect(self, job, *, snapshot=None):
+        if snapshot is None:
+            snapshot = self.unit_snapshot([job['unit']])
+        values = snapshot.get(job['unit'])
+        if isinstance(values, str):
+            raise RuntimeError(values)
+        if not values:
+            raise RuntimeError('cannot observe systemd unit')
         if values.get('LoadState') == 'not-found':
             path = self.root / 'jobs' / job['id'] / 'unit.json'
             if path.exists():
@@ -245,14 +285,20 @@ class Systemd:
                 if self.group_empty(saved['group']):
                     return {'state': 'finished', 'result': 'unit-removed', 'exit_code': None}
             return {'state': 'missing'}
-        if result.returncode or values.get('LoadState') != 'loaded':
+        if values.get('LoadState') != 'loaded':
             raise RuntimeError('cannot observe systemd unit')
         if values.get('Description') != 'Qrun ' + job['id']:
             raise RuntimeError('systemd unit identity mismatch')
         group = values.get('ControlGroup')
         if group:
-            atomic_json(self.root / 'jobs' / job['id'] / 'unit.json', {
-                'unit': job['unit'], 'boot': boot_id(), 'group': group})
+            path = self.root / 'jobs' / job['id'] / 'unit.json'
+            identity = {'unit': job['unit'], 'boot': boot_id(), 'group': group}
+            try:
+                saved = read_json(path)
+            except ValueError:
+                saved = None
+            if saved != identity:
+                atomic_json(path, identity)
         active, substate = values.get('ActiveState'), values.get('SubState')
         if active in {'activating', 'deactivating'} or substate == 'running':
             return {'state': 'running'}
@@ -558,11 +604,12 @@ def resolve_job(rows, identifier):
 
 class QueueView:
     """One ledger snapshot for CLI, SSH handler and offline inspection."""
-    def __init__(self, root, config, rows, *, online, host=None):
+    def __init__(self, root, config, rows, *, online, host=None, gpu_probe=None, states=None):
+        self.gpu_probe, self.states = gpu_probe, states
         self.root, self.config, self.rows, self.online = root, config, rows, online
         self.control = read_control(root)
         self.heartbeat = read_json(root / 'heartbeat.json', {})
-        self.host = host if online else self.heartbeat.get('host')
+        self.host = host if online and host is not None else self.heartbeat.get('host')
         self.policy = config.get('scheduling_policy', 'fifo')
         self.reserve_after_seconds = config.get('reserve_after_seconds', 0)
         self.resource_keys = ('cpus', 'memory_mb', 'gpus') if config.get('gpus', 0) > 0 else ('cpus', 'memory_mb')
@@ -609,12 +656,13 @@ class QueueView:
             'paused': self.control['paused'], 'capacity': capacity, 'reserved': self.reserved,
             'free': {key: max(0, capacity[key] - self.reserved[key]) for key in capacity},
             'overcommitted': {key: max(0, self.reserved[key] - capacity[key]) for key in capacity},
-            'states': dict(Counter(row['state'] for row in self.rows)), 'host': self.host,
+            'states': self.states if self.states is not None else dict(Counter(row['state'] for row in self.rows)), 'host': self.host,
             'job_usage': {'cpu_cores': cpu, 'memory_mb': memory, 'complete': complete,
                 'total_cpu_cores': cpu if complete else None, 'total_memory_mb': memory if complete else None,
                 'fresh_jobs': len(fresh), 'missing_or_stale_jobs': len(usage) - len(fresh)}}
         if self.config.get('gpus', 0) > 0:
-            result['gpu_probe'] = detect_gpus(self.config.get('gpu_ids'))
+            result['gpu_probe'] = (self.gpu_probe if self.gpu_probe is not None
+                                   else detect_gpus(self.config.get('gpu_ids')))
         return result
 
     def query(self, request):
@@ -947,7 +995,130 @@ def portable_run(root, identifier):
         return 0 if state == 'succeeded' else 1
 
 
-class Queue:
+def request_action(request):
+    if request.get('schema_version') != PROTOCOL:
+        raise RequestError('unsupported protocol')
+    action = request.get('action')
+    if not isinstance(action, str):
+        raise RequestError('action must be a string', code='invalid_arguments')
+    return action
+
+
+class LedgerQueries:
+    """Same identity and status checks for the daemon and direct Queue users."""
+    @staticmethod
+    def fingerprint(request):
+        fields = {
+            key: request.get(key)
+            for key in ('request_id', 'job_id', 'cwd', 'script', 'resources', 'queue',
+                        'account', 'qos', 'constraint', 'gres', 'extra_args', 'timeout_seconds')
+        }
+        return hashlib.sha256(json.dumps(fields, sort_keys=True, allow_nan=False).encode()).hexdigest()
+
+    def lookup(self, request):
+        if not isinstance(request.get('request_id'), str) or not re.fullmatch(r'[A-Za-z0-9_.-]{1,200}', request['request_id']):
+            raise RequestError('invalid request identity', outcome='not_submitted')
+        row = self.connection.execute('SELECT * FROM jobs WHERE request_id=?', (request.get('request_id'),)).fetchone()
+        if row is None:
+            return None
+        job = dict(row)
+        if job['fingerprint'] != self.fingerprint(request):
+            raise RequestError('request identity reused with different content')
+        if request.get('scheduler_id', str(job['seq'])) not in (str(job['seq']), job['id']):
+            raise RequestError('execution identity mismatch')
+        return job
+
+    def read(self, request):
+        action = request['action']
+        if action in READ_ACTIONS:
+            return self.view().query(request)
+        if action == 'probe':
+            self.check_health()
+            overview = self.view().query({"action": "overview"})
+            cap = {'cpus': self.config['cpus'], 'memory_mb': self.config['memory_mb']}
+            if self.config.get('gpus', 0) > 0:
+                cap['gpus'] = self.config['gpus']
+            return {'available': True, 'executor': 'qrun', 'capabilities': ['status_many', 'recover_fence'],
+                    'runtime': self.config.get('runtime', 'systemd'),
+                    'scheduling_policy': self.config.get('scheduling_policy', 'fifo'),
+                    'reserve_after_seconds': self.config.get('reserve_after_seconds', 0),
+                    'pin_cpus': bool(self.config.get('pin_cpus', False)),
+                    'memory_enforcement': 'sampled-rss' if self.config.get('runtime') == 'portable' else 'cgroup',
+                    'capacity': cap,
+                    **({'gpu_probe': overview['gpu_probe']} if 'gpu_probe' in overview else {}),
+                    'queue': overview}
+        if action == 'status_many':
+            requests = request.get('requests')
+            if (not isinstance(requests, list) or not 1 <= len(requests) <= 256
+                    or any(not isinstance(item, dict) or item.get('action') != 'status'
+                           or item.get('schema_version') != PROTOCOL for item in requests)):
+                raise RequestError('status_many requires 1–256 status requests', outcome='not_submitted')
+            view = self.view()
+            results = []
+            for item in requests:
+                try:
+                    results.append(self.status(item, view))
+                except (RequestError, OSError, ValueError, RuntimeError) as exc:
+                    results.append({'error': {'code': getattr(exc, 'code', 'qrun_error'),
+                        'message': str(exc), 'retryable': False, 'action_outcome': 'unknown'}})
+            return {'results': results}
+        if action == 'status':
+            return self.status(request, self.view())
+        raise RequestError('unsupported read action')
+
+    def status(self, request, view):
+        job = self.lookup(request)
+        if job is None:
+            raise RequestError('job not found; execution outcome is unknown')
+        res_info = {'cpus': job['cpus'], 'memory_mb': job['memory_mb']}
+        if job.get('gpus', 0) > 0:
+            res_info['gpus'] = job['gpus']
+        return {'scheduler_id': request.get('scheduler_id', str(job['seq'])), 'state': 'submitted' if job['state'] == 'starting' else
+                'running' if job['state'] == 'stopping' else job['state'],
+                'execution_finished': job['state'] in TERMINAL, 'exit_code': job['exit_code'],
+                'started_at': job['started_at'], 'finished_at': job['finished_at'], 'error': job['error'],
+                'diagnostics': {'executor': 'qrun', 'status_many': True, 'unit': job['unit'], 'cancel_requested': bool(job['cancel']),
+                                'resources': res_info,
+                                'usage': view.usage(job),
+                                'wait_seconds': age(job['created_at'], job['started_at'] or job['finished_at']),
+                                'wait_reason': view.waiting.get(job['id'])}}
+
+
+class LedgerSnapshot(LedgerQueries):
+    """Short-lived read transaction. No runtime commands or writer lock."""
+
+    def __init__(self, queue, connection, health):
+        self.root, self.config = queue.root, queue.config
+        self.host = queue.host_sampler.value
+        self.connection, self.health = connection, health
+
+    def handle(self, request):
+        self.action = request['action']
+        self.connection.execute('BEGIN')
+        return self.read(request)
+
+    def check_health(self):
+        self.health.check(self.config)
+
+    def view(self):
+        # Overviews only need reservations. Status also needs FIFO wait reasons.
+        states = None
+        sql = 'SELECT * FROM jobs'
+        params = ()
+        if self.action in {'probe', 'overview', 'resources', 'status', 'status_many'}:
+            params = tuple(sorted(ACTIVE))
+            if self.action in {'probe', 'overview', 'resources'}:
+                states = dict(self.connection.execute('SELECT state, COUNT(*) FROM jobs GROUP BY state'))
+            else:
+                params += ('queued',)
+            sql = ('SELECT id,seq,cpus,memory_mb,gpus,gpu_ids,cpu_ids,created_at,state FROM jobs '
+                   'WHERE state IN (' + ','.join('?' for _ in params) + ')')
+        rows = [dict(row) for row in self.connection.execute(sql + ' ORDER BY seq', params)]
+        return QueueView(self.root, self.config, rows, online=True, states=states,
+                         host=self.host, gpu_probe=self.health.gpu_sample(self.config))
+
+
+class Queue(LedgerQueries):
     def __init__(self, root, *, runtime=None):
         self.root = private_root(root)
         self.config = json.loads((self.root / 'config.json').read_text())
@@ -955,7 +1126,13 @@ class Queue:
         self.runtime = runtime or runtime_for(self.root, self.config)
         self.host_sampler = HostSampler()
         self.heartbeat_time = 0
-        self.connection = sqlite3.connect(self.root / 'queue.sqlite3')
+        # One writer connection. Scheduling and administrative changes take
+        # schedule_lock first. Submit, cancel and recovery need only the writer.
+        self.stopping = False
+        self.schedule_lock = threading.Lock()
+        self.schedule_changed = threading.Event()
+        self.writer = threading.RLock()
+        self.connection = sqlite3.connect(self.root / 'queue.sqlite3', check_same_thread=False)
         self.connection.row_factory = sqlite3.Row
         self.connection.execute('PRAGMA busy_timeout=5000')
         self.connection.execute('PRAGMA journal_mode=WAL')
@@ -976,6 +1153,8 @@ class Queue:
             self.connection.execute('ALTER TABLE jobs ADD COLUMN gpu_ids TEXT')
         if 'cpu_ids' not in columns:
             self.connection.execute('ALTER TABLE jobs ADD COLUMN cpu_ids TEXT')
+        self.connection.execute('CREATE INDEX IF NOT EXISTS jobs_by_state ON jobs(state)')
+        self.connection.execute('CREATE INDEX IF NOT EXISTS jobs_pending ON jobs(seq) WHERE ' + PENDING_SQL)
         self.connection.commit()
         (self.root / 'jobs').mkdir(exist_ok=True, mode=0o700)
 
@@ -983,14 +1162,16 @@ class Queue:
         self.connection.close()
 
     def rows(self):
-        return [dict(row) for row in self.connection.execute('SELECT * FROM jobs ORDER BY seq')]
+        with self.writer:
+            return [dict(row) for row in self.connection.execute('SELECT * FROM jobs ORDER BY seq')]
 
     def active_and_queued_rows(self):
-        return [dict(row) for row in self.connection.execute(
-            "SELECT * FROM jobs WHERE state NOT IN ('succeeded','failed','cancelled','timed_out') OR cleaned = 0 ORDER BY seq")]
+        with self.writer:
+            return [dict(row) for row in self.connection.execute(
+                'SELECT * FROM jobs WHERE ' + PENDING_SQL + ' ORDER BY seq')]
 
     def update(self, job, **values):
-        with self.connection:
+        with self.writer, self.connection:
             self.connection.execute('UPDATE jobs SET ' + ','.join(key + '=?' for key in values) + ' WHERE id=?',
                                     [*values.values(), job['id']])
         job.update(values)
@@ -1000,6 +1181,10 @@ class Queue:
 
     def terminal(self, job, state, code=None, error=None):
         self.update(job, state=state, exit_code=code, error=error, finished_at=now())
+
+    def mark_unknown(self, job, error):
+        if job['state'] != 'unknown' or job['error'] != error:
+            self.update(job, state='unknown', error=error)
 
     def validate_request(self, request):
         if any(request.get(key) for key in ('queue', 'account', 'qos', 'constraint', 'gres', 'extra_args')):
@@ -1028,37 +1213,25 @@ class Queue:
             raise RequestError('job paths must be inside an allowed work root, outside queue state', outcome='not_submitted')
         return resources
 
-    @staticmethod
-    def fingerprint(request):
-        fields = {
-            key: request.get(key)
-            for key in ('request_id', 'job_id', 'cwd', 'script', 'resources', 'queue',
-                        'account', 'qos', 'constraint', 'gres', 'extra_args', 'timeout_seconds')
-        }
-        return hashlib.sha256(json.dumps(fields, sort_keys=True, allow_nan=False).encode()).hexdigest()
+    def by_number(self, request):
+        key = str(request.get('identifier', ''))
+        row = self.connection.execute('SELECT * FROM jobs WHERE seq=?', (key,)).fetchone()
+        return resolve_job([dict(row)] if row else [], key)
 
-    def lookup(self, request):
-        row = self.connection.execute('SELECT * FROM jobs WHERE request_id=?', (request.get('request_id'),)).fetchone()
-        if row is None:
-            return None
-        job = dict(row)
-        if job['fingerprint'] != self.fingerprint(request):
-            raise RequestError('request identity reused with different content')
-        if request.get('scheduler_id', str(job['seq'])) not in (str(job['seq']), job['id']):
-            raise RequestError('execution identity mismatch')
-        return job
+    def handle(self, request, *, health=None):
+        action = request_action(request)
+        exclusive = action in {'configure', 'prune', 'resolve_job'}
+        with self.schedule_lock if exclusive else nullcontext(), self.writer:
+            return self._handle(request, action, health)
 
-    def handle(self, request, *, status_view=None):
-        if request.get('schema_version') != PROTOCOL:
-            raise RequestError('unsupported protocol')
-        action = request.get('action')
-        if not isinstance(action, str):
-            raise RequestError('action must be a string', code='invalid_arguments')
-        if action in READ_ACTIONS:
-            return self.view().query(request)
+    def _handle(self, request, action, health):
+        if action in SNAPSHOT_ACTIONS:
+            return self.read(request)
         if action in {'pause', 'resume'}:
             atomic_json(self.root / 'control.json', {'paused': action == 'pause', 'changed_at': now()})
-            return self.view().query({'action': 'overview'})
+            if action == 'resume':
+                self.schedule_changed.set()
+            return self.view(health).query({'action': 'overview'})
         if action == 'configure':
             config = dict(self.config)
             for key in ('cpus', 'memory_mb', 'gpus', 'gpu_ids', 'scheduling_policy', 'reserve_after_seconds', 'pin_cpus'):
@@ -1100,12 +1273,14 @@ class Queue:
                         code='invalid_arguments',
                     )
             atomic_json(self.root / 'config.json', config)
-            self.config = config
             if isinstance(self.runtime, Systemd):
                 self.runtime.pin_cpus = bool(config.get('pin_cpus', False))
-            return self.view().query({'action': 'overview'})
+            # Publish the config identity only after its runtime settings.
+            self.config = config
+            self.schedule_changed.set()
+            return self.view(health).query({'action': 'overview'})
         if action == 'resolve_job':
-            job = resolve_job(self.rows(), request.get('identifier', ''))
+            job = self.by_number(request)
             target_state = request.get('state', 'failed')
             force = bool(request.get('force', False))
             reason = request.get('reason') or 'manually resolved by operator'
@@ -1131,6 +1306,7 @@ class Queue:
                 'state': target_state, 'exit_code': job.get('exit_code'), 'error': reason,
                 'finished_at': now(), 'descendants_reaped': True, 'resolved': True})
             self.update(job, state=target_state, error=reason, finished_at=now(), cleaned=1)
+            self.schedule_changed.set()
             return {'job': self.view().job(job, detail=True), 'resolved': True}
         if action == 'prune':
             keep_days = request.get('keep_days')
@@ -1165,39 +1341,8 @@ class Queue:
             remaining = self.connection.execute('SELECT COUNT(*) FROM jobs').fetchone()[0]
             return {'pruned': len(to_remove), 'retained': remaining}
         if action == 'cancel_job':
-            job = resolve_job(self.rows(), request.get('identifier', ''))
+            job = self.by_number(request)
             return self.handle({**json.loads(job['request']), 'action': 'cancel', 'scheduler_id': str(job['seq'])})
-        if action == 'probe':
-            self.runtime.probe()
-            cap = {'cpus': self.config['cpus'], 'memory_mb': self.config['memory_mb']}
-            if self.config.get('gpus', 0) > 0:
-                cap['gpus'] = self.config['gpus']
-            return {'available': True, 'executor': 'qrun', 'capabilities': ['status_many', 'recover_fence'],
-                    'runtime': self.config.get('runtime', 'systemd'),
-                    'scheduling_policy': self.config.get('scheduling_policy', 'fifo'),
-                    'reserve_after_seconds': self.config.get('reserve_after_seconds', 0),
-                    'pin_cpus': bool(self.config.get('pin_cpus', False)),
-                    'memory_enforcement': 'sampled-rss' if self.config.get('runtime') == 'portable' else 'cgroup',
-                    'capacity': cap,
-                    **({'gpu_probe': detect_gpus(self.config.get('gpu_ids'))} if self.config.get('gpus', 0) > 0 else {}),
-                    'queue': self.view().query({'action': 'overview'})}
-        if action == 'status_many':
-            requests = request.get('requests')
-            if (not isinstance(requests, list) or not 1 <= len(requests) <= 256
-                    or any(not isinstance(item, dict) or item.get('action') != 'status'
-                           or item.get('schema_version') != PROTOCOL for item in requests)):
-                raise RequestError('status_many requires 1–256 status requests', outcome='not_submitted')
-            view = self.view()
-            results = []
-            for item in requests:
-                try:
-                    results.append(self.handle(item, status_view=view))
-                except (RequestError, OSError, ValueError, RuntimeError) as exc:
-                    results.append({'error': {'code': getattr(exc, 'code', 'qrun_error'),
-                        'message': str(exc), 'retryable': False, 'action_outcome': 'unknown'}})
-            return {'results': results}
-        if not isinstance(request.get('request_id'), str) or not re.fullmatch(r'[A-Za-z0-9_.-]{1,200}', request['request_id']):
-            raise RequestError('invalid request identity', outcome='not_submitted')
         job = self.lookup(request)
         if action == 'submit':
             if job:
@@ -1210,6 +1355,7 @@ class Queue:
                     VALUES (?,?,?,?,?,?,?,?,?,?)''', (identifier, request['request_id'], self.fingerprint(request),
                     json.dumps(request), 'queued', resources['cpus'], resources['memory_mb'],
                     resources.get('gpus', 0), 'coragent-qrun-' + identifier[3:] + '.service', now()))
+            self.schedule_changed.set()
             return {'scheduler_id': str(inserted.lastrowid)}
         if action == 'recover':
             if 'fence_if_missing' in request and type(request['fence_if_missing']) is not bool:
@@ -1238,31 +1384,31 @@ class Queue:
             raise RequestError('job not found; execution outcome is unknown')
         if action == 'cancel':
             if job['state'] not in TERMINAL:
-                # Persist intent before acknowledging it, including queued work.
-                self.update(job, cancel=1)
                 if job['state'] == 'queued':
-                    self.terminal(job, 'cancelled')
+                    self.update(job, cancel=1, state='cancelled', finished_at=now())
+                    self.schedule_changed.set()
+                else:
+                    if not job['cancel']:
+                        self.update(job, cancel=1)
+                        self.schedule_changed.set()
+                    # The launcher can be outside the writer while the request
+                    # arrives. Fence a late wrapper before acknowledging cancel.
+                    directory = self.directory(job)
+                    directory.mkdir(mode=0o700, exist_ok=True)
+                    with lock(directory / 'launch.lock'):
+                        if not (directory / 'started.json').exists() and not (directory / 'cancel.json').exists():
+                            atomic_json(directory / 'cancel.json', {'requested_at': now()})
             return {'scheduler_id': request.get('scheduler_id', str(job['seq'])), 'accepted': True}
-        if action != 'status':
-            raise RequestError('unsupported action')
-        view = status_view if status_view is not None else self.view()
-        res_info = {'cpus': job['cpus'], 'memory_mb': job['memory_mb']}
-        if job.get('gpus', 0) > 0:
-            res_info['gpus'] = job['gpus']
-        return {'scheduler_id': request.get('scheduler_id', str(job['seq'])), 'state': 'submitted' if job['state'] == 'starting' else
-                'running' if job['state'] == 'stopping' else job['state'],
-                'execution_finished': job['state'] in TERMINAL, 'exit_code': job['exit_code'],
-                'started_at': job['started_at'], 'finished_at': job['finished_at'], 'error': job['error'],
-                'diagnostics': {'executor': 'qrun', 'unit': job['unit'], 'cancel_requested': bool(job['cancel']),
-                                'resources': res_info,
-                                'usage': view.usage(job),
-                                'wait_seconds': age(job['created_at'], job['started_at'] or job['finished_at']),
-                                'wait_reason': view.waiting.get(job['id'])}}
+        raise RequestError('unsupported action')
 
-    def view(self):
-        return QueueView(self.root, self.config, self.rows(), online=True, host=self.host_sampler.sample())
+    def check_health(self):
+        self.runtime.probe()
 
-    def reconcile(self, job):
+    def view(self, health=None):
+        return QueueView(self.root, self.config, self.rows(), online=True, host=self.host_sampler.sample(),
+                         gpu_probe=health.gpu_sample(self.config) if health else None)
+
+    def reconcile(self, job, *, snapshot=None):
         directory = self.directory(job)
         if not job['started_at']:
             started = read_json(directory / 'started.json', {})
@@ -1277,7 +1423,8 @@ class Queue:
             else:
                 self.terminal(job, 'failed', error='execution host restarted; job was not rerun')
             return
-        native = self.runtime.inspect(job)
+        native = (self.runtime.inspect(job) if snapshot is None else
+                  self.runtime.inspect(job, snapshot=snapshot))
         # Inspection can observe a result published while it runs. Read it afterwards
         # so a finished worker cannot be failed using an earlier absence of evidence.
         result = json.loads(result_path.read_text()) if result_path.exists() else None
@@ -1293,9 +1440,12 @@ class Queue:
             return
         if native['state'] == 'missing':
             # Never infer success or free an uncertain allocation from a missing unit.
-            self.update(job, state='unknown', error='unit unavailable; allocation retained')
+            if not job['cancel']:
+                self.mark_unknown(job, 'unit unavailable; allocation retained')
         else:
-            self.update(job, state='running', error=None, started_at=job['started_at'] or now())
+            state = 'stopping' if job['cancel'] and job['state'] == 'stopping' else 'running'
+            if job['state'] != state or job['error'] is not None or not job['started_at']:
+                self.update(job, state=state, error=None, started_at=job['started_at'] or now())
             if result is not None:
                 # The wrapper exited but a descendant escaped its process group.
                 # Stop the entire cgroup before freeing the allocation.
@@ -1312,19 +1462,40 @@ class Queue:
                     self.terminal(job, 'cancelled')
                 else:
                     # Do not loop unknown <-> stopping when a started unit/worker is gone.
-                    self.update(job, state='unknown',
-                                error='unit unavailable after start; allocation retained; run qrun resolve after verifying exit')
+                    self.mark_unknown(job, 'unit unavailable after start; allocation retained; run qrun resolve after verifying exit')
             else:
                 self.runtime.stop(job)
-                self.update(job, state='stopping')
+                if job['state'] != 'stopping':
+                    self.update(job, state='stopping')
 
     def tick(self):
-        for job in self.active_and_queued_rows():
+        with self.schedule_lock:
+            self._tick()
+
+    def _still_queued(self, job):
+        return self.connection.execute(
+            "SELECT 1 FROM jobs WHERE seq=? AND state='queued' AND cancel=0", (job['seq'],)).fetchone()
+
+    def _tick(self):
+        jobs = self.active_and_queued_rows()
+        snapshot = None
+        if hasattr(self.runtime, 'unit_snapshot'):
+            boot = boot_id()
+            snapshot = self.runtime.unit_snapshot(
+                [job['unit'] for job in jobs if job['state'] in ACTIVE and job['boot'] == boot])
+        # Refresh cancellation intent once after slow batch observation.
+        cancelled = set()
+        if snapshot is not None and jobs:
+            with self.writer:
+                cancelled = {row[0] for row in self.connection.execute(
+                    'SELECT seq FROM jobs WHERE cancel=1 AND (' + PENDING_SQL + ')')}
+        for job in jobs:
             if job['state'] in ACTIVE:
+                job['cancel'] = job['cancel'] or job['seq'] in cancelled
                 try:
-                    self.reconcile(job)
+                    self.reconcile(job, snapshot=snapshot)
                 except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
-                    self.update(job, state='unknown', error=str(exc))
+                    self.mark_unknown(job, str(exc))
             if job['state'] in TERMINAL and not job['cleaned']:
                 try:
                     if job['boot'] is None or job['boot'] != boot_id() or self.runtime.cleanup(job):
@@ -1333,14 +1504,21 @@ class Queue:
                     pass  # Terminal evidence is already durable; retry cleanup next tick.
         rows = self.active_and_queued_rows()
         if time.monotonic() - self.heartbeat_time >= 1:
-            atomic_json(self.root / 'heartbeat.json', {'sampled_at': now(), 'host': self.host_sampler.sample()})
+            with self.writer:
+                host = self.host_sampler.sample()
+            atomic_json(self.root / 'heartbeat.json', {'sampled_at': now(), 'host': host})
             self.heartbeat_time = time.monotonic()
-        if read_control(self.root)['paused']:
+        if self.stopping or read_control(self.root)['paused']:
             return
         active_ids = {job['id'] for job in rows if job['state'] in ACTIVE}
         pool_gpus = self.config.get('gpus', 0)
         _, _, ready_plans = plan_queue(self.config, rows, online=True, paused=False)
         for job, assigned_gpus, assigned_cpus in ready_plans:
+            with self.writer:
+                if self.stopping or read_control(self.root)['paused']:
+                    return
+                if not self._still_queued(job):
+                    continue
             directory = self.directory(job)
             directory.mkdir(mode=0o700, exist_ok=True)
             run_payload = json.loads(job['request'])
@@ -1349,9 +1527,16 @@ class Queue:
             if assigned_cpus:
                 run_payload['_assigned_cpu_ids'] = assigned_cpus
             atomic_json(directory / 'run.json', run_payload)
-            self.update(job, state='starting', boot=boot_id(),
-                        gpu_ids=json.dumps(assigned_gpus) if assigned_gpus else None,
-                        cpu_ids=json.dumps(assigned_cpus) if assigned_cpus else None)
+            # Planning is speculative. Recheck under the same writer as cancel
+            # and pause, then reserve durably before calling the slow runtime.
+            with self.writer:
+                if self.stopping or read_control(self.root)['paused']:
+                    return
+                if not self._still_queued(job):
+                    continue
+                self.update(job, state='starting', boot=boot_id(),
+                            gpu_ids=json.dumps(assigned_gpus) if assigned_gpus else None,
+                            cpu_ids=json.dumps(assigned_cpus) if assigned_cpus else None)
             active_ids.add(job['id'])
             try:
                 if isinstance(self.runtime, Portable):
@@ -1359,7 +1544,7 @@ class Queue:
                 else:
                     self.runtime.start(job)
             except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
-                self.update(job, state='unknown', error=str(exc))
+                self.mark_unknown(job, str(exc))
 
 
 def validate_pool(config):
@@ -1403,36 +1588,176 @@ def socket_path(root):
 def response(queue, request):
     try:
         return {'schema_version': PROTOCOL, **queue.handle(request)}
-    except (RequestError, OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+    except (RequestError, OSError, ValueError, RuntimeError, sqlite3.Error, subprocess.SubprocessError) as exc:
         return {'schema_version': PROTOCOL, 'error': {'code': getattr(exc, 'code', 'qrun_error'), 'message': str(exc),
             'retryable': False, 'action_outcome': getattr(exc, 'outcome', 'unknown')}}
 
 
+class RuntimeHealth:
+    """Publish a complete sample at once. Readers never run native probes."""
+    interval = 10
+    max_age = 30
+
+    def __init__(self, queue):
+        self.config = queue.config
+        self.gpu_probe = None
+        self.error = None
+        self.sampled = time.monotonic()
+        try:
+            queue.runtime.probe()
+            if self.config.get('gpus', 0):
+                self.gpu_probe = detect_gpus(self.config.get('gpu_ids'))
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+            self.error = str(exc) or type(exc).__name__
+
+    def gpu_sample(self, config):
+        if not config.get('gpus', 0):
+            return None
+        if self.config is config and self.gpu_probe is not None and time.monotonic() - self.sampled < self.max_age:
+            return self.gpu_probe
+        # Diagnostic views remain usable during a failed or pending refresh.
+        return {'vendor': 'unknown', 'detected_count': None, 'nvidia_devices': [],
+                'amd_render_devices': [], 'gpu_ids_valid': None,
+                'warnings': [self.error or 'GPU sample unavailable or stale']}
+
+    def check(self, config):
+        if self.error:
+            raise RuntimeError(self.error)
+        if self.config is not config or time.monotonic() - self.sampled >= self.max_age:
+            raise RuntimeError('Qrun runtime health sample is stale')
+
+
+class QueueService:
+    """RPC reads use WAL snapshots. Only the scheduler calls tick()."""
+
+    def __init__(self, queue):
+        self.queue = queue
+        self.health = RuntimeHealth(queue)
+        self.health.check(queue.config)
+        queue.host_sampler.sample()
+        self.stop = threading.Event()
+        self.refresh = threading.Event()
+        self.last_tick = time.monotonic()
+
+    def schedule(self):
+        while not self.stop.is_set() and not self.queue.stopping:
+            self.queue.schedule_changed.clear()
+            self.queue.tick()
+            self.last_tick = time.monotonic()
+            self.queue.schedule_changed.wait(.25)
+
+    def sample(self):
+        while not self.stop.is_set():
+            self.refresh.wait(RuntimeHealth.interval)
+            self.refresh.clear()
+            if not self.stop.is_set():
+                self.health = RuntimeHealth(self.queue)
+
+    def handle(self, request):
+        action = request_action(request)
+        if action not in SNAPSHOT_ACTIONS:
+            result = self.queue.handle(request, health=self.health)
+            if action == 'configure':
+                self.refresh.set()
+            return result
+        if action == 'probe' and time.monotonic() - self.last_tick >= RuntimeHealth.max_age:
+            raise RuntimeError('Qrun scheduler heartbeat is stale')
+        uri = (self.queue.root / 'queue.sqlite3').as_uri() + '?mode=ro'
+        for _ in range(2):
+            with closing(sqlite3.connect(uri, uri=True)) as connection:
+                connection.row_factory = sqlite3.Row
+                snapshot = LedgerSnapshot(self.queue, connection, self.health)
+                result = snapshot.handle(request)
+                if snapshot.config is self.queue.config:
+                    return result
+        raise RuntimeError('Qrun configuration changed during query')
+
+
+class QueueServer(socketserver.UnixStreamServer):
+    # Bound accepted peers as well as running threads. Excess connections wait
+    # in the kernel backlog, where clients can still retry before sending.
+    request_queue_size = 128
+    worker_count = 16
+
+    def __init__(self, *args, **kwargs):
+        self.slots = threading.BoundedSemaphore(self.worker_count)
+        self.workers = ThreadPoolExecutor(max_workers=self.worker_count, thread_name_prefix='qrun-rpc')
+        super().__init__(*args, **kwargs)
+
+    def get_request(self):
+        # BaseServer treats an OSError here as a missed accept. Return to the
+        # supervision loop periodically even when all RPC slots are occupied.
+        if not self.slots.acquire(timeout=self.timeout if self.timeout is not None else .25):
+            raise BlockingIOError(errno.EAGAIN, 'Qrun workers busy')
+        try:
+            return super().get_request()
+        except BaseException:
+            self.slots.release()
+            raise
+
+    def process_request(self, request, client_address):
+        self.workers.submit(self.dispatch, request, client_address)
+
+    def dispatch(self, request, client_address):
+        try:
+            self.finish_request(request, client_address)
+        except Exception:
+            self.handle_error(request, client_address)
+        finally:
+            self.shutdown_request(request)
+
+    def shutdown_request(self, request):
+        # Also covers rejected peers and failed worker submission in BaseServer.
+        try:
+            super().shutdown_request(request)
+        finally:
+            self.slots.release()
+
+    def server_close(self):
+        super().server_close()
+        self.workers.shutdown(wait=True)
+
+
+def read_message(peer):
+    # Bound total read time even when a peer trickles bytes indefinitely.
+    deadline = time.monotonic() + 5
+    raw = bytearray()
+    while len(raw) <= MAX_MESSAGE:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError('Qrun request timed out')
+        peer.settimeout(remaining)
+        chunk = peer.recv(min(65536, MAX_MESSAGE + 1 - len(raw)))
+        data, newline, _ = chunk.partition(b'\n')
+        raw.extend(data)
+        if newline or not chunk:
+            return json.loads(raw)
+    raise ValueError('Qrun request too large')
+
+
 def serve(root):
     root = private_root(root)
-    with lock(root / 'daemon.lock', nonblocking=True):
-        queue = Queue(root)
+    with lock(root / 'daemon.lock', nonblocking=True), closing(Queue(root)) as queue:
         address = socket_path(root)
+        service = QueueService(queue)
+        def stop(*_):
+            # Also suppress dispatch in a tick already waiting on observation.
+            queue.stopping = True
+
         class Handler(socketserver.StreamRequestHandler):
             def handle(self):
-                nonlocal stopped, needs_tick
                 if struct.unpack('3i', self.request.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[1] != os.getuid():
                     return
-                self.request.settimeout(5)
-                raw = self.rfile.readline(MAX_MESSAGE + 1)
-                if len(raw) > MAX_MESSAGE:
-                    return
                 try:
-                    request = json.loads(raw)
+                    request = read_message(self.request)
+                    self.request.settimeout(5)
                     if not isinstance(request, dict):
                         return
                     if request.get('action') == '_shutdown' and request.get('schema_version') == PROTOCOL:
-                        stopped = True
+                        stop()
                         answer = {'stopped': True}
                     else:
-                        answer = response(queue, request)
-                        if request.get('action') not in READ_ACTIONS and request.get('action') not in {'status', 'status_many'}:
-                            needs_tick = True
+                        answer = response(service, request)
                     encoded = json.dumps(answer).encode() + b'\n'
                     if len(encoded) > MAX_MESSAGE:
                         encoded = json.dumps({'schema_version': PROTOCOL, 'error': {
@@ -1441,34 +1766,33 @@ def serve(root):
                     self.wfile.write(encoded)
                 except (ValueError, OSError):
                     return
-        stopped = False
-        needs_tick = True
-        def stop(*_):
-            nonlocal stopped
-            stopped = True
+
         previous = {sig: signal.signal(sig, stop) for sig in (signal.SIGTERM, signal.SIGINT)}
         try:
-            queue.runtime.probe()
             atomic_json(root / 'daemon.pid', {**process_info(os.getpid()), 'boot': boot_id()})
             if isinstance(address, Path):
                 address.unlink(missing_ok=True)
-            with socketserver.UnixStreamServer(str(address), Handler) as server:
-                if isinstance(address, Path):
-                    os.chmod(address, 0o600)
-                server.timeout = 0.25
-                last_tick = 0.0
-                while not stopped:
-                    now_monotonic = time.monotonic()
-                    if needs_tick or now_monotonic - last_tick >= 0.25:
-                        queue.tick()
-                        last_tick = time.monotonic()
-                        needs_tick = False
-                    server.handle_request()
+            with ThreadPoolExecutor(max_workers=2, thread_name_prefix='qrun-background') as workers:
+                with QueueServer(str(address), Handler) as server:
+                    if isinstance(address, Path):
+                        os.chmod(address, 0o600)
+                    server.timeout = .25
+                    try:
+                        tasks = [workers.submit(service.schedule), workers.submit(service.sample)]
+                        while not queue.stopping:
+                            for task in tasks:
+                                if task.done():
+                                    task.result()  # Fail closed if a background loop failed.
+                            server.handle_request()
+                    finally:
+                        queue.stopping = True
+                        service.stop.set()
+                        queue.schedule_changed.set()
+                        service.refresh.set()
         finally:
             (root / 'daemon.pid').unlink(missing_ok=True)
             if isinstance(address, Path):
                 address.unlink(missing_ok=True)
-            queue.close()
             for sig, handler in previous.items():
                 signal.signal(sig, handler)
 
@@ -1621,16 +1945,65 @@ def unit_text(root, executable):
             '\n[Install]\nWantedBy=default.target\n')
 
 
+def handle_stdio(root):
+    """One external request. The installed transport has no scheduler imports."""
+    try:
+        raw = sys.stdin.buffer.read(MAX_MESSAGE + 1)
+        if len(raw) > MAX_MESSAGE:
+            raise ValueError('Qrun request too large')
+        request = json.loads(raw)
+        if not isinstance(request, dict):
+            raise ValueError('Qrun request must be an object')
+        answer = client(root, request)
+    except (OSError, ValueError, RuntimeError) as exc:
+        error = exc.error if isinstance(exc, QueryError) else {'code': 'qrun_unavailable',
+            'message': str(exc), 'retryable': True, 'action_outcome': 'unknown'}
+        answer = {'schema_version': PROTOCOL, 'error': error}
+    print(json.dumps(answer))
+
+
+def _handler_source():
+    # Keep one implementation of the wire protocol in the single-file distribution.
+    # Extract it at install time, never on a request or in the scheduler.
+    import inspect
+    transport = '\n'.join(inspect.getsource(item) for item in (QueryError, socket_path, client, handle_stdio))
+    return ('import errno, hashlib, json, os, socket, sys, time\nfrom pathlib import Path\n'
+            f'PROTOCOL = {PROTOCOL!r}\nMAX_MESSAGE = {MAX_MESSAGE}\n' + transport +
+            '\nif len(sys.argv) == 4 and sys.argv[1] == "--state-dir" and sys.argv[3] == "handler":\n'
+            '    os.umask(0o077)\n'
+            '    handle_stdio(Path(sys.argv[2]).expanduser().resolve())\n'
+            '    raise SystemExit(0)\n')
+
+
+def _write_launcher(launcher, source):
+    fd, name = tempfile.mkstemp(dir=launcher.parent, prefix='.handler-')
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as stream:
+            stream.write(source)
+            os.fchmod(fd, 0o700)
+            stream.flush()
+            os.fsync(fd)
+        replace_durably(name, launcher)
+    finally:
+        Path(name).unlink(missing_ok=True)
+
+
 def _write_stable_wrappers(root, *, strict_handler=False):
     launcher = root / 'handler.py'
-    source = ('import json,os,sys\nfrom pathlib import Path\n'
+    legacy = ('import json,os,sys\nfrom pathlib import Path\n'
               'p=Path(__file__).resolve().parent\n'
               'r=json.loads((p/"installation.json").read_text())\n'
               'os.execv(sys.executable,[sys.executable,"-B",r["program"],*sys.argv[1:]])\n')
-    if launcher.is_symlink() or (strict_handler and launcher.exists() and launcher.read_text() != source):
+    source = _handler_source() + legacy
+    if launcher.is_symlink():
         raise ValueError('Qrun handler launcher changed outside the installer')
-    launcher.write_text(source)
-    launcher.chmod(0o700)
+    if strict_handler and launcher.exists():
+        previous = read_json(root / 'installation.json', {})
+        current = launcher.read_bytes()
+        if (current not in (source.encode(), legacy.encode())
+                and hashlib.sha256(current).hexdigest() != previous.get('handler_sha256')):
+            raise ValueError('Qrun handler launcher changed outside the installer')
+    _write_launcher(launcher, source)
     bin_dir = root / 'bin'
     bin_dir.mkdir(exist_ok=True, mode=0o700)
     cli = bin_dir / 'qrun'
@@ -1700,13 +2073,14 @@ def _install_locked(root, cpus, memory_mb, work_roots, *, start=True, owner=None
     destination.write_text(json.dumps({'runtime': mode, 'program': str(binary)}) if mode == 'portable' else unit_text(root, binary))
     launcher, cli = _write_stable_wrappers(root, strict_handler=bool(owner))
     record = {'unit': unit, 'unit_path': str(destination), 'program': str(binary),
-              'cli': str(cli),
+              'cli': str(cli), 'handler_sha256': hashlib.sha256(launcher.read_bytes()).hexdigest(),
               'handler': [sys.executable, '-B', str(launcher), '--state-dir', str(root), 'handler'], 'runtime': mode}
     if owner:
         record.update(owner=owner, registered=start,
                       unit_sha256=hashlib.sha256(destination.read_bytes()).hexdigest())
     atomic_json(manifest, record)
-    _prune_old_programs(root, binary)
+    if not owner:
+        _prune_old_programs(root, binary)
     return record
 
 
@@ -2013,6 +2387,8 @@ def _restore_files(root, snapshot):
         else:
             Path(record['unit_path']).write_text(snapshot['unit_text'])
         atomic_json(root / 'config.json', snapshot['config'])
+        if snapshot.get('handler_source') is not None:
+            _write_launcher(root / 'handler.py', snapshot['handler_source'])
         atomic_json(root / 'installation.json', record)
     else:
         if snapshot.get('unit_path'):
@@ -2053,6 +2429,7 @@ def maintain(root, request):
             return {'restored': False}
         if operation == 'commit':
             (root / 'maintenance-snapshot.json').unlink(missing_ok=True)
+            _prune_old_programs(root, old['program'])
             return {'committed': True}
         previous_config = json.loads((root / 'config.json').read_text()) if old else None
         want_pin_cpus = bool(request.get('pin_cpus', (previous_config or {}).get('pin_cpus', False)))
@@ -2071,7 +2448,11 @@ def maintain(root, request):
             values = dict(line.split('=', 1) for line in observation.splitlines() if '=' in line)
             active = values.get('ActiveState') in {'active', 'activating', 'reloading'}
             enabled = values.get('UnitFileState') in {'enabled', 'enabled-runtime'}
+        launcher = root / 'handler.py'
+        if operation == 'install' and launcher.is_symlink():
+            raise ValueError('Qrun handler launcher changed outside the installer')
         snapshot = {'record': old, 'active': active, 'enabled': enabled,
+                    'handler_source': launcher.read_text() if old and operation == 'install' and launcher.is_file() else None,
                     'unit_text': Path(old['unit_path']).read_text() if old and not old.get('removed') else '',
                     'config': previous_config}
         unit = 'coragent-qrun-queue-' + hashlib.sha256(str(root).encode()).hexdigest()[:20] + '.service'
@@ -2819,13 +3200,7 @@ def main(argv=None):
             finally:
                 connection.close()
         else:
-            raw = sys.stdin.buffer.read(MAX_MESSAGE + 1)
-            if len(raw) > MAX_MESSAGE:
-                raise ValueError('Qrun request too large')
-            request = json.loads(raw)
-            if not isinstance(request, dict):
-                raise ValueError('Qrun request must be an object')
-            print(json.dumps(client(root, request)))
+            handle_stdio(root)
     except KeyboardInterrupt:
         if json_requested:
             display(cli_error(RuntimeError('Command interrupted; query state to determine whether an in-flight operation applied'),
@@ -2833,11 +3208,6 @@ def main(argv=None):
             return 130
         return 0
     except (OSError, ValueError, RuntimeError, sqlite3.Error, subprocess.SubprocessError) as exc:
-        if args.action == 'handler':
-            error = exc.error if isinstance(exc, QueryError) else {'code': 'qrun_unavailable',
-                'message': str(exc), 'retryable': True, 'action_outcome': 'unknown'}
-            print(json.dumps({'schema_version': PROTOCOL, 'error': error}))
-            return 0
         if json_requested:
             display(cli_error(exc, args.action), as_json=True)
             return 1

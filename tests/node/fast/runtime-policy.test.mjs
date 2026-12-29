@@ -171,3 +171,59 @@ test("invalid policies fail explicitly; configured limits are not silently clamp
   assert.throws(() => jobPolicy({ CORAGENT_JOB_CONCURRENCY: "0" }), /CORAGENT_JOB_CONCURRENCY/);
   assert.throws(() => jobPolicy({ CORAGENT_JOB_BATCH_SIZE: "257" }), /CORAGENT_JOB_BATCH_SIZE/);
 });
+
+test("early polls only fill spare slots after due monitors and retries", async () => {
+  let now = 0;
+  const calls = [];
+  const scheduler = createObservationScheduler({
+    signal: new AbortController().signal, intervalMs: 100, concurrency: 1, batchSize: 2,
+    now: () => now, canShareEndpoint: () => true,
+    observeBatch(items) { calls.push(items.map(item => item.monitor_id)); },
+    onResult(item) { return item.monitor_id !== "retry" || now > 0; },
+  });
+  const item = id => ({ workspace: "/" + id, endpoint: "shared", monitor_id: id });
+  const peers = ["early1", "early2"].map(item);
+  const retry = item("retry");
+  try {
+    scheduler.update([retry]);
+    await scheduler.drain();
+    now = 103;
+    scheduler.update([...peers, retry]);
+    await scheduler.drain();
+    // Refresh inventory order before the retry comes due at 200. Both peers
+    // are eligible for the early window, but their next poll is due at 203.
+    now = 200;
+    scheduler.update([...peers, retry, item("due")]);
+    await scheduler.drain();
+    assert.deepEqual(calls, [["retry"], ["early1", "early2"], ["retry", "due"]]);
+    assert.equal(scheduler.metrics().backoff_jobs, 0);
+    now = 202;
+    scheduler.update([...peers, item("new")]);
+    await scheduler.drain();
+    assert.equal(calls.at(-1)[0], "new");
+    assert.equal(calls.at(-1).length, 2);
+  } finally { scheduler.stop(); }
+});
+
+test("single observation callback belongs to the due item even with early peers", async () => {
+  let now = 0;
+  const completed = [];
+  const scheduler = createObservationScheduler({
+    signal: new AbortController().signal, intervalMs: 100, concurrency: 1, batchSize: 1,
+    now: () => now, canShareEndpoint: () => true,
+    observe(item) { return item.monitor_id; },
+    onResult(item, id) {
+      completed.push([item.monitor_id, id]);
+      if (completed.length === 2) scheduler.stop();
+    },
+  });
+  const early = { workspace: "/one", endpoint: "shared", monitor_id: "early" };
+  try {
+    scheduler.update([early]);
+    await scheduler.drain();
+    now = 98;
+    scheduler.update([early, { ...early, monitor_id: "due" }]);
+    await scheduler.drain();
+    assert.deepEqual(completed, [["early", "early"], ["due", "due"]]);
+  } finally { scheduler.stop(); }
+});

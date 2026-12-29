@@ -2,6 +2,7 @@
 
 from tests.support.platforms import execution_config
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 import json
 import os
@@ -82,6 +83,146 @@ def request(work, name='first', *, cpus=2, memory=1024, script='exit 0', timeout
 
 def status(queue, req):
     return queue.handle({**req, 'action': 'status'})
+
+
+def _unit_record(job):
+    return (f"Id={job['unit']}\nDescription=Qrun {job['id']}\nLoadState=loaded\n"
+            f"ActiveState=active\nSubState=running\nControlGroup=/test/{job['id']}\n")
+
+
+def test_tick_batches_systemd_units_without_rewriting_steady_state(pool, monkeypatch):
+    queue, _, work = pool
+    for i in range(4):
+        queue.handle(request(work, f'unit-{i}', cpus=1))
+    queue.tick()
+    jobs = queue.rows()
+    queue.runtime = qrun.Systemd(queue.root)
+    calls = []
+
+    def show(argv):
+        calls.append(argv)
+        assert argv[:3] == ['systemctl', '--user', 'show']
+        assert argv[3:-1] == [job['unit'] for job in jobs]
+        assert 'Id' in argv[-1].split('=')[1].split(',')
+        return subprocess.CompletedProcess(argv, 0, '\n'.join(map(_unit_record, reversed(jobs))), '')
+
+    monkeypatch.setattr(queue.runtime, 'command', show)
+    queue.tick()
+    assert len(calls) == 1
+    assert [job['state'] for job in queue.rows()] == ['running'] * 4
+    for job in jobs:
+        identity = qrun.read_json(queue.directory(job) / 'unit.json')
+        assert identity['unit'] == job['unit']
+        assert identity['group'] == '/test/' + job['id']
+    writes = queue.connection.total_changes
+    atomic_json = qrun.atomic_json
+
+    def check_write(path, value):
+        assert path.name != 'unit.json'
+        atomic_json(path, value)
+
+    monkeypatch.setattr(qrun, 'atomic_json', check_write)
+    queue.tick()
+    assert len(calls) == 2
+    assert queue.connection.total_changes == writes
+
+
+@pytest.mark.parametrize('fault', ['missing', 'duplicate', 'wrong-owner', 'timeout'])
+def test_batch_observation_failure_retains_allocation_and_recovers(pool, monkeypatch, fault):
+    queue, runtime, work = pool
+    for i in range(3):
+        queue.handle(request(work, f'unit-{i}'))
+    queue.tick()
+    first, second, _ = queue.rows()
+    queue.runtime = qrun.Systemd(queue.root)
+    records = [_unit_record(first), _unit_record(second)]
+
+    def show(argv):
+        if fault == 'timeout':
+            raise subprocess.TimeoutExpired(argv, 15)
+        lines = list(records)
+        if fault == 'missing':
+            lines.pop()
+        elif fault == 'duplicate':
+            lines.append(lines[1])
+        elif fault == 'wrong-owner':
+            lines[1] = lines[1].replace(second['id'], first['id'])
+        return subprocess.CompletedProcess(argv, 0, '\n'.join(lines), '')
+
+    monkeypatch.setattr(queue.runtime, 'command', show)
+    queue.tick()
+    assert [job['state'] for job in queue.rows()] == [
+        'unknown' if fault == 'timeout' else 'running', 'unknown', 'queued']
+    assert len(runtime.starts) == 2
+    writes = queue.connection.total_changes
+    queue.tick()
+    assert queue.connection.total_changes == writes
+    fault = None
+    queue.tick()
+    assert [job['state'] for job in queue.rows()] == ['running', 'running', 'queued']
+    assert all(job['error'] is None for job in queue.rows())
+
+
+def test_systemd_timeout_is_scoped_to_one_chunk(tmp_path, monkeypatch):
+    runtime = qrun.Systemd(tmp_path)
+    units = [f'test-{i}.service' for i in range(129)]
+    calls = []
+
+    def show(argv):
+        calls.append(argv[3:-1])
+        if len(calls) == 1:
+            raise subprocess.TimeoutExpired(argv, 15)
+        return subprocess.CompletedProcess(argv, 0, 'Id=test-128.service\nLoadState=not-found\n', '')
+
+    monkeypatch.setattr(runtime, 'command', show)
+    snapshot = runtime.unit_snapshot(units)
+    assert calls == [units[:128], units[128:]]
+    with pytest.raises(RuntimeError, match='TimeoutExpired') as caught:
+        runtime.inspect({'unit': units[0]}, snapshot=snapshot)
+    assert units[1] not in str(caught.value)
+    assert runtime.inspect({'unit': units[-1], 'id': 'last'}, snapshot=snapshot) == {'state': 'missing'}
+
+
+def test_batch_completion_rechecks_ownership_before_cleanup(pool, monkeypatch):
+    queue, runtime, work = pool
+    for i in range(2):
+        queue.handle(request(work, f'unit-{i}'))
+    queue.tick()
+    first, second = queue.rows()
+    runtime.finish(first)
+    queue.runtime = qrun.Systemd(queue.root)
+    calls = []
+
+    def show(argv):
+        assert argv[:3] == ['systemctl', '--user', 'show']
+        calls.append(argv[3:-1])
+        done = _unit_record(first).replace('SubState=running', 'SubState=exited')
+        # A later ownership check must not reuse the polling snapshot.
+        output = done + '\n' + _unit_record(second) if len(calls) == 1 else done.replace('Qrun ', 'Foreign ')
+        return subprocess.CompletedProcess(argv, 0, output, '')
+
+    monkeypatch.setattr(queue.runtime, 'command', show)
+    monkeypatch.setattr(queue.runtime, 'group_empty', lambda group: True)
+    queue.tick()
+    assert calls == [[first['unit'], second['unit']], [first['unit']]]
+    assert [(row['state'], row['cleaned']) for row in queue.rows()] == [('succeeded', 0), ('running', 0)]
+
+
+def test_queue_socket_accepts_monitor_burst_between_ticks(tmp_path, monkeypatch):
+    monkeypatch.setenv('XDG_RUNTIME_DIR', os.environ['CORAGENT_TEST_SOCKET_ROOT'])
+    address = qrun.socket_path(tmp_path)
+    clients = []
+    try:
+        with qrun.QueueServer(str(address), qrun.socketserver.BaseRequestHandler):
+            for _ in range(24):
+                client = socket.socket(socket.AF_UNIX)
+                clients.append(client)
+                client.setblocking(False)
+                client.connect(str(address))
+    finally:
+        for client in clients:
+            client.close()
+        address.unlink(missing_ok=True)
 
 
 def test_missing_submission_fence_survives_restart_prune_and_late_submit(pool):
@@ -594,57 +735,268 @@ def test_external_job_staging_collection_and_restart_use_qrun(pool, tmp_path):
     assert (cwd / 'output.txt').read_text() == 'real staged input'
 
 
+def test_cancel_invalidates_launch_plan_and_fences_inflight_start(pool, monkeypatch):
+    queue, runtime, work = pool
+    service = qrun.QueueService(queue)
+    first, second = request(work), request(work, 'second')
+    for req in (first, second):
+        service.handle(req)
+    entered, release = threading.Event(), threading.Event()
+    start = runtime.start
+
+    def slow_start(job):
+        entered.set()
+        assert release.wait(10)
+        start(job)
+
+    monkeypatch.setattr(runtime, 'start', slow_start)
+    with ThreadPoolExecutor(1) as executor:
+        tick = executor.submit(queue.tick)
+        try:
+            assert entered.wait(5)
+            assert status(service, first)['state'] == 'submitted'
+            for req in (first, second):
+                assert service.handle({**req, 'action': 'cancel'})['accepted']
+            assert status(service, second)['state'] == 'cancelled'
+            assert (queue.directory(queue.rows()[0]) / 'cancel.json').exists()
+        finally:
+            release.set()
+        tick.result(timeout=5)
+    queue.tick()
+    queue.tick()
+    assert runtime.starts == [queue.rows()[0]['id']]
+    assert not (queue.directory(queue.rows()[1]) / 'run.json').exists()
+    assert all(status(service, req)['state'] == 'cancelled' for req in (first, second))
+
+
+def test_daemon_overview_counts_history_and_preserves_live_wait_reasons(pool):
+    queue, runtime, work = pool
+    service = qrun.QueueService(queue)
+    active, waiting, done = [request(work, name, cpus=4) for name in ('active', 'waiting', 'done')]
+    for req in (active, waiting, done):
+        service.handle(req)
+    service.handle({**done, 'action': 'cancel'})
+    queue.tick()
+    runtime.unreachable = True
+    queue.tick()
+    overview = service.handle({**active, 'action': 'overview'})
+    assert overview['states'] == {'unknown': 1, 'queued': 1, 'cancelled': 1}
+    assert overview['reserved']['cpus'] == 4
+    assert status(service, waiting)['diagnostics']['wait_reason']['code'] == 'insufficient_resources'
+    assert status(service, done)['execution_finished']
+
+
+def test_daemon_batch_reads_one_snapshot_despite_concurrent_commit(pool, monkeypatch):
+    queue, _, work = pool
+    service = qrun.QueueService(queue)
+    req = request(work)
+    service.handle(req)
+    original = qrun.LedgerSnapshot.status
+
+    def read_then_cancel(snapshot, item, view):
+        result = original(snapshot, item, view)
+        service.handle({**req, 'action': 'cancel'})
+        return result
+
+    monkeypatch.setattr(qrun.LedgerSnapshot, 'status', read_then_cancel)
+    item = {**req, 'action': 'status'}
+    results = service.handle({**req, 'action': 'status_many',
+        'requests': [item, item, {**item, 'scheduler_id': '999'}]})['results']
+    assert [row['state'] for row in results[:2]] == ['queued', 'queued']
+    assert 'identity mismatch' in results[2]['error']['message']
+    assert service.handle({**req, 'action': 'overview'})['states'] == {'cancelled': 1}
+    assert status(service, req)['state'] == 'cancelled'
+
+
+def test_daemon_health_is_cached_fails_closed_and_keeps_status_readable(pool, monkeypatch):
+    queue, runtime, work = pool
+    req = request(work)
+    queue.handle(req)
+    queue.config = {**queue.config, 'gpus': 1, 'gpu_ids': ['0']}
+    calls = []
+    monkeypatch.setattr(qrun, 'detect_gpus', lambda ids: calls.append(ids) or {'vendor': 'test'})
+    service = qrun.QueueService(queue)
+    probe = {**req, 'action': 'probe'}
+    runtime.unreachable = True
+    for _ in range(10):
+        assert service.handle(probe)['gpu_probe']['vendor'] == 'test'
+    assert calls == [['0']]
+    service.health.sampled -= qrun.RuntimeHealth.max_age
+    with pytest.raises(RuntimeError, match='stale'):
+        service.handle(probe)
+    service.health = qrun.RuntimeHealth(queue)
+    with pytest.raises(RuntimeError, match='unreachable'):
+        service.handle(probe)
+    assert status(service, req)['state'] == 'queued'
+    assert service.handle({**req, 'action': 'resources'})['gpu_probe']['warnings']
+    assert calls == [['0']]
+    runtime.unreachable = False
+    service.health = qrun.RuntimeHealth(queue)
+    service.last_tick -= qrun.RuntimeHealth.max_age
+    with pytest.raises(RuntimeError, match='heartbeat'):
+        service.handle(probe)
+    assert status(service, req)['state'] == 'queued'
+
+
+def test_configuration_invalidates_cached_probe_and_refreshes_in_background(pool, monkeypatch):
+    queue, _, _ = pool
+    service = qrun.QueueService(queue)
+    probe = {'schema_version': qrun.PROTOCOL, 'action': 'probe'}
+    calls = []
+    monkeypatch.setattr(qrun, 'detect_gpus', lambda ids: calls.append(ids) or {'vendor': 'test'})
+    service.handle({**probe, 'action': 'configure', 'gpus': 1})
+    assert not calls
+    with pytest.raises(RuntimeError, match='stale'):
+        service.handle(probe)
+    with ThreadPoolExecutor(1) as executor:
+        worker = executor.submit(service.sample)
+        try:
+            wait_until(lambda: service.health.config is queue.config)
+            assert service.handle(probe)['gpu_probe']['vendor'] == 'test'
+            assert calls == [['0']]
+        finally:
+            service.stop.set()
+            service.refresh.set()
+        worker.result(timeout=5)
+
+
+def test_partial_request_has_absolute_deadline(monkeypatch):
+    peer, client = socket.socketpair()
+    with peer, client:
+        client.sendall(b'{')
+        times = iter([0, 1, 6])
+        monkeypatch.setattr(qrun.time, 'monotonic', lambda: next(times))
+        with pytest.raises(TimeoutError, match='request timed out'):
+            qrun.read_message(peer)
+
+
+class BlockingRuntime(Runtime):
+    def inspect(self, job):
+        (self.root / 'observing').touch()
+        deadline = time.monotonic() + 15
+        while not (self.root / 'release').exists():
+            if time.monotonic() >= deadline:
+                raise AssertionError('observation was never released')
+            time.sleep(.01)
+        return super().inspect(job)
+
+
+def wait_until(predicate):
+    deadline = time.monotonic() + 5
+    while not predicate():
+        assert time.monotonic() < deadline, 'daemon did not reach expected state'
+        time.sleep(.02)
+
+
+@contextmanager
+def daemon(root, runtime=Runtime):
+    program = ('import sys; sys.path[:0]=' + repr(sys.path) + '; '
+               'from pathlib import Path; from tests.support.qrun_module import qrun; '
+               f'from tests.unit.test_qrun import {runtime.__name__}; qrun.Systemd={runtime.__name__}; '
+               'qrun.serve(Path(' + repr(str(root)) + '))')
+    process = subprocess.Popen([sys.executable, '-B', '-c', program])
+    try:
+        wait_until(lambda: qrun.socket_path(root).exists() or process.poll() is not None)
+        assert process.poll() is None
+        yield
+    finally:
+        if runtime is BlockingRuntime:
+            (root / 'release').touch()
+        if qrun.socket_path(root).exists():
+            process.terminate()
+        try:
+            assert process.wait(timeout=5) == 0
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+            raise
+        assert not qrun.socket_path(root).exists()
+
+
+def test_daemon_serves_mixed_burst_while_observation_and_one_client_stall(tmp_path, monkeypatch):
+    monkeypatch.setenv('XDG_RUNTIME_DIR', os.environ['CORAGENT_TEST_SOCKET_ROOT'])
+    root, work = tmp_path / 'queue', tmp_path / 'work'
+    qrun.initialize(root, 1, 512, [str(work)])
+    first, second, race = [request(work, name, cpus=1, memory=256) for name in ('one', 'two', 'race')]
+
+    def rpc(req):
+        answer = qrun.client(root, req, timeout=4)
+        assert not isinstance(answer.get('error'), dict), answer
+        return answer
+
+    with daemon(root, BlockingRuntime), socket.socket(socket.AF_UNIX) as idle:
+        receipt = rpc(first)
+        wait_until((root / 'observing').exists)
+        idle.connect(str(qrun.socket_path(root)))
+        idle.sendall(b'{')
+        second_id = rpc(second)['scheduler_id']
+        item = {**first, 'action': 'status'}
+        requests = [{'action': 'probe', 'schema_version': qrun.PROTOCOL},
+                    item, {**item, 'action': 'status_many', 'requests': [item, item]},
+                    {**first, 'action': 'recover'}, second, {**second, 'action': 'cancel'},
+                    race, {**race, 'action': 'recover', 'fence_if_missing': True}]
+        with ThreadPoolExecutor(36) as clients:
+            answers = list(clients.map(rpc, requests * 16))
+        assert not (root / 'release').exists()
+        assert all(r['queue']['reserved']['cpus'] == 1 for r in answers[0::8])
+        assert all(r['state'] == 'submitted' for r in answers[1::8])
+        assert all(len(r['results']) == 2 for r in answers[2::8])
+        assert all(r['scheduler_id'] == receipt['scheduler_id'] for r in answers[3::8])
+        assert all(r['scheduler_id'] == second_id for r in answers[4::8] + answers[5::8])
+        assert rpc({**second, 'action': 'status'})['state'] == 'cancelled'
+        assert len({r['scheduler_id'] for r in answers[6::8] + answers[7::8]}) == 1
+        fenced = any(r.get('submission_fenced') for r in answers[7::8])
+        assert rpc({**race, 'action': 'status'})['state'] == ('cancelled' if fenced else 'queued')
+        assert rpc({**item, 'action': 'jobs', 'all': True})['total'] == 3
+        (root / 'release').touch()
+        wait_until(lambda: rpc(item)['state'] == 'running')
+
+
+def test_shutdown_during_observation_keeps_accepted_work_queued(tmp_path, monkeypatch):
+    monkeypatch.setenv('XDG_RUNTIME_DIR', os.environ['CORAGENT_TEST_SOCKET_ROOT'])
+    root, work = tmp_path / 'queue', tmp_path / 'work'
+    qrun.initialize(root, 2, 512, [str(work)])
+    with daemon(root, BlockingRuntime):
+        qrun.client(root, request(work, cpus=1, memory=256))
+        wait_until((root / 'observing').exists)
+        pending = request(work, 'pending', cpus=1, memory=256)
+        receipt = qrun.client(root, pending)
+        assert qrun.client(root, {'schema_version': qrun.PROTOCOL, 'action': '_shutdown'})['stopped']
+        (root / 'release').touch()
+        wait_until(lambda: not qrun.socket_path(root).exists())
+    queue = qrun.Queue(root, runtime=Runtime(root))
+    try:
+        assert status(queue, pending)['state'] == 'queued'
+        assert queue.handle(pending)['scheduler_id'] == receipt['scheduler_id']
+    finally:
+        queue.close()
+
+
 def test_real_daemon_socket_handler_and_restart_preserve_accepted_jobs(tmp_path, monkeypatch):
     monkeypatch.setenv('XDG_RUNTIME_DIR', os.environ['CORAGENT_TEST_SOCKET_ROOT'])
     root, work = tmp_path / 'queue', tmp_path / 'work'
     qrun.initialize(root, 1, 512, [str(work)])
-    program = ('import sys; sys.path[:0]=' + repr(sys.path) + '; '
-               'from pathlib import Path; from tests.support.qrun_module import qrun; '
-               'from tests.unit.test_qrun import Runtime; qrun.Systemd=Runtime; '
-               'qrun.serve(Path(' + repr(str(root)) + '))')
-    def start():
-        process = subprocess.Popen([sys.executable, '-B', '-c', program])
-        deadline = time.monotonic() + 5
-        while not qrun.socket_path(root).exists() and time.monotonic() < deadline:
-            if process.poll() is not None:
-                raise AssertionError('queue daemon stopped before readiness')
-            time.sleep(.02)
-        assert qrun.socket_path(root).exists()
-        return process
-    process = start()
-    try:
-        req = request(work, cpus=1, memory=256)
+    req = request(work, cpus=1, memory=256)
+    def state():
+        return qrun.client(root, {**req, 'action': 'status'}).get('state')
+
+    with daemon(root):
         # Close the connection before reading the submission reply.
         with socket.socket(socket.AF_UNIX) as connection:
             connection.connect(str(qrun.socket_path(root)))
             connection.sendall(json.dumps(req).encode() + b'\n')
-        deadline = time.monotonic() + 5
-        while time.monotonic() < deadline:
-            recovered = qrun.client(root, {**req, 'action': 'recover'})
-            if recovered['found']:
-                break
-            time.sleep(.02)
+        wait_until(lambda: state() == 'running')
+        recovered = qrun.client(root, {**req, 'action': 'recover'})
         assert recovered['found']
         identifier = recovered['scheduler_id']
-        process.terminate()
-        process.wait(timeout=5)
-        process = start()
+    with daemon(root):
         # Execute the actual standalone JSON handler, as the SSH transport does.
         handler = subprocess.run([sys.executable, '-B', qrun.__file__, '--state-dir', str(root), 'handler'],
             input=json.dumps(req), text=True, capture_output=True, check=True)
         assert json.loads(handler.stdout)['scheduler_id'] == identifier
-        assert qrun.client(root, {**req, 'action': 'status'})['state'] == 'unknown'
+        wait_until(lambda: state() == 'unknown')
         assert qrun.client(root, {**req, 'action': 'cancel'})['accepted']
-        deadline = time.monotonic() + 5
-        while time.monotonic() < deadline:
-            if qrun.client(root, {**req, 'action': 'status'})['state'] == 'cancelled':
-                break
-            time.sleep(.02)
-        assert qrun.client(root, {**req, 'action': 'status'})['state'] == 'cancelled'
-    finally:
-        process.terminate()
-        process.wait(timeout=5)
-        assert not qrun.socket_path(root).exists()
+        wait_until(lambda: state() == 'cancelled')
 
 
 def test_ssh_qrun_stages_inputs_and_uses_same_handler_contract(pool, tmp_path, monkeypatch):
@@ -700,9 +1052,11 @@ def test_unknown_started_job_cancel_does_not_loop_and_resolve_releases_budget(po
     queue.tick()
     assert status(queue, first)['state'] == 'unknown'
     assert runtime.stops == []
+    queue.schedule_changed.clear()
     resolved = queue.handle({'schema_version': qrun.PROTOCOL, 'action': 'resolve_job',
                              'identifier': '1', 'state': 'failed', 'reason': 'verified gone'})
     assert resolved['resolved'] is True
+    assert queue.schedule_changed.is_set()
     assert resolved['job']['state'] == 'failed'
     assert resolved['job']['error'] == 'verified gone'
     queue.tick()
@@ -1089,3 +1443,108 @@ def test_status_many_preserves_identity_checks_and_uses_one_view(pool, monkeypat
     assert not runtime.starts
     with pytest.raises(qrun.RequestError):
         queue.handle({'schema_version': qrun.PROTOCOL, 'action': 'status_many', 'requests': [requests[0]]})
+
+
+def test_installed_transport_runs_without_loading_daemon_program(tmp_path, monkeypatch):
+    monkeypatch.setenv('XDG_RUNTIME_DIR', os.environ['CORAGENT_TEST_SOCKET_ROOT'])
+    monkeypatch.setenv('XDG_CONFIG_HOME', str(tmp_path / 'config'))
+    root, work = tmp_path / 'queue', tmp_path / 'work'
+    installed = qrun.install(root, 1, 512, [str(work)], start=False)
+    req = request(work, cpus=1, memory=256)
+    # A transport request must never import or exec the CLI/daemon.
+    Path(installed['program']).write_text('raise RuntimeError("loaded daemon")')
+
+    def invoke(value):
+        return json.loads(subprocess.run(installed['handler'], input=json.dumps(value), text=True,
+                                         capture_output=True, check=True, timeout=5).stdout)
+
+    assert invoke(req)['error']['action_outcome'] == 'not_submitted'
+    with daemon(root):
+        identifier = invoke(req)['scheduler_id']
+        assert invoke(req)['scheduler_id'] == identifier
+        item = {**req, 'action': 'status', 'scheduler_id': identifier}
+        assert invoke(item)['diagnostics']['status_many'] is True
+        answers = invoke({**item, 'action': 'status_many', 'requests': [item, item]})
+        assert [row['scheduler_id'] for row in answers['results']] == [identifier, identifier]
+        assert invoke({**item, 'action': 'cancel'})['accepted']
+
+
+def test_saturated_server_returns_to_supervision_before_accept(tmp_path, monkeypatch):
+    monkeypatch.setenv('XDG_RUNTIME_DIR', os.environ['CORAGENT_TEST_SOCKET_ROOT'])
+    address = qrun.socket_path(tmp_path)
+    accepted = threading.Event()
+
+    class Handler(qrun.socketserver.BaseRequestHandler):
+        def handle(self):
+            accepted.set()
+
+    monkeypatch.setattr(qrun.QueueServer, 'worker_count', 1)
+    try:
+        with qrun.QueueServer(str(address), Handler) as server, socket.socket(socket.AF_UNIX) as peer:
+            server.timeout = .05
+            server.slots.acquire()
+            peer.connect(str(address))
+            with ThreadPoolExecutor(1) as executor:
+                try:
+                    executor.submit(server.handle_request).result(timeout=2)
+                    assert not accepted.is_set()
+                finally:
+                    server.slots.release()
+            server.handle_request()
+            assert accepted.wait(2)
+            assert server.slots.acquire(timeout=2)
+            assert peer.recv(1) == b''
+            server.slots.release()
+    finally:
+        address.unlink(missing_ok=True)
+
+
+def test_repeated_cancel_and_deactivation_keep_one_durable_state(pool, monkeypatch):
+    queue, runtime, work = pool
+    service = qrun.QueueService(queue)
+    req = request(work)
+    service.handle(req)
+    assert queue.schedule_changed.is_set()
+    queue.schedule_changed.clear()
+    queue.tick()
+    service.handle({**req, 'action': 'probe'})
+    assert not queue.schedule_changed.is_set()
+    monkeypatch.setattr(runtime, 'stop', lambda job: None)
+    cancel = {**req, 'action': 'cancel'}
+    service.handle(cancel)
+    assert queue.schedule_changed.is_set()
+    queue.tick()
+    job = queue.rows()[0]
+    assert job['state'] == 'stopping'
+    fence = queue.directory(job) / 'cancel.json'
+    body = fence.read_bytes()
+    writes = queue.connection.total_changes
+    queue.schedule_changed.clear()
+    service.handle(cancel)
+    queue.tick()
+    assert not queue.schedule_changed.is_set()
+    assert queue.connection.total_changes == writes
+    assert fence.read_bytes() == body
+    assert queue.rows()[0]['state'] == 'stopping'
+
+
+def test_configuration_publishes_pin_setting_before_new_identity(pool, monkeypatch):
+    queue, _, _ = pool
+    old_config = queue.config
+    updates = []
+
+    class RuntimeWithPin:
+        @property
+        def pin_cpus(self):
+            return False
+
+        @pin_cpus.setter
+        def pin_cpus(self, value):
+            updates.append((value, queue.config is old_config))
+
+    monkeypatch.setattr(qrun, 'Systemd', RuntimeWithPin)
+    queue.runtime = RuntimeWithPin()
+    queue.config['pin_cpus'] = True
+    queue.handle({'schema_version': qrun.PROTOCOL, 'action': 'configure', 'pin_cpus': False})
+    assert updates == [(False, True)]
+    assert queue.config is not old_config
