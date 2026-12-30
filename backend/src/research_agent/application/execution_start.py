@@ -12,6 +12,7 @@ from typing import Any
 from research_agent.foundation.transactions import TransactionCoordinator, read_json, workspace_transaction, write_json
 from research_agent.research.operational_ids import allocate_id
 
+from .execution_resources import check_item_backend
 from .execution_staging import (
     JobSubmissionError,
     _intent_path,
@@ -316,8 +317,7 @@ def _stage_start(root, runtime, params, job_id, preparation=None, prepared_param
     if context:
         item = context.get("item")
         if item:
-            if item.get("backend") and metadata.get("execution_binding", {}).get("backend") != item["backend"]:
-                raise ValueError("execution_item_backend_mismatch")
+            check_item_backend(item, (metadata.get("execution_binding") or {}).get("backend"))
             if params.get("work_id") != item["work_id"]:
                 raise ValueError("execution_work_id_mismatch")
             if not set(item["input_artifact_ids"]) <= set(params.get("input_artifact_ids", [])):

@@ -16,8 +16,10 @@ export async function verifyAssessment(kernel, task, item, verifyEvidence, ctx) 
   try { assessment = JSON.parse(artifact.content); } catch { requireAssessment(false, "Assessment must be task-assessment/1 JSON"); }
   requireAssessment(assessment && assessment.schema_version === policy.assessmentSchema
     && assessment.workspace_id === task.workspace_id && assessment.user_task_id === task.user_task_id
-    && assessment.requirements_revision === task.requirements_revision
-    && assessment.criterion_id === item.criterion_id, "Assessment scope or requirements revision does not match the current task");
+    && assessment.requirements_revision === task.requirements_revision,
+    "Check the assessment schema, workspace_id, user_task_id and requirements_revision against task_read");
+  requireAssessment(assessment.criterion_id === item.criterion_id,
+    `Assessment ${item.assessment_ref} requires top-level criterion_id=${JSON.stringify(item.criterion_id)}. Create a separate assessment Artifact for each criterion.`);
   requireAssessment(task.criteria.some(c => c.id === item.criterion_id), "Unknown criterion_id");
   requireAssessment(statuses.has(assessment.status) && assessment.status === item.status, "Assessment and criterion statuses must agree");
   requireAssessment(typeof assessment.reason === "string" && assessment.reason.trim(), "Assessment needs a reason");

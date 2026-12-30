@@ -28,6 +28,50 @@ export function projectExecutionUsage(task, jobs) {
 }
 
 const terminalJobStates = new Set(["succeeded", "failed", "timed_out", "cancelled"]);
+const collectionFailureCodes = new Set(["permission", "transport"]);
+
+function settledTerminalFailure(job) {
+  if (!terminalJobStates.has(job?.state) || job?.state === "succeeded") return false;
+  if (job.execution_conflict || job.collection_state === "not_collected") return false;
+  if (job.collection_state === "complete") return true;
+  if (job.collection_state !== "partial" || !Array.isArray(job.output_validation?.errors)
+      || !job.output_validation.errors.length) return false;
+  return job.output_validation.errors.every(error => error && typeof error.error === "string"
+    && !collectionFailureCodes.has(error.error));
+}
+
+function pendingWorkReason(job) {
+  if (!job) return { reason: "ready", action: "advance or submit this execution item" };
+  if (job.execution_conflict) return { reason: "execution conflict", action: "reconcile this Job" };
+  if (!terminalJobStates.has(job.state)) return { reason: `Job is ${job.state}`, action: "wait for the Job to reach a terminal state" };
+  if (job.collection_state === "not_collected") return { reason: "terminal Job has not been collected", action: "collect this Job" };
+  if (job.collection_state === "partial") {
+    const errors = Array.isArray(job.output_validation?.errors) ? job.output_validation.errors : [];
+    const hasCollectionError = errors.some(error => collectionFailureCodes.has(error?.error));
+    return { reason: hasCollectionError ? "Job collection has transport or permission errors" : "Job collection is incomplete",
+      action: "retry collection or reconcile this Job" };
+  }
+  return { reason: "Job is awaiting validation", action: "validate the collected Job evidence" };
+}
+
+export function pendingExecutionWork(task, jobs) {
+  if (!task?.execution_plan?.items?.length) return [];
+  const byId = new Map(task.execution_plan.items.map(item => [item.id, item]));
+  return task.execution_plan.items.flatMap(item => {
+    if (item.completion) return [];
+    const job = jobs.findLast(row => row.execution_item?.id === item.id);
+    if (job && !settledTerminalFailure(job)) {
+      const detail = pendingWorkReason(job);
+      return [{ item_id: item.id, job_id: job.job_id, state: job.state,
+        collection_state: job.collection_state ?? null, ...detail }];
+    }
+    if (!job && (item.depends_on || []).every(id => byId.get(id)?.completion)) {
+      return [{ item_id: item.id, job_id: null, state: "ready", collection_state: null,
+        reason: "execution item is ready", action: "advance or submit this execution item" }];
+    }
+    return [];
+  });
+}
 
 /**
  * Return whether the current execution plan still contains work that can be
@@ -36,20 +80,7 @@ const terminalJobStates = new Set(["succeeded", "failed", "timed_out", "cancelle
  * already ready after its dependencies have completed.
  */
 export function hasPendingExecutionWork(task, jobs) {
-  if (!task?.execution_plan?.items?.length) return false;
-  const byId = new Map(task.execution_plan.items.map(item => [item.id, item]));
-  return task.execution_plan.items.some(item => {
-    if (item.completion) return false;
-    const job = jobs.findLast(row => row.execution_item?.id === item.id);
-    if (job) {
-      if (job.execution_conflict) return true;
-      if (job.state === "succeeded") return true; // collection/validation still remains
-      if (!terminalJobStates.has(job.state)) return true;
-      if (job.collection_state !== "complete") return true;
-      return false; // a collected, conflict-free failure has no implicit follow-up item
-    }
-    return (item.depends_on || []).every(id => byId.get(id)?.completion);
-  });
+  return pendingExecutionWork(task, jobs).length > 0;
 }
 
 export async function resolveTaskExecution(kernel, params, sources, previous = null) {

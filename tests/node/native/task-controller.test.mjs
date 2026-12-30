@@ -636,6 +636,22 @@ test("committed updates replay before external validation, even after another ta
   assert.equal(externalReads, 1, "new operations still perform their required validation");
 });
 
+test("a combined assessment identifies the missing top-level criterion without changing the task", async t => {
+  const { controller, begin, artifacts, assess } = await fixture(t);
+  const task = await begin();
+  const item = assess(task, ["result_1"]);
+  const artifact = artifacts.get(item.assessment_ref);
+  const assessment = JSON.parse(artifact.content);
+  delete assessment.criterion_id;
+  assessment.criteria = [{ criterion_id: item.criterion_id }];
+  artifact.content = JSON.stringify(assessment);
+  artifact.sha256 = createHash("sha256").update(artifact.content).digest("hex");
+  await assert.rejects(controller.update({ action: "propose_completion", expected_revision: task.revision,
+    completion_outcome: "full", completion: [item] }, "combined-assessment", context),
+  { code: "task_assessment_invalid", message: /top-level criterion_id="report".*separate assessment/ });
+  assert.deepEqual(await controller.current(context), task);
+});
+
 test("canonical Artifact IDs deduplicate progress and support completion", async t => {
   const { controller, begin, artifacts, calls, conversation, faux, assess } = await fixture(t);
   await begin();

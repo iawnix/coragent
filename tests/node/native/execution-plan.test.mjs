@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { resolveExecutionPolicy, resolveExecutionPlan as resolvePlan, executionItemContext, projectExecutionPlan,
-  resolveTaskExecution, executionLimits, validateExecutionLimits, hasPendingExecutionWork } from "../../../apps/agent/tasks/execution-plan.mjs";
+  resolveTaskExecution, executionLimits, validateExecutionLimits, hasPendingExecutionWork, pendingExecutionWork } from "../../../apps/agent/tasks/execution-plan.mjs";
 
 const selection = platform => ({ target: { platform, scheduler_entry: "main" }, executor: "qrun",
   route_digest: "sha256:" + "a".repeat(64), selection_mode: "explicit" });
@@ -78,12 +78,36 @@ test("scientific dead-end checks distinguish pending work from a settled failed 
   assert.equal(hasPendingExecutionWork(singleFailed,
     [{ job_id: "job_1", state: "failed", collection_state: "partial", execution_item: { id: "failed" } }]), true);
   assert.equal(hasPendingExecutionWork(singleFailed,
+    [{ job_id: "job_1", state: "failed", collection_state: "partial",
+      output_validation: { complete: false, errors: [{ path: "ts.chk", error: "missing" }] },
+      execution_item: { id: "failed" } }]), false);
+  assert.equal(hasPendingExecutionWork(singleFailed,
+    [{ job_id: "job_1", state: "failed", collection_state: "partial",
+      output_validation: { complete: false, errors: [{ path: "ts.chk", error: "transport" }] },
+      execution_item: { id: "failed" } }]), true);
+  assert.equal(hasPendingExecutionWork(singleFailed,
     [{ job_id: "job_1", state: "failed", collection_state: "complete", execution_conflict: { code: "conflict" }, execution_item: { id: "failed" } }]), true);
+  assert.equal(hasPendingExecutionWork(singleFailed,
+    [{ job_id: "job_1", state: "succeeded", collection_state: "complete", execution_item: { id: "failed" } }]), true);
+  assert.equal(hasPendingExecutionWork(singleFailed,
+    [{ job_id: "job_1", state: "succeeded", collection_state: "complete",
+      execution_conflict: { code: "conflict" }, execution_item: { id: "failed" } }]), true);
   assert.equal(hasPendingExecutionWork(singleFailed,
     [{ job_id: "job_1", state: "timed_out", collection_state: "not_collected", execution_item: { id: "failed" } }]), true);
   assert.equal(hasPendingExecutionWork(singleFailed,
     [{ job_id: "job_1", state: "cancelled", collection_state: "partial", execution_item: { id: "failed" } }]), true);
   assert.equal(hasPendingExecutionWork(task, [{ job_id: "job_2", state: "running", execution_item: { id: "failed" } }]), true);
+});
+
+test("pending execution details identify the blocked Job and recovery action", () => {
+  const task = { execution_plan: { items: [{ id: "failed", depends_on: [], completion: null }] } };
+  const blockers = pendingExecutionWork(task, [{ job_id: "job_17", state: "failed", collection_state: "partial",
+    output_validation: { complete: false, errors: [{ path: "ts.chk", error: "transport" }] },
+    execution_item: { id: "failed" } }]);
+  assert.deepEqual(blockers.map(item => ({ item_id: item.item_id, job_id: item.job_id, reason: item.reason, action: item.action })), [
+    { item_id: "failed", job_id: "job_17", reason: "Job collection has transport or permission errors",
+      action: "retry collection or reconcile this Job" },
+  ]);
 });
 
 test("item acceptance survives plan extension and cannot be weakened after submission or completion", async () => {

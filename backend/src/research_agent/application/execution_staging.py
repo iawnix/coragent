@@ -201,8 +201,26 @@ def _spec(root: Path, params: dict[str, Any]) -> JobSpec:
     staged_sources = {}
     destinations = set()
     sources = InputSourceResolver(root)
-    for value in params.get("inputs", []):
-        source = value.get("source") if isinstance(value, dict) else value
+    raw_inputs = params.get("inputs", [])
+    if not isinstance(raw_inputs, list):
+        raise ValueError("job_inputs_invalid: inputs must be an array of paths or input objects")
+    for value in raw_inputs:
+        if isinstance(value, dict):
+            extra = set(value) - {"source", "destination", "sha256"}
+            if extra:
+                raise ValueError(f"job_inputs_invalid: unsupported input fields: {', '.join(sorted(map(str, extra)))}")
+            source = value.get("source")
+            if not isinstance(source, str) or not source:
+                raise ValueError("job_inputs_invalid: each input object needs a non-empty source path")
+            if "destination" in value and (not isinstance(value["destination"], str) or not value["destination"]):
+                raise ValueError("job_inputs_invalid: destination must be a non-empty string")
+            if "sha256" in value and (not isinstance(value["sha256"], str)
+                                      or not re.fullmatch(r"[a-f0-9]{64}", value["sha256"])):
+                raise ValueError("job_inputs_invalid: sha256 must be a 64-character lowercase hex digest")
+        elif isinstance(value, str) and value:
+            source = value
+        else:
+            raise ValueError("job_inputs_invalid: each input must be a path or input object")
         path = sources.resolve(source)
         destination = value.get("destination", path.name) if isinstance(value, dict) else path.name
         rel = Path(destination)

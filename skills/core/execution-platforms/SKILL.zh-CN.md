@@ -34,6 +34,11 @@ description: 选择命名本机或 SSH 计算平台、调度入口、软件环�
 Task 尚未绑定不影响普通 bash 或平台诊断。平台配置变化后，已有 Job 的查询、取消和回收继续使用
 记录中的原路由。
 
+遇到 `execution_item_backend_mismatch`，用 `task_read` 核对选中工作项的后端，并用 `--list --details`
+核对执行器声明。选择正确的工作项或准备匹配的执行器请求。直接交给 `job_start` 的原始命令没有经过验证的后端绑定。
+自定义 Python 步骤可用 `--script` 和已配置的 Python `--backend`。缺少输入文件时，在 `--` 前用
+`--dependency source=relative/path` 指定目标路径，重新生成请求与摘要。阻塞任务前先核对已有证据和其他可行步骤。
+
 配置平台及继承的软件／存储设置时，阅读[配置说明](references/configuration.zh-CN.md)。
 同一任务分散到多个平台时，先阅读[执行计划](references/plans.zh-CN.md)。
 站点特定的队列行为见已安装的调度器 Skill（如有）。安装与服务归属由主安装器和普通运维文档说明。

@@ -85,6 +85,63 @@ def test_projection_failure_does_not_prevent_execution_collection_or_monitor(tmp
 
 
 @pytest.mark.usefixtures("execution_target_fixture")
+def test_failed_job_with_missing_declared_output_has_complete_collection(tmp_path):
+    workspace(tmp_path)
+    job = dispatch('start', {
+        'workspace_root': str(tmp_path), 'request_id': 'job_failed_missing_output',
+        'command': [sys.executable, '-c', 'raise SystemExit(23)'],
+        'outputs': [{'path': 'result.json', 'required': True}],
+    })
+    result = finish(tmp_path, job['job_id'])
+    assert result['status']['state'] == 'failed'
+    assert result['output_validation']['complete'] is False
+    assert result['result_receipt']['collection_state'] == 'complete'
+
+
+@pytest.mark.usefixtures("execution_target_fixture")
+def test_succeeded_job_with_missing_declared_output_stays_partial(tmp_path):
+    workspace(tmp_path)
+    job = dispatch('start', {
+        'workspace_root': str(tmp_path), 'request_id': 'job_succeeded_missing_output',
+        'command': [sys.executable, '-c', 'pass'],
+        'outputs': [{'path': 'result.json', 'required': True}],
+    })
+    result = finish(tmp_path, job['job_id'])
+    assert result['status']['state'] == 'succeeded'
+    assert result['output_validation']['complete'] is False
+    assert result['result_receipt']['collection_state'] == 'partial'
+
+
+def test_collection_state_keeps_transport_failures_blocking():
+    from research_agent.application.execution import _collection_state
+
+    assert _collection_state({'status': {'state': 'failed'},
+                              'output_validation': {'errors': [{'path': 'result.json', 'error': 'missing'}]}}) == 'complete'
+    assert _collection_state({'status': {'state': 'failed'},
+                              'output_validation': {'errors': [{'path': 'result.json', 'error': 'transport'}]}}) == 'partial'
+    assert _collection_state({'status': {'state': 'succeeded'},
+                              'output_validation': {'complete': False, 'errors': [{'path': 'result.json', 'error': 'missing'}]}}) == 'partial'
+
+
+@pytest.mark.usefixtures("execution_target_fixture")
+def test_job_input_shape_and_digest_are_checked_before_dispatch(tmp_path):
+    workspace(tmp_path)
+    source = tmp_path / 'input.txt'
+    source.write_text('input')
+    base = {'workspace_root': str(tmp_path), 'request_id': 'job_bad_input',
+            'command': [sys.executable, '-c', 'pass']}
+    with pytest.raises(ValueError, match='job_inputs_invalid'):
+        dispatch('start', {**base, 'inputs': [{'source': str(source), 'unexpected': True}]})
+    with pytest.raises(ValueError, match='job_inputs_invalid'):
+        dispatch('start', {**base, 'request_id': 'job_bad_digest',
+                           'inputs': [{'source': str(source), 'sha256': '0' * 63}]})
+    with pytest.raises(ValueError, match='prepared_input_changed'):
+        dispatch('start', {**base, 'request_id': 'job_fake_digest',
+                           'inputs': [{'source': str(source), 'sha256': '0' * 64}]})
+    assert not list((tmp_path / 'operations/jobs').glob('*.json'))
+
+
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_equal_bytes_from_another_material_do_not_prove_input_origin(tmp_path):
     workspace(tmp_path)
     first = material('create', {'workspace_root':str(tmp_path), 'name':'first', 'content':'identical'})

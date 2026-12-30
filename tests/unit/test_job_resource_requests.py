@@ -15,6 +15,7 @@ import pytest
 from research_agent.application.api import execute
 from research_agent.application.executors import prepare, prepare_script
 from research_agent.application.execution_environment import check_binding, check_configuration
+from research_agent.application.execution_resources import check_staged_files
 from research_agent.jobs.config_contract import load_job_config
 from coragent_packaging.installer.install_wizard import _job_config_bytes
 from tests.unit.test_external_jobs import queue, tasks, finish
@@ -112,6 +113,23 @@ def test_default_backend_and_partial_job_resources_share_one_resolver(tmp_path, 
         check_configuration(override)
 
 
+def test_staged_file_check_rejects_malformed_inputs():
+    with pytest.raises(ValueError, match='executor_inputs_invalid'):
+        check_staged_files({'required_input_files': ['input.txt']}, ['input.txt'])
+
+
+def test_staged_file_check_matches_copytree_ignore_for_pyc_path_segments(tmp_path):
+    source = tmp_path / 'bundle'
+    ignored = source / 'pkg.pyc'
+    ignored.mkdir(parents=True)
+    (ignored / 'input.txt').write_text('ignored')
+    with pytest.raises(ValueError, match='executor_dependency_missing'):
+        check_staged_files(
+            {'required_input_files': ['bundle/pkg.pyc/input.txt']},
+            [{'destination': 'bundle', 'source': str(source)}],
+        )
+
+
 @pytest.mark.usefixtures("execution_target_fixture")
 def test_script_resources_are_pinned_without_claiming_internal_parallelism(tmp_path):
     config = configured(tmp_path)
@@ -155,6 +173,67 @@ def test_shortcut_program_threads_follow_job_allocation(tmp_path, mock_environme
     if executor != 'chemical.xtb':
         argv = prepared['metadata']['execution_argv']
         assert argv[argv.index('--threads') + 1] == '12'
+
+
+@pytest.mark.usefixtures("execution_target_fixture")
+def test_gaussian_checkpoint_must_reach_its_declared_path(tmp_path, monkeypatch, mock_environment_probe):
+    from research_agent.jobs.config_contract import resolve_selection
+
+    config = configured(tmp_path)
+    workspace(tmp_path)
+    identifier = execute('artifact_create', tmp_path, {'name': 'ts.chk', 'content': 'fixture'})['artifact_id']
+    selection = resolve_selection(load_job_config(config), {'platform': 'local', 'scheduler_entry': 'main'})
+    context = {'workspace_root': str(tmp_path), 'selection': selection,
+               'item': {'id': 'irc', 'work_id': 'irc', 'backend': 'gaussian',
+                        'resources': {'cpus': 2, 'memory_mb': 2048}, 'input_artifact_ids': [identifier]}}
+    monkeypatch.setenv('CORAGENT_TASK_EXECUTION', json.dumps(context))
+    source = tmp_path / 'input.gjf'
+    source.write_text('%oldchk=ts.chk\n%chk=forward.chk\n%nprocshared=2\n%mem=1GB\n'
+                      '#p HF/sto-3g IRC=(Forward,LQA,RCFC) Geom=AllCheck Guess=Read\n\n')
+    checkpoint = tmp_path / 'artifacts' / identifier / 'payload'
+    (tmp_path / 'ts.chk').write_bytes(checkpoint.read_bytes())
+
+    def build(destination=None):
+        return prepare(config, {'platform': 'local', 'scheduler_entry': 'main'},
+                       'chemical.gaussian-input', '1', {'input': source},
+                       ['--method', 'HF', '--basis', 'sto-3g', '--validation', 'irc'],
+                       input_artifact_ids=[identifier],
+                       dependencies=[f'{checkpoint}={destination}'] if destination else [])
+
+    # Neither a sibling file on the submitter nor identical bytes under an
+    # Artifact path satisfy %oldchk on the compute host.
+    for destination in (None, 'wrong.chk'):
+        with pytest.raises(ValueError, match='ts.chk') as failure:
+            build(destination)
+        assert failure.value.code == 'executor_dependency_missing'
+        assert failure.value.details['missing_destinations'] == ['ts.chk']
+        assert '--dependency' in str(failure.value)
+    request = build('ts.chk')
+    assert {row['destination'] for row in request['inputs'] if row['source'] == str(checkpoint)} == {
+        f'inputs/artifacts/{identifier}/payload', 'ts.chk'}
+    check_binding(request, probe=False)
+    request['inputs'] = [row for row in request['inputs'] if row['destination'] != 'ts.chk']
+    with pytest.raises(ValueError, match='executor_dependency_missing'):
+        check_binding(request, probe=False)
+
+
+@pytest.mark.usefixtures("execution_target_fixture")
+def test_staged_directory_can_supply_a_gaussian_include(tmp_path, mock_environment_probe):
+    config = configured(tmp_path)
+    source = tmp_path / 'input.gjf'
+    source.write_text('%nprocshared=2\n%mem=1GB\n#p HF/sto-3g SP\n\nfixture\n\n0 1\n@data/atoms.xyz\n\n')
+    directory = tmp_path / 'bundle'
+    directory.mkdir()
+
+    def build():
+        return prepare(config, {'platform': 'local', 'scheduler_entry': 'main'},
+                       'chemical.gaussian-input', '1', {'input': source},
+                       ['--method', 'HF', '--basis', 'sto-3g'], dependencies=[f'{directory}=data'])
+
+    with pytest.raises(ValueError, match='data/atoms.xyz'):
+        build()
+    (directory / 'atoms.xyz').write_text('H 0 0 0\nH 0 0 0.74\n')
+    check_binding(build(), probe=False)
 
 
 @pytest.mark.usefixtures("execution_target_fixture")

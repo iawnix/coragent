@@ -22,6 +22,7 @@ from research_agent.jobs.config_contract import (
 from research_agent.jobs.environment import probe_binding, guarded_command
 from research_agent.jobs.inputs import content_digest
 from research_agent.application.execution_catalog import installed_catalogs
+from research_agent.application.execution_resources import check_item_backend, check_staged_files
 
 
 class RunnerArgumentsError(ValueError):
@@ -147,6 +148,7 @@ def validate_prepared_entry(params, descriptor, base):
             raise ValueError('prepared_input_changed: re-prepare the request')
     arguments = argv[len(before):end]
     normalized, report = check_program(base, descriptor, arguments, role_sources, selected['submission']['resources'])
+    check_staged_files(report, params['inputs'])
     if normalized != arguments or metadata.get('program_resources') != report:
         raise ValueError('execution_program_resources_mismatch: prepare again')
 
@@ -179,8 +181,7 @@ def _prepare(config, target, base, descriptor, resources, inputs, arguments, *, 
     context = json.loads(os.environ["CORAGENT_TASK_EXECUTION"]) if os.environ.get("CORAGENT_TASK_EXECUTION") else None
     if context and context.get("item"):
         item = context["item"]
-        if item.get("backend") and descriptor["backend"] != item["backend"]:
-            raise ValueError("execution_item_backend_mismatch")
+        check_item_backend(item, descriptor["backend"])
         if work_id is not None and work_id != item["work_id"]:
             raise ValueError("execution_work_id_mismatch")
         work_id = item["work_id"]
@@ -273,6 +274,7 @@ def _prepare(config, target, base, descriptor, resources, inputs, arguments, *, 
         for ref in context["item"]["input_artifact_ids"]:
             manifest = read_manifest(workspace, ref)
             stage(workspace / "artifacts" / ref / "payload", "inputs/artifacts/" + ref + "/payload", manifest["sha256"])
+    check_staged_files(program_resources, staged)
     outputs = copy.deepcopy(descriptor["outputs"])
     for path in collect:
         _relative(path)

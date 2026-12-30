@@ -31,6 +31,14 @@ Gaussian 用于优化、单点、QST/TS、频率、IRC、松弛扫描、电子�
 
 ## 显式输入
 
+遇到 `%oldchk=ts.chk`，先核实检查点的来源和对应作业。假设检查点是 `art_12`，从工作区根目录运行准备命令，
+在 `--` 分隔符前加入 `--input-artifact art_12 --dependency artifacts/art_12/payload=ts.chk`。
+前一个参数记录证据来源，后一个参数将文件放到 Gaussian 实际读取的位置。请替换为真实 ID，逐一核对外部检查点和
+`@include` 的路径。同一作业中较早的 Link1 段产生的检查点可在后续段直接复用。
+
+文件暂存失败时，先检查已有 IRC 日志和路径数据再决定是否重算。使用笛卡尔坐标的 `CalcFC` 可以重新计算 Hessian。
+独立核查起始几何、理论层级、电子态、方向、终止条件和端点身份，避免因后续检查点失败而丢弃已有证据。
+
 ```bash
 "$CORAGENT_PYTHON" -m research_agent.application.executors --config "$CORAGENT_JOB_CONFIG" --executor chemical.gaussian-input --version 1 --input input=ts.gjf --collect results/ts.chk --output prepared/ts.json -- --method M062X --basis '6-31G**' --charge 0 --multiplicity 1 --validation none
 ```

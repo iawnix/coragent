@@ -37,6 +37,17 @@ Read `summary.optimization_completed` with `optimization_completion_reason` for 
 
 ## Explicit input
 
+For `%oldchk=ts.chk`, verify the producing Job and checkpoint first. If the checkpoint is
+Artifact `art_12`, run the preparer from the workspace root with
+`--input-artifact art_12 --dependency artifacts/art_12/payload=ts.chk` before the `--` separator.
+The first flag records provenance. The second stages the file under the name Gaussian reads.
+Use the actual ID and match each external checkpoint or `@include` path exactly. A checkpoint
+produced by an earlier Link1 section can be reused within the same Job.
+
+If staging fails, review prior IRC logs and path data before resubmitting. A Cartesian
+`CalcFC` run can compute a fresh Hessian. Check its starting geometry, method, state,
+direction, termination and endpoint identity independently of later checkpoint failures.
+
 Stage a complete input and relative checkpoint/dependency names inside the Job:
 
 ```bash

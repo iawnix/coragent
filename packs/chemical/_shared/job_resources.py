@@ -160,5 +160,7 @@ def prepare(descriptor, arguments, inputs, resources):
                   'memory_policy': 'program_memory_within_job_allocation'} if has_memory else {})}
     if descriptor['id'] == 'chemical.gaussian-input':
         report['input_validation'] = _inspect_gaussian(descriptor, arguments, inputs['input'])
+        if report['input_validation']['references']:
+            report['required_input_files'] = report['input_validation']['references']
         report['scope'] = 'declared program settings and Gaussian input safety, not measured peak usage or scientific validity'
     return arguments, report
