@@ -443,3 +443,91 @@ def test_settle_orphan_request_id_matches_host_validation_bounds(tmp_path, monke
     })
     assert result["settled"] is True
     assert result["request_id"] == exact_200
+
+
+def test_monitor_and_status_defer_while_dispatch_lease_is_active(tmp_path, monkeypatch):
+    import subprocess
+    import sys
+    from research_agent.application import job_manager
+    from research_agent.application.execution_staging import acquire_dispatch_lease, is_dispatch_active
+
+    _orphan(tmp_path, job_id="job_1")
+    intent = json.loads((tmp_path / "operations/jobs/job_1.json").read_text())
+    job_manager.bind(tmp_path, intent, "session_1")
+    # Reset execution record to initial "submitted" state as written by _commit_dispatch.
+    exec_path = tmp_path / "operations/executions/job_1.json"
+    exec_path.parent.mkdir(parents=True, exist_ok=True)
+    exec_path.write_text(json.dumps({
+        "schema_version": "job-execution/1", "job_id": "job_1",
+        "platform": "local/main", "state": "submitted", "collection_state": "not_collected",
+    }))
+    stub_runtime = SimpleNamespace(
+        platforms={"local/main": SimpleNamespace(recover_receipt=lambda *_: None)},
+        _platform=lambda *_: SimpleNamespace(),
+    )
+    monkeypatch.setattr("research_agent.application.execution._recorded_job_manager", lambda *_: stub_runtime)
+    monkeypatch.setattr("research_agent.application.job_manager._recorded_job_manager", lambda *_: stub_runtime)
+
+    assert is_dispatch_active(tmp_path, "job_1") is False
+
+    # Same-process active dispatch lease (e.g. slow SSH/rsync job_start in flight).
+    with acquire_dispatch_lease(tmp_path, "job_1"):
+        assert is_dispatch_active(tmp_path, "job_1") is True
+        tick = job_manager.command(tmp_path, "tick", {})
+        assert tick["registration_errors"] == []
+        assert tick["monitors"] == [{"monitor_id": "monitor_1", "state": "submitted"}]
+        assert list((tmp_path / "operations/monitors/monitor_1/events").glob("*.json")) == []
+        assert list((tmp_path / "operations/monitors/monitor_1/deliveries").glob("*.json")) == []
+        assert json.loads(exec_path.read_text())["state"] == "submitted"
+
+        status = dispatch("status", {"workspace_root": str(tmp_path), "job_id": "job_1"})
+        assert status["state"] == "submitted"
+        assert status["diagnostics"] == {"dispatch_in_progress": True}
+        reconcile = dispatch("reconcile", {"workspace_root": str(tmp_path), "job_id": "job_1"})
+        assert reconcile["state"] == "submitted"
+        assert reconcile["diagnostics"] == {"dispatch_in_progress": True}
+        logs = dispatch("logs", {"workspace_root": str(tmp_path), "job_id": "job_1"})
+        assert logs["state"] == "submitted"
+        assert logs["finished"] is False
+        assert json.loads(exec_path.read_text())["state"] == "submitted"
+
+        with pytest.raises(FileNotFoundError):
+            dispatch("cancel", {"workspace_root": str(tmp_path), "job_id": "job_1"})
+
+    # Cross-process active dispatch lease (separate Python process holding flock).
+    holder_script = "\n".join([
+        "import sys",
+        "from pathlib import Path",
+        "from research_agent.application.execution_staging import acquire_dispatch_lease",
+        "with acquire_dispatch_lease(Path(sys.argv[1]), 'job_1'):",
+        "    print('LOCKED', flush=True)",
+        "    sys.stdin.readline()",
+    ])
+    holder = subprocess.Popen(
+        [sys.executable, "-c", holder_script, str(tmp_path)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert holder.stdout.readline().strip() == "LOCKED", holder.stderr.read()
+        assert is_dispatch_active(tmp_path, "job_1") is True
+        tick_xproc = job_manager.command(tmp_path, "tick", {})
+        assert tick_xproc["monitors"] == [{"monitor_id": "monitor_1", "state": "submitted"}]
+        assert list((tmp_path / "operations/monitors/monitor_1/events").glob("*.json")) == []
+    finally:
+        try:
+            holder.stdin.write("\n")
+            holder.stdin.flush()
+        except BrokenPipeError:
+            pass
+        holder.wait(timeout=10)
+        assert holder.returncode == 0, holder.stderr.read()
+
+    # Once the lease is released with no receipt, tick legitimately reports unknown.
+    assert is_dispatch_active(tmp_path, "job_1") is False
+    tick_after = job_manager.command(tmp_path, "tick", {})
+    assert tick_after["monitors"][0]["state"] == "unknown"
+    assert tick_after["monitors"][0]["error"] == "dispatch intent has no receipt; reconcile required"
+    assert len(list((tmp_path / "operations/monitors/monitor_1/events").glob("*.json"))) == 1

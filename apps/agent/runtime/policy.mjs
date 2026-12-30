@@ -13,12 +13,14 @@ export function createPackageSourceReadGuard({
   cwd = process.cwd(),
   publicKnowledgeRoots = [],
   publicResourceFiles = [],
+  pluginRoots = [],
 }) {
   const root = canonicalPath(packageRoot);
   const publicRoots = publicKnowledgeRoots.map(canonicalPath);
   const publicFiles = new Set(publicResourceFiles.map(canonicalPath));
+  const managedResourceRoots = [root, ...pluginRoots.map(canonicalPath)];
   function missingResource(target) {
-    if (!isWithin(root, target) || existsSync(target)) return undefined;
+    if (!managedResourceRoots.some(base => isWithin(base, target)) || existsSync(target)) return undefined;
     const segments = target.split(/[\\/]/);
     const matches = publicRoots.filter(path => segments.includes(basename(path)));
     return { block: { reason: JSON.stringify({ code: "skill_resource_not_found", path: target,

@@ -59,6 +59,31 @@ def acquire_dispatch_lease(root: Path, job_id: str, *, message: str | None = Non
         with _DISPATCH_LEASE_GUARD:
             _ACTIVE_DISPATCH_LEASES.discard(key)
 
+
+def is_dispatch_active(root: Path, job_id: str) -> bool:
+    """Return True when a live process or thread holds the Job's dispatch/settlement lease."""
+    resolved = str(Path(root).resolve())
+    key = (resolved, job_id)
+    with _DISPATCH_LEASE_GUARD:
+        if key in _ACTIVE_DISPATCH_LEASES:
+            return True
+    lock_path = Path(root) / "operations" / "jobs" / f".{job_id}.dispatch.lock"
+    try:
+        fd = os.open(lock_path, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0))
+    except FileNotFoundError:
+        return False
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError("dispatch_lock_not_regular")
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        return False
+    finally:
+        os.close(fd)
+
 _RESERVED_JOB_PATHS = RESERVED_JOB_PATHS
 _JOBS_PACKAGE_DIR = Path(__file__).resolve().parents[1] / "jobs"
 _TRUSTED_RUNTIME_INPUTS = {
