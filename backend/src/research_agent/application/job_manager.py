@@ -103,8 +103,19 @@ def _command(root,base,action,args):
                 intent = read(root / 'operations/jobs' / (binding['job_id'] + '.json'))
                 if intent['schema_version'] != 'job_intent/4' or intent['job_id'] != binding['job_id']:
                     raise ValueError('monitor_job_intent_mismatch')
-                observations.append({'monitor_id': binding['monitor_id'], 'platform': intent['platform'],
-                                     'endpoint': _endpoint(intent)})
+                item = {'monitor_id': binding['monitor_id'], 'platform': intent['platform'],
+                        'endpoint': _endpoint(intent)}
+                transport = (intent.get('route') or {}).get('transport')
+                if transport in ('local', 'ssh'):
+                    item['transport'] = transport
+                # A cancel can be acknowledged between two long-running polls.
+                # This local hint only changes timing; status still verifies the receipt.
+                if intent.get('cwd'):
+                    cwd = Path(intent['cwd']).resolve()
+                    if (cwd.is_relative_to(root / 'runs/jobs' / binding['job_id'])
+                            and (cwd / 'cancel.request').is_file()):
+                        item['cancelling'] = True
+                observations.append(item)
             except Exception as error:
                 errors.append(f'{path.parent.name}: {error}')
         return {'observations': observations, 'registration_errors': errors}
@@ -189,7 +200,10 @@ def _record_status(root, result, row, receipt, status):
         'status': value, 'receipt': receipt.__dict__ if receipt else None})
     if value['state'] == JobState.UNKNOWN.value and value['error']:
         observed['error'] = value['error']
-    status_many = (value.get('diagnostics') or {}).get('status_many')
+    diagnostics = value.get('diagnostics') or {}
+    if diagnostics.get('cancel_requested') is True or diagnostics.get('cancellation_acknowledged') is True:
+        observed['cancelling'] = True
+    status_many = diagnostics.get('status_many')
     if isinstance(status_many, bool):
         observed['status_many'] = status_many
     result['monitors'].append(observed)
