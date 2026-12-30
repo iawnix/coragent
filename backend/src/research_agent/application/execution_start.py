@@ -317,7 +317,7 @@ def _stage_start(root, runtime, params, job_id, preparation=None, prepared_param
     if context:
         item = context.get("item")
         if item:
-            check_item_backend(item, metadata.get("execution_binding", {}).get("backend"))
+            check_item_backend(item, (metadata.get("execution_binding") or {}).get("backend"))
             if params.get("work_id") != item["work_id"]:
                 raise ValueError("execution_work_id_mismatch")
             if not set(item["input_artifact_ids"]) <= set(params.get("input_artifact_ids", [])):

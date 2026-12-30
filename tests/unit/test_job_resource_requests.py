@@ -15,6 +15,7 @@ import pytest
 from research_agent.application.api import execute
 from research_agent.application.executors import prepare, prepare_script
 from research_agent.application.execution_environment import check_binding, check_configuration
+from research_agent.application.execution_resources import check_staged_files
 from research_agent.jobs.config_contract import load_job_config
 from coragent_packaging.installer.install_wizard import _job_config_bytes
 from tests.unit.test_external_jobs import queue, tasks, finish
@@ -110,6 +111,23 @@ def test_default_backend_and_partial_job_resources_share_one_resolver(tmp_path, 
     config.write_text(config.read_text().replace('cpus=6', 'cpus=8'))
     with pytest.raises(ValueError, match='execution_binding_changed'):
         check_configuration(override)
+
+
+def test_staged_file_check_rejects_malformed_inputs():
+    with pytest.raises(ValueError, match='executor_inputs_invalid'):
+        check_staged_files({'required_input_files': ['input.txt']}, ['input.txt'])
+
+
+def test_staged_file_check_matches_copytree_ignore_for_pyc_path_segments(tmp_path):
+    source = tmp_path / 'bundle'
+    ignored = source / 'pkg.pyc'
+    ignored.mkdir(parents=True)
+    (ignored / 'input.txt').write_text('ignored')
+    with pytest.raises(ValueError, match='executor_dependency_missing'):
+        check_staged_files(
+            {'required_input_files': ['bundle/pkg.pyc/input.txt']},
+            [{'destination': 'bundle', 'source': str(source)}],
+        )
 
 
 @pytest.mark.usefixtures("execution_target_fixture")

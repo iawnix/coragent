@@ -41,7 +41,14 @@ def check_staged_files(report, inputs):
         raise ValueError('resource_contract_invalid: required_input_files must be a list of relative paths')
     if not required:
         return
-    sources = {Path(row['destination']): Path(row['source']) for row in inputs}
+    if not isinstance(inputs, list):
+        raise ValueError('executor_inputs_invalid: inputs must be a list of objects')
+    sources = {}
+    for row in inputs:
+        if (not isinstance(row, dict) or not isinstance(row.get('destination'), str)
+                or not row['destination'] or not isinstance(row.get('source'), str) or not row['source']):
+            raise ValueError('executor_inputs_invalid: each input needs non-empty source and destination strings')
+        sources[Path(row['destination'])] = Path(row['source'])
     missing = []
     for name in required:
         path = Path(name)
@@ -51,7 +58,7 @@ def check_staged_files(report, inputs):
             if parent not in sources:
                 continue
             relative = path.relative_to(parent)
-            if ('__pycache__' not in relative.parts and relative.suffix != '.pyc'
+            if (not any(part == '__pycache__' or part.endswith('.pyc') for part in relative.parts)
                     and (sources[parent] / relative).is_file()):
                 break
         else:

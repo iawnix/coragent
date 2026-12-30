@@ -68,6 +68,27 @@ def test_bound_item_rejects_raw_command_with_recovery_details(tmp_path):
 
 
 @pytest.mark.usefixtures("execution_target_fixture")
+def test_bound_item_with_explicit_empty_binding_reports_backend_mismatch(tmp_path):
+    workspace(tmp_path)
+    from research_agent.application.execution import _load_execution_runtime
+    from research_agent.application.execution_start import _stage_start
+
+    settings, runtime = _load_execution_runtime()
+    params = {
+        'work_id': 'a',
+        'execution_context': {
+            'item': {'id': 'a', 'work_id': 'a', 'backend': 'gaussian',
+                     'resources': {}, 'input_artifact_ids': []},
+        },
+    }
+    prepared = {'job_id': 'job_1', 'command': ['/bin/true'], 'metadata': {'execution_binding': None}}
+    with pytest.raises(ValueError, match='execution_item_backend_mismatch') as failure:
+        _stage_start(tmp_path, runtime, params, 'job_1', prepared_params=prepared, settings=settings)
+    assert failure.value.code == 'execution_item_backend_mismatch'
+    assert failure.value.details['actual_backend'] is None
+
+
+@pytest.mark.usefixtures("execution_target_fixture")
 def test_item_rejects_work_and_input_override_before_dispatch(tmp_path):
     workspace(tmp_path)
     params = request(tmp_path)
