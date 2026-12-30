@@ -13,7 +13,8 @@
 | `CORAGENT_JOB_BATCH_SIZE` | 64 | 每批 1–256 个 Job；受批量协议约束，剩余 Job 排队 |
 | `CORAGENT_JOB_INVENTORY_CONCURRENCY` | 4 | 工作区发现、投递清单和健康记录并发 |
 | `CORAGENT_JOB_DELIVERY_CONCURRENCY` | 4 | 唤醒投递并发，独立于观测 |
-| `CORAGENT_JOB_POLL_INTERVAL_MS` | 5000 | 健康 Job 的轮询间隔、清单刷新间隔 |
+| `CORAGENT_JOB_POLL_INTERVAL_MS` | 未设置 | 默认自适应轮询，每 5000 毫秒刷新清单。显式设置后两者使用相同的固定间隔 |
+| `CORAGENT_JOB_SSH_CONTROL_DIR` | 未设置 | 启用 OpenSSH 连接复用的私有目录 |
 | `CORAGENT_JOB_OBSERVATION_TIMEOUT_SECONDS` | 0 | 0 继承平台命令期限，不再额外套 30 秒；正数限制一批观测 |
 | `CORAGENT_JOB_BACKOFF_MAX_MS` | 300000 | 失败观测的指数退避上限，实际不短于轮询间隔 |
 | `CORAGENT_WORKER_RECOVERY_CONCURRENCY` | 4 | Host 启动时恢复会话的并发数 |
@@ -35,10 +36,45 @@ Job Monitor 按工作区轮转，按包含适配器和配置版本的持久化�
 其它端点仍可推进。Qrun 可在一个请求中查询多个 Job；旧适配器在该批内逐条查询，
 因此吞吐量仍受适配器能力、网络延迟和本机资源约束。并发数不代表计算任务配额。
 
+### 后台作业检查
+
+后台进程从首次观察到运行状态开始计时，状态变化或进程重启后重新计时。
+手动查询立即执行。后台在下一次刷新清单时识别本地取消回执。
+
+| 观测状态 | 本地 | SSH |
+| --- | ---: | ---: |
+| 已创建、已提交或正在取消 | 2 秒 | 3 秒 |
+| 排队或挂起 | 5 秒 | 30 秒 |
+| 运行不足 1 分钟 | 5 秒 | 10 秒 |
+| 运行满 1 分钟至不足 10 分钟 | 5 秒 | 30 秒 |
+| 运行满 10 分钟至不足 60 分钟 | 10 秒 | 60 秒 |
+| 运行满 60 分钟 | 15 秒 | 120 秒 |
+
+表中数值为成功查询后的等待时间。发现作业结束可能需要一个轮询周期加上传输和调度时间。
+设置 `CORAGENT_JOB_POLL_INTERVAL_MS=5000` 可固定为 5 秒。健康记录中的
+`adaptive_polling` 表示是否启用自适应轮询。
+
+OpenSSH 默认沿用站点配置。若希望作业探测、命令和 rsync 复用连接，可将
+`CORAGENT_JOB_SSH_CONTROL_DIR` 设为服务用户拥有、权限为 0700 的已有目录。
+使用简短、无符号链接的绝对路径，服务进程必须能在目录中写入和查找文件。
+由 systemd 托管时，用户服务建议使用 `/run/user/<uid>/coragent`（将 `<uid>` 替换为
+服务用户的数字 UID），系统服务建议使用 `/run/coragent`。在 `ProtectSystem=strict`
+下，若自定义目录位于可写范围之外，需通过 systemd 补充配置中的 `ReadWritePaths=`
+为该目录授予写权限。
+
+启用后作业连接使用
+`ControlMaster=auto` 和 `ControlPersist=180`，按主机别名、SSH 配置路径和
+OpenSSH 连接身份区分套接字。更换凭据或 SSH 策略后，应等旧连接空闲过期再验证新配置。
+
 Host 状态目录的 `job-manager-health.json` 中，`policy` 显示实际配置，
 `scheduling` 显示运行请求/Job、到期排队数量、退避数量、最长排队等待、
-最长未完成观测时间、最近请求延迟和完成/错误计数。指标在健康发布周期更新；
-完成计数包含成功和失败的观测尝试。根据这些指标调优，而不是只增大并发数。
+距上次成功观测的最长时间、最近请求延迟和完成/错误计数。指标在健康发布周期更新，
+完成计数包含成功和失败的观测尝试。
+
+启用自适应轮询时，长期运行的 SSH 作业即使正常，`scheduling.oldest_observation_age_ms`
+也可达到 120,000 毫秒。每次成功检查都会更新 `last_successful_observation`。
+存在活跃作业时，只有所有活跃作业都已成功检查且观测错误已清除，
+`last_successful_poll` 才会更新，因此它的更新频率受最慢的作业影响。
 
 Host 幂等回执不再按 256 条或 24 小时自动删除。执行前记录 pending，
 成功后记录 completed，写入和重命名均同步到磁盘。未知错误、崩溃或成功后回执写入失败，

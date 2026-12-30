@@ -13,7 +13,7 @@ import {
   runJobWorkerLoops,
   workspaceHasMonitors,
 } from "../../../apps/agent/host/jobs/worker.mjs";
-import { createObservationScheduler, firstSessionBatches } from "../../../apps/agent/host/jobs/scheduling.mjs";
+import { createObservationScheduler, firstSessionBatches, observationDelayMs } from "../../../apps/agent/host/jobs/scheduling.mjs";
 import { JOB_EVENT_IDS_LIMIT } from "../../../apps/agent/contracts/monitor.mjs";
 import { create_workspace_initializer } from "../../../apps/agent/host/workspace.mjs";
 
@@ -108,9 +108,59 @@ test("bare admission is retryable and explicitly obsolete events are acknowledge
 
 test("managed monitor options require a Host endpoint", () => {
   assert.deepEqual(parseJobWorkerArguments(["--workspace-root", "/workspaces", "--host-socket", "/state/host.sock", "--state-root", "/state", "--interval-ms=1000", "--once"]), {
-    workspaceRoot: "/workspaces", hostSocket: "/state/host.sock", stateRoot: "/state", intervalMs: 1000, once: true,
+    workspaceRoot: "/workspaces", hostSocket: "/state/host.sock", stateRoot: "/state", intervalMs: 1000, once: true, adaptive: false,
   });
   assert.throws(() => parseJobWorkerArguments(["--workspace-root", "/workspaces"]), /host-socket/);
+});
+
+test("adaptive polling respects explicit fixed intervals and transport-specific boundaries", () => {
+  const args = ["--workspace-root", "/w", "--host-socket", "/s"];
+  assert.equal(parseJobWorkerArguments(args, {}).adaptive, true);
+  assert.equal(parseJobWorkerArguments(args, { CORAGENT_JOB_POLL_INTERVAL_MS: "5000" }).adaptive, false);
+  assert.equal(parseJobWorkerArguments([...args, "--interval-ms=5000"], {}).adaptive, false);
+  assert.equal(observationDelayMs("ssh", "cancelled", 0, true, 5000), Infinity);
+  for (const [state, age, local, ssh] of [
+    ["submitted", 0, 2, 3], ["held", 0, 5, 30], ["queued", 0, 5, 30],
+    ["running", 59_999, 5, 10], ["running", 60_000, 5, 30],
+    ["running", 600_000, 10, 60], ["running", 3_600_000, 15, 120],
+  ]) {
+    assert.equal(observationDelayMs("local", state, age, false, 999), local * 1000);
+    assert.equal(observationDelayMs("ssh", state, age, false, 999), ssh * 1000);
+    assert.equal(observationDelayMs("ssh", state, age, true, 999), 3000);
+    assert.equal(observationDelayMs(undefined, state, age, false, 999), 999);
+  }
+});
+
+test("polling follows each batched job, resets on transitions and accelerates cancellation", async t => {
+  let clock = 0;
+  const calls = [];
+  const items = ["a", "b"].map(monitor_id => ({ workspace: "/w", monitor_id, transport: "ssh", endpoint: "one" }));
+  const scheduler = createObservationScheduler({
+    signal: new AbortController().signal, intervalMs: 5000, adaptive: true, batchSize: 64, now: () => clock,
+    observeBatch(batch) { calls.push(batch.map(item => item.monitor_id).join("")); },
+    onResult(item) {
+      if (clock === 3_600_000 && item.monitor_id === "b") return false;
+      return { state: item.monitor_id === "b" && clock < 30_000 ? "queued" : "running" };
+    },
+  });
+  t.after(() => scheduler.stop());
+  async function poll(at, expected) {
+    clock = at;
+    scheduler.update(items);
+    await scheduler.drain();
+    assert.deepEqual(calls.splice(0).map(ids => [...ids].sort().join("")), expected);
+  }
+  await poll(0, ["ab"]);
+  await poll(5000, []);
+  await poll(10_000, ["a"]);
+  await poll(30_000, ["ab"]);
+  await poll(40_000, ["ab"]);
+  await poll(3_600_000, ["ab"]);
+  items[0] = { ...items[0], cancelling: true };
+  await poll(3_600_500, ["a"]);
+  await poll(3_603_499, []);
+  await poll(3_603_500, ["a"]);
+  await poll(3_610_000, ["ab"]);
 });
 
 test("Pi admission alone does not acknowledge a wake before consumption", async t => {
@@ -613,6 +663,35 @@ test("runJobWorkerLoops does not apply exponential backoff when Host defers deli
   assert.equal(claims, 3);
   assert.equal(delivered, true);
   assert.ok(snapshots.every(s => s.scheduling.delivery_backoff_batches === 0));
+});
+
+test("adaptive worker publishes its policy and uses running and cancellation replies", async () => {
+  const controller = new AbortController();
+  const times = [0, 5000, 10_000, 12_999, 13_000];
+  const checks = [], health = [];
+  let clock = 0;
+  await runJobWorkerLoops({ intervalMs: 5, adaptive: true }, controller.signal, {
+    now: () => clock,
+    listWorkspaces: async () => [{ source_root: "/workspace" }],
+    async runJson(command) {
+      if (command === "pending") return { deliveries: [] };
+      if (command === "observations") {
+        if (!times.length) {
+          controller.abort();
+          return { observations: [] };
+        }
+        clock = times.shift();
+        return { observations: [{ monitor_id: "monitor_1", transport: "ssh", endpoint: "remote" }] };
+      }
+      assert.equal(command, "tick");
+      checks.push(clock);
+      return { monitors: [{ monitor_id: "monitor_1", state: "running", cancelling: clock >= 10_000 }] };
+    },
+    async publishHealth(value) { health.push(value); },
+  });
+  assert.deepEqual(checks, [0, 10_000, 13_000]);
+  assert.equal(health.at(-1).adaptive_polling, true);
+  assert.ok(health.some(snapshot => snapshot.last_successful_poll));
 });
 
 test("shared endpoint batches only advertised routes and scopes repeated monitor IDs by workspace", async () => {

@@ -48,6 +48,21 @@ def test_observation_inventory_uses_recorded_routes_without_reading_event_histor
     assert result['registration_errors'] == ['monitor_1: monitor_binding_schema_invalid']
 
 
+def test_observation_inventory_exposes_transport_and_local_cancel_hint(tmp_path):
+    workspace(tmp_path)
+    monitor(tmp_path, 1, 'compute/main')
+    path = tmp_path / 'operations/jobs/job_1.json'
+    cwd = tmp_path / 'runs/jobs/job_1'
+    cwd.mkdir(parents=True)
+    intent = {**json.loads(path.read_text()), 'cwd': str(cwd),
+              'route': {'transport': 'ssh', 'ssh_host': 'private-host'}}
+    path.write_text(json.dumps(intent))
+    item, = job_manager.command(tmp_path, 'observations', {})['observations']
+    assert item['transport'] == 'ssh' and 'ssh_host' not in item and 'cancelling' not in item
+    (cwd / 'cancel.request').touch()
+    assert job_manager.command(tmp_path, 'observations', {})['observations'] == [{**item, 'cancelling': True}]
+
+
 def test_one_observation_budget_covers_multiple_subprocesses_and_resets_afterwards(tmp_path):
     import research_agent.jobs.command_scope as scope
     # Advance a deterministic clock between two real commands. The second

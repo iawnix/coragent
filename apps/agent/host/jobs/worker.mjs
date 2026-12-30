@@ -299,7 +299,7 @@ export async function runJobWorkerLoops(options, signal, { listWorkspaces, runJs
   signal = AbortSignal.any([signal, controller.signal]);
   const executeJson = runJson;
   runJson = (command, workspace, args = {}) => executeJson(command, workspace, args, signal);
-  const health = { pid: process.pid, poll_interval_ms: options.intervalMs,
+  const health = { pid: process.pid, poll_interval_ms: options.intervalMs, adaptive_polling: Boolean(options.adaptive),
     last_successful_poll: null, last_successful_observation: null, last_successful_delivery: null,
     last_observation_error: null, last_delivery_error: null, last_error: null };
   const observationErrors = new Map();
@@ -328,6 +328,7 @@ export async function runJobWorkerLoops(options, signal, { listWorkspaces, runJs
     return healthWrite;
   };
   const scheduler = createObservationScheduler({ signal, intervalMs: options.once ? Infinity : options.intervalMs,
+    adaptive: options.adaptive, now,
     concurrency: policy.concurrency, endpointConcurrency: policy.endpointConcurrency,
     batchSize: policy.batchSize, backoffMaxMs: policy.backoffMaxMs,
     canShareEndpoint: endpoint => batchEndpoints.has(endpoint),
@@ -367,7 +368,7 @@ export async function runJobWorkerLoops(options, signal, { listWorkspaces, runJs
         health.last_successful_poll = health.last_successful_observation;
         observedSincePoll.clear();
       }
-      return !errors.length;
+      return errors.length ? false : monitor;
     },
   });
   const observeLoop = async () => {
@@ -499,8 +500,9 @@ async function writeHealth(stateRoot, value) {
   await rename(temporary, join(stateRoot, "job-manager-health.json"));
 }
 
-export function parseJobWorkerArguments(arguments_) {
-  const values = { intervalMs: Number(process.env.CORAGENT_JOB_POLL_INTERVAL_MS || "5000"), once: false };
+export function parseJobWorkerArguments(arguments_, env = process.env) {
+  const values = { intervalMs: Number(env.CORAGENT_JOB_POLL_INTERVAL_MS || "5000"), once: false,
+    adaptive: !env.CORAGENT_JOB_POLL_INTERVAL_MS };
   const properties = { "workspace-root": "workspaceRoot", "host-socket": "hostSocket", "state-root": "stateRoot",
     "interval-ms": "intervalMs" };
   for (let index = 0; index < arguments_.length; index += 1) {
@@ -511,6 +513,7 @@ export function parseJobWorkerArguments(arguments_) {
     if (!property) throw new Error(`unknown monitor option: ${argument}`);
     const value = match[2] ?? arguments_[++index];
     if (!value || value.startsWith("--")) throw new Error(`${argument} requires one value`);
+    if (property === "intervalMs") values.adaptive = false;
     values[property] = property === "intervalMs" ? Number(value) : value;
   }
   if (!values.workspaceRoot || !values.hostSocket) throw new Error("monitor requires --workspace-root and --host-socket");

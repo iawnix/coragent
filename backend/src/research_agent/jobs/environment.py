@@ -1,12 +1,14 @@
 """Observe configured targets and bind an execution guard to that evidence."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import shlex
 import signal
+import stat
 import subprocess
 import tempfile
 
@@ -31,6 +33,38 @@ def ssh_config_args(explicit_config: str | None = None) -> list[str]:
         return []
     user_config = Path.home() / ".ssh" / "config"
     return ["-F", str(user_config) if user_config.is_file() else "/dev/null"]
+
+
+def job_ssh_command(host, config, connect_timeout):
+    """Share the same OpenSSH options for probes, handler calls and rsync."""
+    command = ["ssh", "-o", f"ConnectTimeout={connect_timeout}", "-o", "BatchMode=yes"]
+    config_args = ssh_config_args(config)
+    command.extend(config_args)
+    directory = os.environ.get("CORAGENT_JOB_SSH_CONTROL_DIR")
+    if directory:
+        # A mux socket grants access to the authenticated session. Do not put
+        # it under a shared directory or allow OpenSSH path expansion here.
+        root = Path(directory)
+        if not root.is_absolute() or not re.fullmatch(r"/[A-Za-z0-9_./-]+", directory) or root.resolve() != root:
+            raise ValueError("CORAGENT_JOB_SSH_CONTROL_DIR requires an absolute physical path")
+        try:
+            info = root.lstat()
+        except OSError as exc:
+            raise ValueError(f"CORAGENT_JOB_SSH_CONTROL_DIR must be an accessible existing directory: {exc}") from exc
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
+            raise ValueError("CORAGENT_JOB_SSH_CONTROL_DIR requires a private owned directory (0700)")
+        # A systemd sandbox can mount an otherwise private directory read-only.
+        if not os.access(root, os.W_OK | os.X_OK):
+            raise ValueError("CORAGENT_JOB_SSH_CONTROL_DIR must be writable and searchable by the service")
+        # %C alone does not distinguish aliases or separate -F configurations.
+        scope = hashlib.sha256(json.dumps([host, config_args]).encode()).hexdigest()[:16]
+        path = str(root / f"ca-{scope}-%C")
+        # Reserve space for expanded %C and OpenSSH's temporary socket suffix.
+        if len(path.replace("%C", "0" * 40)) + 17 >= 108:
+            raise ValueError("CORAGENT_JOB_SSH_CONTROL_DIR is too long for a Unix socket")
+        command.extend(["-o", "ControlMaster=auto", "-o", "ControlPersist=180", "-o", f"ControlPath={path}"])
+    return [*command, host]
+
 
 PROBE_FILE = Path(__file__).with_name("environment_probe.py")
 PROBE_DESTINATION = ".coragent/environment_probe.py"
@@ -147,9 +181,7 @@ def _run_target(settings, selected, script):
             variables = {**supervisor_environment(), "TMPDIR": scratch,
                          **{key: value.replace("{scratch}", scratch) for key, value in env.items()}}
             return _capture(["bash", "-c", script], env=variables, timeout=timeout)
-    command = ["ssh", "-o", "BatchMode=yes", "-o", f"ConnectTimeout={target.get('connect_timeout_seconds', 15)}"]
-    command.extend(ssh_config_args(target.get("ssh_config")))
-    command.append(target["ssh_host"])
+    command = job_ssh_command(target["ssh_host"], target.get("ssh_config"), target.get("connect_timeout_seconds", 15))
     # The remote shell supplies its own HOME. No Host environment is forwarded.
     exports = "\n".join("export " + key + "=" + shlex.quote(value).replace("{scratch}", "'\"$research_agent_scratch\"'") for key, value in env.items())
     remote = ("set -eu\numask 077\nmkdir -p -- " + shlex.quote(target["work_root"]) + "\n"

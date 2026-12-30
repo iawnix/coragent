@@ -14,7 +14,8 @@ regenerate the service configuration and restart it. Millisecond values are limi
 | `CORAGENT_JOB_BATCH_SIZE` | 64 | Jobs per request, 1–256; overflow stays queued |
 | `CORAGENT_JOB_INVENTORY_CONCURRENCY` | 4 | Workspace inventory, pending delivery lists and health writes |
 | `CORAGENT_JOB_DELIVERY_CONCURRENCY` | 4 | Independent wake delivery capacity |
-| `CORAGENT_JOB_POLL_INTERVAL_MS` | 5000 | Healthy observation and inventory refresh interval |
+| `CORAGENT_JOB_POLL_INTERVAL_MS` | unset | Adaptive observation with 5000 ms inventory refresh. An explicit value fixes both intervals |
+| `CORAGENT_JOB_SSH_CONTROL_DIR` | unset | Private directory for optional OpenSSH connection reuse |
 | `CORAGENT_JOB_OBSERVATION_TIMEOUT_SECONDS` | 0 | Inherit platform command timeouts; positive values bound a batch |
 | `CORAGENT_JOB_BACKOFF_MAX_MS` | 300000 | Error backoff ceiling, never shorter than poll interval |
 | `CORAGENT_WORKER_RECOVERY_CONCURRENCY` | 4 | Session recovery capacity at Host startup |
@@ -44,10 +45,49 @@ advance. Qrun supports batch status; legacy adapters query each Job separately
 within a batch. Actual throughput depends on adapter capability, latency and local
 resources. These controls do not impose a compute Job quota.
 
+### Background Job checks
+
+The worker measures continuous running time from its first running observation.
+State changes and worker restarts reset this timer. Manual queries run immediately.
+The inventory detects local cancellation acknowledgements on its next refresh.
+
+| Observed state | Local | SSH |
+| --- | ---: | ---: |
+| Created, submitted or cancellation pending | 2 s | 3 s |
+| Queued or held | 5 s | 30 s |
+| Running under 1 min | 5 s | 10 s |
+| Running 1 to under 10 min | 5 s | 30 s |
+| Running 10 to under 60 min | 10 s | 60 s |
+| Running at least 60 min | 15 s | 120 s |
+
+These are delays after a successful check. Completion detection may take one
+interval plus transport and scheduling time. Set `CORAGENT_JOB_POLL_INTERVAL_MS=5000`
+for a fixed five-second interval. Health reports include `adaptive_polling`.
+
+By default OpenSSH follows the site's configuration. To opt in to connection reuse
+for Job probes, commands and rsync, set `CORAGENT_JOB_SSH_CONTROL_DIR` to an existing
+directory owned by the service user with mode 0700. Use a short absolute path
+without symlinks. The service must be able to write to and traverse the directory.
+For managed systemd units, use `/run/user/<uid>/coragent` for a user service
+(replace `<uid>` with the numeric service UID) or `/run/coragent` for a system
+service. Under `ProtectSystem=strict`, custom paths outside the writable roots
+require a systemd drop-in granting `ReadWritePaths=` for that directory.
+
+Enabling reuse sets `ControlMaster=auto` and `ControlPersist=180` for Job
+connections. Sockets are separated by host alias,
+SSH configuration path and OpenSSH connection identity. After changing credentials
+or SSH policy, allow idle masters to expire before relying on the change.
+
 The Host state directory's `job-manager-health.json` publishes effective `policy`
 and `scheduling` metrics: running requests/Jobs, due queue, backoff count, oldest wait,
 oldest observation age, latest latency and completed/error counts. Metrics update
-on health publication; completed includes failed attempts.
+on health publication. Completed counts include failed attempts.
+
+With adaptive polling, `scheduling.oldest_observation_age_ms` can reach 120,000 ms
+for a healthy long-running SSH Job. Each successful check updates
+`last_successful_observation`. While Jobs are active, `last_successful_poll`
+advances once all active Jobs have been checked successfully and observation
+errors have cleared. The slowest Job therefore sets the pace for this timestamp.
 
 Host idempotency receipts are retained for the installation lifetime, with no
 256-record or 24-hour pruning. Pending/completed records and directory renames are

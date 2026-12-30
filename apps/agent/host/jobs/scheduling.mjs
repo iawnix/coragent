@@ -16,9 +16,23 @@ export function interleaveWorkspaces(items) {
   return result;
 }
 
+// Measure continuous running time on the Host, independent of cluster clock skew.
+export function observationDelayMs(transport, state, elapsedMs, cancelling, fallback) {
+  if (["succeeded", "failed", "cancelled", "timed_out"].includes(state)) return Infinity;
+  if (transport !== "ssh" && transport !== "local") return fallback;
+  const remote = transport === "ssh";
+  if (cancelling || state === "submitted" || state === "created") return remote ? 3_000 : 2_000;
+  if (state === "queued" || state === "held") return remote ? 30_000 : 5_000;
+  if (state !== "running") return fallback;
+  if (elapsedMs < 60_000) return remote ? 10_000 : 5_000;
+  if (elapsedMs < 600_000) return remote ? 30_000 : 5_000;
+  if (elapsedMs < 3_600_000) return remote ? 60_000 : 10_000;
+  return remote ? 120_000 : 15_000;
+}
+
 /** Capacity counts observation requests; each request may carry several Jobs. */
 export function createObservationScheduler({ observe, observeBatch, onResult, signal, intervalMs, canShareEndpoint = () => false,
-  concurrency = jobPolicy().concurrency, endpointConcurrency = concurrency, batchSize = 1, backoffMaxMs = 300_000, now = Date.now }) {
+  adaptive = false, concurrency = jobPolicy().concurrency, endpointConcurrency = concurrency, batchSize = 1, backoffMaxMs = 300_000, now = Date.now }) {
   const entries = new Map(), running = new Map(), endpoints = new Map();
   const operations = new Set();
   let queue = [], stopped = false, timer;
@@ -26,15 +40,29 @@ export function createObservationScheduler({ observe, observeBatch, onResult, si
   const keyOf = item => JSON.stringify([item.workspace, item.monitor_id]);
   const endpointOf = item => item.endpoint ?? item.platform;
   const finish = (entry, result, error) => {
-    let healthy = false;
-    try { healthy = onResult(entry.item, result, error) !== false && !error; }
-    finally {
+    let healthy = false, monitor;
+    try {
+      monitor = onResult(entry.item, result, error);
+      healthy = monitor !== false && !error;
+    } finally {
       // Even a failing result consumer must release capacity and back off.
       entry.failures = healthy ? 0 : entry.failures + 1;
       if (!healthy) totals.errors++;
       totals.completed++;
-      if (healthy) entry.lastObserved = now();
-      entry.due = now() + (healthy ? intervalMs : Math.max(intervalMs,
+      const finished = now();
+      let delay = intervalMs;
+      if (healthy) {
+        entry.lastObserved = finished;
+        if (adaptive && monitor?.state && Number.isFinite(intervalMs)) {
+          if (entry.state !== monitor.state) {
+            entry.state = monitor.state;
+            entry.since = finished;
+          }
+          delay = observationDelayMs(entry.item.transport, entry.state, finished - entry.since,
+            entry.item.cancelling || monitor.cancelling, intervalMs);
+        }
+      }
+      entry.due = finished + (healthy ? delay : Math.max(intervalMs,
         Math.min(backoffMaxMs, intervalMs * 2 ** Math.min(entry.failures, 20))));
     }
   };
@@ -110,8 +138,11 @@ export function createObservationScheduler({ observe, observeBatch, onResult, si
       queue = queue.filter(key => keys.has(key));
       for (const item of ordered) {
         const key = keyOf(item);
-        if (entries.has(key)) entries.get(key).item = item;
-        else { entries.set(key, { item, due: now(), failures: 0, lastObserved: now() }); queue.push(key); }
+        const entry = entries.get(key);
+        if (entry) {
+          if (adaptive && item.cancelling && !entry.item.cancelling && !entry.failures) entry.due = now();
+          entry.item = item;
+        } else { entries.set(key, { item, due: now(), failures: 0, lastObserved: now() }); queue.push(key); }
       }
       queue = interleaveWorkspaces(queue.map(key => entries.get(key).item)).map(keyOf);
       pump();

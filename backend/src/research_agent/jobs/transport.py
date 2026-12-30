@@ -7,7 +7,7 @@ import shlex
 import shutil
 import stat
 
-from .environment import _capture, ssh_config_args
+from .environment import _capture, job_ssh_command
 from .process_environment import supervisor_environment
 
 
@@ -134,9 +134,7 @@ class SSHTransport:
         self.transfer_timeout = int(config.get("transfer_timeout_seconds", 3600))
 
     def argv(self):
-        command = ["ssh", "-o", f"ConnectTimeout={self.connect_timeout}", "-o", "BatchMode=yes"]
-        command.extend(ssh_config_args(self.ssh_config))
-        return [*command, self.host]
+        return job_ssh_command(self.host, self.ssh_config, self.connect_timeout)
 
     def run(self, script, *, check=True):
         result = self.capture([*self.argv(), f"sh -lc {shlex.quote(script)}"], timeout=self.timeout)
