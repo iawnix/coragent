@@ -98,11 +98,29 @@ def test_failed_job_with_missing_declared_output_has_complete_collection(tmp_pat
     assert result['result_receipt']['collection_state'] == 'complete'
 
 
+@pytest.mark.usefixtures("execution_target_fixture")
+def test_succeeded_job_with_missing_declared_output_stays_partial(tmp_path):
+    workspace(tmp_path)
+    job = dispatch('start', {
+        'workspace_root': str(tmp_path), 'request_id': 'job_succeeded_missing_output',
+        'command': [sys.executable, '-c', 'pass'],
+        'outputs': [{'path': 'result.json', 'required': True}],
+    })
+    result = finish(tmp_path, job['job_id'])
+    assert result['status']['state'] == 'succeeded'
+    assert result['output_validation']['complete'] is False
+    assert result['result_receipt']['collection_state'] == 'partial'
+
+
 def test_collection_state_keeps_transport_failures_blocking():
     from research_agent.application.execution import _collection_state
 
-    assert _collection_state({'output_validation': {'errors': [{'path': 'result.json', 'error': 'missing'}]}}) == 'complete'
-    assert _collection_state({'output_validation': {'errors': [{'path': 'result.json', 'error': 'transport'}]}}) == 'partial'
+    assert _collection_state({'status': {'state': 'failed'},
+                              'output_validation': {'errors': [{'path': 'result.json', 'error': 'missing'}]}}) == 'complete'
+    assert _collection_state({'status': {'state': 'failed'},
+                              'output_validation': {'errors': [{'path': 'result.json', 'error': 'transport'}]}}) == 'partial'
+    assert _collection_state({'status': {'state': 'succeeded'},
+                              'output_validation': {'complete': False, 'errors': [{'path': 'result.json', 'error': 'missing'}]}}) == 'partial'
 
 
 @pytest.mark.usefixtures("execution_target_fixture")

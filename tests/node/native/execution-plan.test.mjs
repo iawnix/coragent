@@ -88,6 +88,11 @@ test("scientific dead-end checks distinguish pending work from a settled failed 
   assert.equal(hasPendingExecutionWork(singleFailed,
     [{ job_id: "job_1", state: "failed", collection_state: "complete", execution_conflict: { code: "conflict" }, execution_item: { id: "failed" } }]), true);
   assert.equal(hasPendingExecutionWork(singleFailed,
+    [{ job_id: "job_1", state: "succeeded", collection_state: "complete", execution_item: { id: "failed" } }]), true);
+  assert.equal(hasPendingExecutionWork(singleFailed,
+    [{ job_id: "job_1", state: "succeeded", collection_state: "complete",
+      execution_conflict: { code: "conflict" }, execution_item: { id: "failed" } }]), true);
+  assert.equal(hasPendingExecutionWork(singleFailed,
     [{ job_id: "job_1", state: "timed_out", collection_state: "not_collected", execution_item: { id: "failed" } }]), true);
   assert.equal(hasPendingExecutionWork(singleFailed,
     [{ job_id: "job_1", state: "cancelled", collection_state: "partial", execution_item: { id: "failed" } }]), true);

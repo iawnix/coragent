@@ -578,7 +578,11 @@ def _collection_state(value: dict[str, Any]) -> str:
     if any(not isinstance(error, dict) or error.get("error") in {"permission", "transport"}
            for error in validation["errors"]):
         return "partial"
-    return "complete"
+    if validation.get("complete") is True:
+        return "complete"
+    if value.get("status", {}).get("state") in {"failed", "timed_out", "cancelled"} and validation["errors"]:
+        return "complete"
+    return "partial"
 
 
 @workspace_transaction("job.result_observation")

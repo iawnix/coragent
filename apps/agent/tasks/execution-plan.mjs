@@ -60,7 +60,7 @@ export function pendingExecutionWork(task, jobs) {
   return task.execution_plan.items.flatMap(item => {
     if (item.completion) return [];
     const job = jobs.findLast(row => row.execution_item?.id === item.id);
-    if (job && !settledTerminalFailure(job) && !(job.state === "succeeded" && job.collection_state === "complete")) {
+    if (job && !settledTerminalFailure(job)) {
       const detail = pendingWorkReason(job);
       return [{ item_id: item.id, job_id: job.job_id, state: job.state,
         collection_state: job.collection_state ?? null, ...detail }];
