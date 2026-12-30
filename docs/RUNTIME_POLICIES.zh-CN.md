@@ -13,7 +13,8 @@
 | `CORAGENT_JOB_BATCH_SIZE` | 64 | 每批 1–256 个 Job；受批量协议约束，剩余 Job 排队 |
 | `CORAGENT_JOB_INVENTORY_CONCURRENCY` | 4 | 工作区发现、投递清单和健康记录并发 |
 | `CORAGENT_JOB_DELIVERY_CONCURRENCY` | 4 | 唤醒投递并发，独立于观测 |
-| `CORAGENT_JOB_POLL_INTERVAL_MS` | 5000 | 健康 Job 的轮询间隔、清单刷新间隔 |
+| `CORAGENT_JOB_POLL_INTERVAL_MS` | 未设置 | 默认自适应轮询，每 5000 毫秒刷新清单。显式设置后两者使用相同的固定间隔 |
+| `CORAGENT_JOB_SSH_CONTROL_DIR` | 未设置 | 启用 OpenSSH 连接复用的私有目录 |
 | `CORAGENT_JOB_OBSERVATION_TIMEOUT_SECONDS` | 0 | 0 继承平台命令期限，不再额外套 30 秒；正数限制一批观测 |
 | `CORAGENT_JOB_BACKOFF_MAX_MS` | 300000 | 失败观测的指数退避上限，实际不短于轮询间隔 |
 | `CORAGENT_WORKER_RECOVERY_CONCURRENCY` | 4 | Host 启动时恢复会话的并发数 |
@@ -34,6 +35,30 @@ Job Monitor 按工作区轮转，按包含适配器和配置版本的持久化�
 同一 Job 不会重叠查询；一批占一个请求槽位。慢端点占用自己的请求槽位，失败退避，
 其它端点仍可推进。Qrun 可在一个请求中查询多个 Job；旧适配器在该批内逐条查询，
 因此吞吐量仍受适配器能力、网络延迟和本机资源约束。并发数不代表计算任务配额。
+
+### 后台作业检查
+
+后台进程从首次观察到运行状态开始计时，状态变化或进程重启后重新计时。
+手动查询立即执行。后台在下一次刷新清单时识别本地取消回执。
+
+| 观测状态 | 本地 | SSH |
+| --- | ---: | ---: |
+| 已创建、已提交或正在取消 | 2 秒 | 3 秒 |
+| 排队或挂起 | 5 秒 | 30 秒 |
+| 运行不足 1 分钟 | 5 秒 | 10 秒 |
+| 运行满 1 分钟至不足 10 分钟 | 5 秒 | 30 秒 |
+| 运行满 10 分钟至不足 60 分钟 | 10 秒 | 60 秒 |
+| 运行满 60 分钟 | 15 秒 | 120 秒 |
+
+表中数值为成功查询后的等待时间。发现作业结束可能需要一个轮询周期加上传输和调度时间。
+设置 `CORAGENT_JOB_POLL_INTERVAL_MS=5000` 可固定为 5 秒。健康记录中的
+`adaptive_polling` 表示是否启用自适应轮询。
+
+OpenSSH 默认沿用站点配置。若希望作业探测、命令和 rsync 复用连接，可将
+`CORAGENT_JOB_SSH_CONTROL_DIR` 设为服务用户拥有、权限为 0700 的已有目录，
+例如 `/run/user/1000/ca`。使用简短、无符号链接的绝对路径。启用后作业连接使用
+`ControlMaster=auto` 和 `ControlPersist=180`，按主机别名、SSH 配置路径和
+OpenSSH 连接身份区分套接字。更换凭据或 SSH 策略后，应等旧连接空闲过期再验证新配置。
 
 Host 状态目录的 `job-manager-health.json` 中，`policy` 显示实际配置，
 `scheduling` 显示运行请求/Job、到期排队数量、退避数量、最长排队等待、
