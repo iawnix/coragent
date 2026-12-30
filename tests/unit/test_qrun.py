@@ -1467,6 +1467,30 @@ def test_legacy_receipt_survives_upgrade_without_loosening_identity(pool):
         queue.handle(item)
 
 
+@pytest.mark.parametrize('stored', [None, '{broken', 'null', '{"resources": NaN}'])
+def test_corrupt_legacy_submission_only_fails_its_own_status(pool, stored):
+    queue, _, work = pool
+    broken, good = request(work, 'broken'), request(work, 'good')
+    items = [{**req, **queue.handle(req), 'action': 'status'} for req in (broken, good)]
+    # Inject a bad read without relaxing the ledger's NOT NULL constraint.
+    factory = queue.connection.row_factory
+
+    def corrupt_row(cursor, values):
+        row = dict(factory(cursor, values))
+        if row.get('request_id') == broken['request_id']:
+            row.update(request=stored, fingerprint=queue.fingerprint(broken, legacy=True))
+        return row
+
+    queue.connection.row_factory = corrupt_row
+    with pytest.raises(qrun.RequestError, match='different content'):
+        queue.handle(items[0])
+    batch = queue.handle({'schema_version': qrun.PROTOCOL, 'action': 'status_many', 'requests': items})
+    failed, healthy = batch['results']
+    assert 'different content' in failed['error']['message']
+    assert healthy['scheduler_id'] == items[1]['scheduler_id']
+    assert healthy['state'] == 'queued'
+
+
 def test_status_many_preserves_identity_checks_and_uses_one_view(pool, monkeypatch):
     queue, runtime, work = pool
     requests = [request(work, f'batch-{index}') for index in range(3)]

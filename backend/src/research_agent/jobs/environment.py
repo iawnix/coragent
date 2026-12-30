@@ -47,9 +47,15 @@ def job_ssh_command(host, config, connect_timeout):
         root = Path(directory)
         if not root.is_absolute() or not re.fullmatch(r"/[A-Za-z0-9_./-]+", directory) or root.resolve() != root:
             raise ValueError("CORAGENT_JOB_SSH_CONTROL_DIR requires an absolute physical path")
-        info = root.lstat()
+        try:
+            info = root.lstat()
+        except OSError as exc:
+            raise ValueError(f"CORAGENT_JOB_SSH_CONTROL_DIR must be an accessible existing directory: {exc}") from exc
         if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
             raise ValueError("CORAGENT_JOB_SSH_CONTROL_DIR requires a private owned directory (0700)")
+        # A systemd sandbox can mount an otherwise private directory read-only.
+        if not os.access(root, os.W_OK | os.X_OK):
+            raise ValueError("CORAGENT_JOB_SSH_CONTROL_DIR must be writable and searchable by the service")
         # %C alone does not distinguish aliases or separate -F configurations.
         scope = hashlib.sha256(json.dumps([host, config_args]).encode()).hexdigest()[:16]
         path = str(root / f"ca-{scope}-%C")

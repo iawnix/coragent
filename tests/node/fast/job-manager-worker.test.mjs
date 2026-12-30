@@ -665,6 +665,35 @@ test("runJobWorkerLoops does not apply exponential backoff when Host defers deli
   assert.ok(snapshots.every(s => s.scheduling.delivery_backoff_batches === 0));
 });
 
+test("adaptive worker publishes its policy and uses running and cancellation replies", async () => {
+  const controller = new AbortController();
+  const times = [0, 5000, 10_000, 12_999, 13_000];
+  const checks = [], health = [];
+  let clock = 0;
+  await runJobWorkerLoops({ intervalMs: 5, adaptive: true }, controller.signal, {
+    now: () => clock,
+    listWorkspaces: async () => [{ source_root: "/workspace" }],
+    async runJson(command) {
+      if (command === "pending") return { deliveries: [] };
+      if (command === "observations") {
+        if (!times.length) {
+          controller.abort();
+          return { observations: [] };
+        }
+        clock = times.shift();
+        return { observations: [{ monitor_id: "monitor_1", transport: "ssh", endpoint: "remote" }] };
+      }
+      assert.equal(command, "tick");
+      checks.push(clock);
+      return { monitors: [{ monitor_id: "monitor_1", state: "running", cancelling: clock >= 10_000 }] };
+    },
+    async publishHealth(value) { health.push(value); },
+  });
+  assert.deepEqual(checks, [0, 10_000, 13_000]);
+  assert.equal(health.at(-1).adaptive_polling, true);
+  assert.ok(health.some(snapshot => snapshot.last_successful_poll));
+});
+
 test("shared endpoint batches only advertised routes and scopes repeated monitor IDs by workspace", async () => {
   const controller = new AbortController();
   const workspaces = ["/one", "/two", "/legacy"];

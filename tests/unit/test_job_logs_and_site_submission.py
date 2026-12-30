@@ -417,11 +417,21 @@ def test_job_ssh_multiplexing_is_opt_in_and_scoped_by_alias_and_config(monkeypat
     monkeypatch.delenv("CORAGENT_JOB_SSH_CONTROL_DIR", raising=False)
     assert not any("Control" in arg for arg in target.argv())
     # Model a short private runtime path without creating a socket or starting ssh.
-    root = Path("/run/user/1000/ca")
+    root = Path("/run/user/1000/coragent")
     monkeypatch.setenv("CORAGENT_JOB_SSH_CONTROL_DIR", str(root))
     info = SimpleNamespace(st_mode=stat.S_IFDIR | 0o700, st_uid=os.getuid())
     original = Path.lstat
     monkeypatch.setattr(Path, "lstat", lambda p: info if p == root else original(p))
+    access = os.access
+    writable = True
+
+    def check_access(path, mode, **kwargs):
+        if path == root:
+            assert mode == os.W_OK | os.X_OK
+            return writable
+        return access(path, mode, **kwargs)
+
+    monkeypatch.setattr(os, "access", check_access)
     argv = target.argv()
     assert "ControlMaster=auto" in argv and "ControlPersist=180" in argv
     path, = [arg for arg in argv if arg.startswith("ControlPath=")]
@@ -430,6 +440,9 @@ def test_job_ssh_multiplexing_is_opt_in_and_scoped_by_alias_and_config(monkeypat
     assert path not in environment.job_ssh_command("alpha", "/other", 15)
     target.copy(tmp_path / "input", "/work/input")
     assert shlex.split(calls[0][calls[0].index("-e") + 1]) == argv[:-1]
+    writable = False
+    with pytest.raises(ValueError, match="CORAGENT_JOB_SSH_CONTROL_DIR must be writable"):
+        target.argv()
     info.st_mode = stat.S_IFDIR | 0o755
     with pytest.raises(ValueError, match="private owned"):
         target.argv()
@@ -439,6 +452,9 @@ def test_job_ssh_multiplexing_is_opt_in_and_scoped_by_alias_and_config(monkeypat
         target.argv()
     monkeypatch.setenv("CORAGENT_JOB_SSH_CONTROL_DIR", "/run/%C")
     with pytest.raises(ValueError, match="physical path"):
+        target.argv()
+    monkeypatch.setenv("CORAGENT_JOB_SSH_CONTROL_DIR", str(tmp_path / "missing"))
+    with pytest.raises(ValueError, match="CORAGENT_JOB_SSH_CONTROL_DIR.*existing directory"):
         target.argv()
 
 

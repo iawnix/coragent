@@ -55,15 +55,26 @@ Job Monitor 按工作区轮转，按包含适配器和配置版本的持久化�
 `adaptive_polling` 表示是否启用自适应轮询。
 
 OpenSSH 默认沿用站点配置。若希望作业探测、命令和 rsync 复用连接，可将
-`CORAGENT_JOB_SSH_CONTROL_DIR` 设为服务用户拥有、权限为 0700 的已有目录，
-例如 `/run/user/1000/ca`。使用简短、无符号链接的绝对路径。启用后作业连接使用
+`CORAGENT_JOB_SSH_CONTROL_DIR` 设为服务用户拥有、权限为 0700 的已有目录。
+使用简短、无符号链接的绝对路径，服务进程必须能在目录中写入和查找文件。
+由 systemd 托管时，用户服务建议使用 `/run/user/<uid>/coragent`（将 `<uid>` 替换为
+服务用户的数字 UID），系统服务建议使用 `/run/coragent`。在 `ProtectSystem=strict`
+下，若自定义目录位于可写范围之外，需通过 systemd 补充配置中的 `ReadWritePaths=`
+为该目录授予写权限。
+
+启用后作业连接使用
 `ControlMaster=auto` 和 `ControlPersist=180`，按主机别名、SSH 配置路径和
 OpenSSH 连接身份区分套接字。更换凭据或 SSH 策略后，应等旧连接空闲过期再验证新配置。
 
 Host 状态目录的 `job-manager-health.json` 中，`policy` 显示实际配置，
 `scheduling` 显示运行请求/Job、到期排队数量、退避数量、最长排队等待、
-最长未完成观测时间、最近请求延迟和完成/错误计数。指标在健康发布周期更新；
-完成计数包含成功和失败的观测尝试。根据这些指标调优，而不是只增大并发数。
+距上次成功观测的最长时间、最近请求延迟和完成/错误计数。指标在健康发布周期更新，
+完成计数包含成功和失败的观测尝试。
+
+启用自适应轮询时，长期运行的 SSH 作业即使正常，`scheduling.oldest_observation_age_ms`
+也可达到 120,000 毫秒。每次成功检查都会更新 `last_successful_observation`。
+存在活跃作业时，只有所有活跃作业都已成功检查且观测错误已清除，
+`last_successful_poll` 才会更新，因此它的更新频率受最慢的作业影响。
 
 Host 幂等回执不再按 256 条或 24 小时自动删除。执行前记录 pending，
 成功后记录 completed，写入和重命名均同步到磁盘。未知错误、崩溃或成功后回执写入失败，

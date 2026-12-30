@@ -1025,10 +1025,14 @@ class LedgerQueries:
         if job['fingerprint'] != expected:
             # Identify the legacy format from the stored submission only. Even for
             # old rows, compare the incoming request using all current fields.
-            original = json.loads(job['request'])
-            if (not isinstance(original, dict)
-                    or job['fingerprint'] != self.fingerprint(original, legacy=True)
-                    or self.fingerprint(original) != expected):
+            try:
+                original = json.loads(job['request'])
+                matches = (isinstance(original, dict)
+                           and job['fingerprint'] == self.fingerprint(original, legacy=True)
+                           and self.fingerprint(original) == expected)
+            except (TypeError, ValueError):
+                matches = False
+            if not matches:
                 raise RequestError('request identity reused with different content')
         if request.get('scheduler_id', str(job['seq'])) not in (str(job['seq']), job['id']):
             raise RequestError('execution identity mismatch')

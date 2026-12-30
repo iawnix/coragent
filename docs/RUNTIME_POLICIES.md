@@ -66,16 +66,28 @@ for a fixed five-second interval. Health reports include `adaptive_polling`.
 
 By default OpenSSH follows the site's configuration. To opt in to connection reuse
 for Job probes, commands and rsync, set `CORAGENT_JOB_SSH_CONTROL_DIR` to an existing
-short absolute directory such as `/run/user/1000/ca` owned by the service user
-with mode 0700. Use a physical path without symlinks. This sets `ControlMaster=auto`
-and `ControlPersist=180` for Job connections. Sockets are separated by host alias,
+directory owned by the service user with mode 0700. Use a short absolute path
+without symlinks. The service must be able to write to and traverse the directory.
+For managed systemd units, use `/run/user/<uid>/coragent` for a user service
+(replace `<uid>` with the numeric service UID) or `/run/coragent` for a system
+service. Under `ProtectSystem=strict`, custom paths outside the writable roots
+require a systemd drop-in granting `ReadWritePaths=` for that directory.
+
+Enabling reuse sets `ControlMaster=auto` and `ControlPersist=180` for Job
+connections. Sockets are separated by host alias,
 SSH configuration path and OpenSSH connection identity. After changing credentials
 or SSH policy, allow idle masters to expire before relying on the change.
 
 The Host state directory's `job-manager-health.json` publishes effective `policy`
 and `scheduling` metrics: running requests/Jobs, due queue, backoff count, oldest wait,
 oldest observation age, latest latency and completed/error counts. Metrics update
-on health publication; completed includes failed attempts.
+on health publication. Completed counts include failed attempts.
+
+With adaptive polling, `scheduling.oldest_observation_age_ms` can reach 120,000 ms
+for a healthy long-running SSH Job. Each successful check updates
+`last_successful_observation`. While Jobs are active, `last_successful_poll`
+advances once all active Jobs have been checked successfully and observation
+errors have cleared. The slowest Job therefore sets the pace for this timestamp.
 
 Host idempotency receipts are retained for the installation lifetime, with no
 256-record or 24-hour pruning. Pending/completed records and directory renames are
