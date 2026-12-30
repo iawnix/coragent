@@ -59,3 +59,46 @@ test("Harness package-source guard canonicalizes symlinked private files", async
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("Harness package-source guard returns skill_resource_not_found for mistyped installed plugin .versions paths", async () => {
+  const root = await mkdtemp(join(tmpdir(), "t-"));
+  const packageRoot = join(root, "package");
+  const workspace = join(root, "workspace");
+  const versionsRoot = join(root, "install", "plugins", ".versions");
+  const digest = "6d2b28233f7e0d47ccb1ef43d118a3b03bb84f8826f3bbcc7639da88f7d180e1";
+  const typoDigest = "6d2b28233f7e0d47ccb1ef43d118a3b03bb84f8826fbbcc7639da88f7d180e1";
+  const pluginRoot = join(versionsRoot, "qrun", digest);
+  const pluginSkillRoot = join(pluginRoot, "skills", "qrun");
+  await mkdir(join(packageRoot, "src"), { recursive: true });
+  await mkdir(workspace, { recursive: true });
+  await mkdir(pluginSkillRoot, { recursive: true });
+  await mkdir(join(pluginRoot, "scripts"), { recursive: true });
+  await writeFile(join(pluginSkillRoot, "SKILL.md"), "# Qrun\n");
+  await writeFile(join(pluginRoot, "scripts", "qrun.py"), "print('ok')\n");
+  const guard = createPackageSourceReadGuard({
+    packageRoot,
+    cwd: workspace,
+    publicKnowledgeRoots: [pluginSkillRoot],
+    pluginRoots: [versionsRoot],
+  });
+  try {
+    assert.equal(guard({ toolName: "read", args: { path: join(pluginSkillRoot, "SKILL.md") } }), undefined);
+    assert.equal(guard({ toolName: "read", args: { path: join(pluginRoot, "scripts", "qrun.py") } }), undefined);
+    const mistyped = guard({
+      toolName: "read",
+      args: { path: join(versionsRoot, "qrun", typoDigest, "skills", "qrun", "SKILL.md") },
+    });
+    const recovery = JSON.parse(mistyped.block.reason);
+    assert.equal(recovery.code, "skill_resource_not_found");
+    assert.deepEqual(recovery.skill_locations, [join(pluginSkillRoot, "SKILL.md")]);
+    const mistypedJob = guard({
+      toolName: "job_start",
+      args: { command: ["python3", join(versionsRoot, "qrun", typoDigest, "scripts", "qrun.py")] },
+    });
+    assert.equal(JSON.parse(mistypedJob.block.reason).code, "skill_resource_not_found");
+    assert.deepEqual(JSON.parse(mistypedJob.block.reason).skill_locations, [join(pluginSkillRoot, "SKILL.md")]);
+    assert.equal(guard({ toolName: "read", args: { path: join(workspace, "does-not-exist.txt") } }), undefined);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

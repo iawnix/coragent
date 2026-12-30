@@ -227,12 +227,22 @@ def _observe(entries, timeout, *, endpoint=None, identities=None):
                 receipt = _receipt(root, {'job_id': row['job_id']}, runtime=runtime)
             except FileNotFoundError:
                 from .execution import _operator_settled_execution
+                from .execution_staging import is_dispatch_active
                 if _operator_settled_execution(root, row['job_id']) is not None:
                     result['monitors'].append({'monitor_id': row['monitor_id'], 'state': 'failed'})
                     continue
-                _record_status(root, result, row, None, SimpleNamespace(state=JobState.UNKNOWN, exit_code=None,
-                    error='dispatch intent has no receipt; reconcile required'))
-                continue
+                if is_dispatch_active(root, row['job_id']):
+                    result['monitors'].append({'monitor_id': row['monitor_id'], 'state': JobState.SUBMITTED.value})
+                    continue
+                try:
+                    receipt = _receipt(root, {'job_id': row['job_id']}, runtime=runtime)
+                except FileNotFoundError:
+                    if _operator_settled_execution(root, row['job_id']) is not None:
+                        result['monitors'].append({'monitor_id': row['monitor_id'], 'state': 'failed'})
+                        continue
+                    _record_status(root, result, row, None, SimpleNamespace(state=JobState.UNKNOWN, exit_code=None,
+                        error='dispatch intent has no receipt; reconcile required'))
+                    continue
             if endpoint is not None and (receipt.workspace_id != identities[root] or receipt.job_id != row['job_id']
                                          or receipt.platform != intent['platform']
                                          or Path(receipt.cwd).resolve() != Path(intent['cwd']).resolve()

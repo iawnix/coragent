@@ -236,71 +236,102 @@ def dispatch(operation: str, params: dict[str, Any]) -> dict[str, Any]:
     try:
         receipt = _receipt(root, params, runtime=runtime)
     except FileNotFoundError:
-        conflict = _dispatch_conflict_execution(root, params["job_id"])
-        if conflict is not None and operation in {"status", "reconcile", "logs"}:
-            return _conflict_operation_result(conflict, params, operation)
-        settled = _operator_settled_execution(root, params["job_id"])
-        if settled is not None:
+        from .execution_staging import is_dispatch_active
+
+        if is_dispatch_active(root, params["job_id"]):
             if operation in {"status", "reconcile"}:
+                intent = json.loads(intent_path.read_text())
                 return {
-                    "job_id": settled["job_id"],
-                    "state": "failed",
-                    "platform": settled["platform"],
-                    "error": settled.get("error", "dispatch abandoned by operator"),
-                    "error_code": "dispatch_abandoned_by_operator",
-                    "operator_reason": settled.get("operator_reason"),
-                    "operator_request_id": settled.get("operator_request_id"),
-                    "settled_at": settled.get("settled_at"),
+                    "job_id": intent["job_id"],
+                    "state": "submitted",
+                    "platform": intent["platform"],
+                    "diagnostics": {"dispatch_in_progress": True},
                 }
             if operation == "logs":
                 from ..jobs.log_reader import empty_log_chunk
 
+                intent = json.loads(intent_path.read_text())
                 return {
-                    "job_id": settled["job_id"],
-                    "platform": settled["platform"],
+                    "job_id": intent["job_id"],
+                    "platform": intent["platform"],
                     "stream": params.get("stream", "stdout"),
                     "source": "local",
                     **empty_log_chunk(),
-                    "state": "failed",
-                    "finished": True,
+                    "state": "submitted",
+                    "finished": False,
                 }
-        recovered = None
-        if operation == "reconcile":
-            intent = json.loads(intent_path.read_text())
-            platform = runtime.platforms[intent["platform"]]
-            recovery = getattr(platform, "recover_receipt", None)
-            if recovery and (Path(intent["cwd"]) / "spec.json").is_file():
-                recovered = recovery(intent["job_id"], Path(intent["cwd"]))
-        if recovered is not None:
-            receipt = recovered
-        elif operation in {"status", "reconcile"}:
-            from types import SimpleNamespace
-            from .job_state import observe_execution
+        try:
+            receipt = _receipt(root, params, runtime=runtime)
+            missing_receipt = None
+        except FileNotFoundError as exc:
+            receipt = None
+            missing_receipt = exc
+        if receipt is None:
+            conflict = _dispatch_conflict_execution(root, params["job_id"])
+            if conflict is not None and operation in {"status", "reconcile", "logs"}:
+                return _conflict_operation_result(conflict, params, operation)
+            settled = _operator_settled_execution(root, params["job_id"])
+            if settled is not None:
+                if operation in {"status", "reconcile"}:
+                    return {
+                        "job_id": settled["job_id"],
+                        "state": "failed",
+                        "platform": settled["platform"],
+                        "error": settled.get("error", "dispatch abandoned by operator"),
+                        "error_code": "dispatch_abandoned_by_operator",
+                        "operator_reason": settled.get("operator_reason"),
+                        "operator_request_id": settled.get("operator_request_id"),
+                        "settled_at": settled.get("settled_at"),
+                    }
+                if operation == "logs":
+                    from ..jobs.log_reader import empty_log_chunk
 
-            intent = json.loads(intent_path.read_text())
-            value = {
-                "job_id": intent["job_id"],
-                "state": "unknown",
-                "platform": intent["platform"],
-                "error": "durable dispatch intent has no receipt; no automatic resubmission",
-            }
-            observe_execution(root, SimpleNamespace(**intent), value, receipt_missing=True)
-            return value
-        elif operation == "logs":
-            from ..jobs.log_reader import empty_log_chunk
+                    return {
+                        "job_id": settled["job_id"],
+                        "platform": settled["platform"],
+                        "stream": params.get("stream", "stdout"),
+                        "source": "local",
+                        **empty_log_chunk(),
+                        "state": "failed",
+                        "finished": True,
+                    }
+            recovered = None
+            if operation == "reconcile":
+                intent = json.loads(intent_path.read_text())
+                platform = runtime.platforms[intent["platform"]]
+                recovery = getattr(platform, "recover_receipt", None)
+                if recovery and (Path(intent["cwd"]) / "spec.json").is_file():
+                    recovered = recovery(intent["job_id"], Path(intent["cwd"]))
+            if recovered is not None:
+                receipt = recovered
+            elif operation in {"status", "reconcile"}:
+                from types import SimpleNamespace
+                from .job_state import observe_execution
 
-            intent = json.loads(intent_path.read_text())
-            return {
-                "job_id": intent["job_id"],
-                "platform": intent["platform"],
-                "stream": params.get("stream", "stdout"),
-                "source": "local",
-                **empty_log_chunk(),
-                "state": "unknown",
-                "finished": False,
-            }
-        else:
-            raise
+                intent = json.loads(intent_path.read_text())
+                value = {
+                    "job_id": intent["job_id"],
+                    "state": "unknown",
+                    "platform": intent["platform"],
+                    "error": "durable dispatch intent has no receipt; no automatic resubmission",
+                }
+                observe_execution(root, SimpleNamespace(**intent), value, receipt_missing=True)
+                return value
+            elif operation == "logs":
+                from ..jobs.log_reader import empty_log_chunk
+
+                intent = json.loads(intent_path.read_text())
+                return {
+                    "job_id": intent["job_id"],
+                    "platform": intent["platform"],
+                    "stream": params.get("stream", "stdout"),
+                    "source": "local",
+                    **empty_log_chunk(),
+                    "state": "unknown",
+                    "finished": False,
+                }
+            else:
+                raise missing_receipt
     if operation == "logs":
         from ..jobs.log_reader import DEFAULT_JOB_LOGS_LIMIT
 
