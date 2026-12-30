@@ -570,6 +570,17 @@ def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _collection_state(value: dict[str, Any]) -> str:
+    """Separate collection failures from missing or invalid declared outputs."""
+    validation = value.get("output_validation")
+    if not isinstance(validation, dict) or not isinstance(validation.get("errors"), list):
+        return "partial"
+    if any(not isinstance(error, dict) or error.get("error") in {"permission", "transport"}
+           for error in validation["errors"]):
+        return "partial"
+    return "complete"
+
+
 @workspace_transaction("job.result_observation")
 def _commit_result(root, request):
     """Publish collected evidence, its receipt and the execution view together."""
@@ -607,7 +618,7 @@ def _commit_result(root, request):
             "execution_state": value.get("status", {}).get("state"),
             "execution_observation": observation,
             "execution_observation_ref": observation["observation_id"],
-            "collection_state": "complete" if value.get("output_validation", {}).get("complete") else "partial",
+            "collection_state": _collection_state(value),
             "artifact_refs": [a["artifact_id"] for a in value["artifacts"]],
             "output_manifest_digest": "sha256:" + output_digest,
         }

@@ -3,7 +3,7 @@ import {
   resolveExecutionPlan,
   executionItemContext,
   executionLimits,
-  hasPendingExecutionWork,
+  pendingExecutionWork,
   validateExecutionLimits,
 } from "./execution-plan.mjs";
 import { verifyAssessment, checkCompletion } from "./assessment.mjs";
@@ -254,8 +254,11 @@ export function createTaskMutations({
       requireValue(typeof params.reason === "string" && params.reason.trim(), "task_reason_required", "A blocker needs an explanation");
       requireValue(blockKinds.has(params.block_kind), "task_block_invalid", "A blocker needs a supported block_kind");
       requireValue(typeof params.resume_when === "string" && params.resume_when.trim(), "task_block_invalid", "A blocker needs a concrete resume_when condition");
-      requireValue(!(params.block_kind === "scientific_dead_end" && hasPendingExecutionWork(basis, blockJobs)),
-        "task_replan_required", "The execution plan still has running, collectible or ready work; record the candidate failure and append an independent item before declaring a scientific dead end");
+      const pendingBlockers = params.block_kind === "scientific_dead_end" ? pendingExecutionWork(basis, blockJobs) : [];
+      const pendingBlockerSummary = pendingBlockers
+        .map(item => `${item.item_id} (${item.job_id || "unsubmitted"}: ${item.reason}; ${item.action})`).join("; ");
+      requireValue(!pendingBlockers.length, "task_replan_required",
+        `The execution plan still has pending work. Blocked items: ${pendingBlockerSummary}. Resolve the cited Job or advance the cited item before declaring a scientific dead end`);
       const requiresEvidence = params.block_kind !== "missing_user_input";
       requireValue(!requiresEvidence || Array.isArray(params.evidence_refs) && params.evidence_refs.length > 0,
         "task_block_evidence_required", "This blocker kind requires evidence_refs");
@@ -280,8 +283,11 @@ export function createTaskMutations({
             "task_source_invalid", "Partial closure must quote the user's stopping instruction");
         } else {
           if (stop.kind === "search_exhausted") {
-            requireValue(!hasPendingExecutionWork(basis, jobs),
-              "task_replan_required", "The execution plan still has running, collectible or ready work; advance or exhaust independent items before partial closure");
+            const pendingBlockers = pendingExecutionWork(basis, jobs);
+            const pendingBlockerSummary = pendingBlockers
+              .map(item => `${item.item_id} (${item.job_id || "unsubmitted"}: ${item.reason}; ${item.action})`).join("; ");
+            requireValue(!pendingBlockers.length, "task_replan_required",
+              `The execution plan still has pending work. Blocked items: ${pendingBlockerSummary}. Resolve the cited Job or advance the cited item before partial closure`);
           }
           await verifyEvidence(stop.evidence_refs, ctx, { completion: true, userTaskId: basis.user_task_id });
         }
