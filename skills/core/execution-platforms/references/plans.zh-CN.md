@@ -77,6 +77,10 @@ depends_on 引用工作项 ID，不能有循环或不存在的依赖。省略 ta
 收集或传输失败只需重试收集，不重跑执行。仅有退出码成功不能放行依赖。
 工作项完成不等于 Task 完成，也不放宽最终各项条件的评估。
 
+仅向解析步骤传递原始日志时，可用 `artifact_integrity` 验收文件交接。科学评估保留 `scientific_result`。
+
+Job 执行成功、收集完整但未通过科学判据时，发布引用被评估文件的当前 Result。使用 `task_update action=reject_execution_item`，提供 `execution_item_id`、`artifact_ids`、含该 Result 的 `evidence_refs` 和 `reason`。该次收集的评估记为 `rejected`，依赖项仍被阻塞。回执变化后须重新审核，纠正结论需用新的 Result 引用相关文件。收集和解析问题应先分别处理，再判断科学结果。
+
 ## 重试与容量
 
 暂停停止新派发；取消区分保留 Job 和请求终止 Job。计划修订保留已提交工作和证据。

@@ -1498,9 +1498,10 @@
             "set_execution_plan",
             "select_execution_item",
             "complete_execution_item",
+            "reject_execution_item",
             "set_execution_limits"
           ],
-          "description": "refine(+source_submission_ids); bind_execution/correct_execution(+execution_target|policy); set_execution_plan(+execution_plan; submitted/completed items cannot be modified and are retained automatically if omitted); select_execution_item(+execution_item_id); complete_execution_item(+execution_item_id,evidence_refs|artifact_ids); set_execution_limits(+execution_limits,source_submission_ids,reason); progress(+evidence_refs); set_research(+research); wait(+wait,next_action); block(+block_kind,reason,resume_when,evidence_refs); apply_user_control(+control,source_submission_ids,jobs?); propose_completion(+completion,completion_outcome,stop_basis?)."
+          "description": "refine(+source_submission_ids); bind_execution/correct_execution(+execution_target|policy); set_execution_plan(+execution_plan; submitted/completed items cannot be modified and are retained automatically if omitted); select_execution_item(+execution_item_id); complete_execution_item(+execution_item_id,evidence_refs,artifact_ids); reject_execution_item(+execution_item_id,evidence_refs,artifact_ids,reason) records a negative scientific assessment without releasing dependencies; set_execution_limits(+execution_limits,source_submission_ids,reason); progress(+evidence_refs); set_research(+research); wait(+wait,next_action); block(+block_kind,reason,resume_when,evidence_refs); apply_user_control(+control,source_submission_ids,jobs?); propose_completion(+completion,completion_outcome,stop_basis?)."
         },
         "reason": {
           "type": "string",
@@ -2093,7 +2094,7 @@
             "pattern": "^art_[1-9][0-9]*$"
           },
           "minItems": 1,
-          "description": "complete_execution_item (artifact_integrity): collected art_* IDs."
+          "description": "Collected art_* IDs for completion or rejection."
         },
         "execution_limits": {
           "type": "object",
@@ -2544,6 +2545,23 @@
         },
         {
           "if": {
+            "properties": {
+              "action": {
+                "const": "reject_execution_item"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "execution_item_id",
+              "artifact_ids",
+              "reason",
+              "evidence_refs"
+            ]
+          }
+        },
+        {
+          "if": {
             "not": {
               "properties": {
                 "action": {
@@ -2567,7 +2585,8 @@
                 "action": {
                   "enum": [
                     "select_execution_item",
-                    "complete_execution_item"
+                    "complete_execution_item",
+                    "reject_execution_item"
                   ]
                 }
               }
@@ -2585,7 +2604,8 @@
               "properties": {
                 "action": {
                   "enum": [
-                    "complete_execution_item"
+                    "complete_execution_item",
+                    "reject_execution_item"
                   ]
                 }
               }

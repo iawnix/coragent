@@ -319,3 +319,20 @@ def test_failed_irc_preserves_accepted_points_and_original_origin(tmp_path):
     assert result['irc']['origin_atoms'] == [list(a) for a in start]
     assert len(json.loads((out / 'irc_path_points.json').read_text())['points']) == 2
     assert (out / 'gaussian_endpoint.xyz').is_file()
+
+
+@pytest.mark.parametrize('code', [0, 7])
+def test_raw_gaussian_preserves_native_exit_and_unparsed_output(tmp_path, code):
+    source = gjf(tmp_path / 'input.gjf')
+    program = tmp_path / 'g16'
+    program.write_text(f'#!/bin/sh\necho "unrecognized output"\nexit {code}\n')
+    program.chmod(0o700)
+    out = tmp_path / 'results'
+    run = subprocess.run([sys.executable, str(SCRIPTS / 'raw.py'), '--input-gjf', str(source),
+                          '--executable', str(program), '--output-dir', str(out),
+                          '--threads', '12', '--memory-mb', '4000'])
+    report = json.loads((out / 'result.json').read_text())
+    assert run.returncode == report['program_returncode'] == code
+    assert report['execution_status'] == ('failed' if code else 'succeeded')
+    assert report['parsing']['status'] == 'not_run'
+    assert (out / 'gaussian.out').read_text() == 'unrecognized output\n'

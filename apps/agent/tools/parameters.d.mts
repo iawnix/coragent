@@ -231,7 +231,7 @@ export interface ToolParameters {
   };
   task_update: {
     "expected_revision": number;
-    "action": "refine" | "progress" | "bind_execution" | "wait" | "block" | "propose_completion" | "set_research" | "apply_user_control" | "correct_execution" | "set_execution_plan" | "select_execution_item" | "complete_execution_item" | "set_execution_limits";
+    "action": "refine" | "progress" | "bind_execution" | "wait" | "block" | "propose_completion" | "set_research" | "apply_user_control" | "correct_execution" | "set_execution_plan" | "select_execution_item" | "complete_execution_item" | "reject_execution_item" | "set_execution_limits";
     "reason"?: string;
     "block_kind"?: "missing_user_input" | "resource_unavailable" | "execution_failure" | "budget_exhausted" | "scientific_dead_end";
     "resume_when"?: string;

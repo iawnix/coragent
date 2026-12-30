@@ -320,3 +320,15 @@ test("formatJobLogsResult emits compact metadata header plus unescaped verbatim 
   assert.equal(out.content[0].text, formatted);
   assert.deepEqual(out.details.result, raw);
 });
+
+test("job_collect preserves the full index and local base when files exceed the inline limit", () => {
+  const output_dir = "/project/runs/jobs/job_1", artifact_index = "/project/operations/result-files/job_result_1.json";
+  const artifacts = Array.from({ length: 70 }, (_, i) => ({ artifact_id: `art_${i + 1}`, size_bytes: i,
+    provenance: { job_id: "job_1", source_path: `runs/jobs/job_1/nested/results/${i}.out` } }));
+  const visible = JSON.parse(formatJobCollectResult({ job_id: "job_1", artifacts, output_dir, artifact_index }));
+  assert.equal(visible.artifacts.length, 64);
+  assert.equal(visible.omitted_artifact_count, 6);
+  assert.equal(visible.artifacts[0].path, "nested/results/0.out");
+  assert.equal(visible.output_dir, output_dir);
+  assert.equal(visible.artifact_index, artifact_index);
+});

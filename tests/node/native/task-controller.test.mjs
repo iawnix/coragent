@@ -2668,3 +2668,47 @@ test("disabled automatic continuation settles delivered completing tasks, clears
     [],
   );
 });
+
+test("negative scientific evidence cannot release dependent work or be reused as approval", async t => {
+  const f = await fixture(t);
+  f.artifacts.set("art_1", "a".repeat(64));
+  let task = await f.begin();
+  const execute = f.kernel.execute_command;
+  f.kernel.execute_command = async (command, params) => command === "research_read" && params.ref?.startsWith("result_")
+    ? { ref: params.ref, text: JSON.stringify({ inputs: ["art_1"], evidence_refs: [] }), next_offset: null }
+    : execute(command, params);
+  task = await f.controller.update({ action: "set_execution_plan", expected_revision: task.revision,
+    execution_plan: { items: ["a", "b"].map(id => ({ id, work_id: id,
+      resources: { cpus: 1, memory_mb: 512 }, depends_on: id === "b" ? ["a"] : [] })) } }, "plan", context);
+  const job = { state: "succeeded", collection_state: "complete", artifact_refs: ["art_1"],
+    latest_result_receipt_ref: "job_result_1", execution_item: { id: "a" } };
+  const rejection = { action: "reject_execution_item", expected_revision: task.revision, execution_item_id: "a",
+    artifact_ids: ["art_1"], evidence_refs: ["result_1"], reason: "The mode points to another product" };
+  const tool = createTaskTools(() => f.controller).find(row => row.name === "task_update");
+  validateToolArguments(tool, { name: tool.name, arguments: rejection });
+  const { reason, ...withoutReason } = rejection;
+  assert.throws(() => validateToolArguments(tool, { name: tool.name, arguments: withoutReason }));
+  f.jobStates.set("job_1", { ...job, collection_state: "partial" });
+  await assert.rejects(f.controller.update(rejection, "partial", context), { code: "execution_item_unsettled" });
+  f.jobStates.set("job_1", job);
+  await assert.rejects(f.controller.update({ ...rejection, evidence_refs: ["art_1"] }, "missing-result", context),
+    { code: "execution_item_validation_required" });
+  task = await f.controller.update(rejection, "reject", context);
+  await f.reopen();
+  const current = await f.controller.current(context);
+  assert.equal(current.execution_plan.items[0].rejection.reason, reason);
+  assert.deepEqual(current.execution_progress.items.map(row => row.state), ["rejected", "blocked"]);
+  await assert.rejects(f.controller.update({ action: "select_execution_item", expected_revision: task.revision,
+    execution_item_id: "b" }, "blocked", context), /not been collected/);
+  const complete = { ...withoutReason, action: "complete_execution_item", expected_revision: task.revision };
+  await assert.rejects(f.controller.update(complete, "reuse", context), { code: "execution_item_validation_unrelated" });
+  f.jobStates.set("job_1", { ...job, latest_result_receipt_ref: "job_result_2" });
+  assert.equal((await f.controller.current(context)).execution_progress.items[0].state, "validating");
+  task = await f.controller.update({ ...rejection, expected_revision: task.revision,
+    evidence_refs: ["result_2"] }, "reject-again", context);
+  complete.expected_revision = task.revision;
+  await assert.rejects(f.controller.update(complete, "older-rejection", context), { code: "execution_item_validation_unrelated" });
+  task = await f.controller.update({ ...complete, evidence_refs: ["result_3"] }, "corrected", context);
+  assert.equal(task.execution_plan.items[0].rejection, undefined);
+  assert.equal((await f.controller.current(context)).execution_progress.items[1].state, "ready");
+});

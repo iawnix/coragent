@@ -12,9 +12,8 @@ function relativeJobPath(sourcePath, jobId) {
 
 /**
  * Single canonical compact text view for all job_collect responses.
- * Preserves every artifact_id, relative path, size_bytes, validation, and receipt
- * without switching schemas by artifact count. Full raw data remains intact in
- * toolResult.details.result.
+ * Lists a bounded first page with the local root and searchable full index.
+ * Full raw data remains intact in toolResult.details.result.
  */
 export function formatJobCollectResult(result) {
   if (!result || typeof result !== "object" || !Array.isArray(result.artifacts)) {
@@ -61,6 +60,8 @@ export function formatJobCollectResult(result) {
   }
   const summary = {
     job_id: jobId,
+    output_dir: result.output_dir,
+    artifact_index: result.artifact_index,
     ...(result.status !== undefined ? { status: result.status } : {}),
     ...(result.output_validation !== undefined ? { output_validation: result.output_validation } : {}),
     ...(compactReceipt !== undefined ? { result_receipt: compactReceipt } : {}),

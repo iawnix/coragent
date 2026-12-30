@@ -605,6 +605,16 @@ def _commit_result(root, request):
         manifest = [{"artifact_id": a["artifact_id"], "sha256": a["sha256"]} for a in value["artifacts"]]
         output_digest = hashlib.sha256(json.dumps(manifest, sort_keys=True).encode()).hexdigest()
         result_id = allocate_id(root, "job_result", [receipt.job_id, value.get("status"), output_digest])
+        # Keep the same base as the model's compact paths, including nested Job cwds.
+        # This is a browsing view. Only the registered payloads are fixed evidence.
+        job_dir = root / "runs/jobs" / receipt.job_id
+        index = root / "operations/result-files" / f"{result_id}.json"
+        files = [{
+            "path": str((root / a["provenance"]["source_path"]).relative_to(job_dir)),
+            "artifact_id": a["artifact_id"], "size_bytes": a["size_bytes"], "sha256": a["sha256"],
+        } for a in value["artifacts"]]
+        write_json(index, sorted(files, key=lambda row: row["path"]))
+        value.update(output_dir=str(job_dir), artifact_index=str(index))
         from .job_state import execution_observation
 
         observation = execution_observation(root, receipt, value.get("status", {}))

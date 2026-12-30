@@ -12,6 +12,10 @@
 
 适配层在提交时固定 Node 版本和实际输入；后来修改方案不改变旧 Job 检验的内容。Job Manager 是派发和终止事实的来源。job_status 查看、job_cancel 请求取消、job_reconcile 协调不确定性、job_collect 保存输出和来源，重复收集不会重新执行。
 
+在 `job_collect` 返回的本地 `output_dir` 下按相对 `path` 查找文件，即使 Job 失败也可用 `read`、`grep` 或 bash 检查工作副本。内联列表最多显示 64 个文件。可搜索完整 JSON 索引 `artifact_index`，或用 `read` 的 offset 和 limit 分页查看路径、大小、摘要和 Artifact ID。只有索引中的文件属于此次收集。工作副本可能变化，引用和重新处理时使用固定的 Artifact ID。
+
+分别核对原生程序退出码、文件收集、解析和科学评估。传输错误先重试收集，缺少输出时查原始日志。解析有误或需要独立评估时，先复用已收集文件，再判断是否需要重算。
+
 artifact_create 保存新文本，artifact_register 导入文件，artifact_read 有界读取。科学 Job 的输出通过收集保留生产身份；分析请求声明并暂存实际输入；验证器作为普通 Job 运行。读过文件不自动成为科学证据使用。
 
 下面的工具调用顺序使用占位符，实际调用时替换为返回值：

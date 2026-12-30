@@ -42,11 +42,18 @@ export async function verifyExecutionAcceptance({ kernel, task, item, job, param
   "execution_item_artifacts_invalid", "Handoff artifacts must come from the item's collected Job");
   requirePolicy(Array.isArray(params.evidence_refs) && params.evidence_refs.length > 0,
     "task_evidence_required", "Execution acceptance requires evidence references");
+  if (params.action === "reject_execution_item") {
+    requirePolicy(acceptance.mode === "scientific_result" && params.reason?.trim() && job.latest_result_receipt_ref,
+      "execution_item_rejection_invalid", "Explain the negative assessment of a collected scientific result");
+  }
   if (acceptance.mode === "scientific_result") {
     requirePolicy(params.evidence_refs.some(ref => ref.startsWith("result_")),
-      "execution_item_validation_required", "Publish scientific validation as a Result before releasing dependencies");
+      "execution_item_validation_required", "Publish the scientific assessment as a Result before recording the decision");
+    // Reusing the same negative Result must never unlock downstream work.
+    const rejected = new Set(item.rejection?.rejected_result_refs);
     const cited = new Set();
     for (const ref of params.evidence_refs.filter(ref => ref.startsWith("result_"))) {
+      if (rejected.has(ref)) continue;
       let offset = 0, text = "";
       do {
         const page = await kernel.execute_command("research_read", { ref, offset, limit: 32000 });
@@ -57,7 +64,7 @@ export async function verifyExecutionAcceptance({ kernel, task, item, job, param
       for (const artifact of [...result.inputs, ...result.evidence_refs]) cited.add(artifact);
     }
     requirePolicy(params.artifact_ids.every(id => cited.has(id)), "execution_item_validation_unrelated",
-      "Validation Results must cite every handoff Artifact as input or evidence");
+      "New validation Results must cite every handoff Artifact as input or evidence");
   } else {
     requirePolicy(params.artifact_ids.every(id => params.evidence_refs.includes(id)),
       "execution_item_validation_unrelated", "Artifact integrity acceptance must cite every handoff Artifact");

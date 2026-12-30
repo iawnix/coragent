@@ -231,20 +231,29 @@ export function createTaskMutations({
     const selection = execution?.selection ?? null, policy = execution?.policy ?? null;
     if (params.action === "correct_execution") requireValue(params.reason?.trim() && selection
       && selection.selection_mode === "explicit", "execution_correction_invalid", "Correction needs the original explicit instruction and an audit reason");
-    const planJobs = ["set_execution_plan", "select_execution_item", "complete_execution_item"].includes(params.action)
+    const rejecting = params.action === "reject_execution_item";
+    const assessingItem = rejecting || params.action === "complete_execution_item";
+    const planJobs = assessingItem || ["set_execution_plan", "select_execution_item"].includes(params.action)
       ? await ownedJobs(basis.user_task_id) : [];
     const blockJobs = params.action === "block" && params.block_kind === "scientific_dead_end" && basis.execution_plan
       ? await ownedJobs(basis.user_task_id) : [];
     const executionPlan = params.action === "set_execution_plan"
       ? await resolveExecutionPlan(kernel, params.execution_plan, policy || basis.execution_policy, basis.execution_plan, planJobs, basis) : null;
     if (params.action === "select_execution_item") executionItemContext(basis, params.execution_item_id);
-    let itemAcceptance = null;
-    if (params.action === "complete_execution_item") {
+    let itemAcceptance = null, rejection = null;
+    if (assessingItem) {
       executionItemContext(basis, params.execution_item_id);
       const job = planJobs.findLast(row => row.execution_item?.id === params.execution_item_id);
-      itemAcceptance = await verifyExecutionAcceptance({ kernel, task: basis,
-        item: basis.execution_plan.items.find(row => row.id === params.execution_item_id),
-        job, params, verifyEvidence, ctx });
+      const item = basis.execution_plan.items.find(row => row.id === params.execution_item_id);
+      itemAcceptance = await verifyExecutionAcceptance({ kernel, task: basis, item, job, params, verifyEvidence, ctx });
+      if (rejecting) {
+        const previous = item.rejection?.rejected_result_refs ?? [];
+        const results = params.evidence_refs.filter(ref => ref.startsWith("result_"));
+        rejection = { job_id: job.job_id, receipt_id: job.latest_result_receipt_ref, reason: params.reason,
+          rejected_result_refs: [...new Set([...previous, ...results])],
+          artifact_ids: params.artifact_ids, evidence_refs: params.evidence_refs,
+          evidence_identities: itemAcceptance.evidence_identities };
+      }
     }
     if (params.criteria) requireValue(new Set(params.criteria.map(c => c.id)).size === params.criteria.length,
       "task_criteria_invalid", "Criterion IDs must be unique");
@@ -396,10 +405,15 @@ export function createTaskMutations({
         if (addedItems) await recordUserRecoveryProgress(tx, task, { syncEpoch: true });
       } else if (params.action === "select_execution_item") {
         task.active_execution_item = params.execution_item_id;
-      } else if (params.action === "complete_execution_item") {
+      } else if (assessingItem) {
         const item = task.execution_plan.items.find(row => row.id === params.execution_item_id);
-        item.completion = { artifact_ids: params.artifact_ids, evidence_refs: params.evidence_refs,
-          acceptance: itemAcceptance, at: stamp() };
+        if (rejection) {
+          item.rejection = { ...rejection, at: stamp() };
+        } else {
+          delete item.rejection;
+          item.completion = { artifact_ids: params.artifact_ids, evidence_refs: params.evidence_refs,
+            acceptance: itemAcceptance, at: stamp() };
+        }
         if (task.active_execution_item === item.id) task.active_execution_item = null;
         await recordUserRecoveryProgress(tx, task);
       } else if (params.action === "progress") {

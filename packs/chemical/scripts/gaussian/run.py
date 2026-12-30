@@ -28,8 +28,6 @@ def validate(summary, task, method, basis):
     compact = re.sub(r'\s+', '', str(summary.get('gaussian_route') or '')).lower()
     if f'{method}/{basis}'.lower() not in compact:
         raise ValueError('Gaussian output route does not match requested method/basis')
-    if not summary['normal_termination'] or summary['error_termination']:
-        raise ValueError('Gaussian did not terminate normally')
     if task in {'opt', 'opt-freq', 'ts-opt-freq'} and not summary['optimization_completed']:
         raise ValueError('Gaussian optimization lacks converged stationary point evidence')
     if task in {'opt-freq', 'ts-opt-freq'} and not summary.get('frequency_count'):
@@ -90,31 +88,40 @@ def _run_gaussian_step(step_dir: Path, geometry: Path, task: str, args, executab
     finally:
         if scratch_dir is not None:
             shutil.rmtree(scratch_dir, ignore_errors=True)
-    gaussian_output = (step_dir / 'gaussian.out').read_text(encoding='utf-8', errors='replace')
-    failure = classify_gaussian_failure(gaussian_output, run.returncode)
-    parsed = parse_log(step_dir / 'gaussian.out', expected_route=route)
-    write_json(step_dir / 'parsed.json', parsed)
-    result['last_attempt'] = {
-        'task': task,
-        'step_dir': step_dir.name,
-        'program_returncode': run.returncode,
-        'summary': parsed['summary'],
-        'geometry': None,
+    attempt = result['last_attempt'] = {
+        'task': task, 'step_dir': step_dir.name, 'program_returncode': run.returncode,
+        'execution_status': 'failed' if run.returncode else 'succeeded',
+        'parsing': {'status': 'not_run'}, 'check_status': 'not_assessed', 'geometry': None,
     }
-    if failure is not None:
-        result['last_attempt']['execution_diagnostics'] = failure
-    if parsed['atoms']:
-        write_xyz(step_dir / 'last_geometry.xyz', parsed['atoms'], 'Last Gaussian geometry; see parsed.json for completion')
-        result['last_attempt']['geometry'] = f'{step_dir.name}/last_geometry.xyz'
+    try:
+        log_path = step_dir / 'gaussian.out'
+        failure = classify_gaussian_failure(log_path.read_text(encoding='utf-8', errors='replace'), run.returncode)
+        if failure is not None:
+            attempt['execution_diagnostics'] = failure
+        parsed = parse_log(log_path, expected_route=route)
+        write_json(step_dir / 'parsed.json', parsed)
+        summary = attempt['summary'] = parsed['summary']
+        if parsed['atoms']:
+            write_xyz(step_dir / 'last_geometry.xyz', parsed['atoms'], 'Last Gaussian geometry; see parsed.json for completion')
+            attempt['geometry'] = f'{step_dir.name}/last_geometry.xyz'
+        attempt['parsing']['status'] = 'completed'
+    except Exception as exc:
+        attempt['parsing'] = {'status': 'failed', 'exception_type': type(exc).__name__}
+        raise
     if run.returncode:
         raise RuntimeError(f'Gaussian {task} exited {run.returncode}')
-    energy = validate(parsed['summary'], task, args.method, args.basis)
+    if not summary['normal_termination'] or summary['error_termination']:
+        attempt['execution_status'] = 'failed'
+        raise ValueError('Gaussian did not terminate normally')
+    attempt['check_status'] = 'not_satisfied'
+    energy = validate(summary, task, args.method, args.basis)
     out_geom = geometry
     if task in {'opt', 'opt-freq', 'ts-opt-freq'}:
         if [x[0] for x in parsed['atoms']] != expected_elements:
             raise ValueError('optimized geometry missing or atom order changed')
         out_geom = step_dir / 'geometry.xyz'
         write_xyz(out_geom, parsed['atoms'], f'Optimized Gaussian geometry ({task}); angstrom')
+    attempt['check_status'] = 'satisfied'
     step_rec = {
         'task': task,
         'step_dir': step_dir.name,

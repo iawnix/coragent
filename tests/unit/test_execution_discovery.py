@@ -35,7 +35,7 @@ def test_compact_index_preserves_all_recipe_identities_and_gaussian(monkeypatch,
     assert report['software_availability'] == 'not_checked'
     assert [(r['id'], r['version']) for r in report['recipes']] == [
         (r['id'], r['version']) for r in full['recipes']]
-    assert {'chemical.gaussian', 'chemical.gaussian-input'} <= {r['id'] for r in report['recipes']}
+    assert {'chemical.gaussian', 'chemical.gaussian-input', 'chemical.gaussian-raw', 'chemical.gaussian-parse'} <= {r['id'] for r in report['recipes']}
     assert all('resources' not in row and 'argv' not in row for row in report['recipes'])
     assert len(json.dumps(report)) < len(json.dumps(full)) / 3
     filtered = json.loads(cli(executors, monkeypatch, capsys, '--list', '--skill', 'gaussian',

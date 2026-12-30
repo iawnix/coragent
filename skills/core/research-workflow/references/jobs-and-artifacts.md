@@ -12,6 +12,10 @@ Use the installed operation's checked preparation and runner when it covers the 
 
 The adapter fixes the Node revision and actual inputs at submission. Later plan changes cannot change what an earlier Job tested. Job Manager remains the source of dispatch and terminal facts. job_status observes, job_cancel requests cancellation, job_reconcile resolves uncertainty, and job_collect preserves outputs and provenance without executing again.
 
+After `job_collect`, join the returned local `output_dir` with an artifact's relative `path`. Use `read`, `grep` or bash to inspect the available working copies, even after a failed Job. The inline list shows up to 64 files. Search the full JSON `artifact_index` or page through it with `read` offset and limit for paths, sizes, digests and Artifact IDs. Only indexed files belong to this collection. Working copies can change. Cite and reprocess the fixed Artifact IDs.
+
+Check the native exit, file collection, parsing and scientific assessment separately. Retry collection for transport errors. Investigate missing outputs in the original logs. Reuse collected files for a parser correction or an independent assessment before considering a new computation.
+
 artifact_create stores new text, artifact_register imports a file, and artifact_read reads bounded bytes. Scientific Job outputs should be collected with their producer identity. Analysis requests declare and stage their actual inputs; validators run as ordinary Jobs. Reading a file does not establish scientific evidence usage.
 
 The following tool-call sequence uses placeholders for actual returned values:

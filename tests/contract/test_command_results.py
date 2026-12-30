@@ -69,7 +69,7 @@ def test_all_command_results_match_actual_api_replies(command_workspace):
     call('job_platforms')
     call('job_resources')
     call('job_resolve_target')
-    job = call('job_start', request_id='contract', node_id=node, session_id='fixture',
+    job = call('job_start', request_id='contract', cwd='nested', node_id=node, session_id='fixture',
                command=[sys.executable, '-c', "print('local contract fixture')"])
     try:
         deadline = time.monotonic() + 10
@@ -82,7 +82,14 @@ def test_all_command_results_match_actual_api_replies(command_workspace):
         call('job_logs', job_id=job['job_id'], stream='stdout')
         call('job_reconcile', job_id=job['job_id'])
         call('job_cancel', job_id=job['job_id'])
-        call('job_collect', job_id=job['job_id'])
+        collection = call('job_collect', job_id=job['job_id'])
+        directory = root / 'runs/jobs' / job['job_id']
+        assert collection['output_dir'] == str(directory)
+        files = json.loads((root / collection['artifact_index']).read_text())
+        assert {file['artifact_id'] for file in files} == set(collection['result_receipt']['artifact_refs'])
+        assert any(file['path'] == 'nested/logs/stdout.log' for file in files)
+        for file in files:
+            assert (directory / file['path']).stat().st_size == file['size_bytes']
         jobs = call('job_list', session_id='fixture', limit=1)
         assert jobs['jobs'][0]['job_id'] == job['job_id']
         job_manager.command(root, 'tick', {})

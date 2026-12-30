@@ -1,25 +1,16 @@
 """Run an explicit Gaussian input without prescribing a research sequence."""
-import hashlib
 import os
 import shutil
 import subprocess
 import tempfile
 from pathlib import Path
 
-from gaussian_io import (
-    classify_gaussian_failure,
-    parse_log,
-    parse_irc_log,
-    write_irc_parse_artifacts,
-    write_xyz,
-    require_supported_energy,
-)
 from science import digest, write_json, new_result, finish
 from gaussian_input import inspect_input
 from gaussian_binding import inspect_binding, check_output_origin
 
 
-def run_input(args):
+def run_input(args, *, execution_only=False):
     source = Path(args.input_gjf).resolve()
     checked = inspect_input(source, args.method, args.basis, args.charge, args.multiplicity, args.threads, args.memory_mb)
     binding = inspect_binding(source, args.method, args.basis, args.charge, args.multiplicity)
@@ -32,9 +23,14 @@ def run_input(args):
         file = source.parent/name
         if not file.is_file(): raise ValueError(f'missing staged Gaussian dependency: {name}')
         target = out/name; target.parent.mkdir(parents=True, exist_ok=True); shutil.copyfile(file, target)
-    result = new_result(args, args.method, args.basis, source)
-    result.update(normal_termination=False, validation_requested=args.validation, input=checked)
-    result.update(execution_status='not_started', parsing={'status': 'not_run'},
+    if execution_only:
+        result = {'schema_version': 'gaussian-execution/1', 'input_sha256': 'sha256:' + digest(source),
+                  'scientific_validation': 'not_assessed',
+                  'source_binding': {'status': 'not_assessed'}}
+    else:
+        result = new_result(args, args.method, args.basis, source)
+        result['validation_requested'] = args.validation
+    result.update(input=checked, normal_termination=None, execution_status='not_started', parsing={'status': 'not_run'},
                   check_status='not_assessed')
     error = None
     stage = 'execution'
@@ -51,11 +47,23 @@ def run_input(args):
             process = subprocess.run([executable], cwd=out, stdin=inp, stdout=log, stderr=subprocess.STDOUT, env=run_env)
         result['program_returncode'] = process.returncode
         result['execution_status'] = 'succeeded' if process.returncode == 0 else 'failed'
+        if execution_only:
+            # This receipt records the native process only. Do not infer Gaussian
+            # termination, output origin, or a scientific verdict from its exit.
+            if process.returncode:
+                result['failure_stage'] = 'execution'
+            write_json(out/'result.json', result)
+            return process.returncode if process.returncode >= 0 else 128 - process.returncode
+
+        stage = 'parsing'
+        from gaussian_io import (
+            classify_gaussian_failure, parse_log, parse_irc_log,
+            write_irc_parse_artifacts, write_xyz, require_supported_energy,
+        )
         gaussian_output = (out / 'gaussian.out').read_text(encoding='utf-8', errors='replace')
         failure = classify_gaussian_failure(gaussian_output, process.returncode)
         if failure is not None:
             result['execution_diagnostics'] = failure
-        stage = 'parsing'
         parsed = parse_log(out/'gaussian.out', expected_route=checked['routes'][-1])
         write_json(out/'parsed.json', parsed)
         result['parsing']['status'] = 'completed'
@@ -119,5 +127,9 @@ def run_input(args):
     finally:
         if scratch_dir is not None:
             shutil.rmtree(scratch_dir, ignore_errors=True)
-    finish(out, result, __file__, error)
+    if execution_only:
+        result['error'] = {'type': type(error).__name__, 'message': str(error)}
+        write_json(out/'result.json', result)
+    else:
+        finish(out, result, __file__, error)
     return return_code

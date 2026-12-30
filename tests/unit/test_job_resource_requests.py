@@ -35,7 +35,7 @@ def configured(tmp_path, *, external=None):
               'python': python, 'submission': {'resources': {'cpus': 4, 'memory_mb': 4096}},
               'bindings': {key: {'command': str(program)} for key in ('gaussian', 'xtb', 'crest', 'path_gaussian', 'path_xtb')},
               }
-    target['bindings'].update(pyscf={}, validation={})
+    target['bindings'].update(pyscf={}, validation={}, structure={})
     path.write_bytes(_job_config_bytes({'execution': execution_config('local', {'local': target})}))
     return path
 
@@ -176,7 +176,9 @@ def test_shortcut_program_threads_follow_job_allocation(tmp_path, mock_environme
 
 
 @pytest.mark.usefixtures("execution_target_fixture")
-def test_gaussian_checkpoint_must_reach_its_declared_path(tmp_path, monkeypatch, mock_environment_probe):
+@pytest.mark.parametrize('executor, checks', [('chemical.gaussian-input', ['--validation', 'irc']),
+                                             ('chemical.gaussian-raw', [])])
+def test_gaussian_checkpoint_must_reach_its_declared_path(tmp_path, monkeypatch, mock_environment_probe, executor, checks):
     from research_agent.jobs.config_contract import resolve_selection
 
     config = configured(tmp_path)
@@ -195,8 +197,8 @@ def test_gaussian_checkpoint_must_reach_its_declared_path(tmp_path, monkeypatch,
 
     def build(destination=None):
         return prepare(config, {'platform': 'local', 'scheduler_entry': 'main'},
-                       'chemical.gaussian-input', '1', {'input': source},
-                       ['--method', 'HF', '--basis', 'sto-3g', '--validation', 'irc'],
+                       executor, '1', {'input': source},
+                       ['--method', 'HF', '--basis', 'sto-3g', *checks],
                        input_artifact_ids=[identifier],
                        dependencies=[f'{checkpoint}={destination}'] if destination else [])
 
@@ -435,3 +437,58 @@ def test_invalid_or_unsupported_job_resources_fail_during_preparation(tmp_path, 
     config = configured(tmp_path)
     with pytest.raises(ValueError):
         gaussian(config, tmp_path, submission={'resources': resource})
+
+
+@pytest.mark.usefixtures("execution_target_fixture")
+def test_gaussian_raw_collection_can_be_reparsed_without_gaussian(tmp_path, queue, monkeypatch):
+    from research_agent.artifacts.registry import read_manifest
+    from research_agent.jobs.config_contract import resolve_selection
+    from tests.unit.test_gaussian_explicit_input import gjf
+
+    target, state = queue
+    config = configured(tmp_path, external=target)
+    root = tmp_path / 'work'
+    workspace(root)
+    (state / 'auto-run').touch()
+    placement = {'platform': 'local', 'scheduler_entry': 'main'}
+    selection = resolve_selection(load_job_config(config), placement)
+    monkeypatch.setenv('CORAGENT_TASK_EXECUTION', json.dumps({'workspace_root': str(root), 'selection': selection}))
+
+    def submit(request):
+        path = root / 'request.json'
+        path.write_text(json.dumps(request))
+        receipt = execute('job_start', root, {'request_file': str(path),
+                                              'request_sha256': hashlib.sha256(path.read_bytes()).hexdigest()})
+        collected = execute('job_collect', root, {'job_id': receipt['job_id']})
+        output = Path(collected['output_dir']) / 'results'
+        return collected, json.loads((output / 'result.json').read_text())
+
+    source = gjf(root / 'input.gjf', 'SP SCF=Tight Int=UltraFine')
+    raw, report = submit(prepare(config, placement, 'chemical.gaussian-raw', '1', {'input': source}))
+    assert raw['status']['state'] == report['execution_status'] == 'succeeded'
+    assert report['parsing']['status'] == 'not_run' and report['check_status'] == 'not_assessed'
+    assert report['normal_termination'] is None and 'checks_passed' not in report
+    index = json.loads(Path(raw['artifact_index']).read_text())
+    assert not any(row['path'].endswith('parsed.json') for row in index)
+    log = next(row for row in index if row['path'] == 'results/gaussian.out')
+    local = Path(raw['output_dir']) / log['path']
+    assert 'sha256:' + hashlib.sha256(local.read_bytes()).hexdigest() == log['sha256']
+    local.write_text('mutated local copy')
+    (tmp_path / 'g16').unlink()
+
+    def analyze(args):
+        request = prepare(config, placement, 'chemical.gaussian-parse', '1', {'log': log['artifact_id']}, args)
+        assert request['input_artifact_ids'] == [log['artifact_id']]
+        return submit(request)
+
+    failed, error = analyze(['--section-index', '99'])
+    assert failed['status']['state'] == 'failed' and error['parsing']['status'] == 'failed'
+    assert 'out of range' in error['parsing']['message']
+    parsed, analysis = analyze(['--section-index', '0'])
+    assert parsed['status']['state'] == 'succeeded' and analysis['parsing']['status'] == 'completed'
+    assert analysis['source_sha256'] == error['source_sha256'] == log['sha256']
+    assert analysis['summary']['electronic_energy_hartree'] == -76.0
+    assert analysis['scientific_validation'] == 'not_assessed'
+    files = json.loads(Path(parsed['artifact_index']).read_text())
+    output = next(row for row in files if row['path'] == 'results/parsed.json')
+    assert read_manifest(root, output['artifact_id'])['input_artifact_ids'] == [log['artifact_id']]
