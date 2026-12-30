@@ -197,7 +197,7 @@ def inspect_input(path, method, basis, charge, multiplicity, threads, memory_mb)
                         f'Gaussian %{key} path must end with .chk (got {ref!r}); '
                         f'stage checkpoint dependencies under an explicit .chk filename such as ts.chk to avoid Gaussian l1.exe crashes'
                     )
-                if key == 'oldchk' and ref not in checkpoints: references.add(ref)
+                if key == 'oldchk' and ref not in preceding_checkpoints: references.add(ref)
                 if key == 'chk': checkpoints.add(ref)
                 if key == 'chk' and _route_reads_checkpoint(route) and ref not in preceding_checkpoints and not re.search(r'(?im)^\s*%oldchk\s*=', section):
                     references.add(ref)

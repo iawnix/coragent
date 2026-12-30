@@ -39,6 +39,13 @@ these do not select the queue adapter. Submit the returned request file and dige
 An unbound Task does not block ordinary bash or platform diagnostics. Existing Jobs keep their recorded
 routes for status, cancellation and collection after platform configuration changes.
 
+For `execution_item_backend_mismatch`, check the selected item in `task_read` and compare
+its backend with the recipe in `--list --details`. Select the correct item or prepare a
+compatible recipe. A raw `job_start` command has no verified backend binding. For a custom
+Python step, use `--script` with its configured Python `--backend`. For missing input files,
+use `--dependency source=relative/path` before `--` and regenerate the request and digest.
+Check existing evidence and other feasible steps before blocking the Task.
+
 For platform setup and inherited environment/storage configuration, read [configuration](references/configuration.md).
 For a task distributed across platforms, read [execution plans](references/plans.md) before creating its policy.
 Use an installed scheduler Skill when available for site-specific queue behavior. Installation and service ownership

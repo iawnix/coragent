@@ -158,6 +158,16 @@ def test_normal_exit_without_frequency_does_not_validate_a_saddle(tmp_path):
     assert (output/'input.gjf').read_bytes() == path.read_bytes()
 
 
+def test_only_earlier_links_can_supply_a_checkpoint(tmp_path):
+    first = gjf(tmp_path/'first.gjf').read_text()
+    path = gjf(tmp_path/'second.gjf', 'IRC=(Forward,RCFC)')
+    second = path.read_text().replace('%chk=ts.chk', '%chk=next.chk\n%oldchk=ts.chk')
+    path.write_text(first + '--Link1--\n' + second)
+    assert helper.inspect_input(path, 'M062X', '6-31G**', 0, 1, 12, 4000)['references'] == []
+    path.write_text(second.replace('%chk=next.chk', '%chk=ts.chk'))
+    assert helper.inspect_input(path, 'M062X', '6-31G**', 0, 1, 12, 4000)['references'] == ['ts.chk']
+
+
 def test_input_validation_never_starts_gaussian_with_missing_dependency(tmp_path):
     path = gjf(tmp_path/'input.gjf', 'IRC=(Forward,ReadFC)')
     path.write_text('%oldchk=missing.chk\n'+path.read_text())
@@ -236,6 +246,7 @@ def test_prepared_gaussian_request_tracks_checkpoint_and_collection(tmp_path, mo
     config = tmp_path/'job.toml'
     config.write_text('[execution]\nschema_version = 2\ndefault_platform = "local"\n[execution.platforms.local]\ndefault_scheduler = "main"\nschedulers.main.executor = "qrun"\nschedulers.main.handler = ["qrun", "handler"]\ntransport = "local"\nstorage.work_root = "/fixture/qrun/jobs"\nsubmission = {resources = {cpus = 1, memory_mb = 512}}\n[execution.platforms.local.python]\nmanager = "conda"\nconda_executable = "/opt/conda/bin/conda"\nprefix = "/opt/runner"\nlock_ref = "/opt/locks/runner.lock"\n[execution.platforms.local.bindings.gaussian]\ncommand = ["/opt/g16"]\n')
     source = gjf(tmp_path/'input.gjf', 'IRC=(Forward,ReadFC)')
+    source.write_text('%oldchk=previous.chk\n' + source.read_text())
     checkpoint = tmp_path/'previous.chk'; checkpoint.write_bytes(b'checkpoint version 1')
     def request(collect=()):
         return prepare(config, {'platform': 'local', 'scheduler_entry': 'main'}, 'chemical.gaussian-input', '1', {'input': source}, ['--validation', 'irc'],

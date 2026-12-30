@@ -1,8 +1,8 @@
 {
   "schema_version": "coragent-resources/1",
   "files": {
-    "skills/core/execution-platforms/SKILL.md": "sha256:5449c926fe92c9be5d7804f0ddfc80e79cc9d4bd00187c501e7123af34347599",
-    "skills/core/execution-platforms/SKILL.zh-CN.md": "sha256:1108c25cea8ebc0b214a28e14c7fdc42ac5615505b1e74f30435a512ef5be99e",
+    "skills/core/execution-platforms/SKILL.md": "sha256:db27df4808ba082e22ec8664b7f3b31aee8101fd9d80756ebe709a996f977a56",
+    "skills/core/execution-platforms/SKILL.zh-CN.md": "sha256:9dbf631624acc0ba59250bb3e1ddc463f8c48fcd60e5ebcb7636db1359c276dc",
     "skills/core/execution-platforms/references/configuration.md": "sha256:8804b3be9286cd8dd2d596bc7f1abf920fa9d75b3bace23d3169c9131c3a8ca5",
     "skills/core/execution-platforms/references/configuration.zh-CN.md": "sha256:981116b650661add555ca25bfc5d53e7266918e5fe9f87f2605da7304c4c7229",
     "skills/core/execution-platforms/references/plans.md": "sha256:1ee8302a6474b93e5bf3b8138041d0baa2e5b4342b15f3ed41e1876b4dbbbb78",
