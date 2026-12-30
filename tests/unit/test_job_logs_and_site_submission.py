@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import shlex
+import stat
 import subprocess
 import sys
 
@@ -399,6 +401,45 @@ def test_audit_p0_regressions_resolver_path_and_catalog_rebind(tmp_path):
     assert report["changes"]["catalog"]
     updated_catalog = json.loads(catalog_file.read_text())
     assert updated_catalog["workspaces"]["ws_1"]["source_root"] == str(ws_dir.resolve())
+
+
+def test_job_ssh_multiplexing_is_opt_in_and_scoped_by_alias_and_config(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    from research_agent.jobs import environment, transport
+
+    calls = []
+
+    def capture(argv, **kwargs):
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 0)
+
+    target = transport.SSHTransport({"ssh_host": "alpha", "ssh_config": "/config"}, capture=capture)
+    monkeypatch.delenv("CORAGENT_JOB_SSH_CONTROL_DIR", raising=False)
+    assert not any("Control" in arg for arg in target.argv())
+    # Model a short private runtime path without creating a socket or starting ssh.
+    root = Path("/run/user/1000/ca")
+    monkeypatch.setenv("CORAGENT_JOB_SSH_CONTROL_DIR", str(root))
+    info = SimpleNamespace(st_mode=stat.S_IFDIR | 0o700, st_uid=os.getuid())
+    original = Path.lstat
+    monkeypatch.setattr(Path, "lstat", lambda p: info if p == root else original(p))
+    argv = target.argv()
+    assert "ControlMaster=auto" in argv and "ControlPersist=180" in argv
+    path, = [arg for arg in argv if arg.startswith("ControlPath=")]
+    assert path.endswith("-%C") and path.startswith(f"ControlPath={root}/")
+    assert path not in environment.job_ssh_command("beta", "/config", 15)
+    assert path not in environment.job_ssh_command("alpha", "/other", 15)
+    target.copy(tmp_path / "input", "/work/input")
+    assert shlex.split(calls[0][calls[0].index("-e") + 1]) == argv[:-1]
+    info.st_mode = stat.S_IFDIR | 0o755
+    with pytest.raises(ValueError, match="private owned"):
+        target.argv()
+    info.st_mode = stat.S_IFDIR | 0o700
+    info.st_uid += 1
+    with pytest.raises(ValueError, match="private owned"):
+        target.argv()
+    monkeypatch.setenv("CORAGENT_JOB_SSH_CONTROL_DIR", "/run/%C")
+    with pytest.raises(ValueError, match="physical path"):
+        target.argv()
 
 
 def test_ssh_config_args_bypasses_unmapped_system_ssh_config_in_user_namespace(tmp_path, monkeypatch):
