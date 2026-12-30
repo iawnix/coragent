@@ -4,6 +4,7 @@ from tests.support.platforms import execution_config
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -704,7 +705,8 @@ def test_target_installation_is_standalone_and_does_not_start_without_flag(tmp_p
     assert not (root / 'queue.sqlite3').exists()
 
 
-def test_external_job_staging_collection_and_restart_use_qrun(pool, tmp_path):
+@pytest.mark.parametrize("legacy", [False, True])
+def test_external_job_staging_collection_and_restart_use_qrun(pool, tmp_path, legacy):
     queue, runtime, work = pool
     config = {'executor': 'qrun', 'transport': 'local',
               'work_root': str(work), 'handler': ['qrun', 'handler']}
@@ -726,6 +728,12 @@ def test_external_job_staging_collection_and_restart_use_qrun(pool, tmp_path):
     subprocess.run([sys.executable, '-B', qrun.__file__, '--state-dir', str(queue.root), '_run', job['id']], check=True)
     runtime.units[job['id']] = {'state': 'finished', 'result': 'success'}
     queue.tick()
+    if legacy:
+        # Simulate upgrading the daemon after the calculation but before collection.
+        original = json.loads(job['request'])
+        with queue.connection:
+            queue.connection.execute('UPDATE jobs SET fingerprint=? WHERE id=?',
+                                     (qrun.Queue.fingerprint(original, legacy=True), job['id']))
     restored = ExternalJobPlatform(config)
     restored._invoke = queue.handle
     recovered = restored.recover_receipt('job_1', cwd)
@@ -1420,6 +1428,43 @@ def test_qrun_sub_discards_inline_script_only_when_not_submitted(tmp_path, monke
         assert qrun.main(['--state-dir', str(tmp_path / 'state'), 'sub', '--cpus', '1', '--memory-mb', '64',
                           '--chdir', str(work), '--request-id', request_id, '--json', '--', '/bin/true']) == 1
         assert (work / f'.qrun-sub-{request_id}.sh').exists() is kept
+
+
+def test_legacy_receipt_survives_upgrade_without_loosening_identity(pool):
+    queue, runtime, work = pool
+    req = request(work)
+    receipt = queue.handle(req)
+    # Reproduce the original on-disk format independently of the current writer.
+    fields = {k: req.get(k) for k in ('request_id', 'job_id', 'cwd', 'script', 'resources',
+                                      'queue', 'gres', 'timeout_seconds')}
+    old = hashlib.sha256(json.dumps(fields, sort_keys=True, allow_nan=False).encode()).hexdigest()
+    assert queue.rows()[0]['fingerprint'] != old
+    with queue.connection:
+        queue.connection.execute('UPDATE jobs SET fingerprint=?', (old,))
+    item = {**req, **receipt, 'action': 'status'}
+    assert queue.handle(item)['state'] == 'queued'
+    assert queue.handle({**req, 'action': 'recover', 'fence_if_missing': True}) == {'found': True, **receipt}
+    assert queue.handle(req) == receipt
+    for key, changed in [('account', 'a'), ('qos', 'fast'), ('constraint', 'gpu'),
+                         ('extra_args', ['--flag']), ('resources', {}), ('script', '/other')]:
+        for action in ('status', 'submit', 'recover', 'cancel'):
+            with pytest.raises(qrun.RequestError, match='different content'):
+                queue.handle({**item, 'action': action, key: changed})
+    with pytest.raises(qrun.RequestError, match='execution identity'):
+        queue.handle({**item, 'scheduler_id': '99'})
+    assert len(queue.rows()) == 1 and not runtime.starts
+    assert queue.handle({**item, 'action': 'cancel'})['accepted']
+    other = request(work, 'current')
+    current = {**other, **queue.handle(other), 'action': 'status'}
+    batch = queue.handle({'schema_version': qrun.PROTOCOL, 'action': 'status_many',
+                          'requests': [item, current, {**item, 'account': 'wrong'}]})
+    assert [r.get('state') for r in batch['results']] == ['cancelled', 'queued', None]
+    assert 'different content' in batch['results'][2]['error']['message']
+    assert queue.rows()[0]['fingerprint'] == old
+    with queue.connection:
+        queue.connection.execute('UPDATE jobs SET fingerprint=? WHERE request_id=?', ('invalid', req['request_id']))
+    with pytest.raises(qrun.RequestError, match='different content'):
+        queue.handle(item)
 
 
 def test_status_many_preserves_identity_checks_and_uses_one_view(pool, monkeypatch):

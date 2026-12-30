@@ -1007,12 +1007,11 @@ def request_action(request):
 class LedgerQueries:
     """Same identity and status checks for the daemon and direct Queue users."""
     @staticmethod
-    def fingerprint(request):
-        fields = {
-            key: request.get(key)
-            for key in ('request_id', 'job_id', 'cwd', 'script', 'resources', 'queue',
-                        'account', 'qos', 'constraint', 'gres', 'extra_args', 'timeout_seconds')
-        }
+    def fingerprint(request, *, legacy=False):
+        keys = ('request_id', 'job_id', 'cwd', 'script', 'resources', 'queue', 'gres', 'timeout_seconds')
+        if not legacy:
+            keys += ('account', 'qos', 'constraint', 'extra_args')
+        fields = {key: request.get(key) for key in keys}
         return hashlib.sha256(json.dumps(fields, sort_keys=True, allow_nan=False).encode()).hexdigest()
 
     def lookup(self, request):
@@ -1022,8 +1021,15 @@ class LedgerQueries:
         if row is None:
             return None
         job = dict(row)
-        if job['fingerprint'] != self.fingerprint(request):
-            raise RequestError('request identity reused with different content')
+        expected = self.fingerprint(request)
+        if job['fingerprint'] != expected:
+            # Identify the legacy format from the stored submission only. Even for
+            # old rows, compare the incoming request using all current fields.
+            original = json.loads(job['request'])
+            if (not isinstance(original, dict)
+                    or job['fingerprint'] != self.fingerprint(original, legacy=True)
+                    or self.fingerprint(original) != expected):
+                raise RequestError('request identity reused with different content')
         if request.get('scheduler_id', str(job['seq'])) not in (str(job['seq']), job['id']):
             raise RequestError('execution identity mismatch')
         return job
