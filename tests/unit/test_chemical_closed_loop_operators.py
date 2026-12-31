@@ -1,6 +1,7 @@
 """Deterministic unit tests for shared workflow_ops and closed-loop xTB, Gaussian, and PySCF operators."""
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import math
@@ -329,6 +330,8 @@ else:
     )
     assert p1.returncode == 0, p1.stderr
     r1 = json.loads((out_ref / "result.json").read_text())
+    expected = "sha256:" + hashlib.sha256(seed.read_bytes()).hexdigest()
+    assert r1["input_sha256"] == r1["steps"][0]["input_sha256"] == expected
     assert r1["refinement"]["attempts"] == 1
     assert r1["refinement"]["eliminated"] is True
 
@@ -410,6 +413,8 @@ def test_cf22d_opt_freq_refine_and_ts_verify_closed_loop(tmp_path: Path, monkeyp
     rc1 = run_mod.main(["--xyz", str(seed), "--task", "opt_freq_refine", "--output-dir", str(out_ref), "--basis", "sto-3g"])
     assert rc1 == 0
     r1 = json.loads((out_ref / "result.json").read_text())
+    expected = "sha256:" + hashlib.sha256(seed.read_bytes()).hexdigest()
+    assert r1["input_sha256"] == r1["steps"][0]["input_sha256"] == expected
     assert r1["refinement"]["attempts"] == 1
     assert r1["refinement"]["eliminated"] is True
 

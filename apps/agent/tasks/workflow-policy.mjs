@@ -32,6 +32,26 @@ export function executionAcceptance(value) {
   return { mode: value.mode, reason: value.reason };
 }
 
+async function reviewResults(kernel, rejection, refs) {
+  const candidates = new Set(refs.filter(ref => ref.startsWith("result_")));
+  if (!rejection) return candidates;
+  for (const ref of rejection.rejected_result_refs ?? []) candidates.delete(ref);
+  if (rejection.review_sequence === undefined) return candidates; // Legacy timestamps checked on read.
+
+  const fresh = new Set();
+  let offset = 0;
+  while (candidates.size && offset != null) {
+    const page = await kernel.execute_command("research_search", {
+      kind: "result", after_sequence: rejection.review_sequence, limit: 100, offset,
+    });
+    for (const { ref, sequence } of page.records) {
+      if (sequence > rejection.review_sequence && candidates.delete(ref)) fresh.add(ref);
+    }
+    offset = page.next_offset;
+  }
+  return fresh;
+}
+
 export async function verifyExecutionAcceptance({ kernel, task, item, job, params, verifyEvidence, ctx }) {
   workflowPolicy(task);
   const acceptance = executionAcceptance(item.acceptance);
@@ -51,11 +71,8 @@ export async function verifyExecutionAcceptance({ kernel, task, item, job, param
   if (acceptance.mode === "scientific_result") {
     requirePolicy(params.evidence_refs.some(ref => ref.startsWith("result_")),
       "execution_item_validation_required", "Publish the scientific assessment as a Result before recording the decision");
-    // Reusing the same negative Result must never unlock downstream work.
-    const rejected = new Set(item.rejection?.rejected_result_refs);
     const cited = new Set();
-    for (const ref of params.evidence_refs.filter(ref => ref.startsWith("result_"))) {
-      if (rejected.has(ref)) continue;
+    for (const ref of await reviewResults(kernel, item.rejection, params.evidence_refs)) {
       let offset = 0, text = "";
       do {
         const page = await kernel.execute_command("research_read", { ref, offset, limit: 32000 });
@@ -63,10 +80,12 @@ export async function verifyExecutionAcceptance({ kernel, task, item, job, param
         offset = page.next_offset;
       } while (offset !== null);
       const result = JSON.parse(text);
+      if (item.rejection && item.rejection.review_sequence === undefined
+        && !(Date.parse(result.created_at) > Date.parse(item.rejection.at))) continue;
       for (const artifact of [...result.inputs, ...result.evidence_refs]) cited.add(artifact);
     }
     requirePolicy(params.artifact_ids.every(id => cited.has(id)), "execution_item_validation_unrelated",
-      "New validation Results must cite every handoff Artifact as input or evidence");
+      "Validation Results published after any prior rejection must cite every handoff Artifact as input or evidence");
   } else {
     requirePolicy(params.artifact_ids.every(id => params.evidence_refs.includes(id)),
       "execution_item_validation_unrelated", "Artifact integrity acceptance must cite every handoff Artifact");
@@ -75,5 +94,6 @@ export async function verifyExecutionAcceptance({ kernel, task, item, job, param
   // Result references record a scientific assessment; Core does not rerun it.
   const evidence_identities = await verifyEvidence([...new Set([...params.evidence_refs, ...params.artifact_ids])], ctx,
     { completion: true, current: true, userTaskId: task.user_task_id });
-  return { ...acceptance, job_id: job.job_id, evidence_identities };
+  return { ...acceptance, job_id: job.job_id, evidence_identities,
+    ...(job.latest_result_receipt_ref ? { receipt_id: job.latest_result_receipt_ref } : {}) };
 }

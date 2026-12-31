@@ -1,6 +1,5 @@
 """Analyze an existing Gaussian log without a Gaussian installation or submission."""
 import argparse
-import hashlib
 import sys
 from pathlib import Path
 
@@ -18,7 +17,7 @@ def parse_arguments(argv=None):
 
 
 def main(args):
-    from science import write_json
+    from science import digest, write_json
 
     out = args.output_dir
     out.mkdir(parents=True, exist_ok=True)
@@ -29,8 +28,7 @@ def main(args):
         'scientific_validation': 'not_assessed', 'section_index': args.section_index,
     }
     try:
-        with args.log.open('rb') as stream:
-            report['source_sha256'] = 'sha256:' + hashlib.file_digest(stream, 'sha256').hexdigest()
+        report['source_sha256'] = digest(args.log)
         from gaussian_io import parse_log, write_xyz
         if not args.log.stat().st_size:
             raise ValueError('empty Gaussian log')

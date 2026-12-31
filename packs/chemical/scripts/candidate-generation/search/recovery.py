@@ -7,6 +7,8 @@ control plane to turn into a new Job.
 
 from __future__ import annotations
 
+from evidence_digest import normalize_sha256
+
 ROUTES = (
     "qst3",
     "qst2",
@@ -49,7 +51,7 @@ def _validate(spec: dict) -> tuple[dict, dict, dict]:
     if not isinstance(attempt, dict) or not isinstance(context, dict) or not isinstance(policy, dict):
         raise ValueError("attempt, context and policy are required objects")
     _string(attempt.get("id"), "attempt.id")
-    _string(attempt.get("input_sha256"), "attempt.input_sha256")
+    attempt = {**attempt, "input_sha256": normalize_sha256(attempt.get("input_sha256"), legacy=True)}
     evidence_refs = attempt.get("evidence_refs")
     if not isinstance(evidence_refs, list) or not evidence_refs or any(not isinstance(item, str) or not item for item in evidence_refs):
         raise ValueError("attempt.evidence_refs must contain evidence references")
@@ -126,7 +128,6 @@ def decide(spec: dict) -> dict:
     route = attempt["route"]
     status = attempt["status"]
     primary = attempt["diagnosis"]["primary"]
-    events = attempt["diagnosis"]["events"]
 
     if status == "unknown" or primary == "unknown_job":
         return _decision(attempt, "needs_review", "reconcile_required", requires=["job_reconciliation"])
@@ -168,6 +169,6 @@ def decide(spec: dict) -> dict:
 
     if status in {"completed", "succeeded"} and route not in {"scan-xtb", "scan-gaussian", "neb-xtb", "neb-gaussian"}:
         return _decision(attempt, "no_action", "route_completed_requires_next_scientific_check")
-    if events and primary in {"irc_corrector_limit", "irc_hessian_missing"}:
+    if primary in {"irc_corrector_limit", "irc_hessian_missing"}:
         return _decision(attempt, "needs_review", primary, requires=["irc_specific_recovery"])
     return _decision(attempt, "needs_review", "no_evidence_safe_transition", requires=["revise_search_hypothesis"])

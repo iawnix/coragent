@@ -25,7 +25,7 @@ def run_input(args, *, execution_only=False):
         if not file.is_file(): raise ValueError(f'missing staged Gaussian dependency: {name}')
         target = out/name; target.parent.mkdir(parents=True, exist_ok=True); shutil.copyfile(file, target)
     if execution_only:
-        result = {'schema_version': 'gaussian-execution/1', 'input_sha256': 'sha256:' + digest(source),
+        result = {'schema_version': 'gaussian-execution/1', 'input_sha256': digest(source),
                   'scientific_validation': 'not_assessed',
                   'source_binding': {'status': 'not_assessed'}}
     else:
@@ -100,7 +100,8 @@ def run_input(args, *, execution_only=False):
         elif parsed['atoms']:
             write_xyz(out/'geometry.xyz', parsed['atoms'], 'Gaussian final geometry')
         energy = require_supported_energy(summary)
-        result['steps'].append({'task': args.validation, 'energy_hartree': energy, 'summary': summary})
+        result['steps'].append({'task': args.validation, 'input_sha256': result['input_sha256'],
+                                'energy_hartree': energy, 'summary': summary})
         if args.validation in {'opt', 'minimum', 'saddle'} and not summary['optimization_completed']:
             raise ValueError('missing converged stationary point evidence')
         if args.validation in {'frequency', 'minimum', 'saddle'}:

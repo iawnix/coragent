@@ -22,6 +22,7 @@ The input is `chemical-search-recovery-input/1`:
 
 ```json
 {
+  "schema_version": "chemical-search-recovery-input/1",
   "attempt": {
     "id": "attempt-07",
     "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",

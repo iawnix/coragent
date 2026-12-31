@@ -1,11 +1,13 @@
 """Render supplied coordinates; images do not establish scientific validity."""
-import hashlib
 import importlib.metadata
 import json
 from pathlib import Path
 import sys
 
 from render_cli import parse_arguments
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / '_shared'))
+from evidence_digest import file_sha256
 
 
 def main():
@@ -20,8 +22,8 @@ def main():
                     '--output', str(output / ('geometry.' + extension))]
         render()
     (output/'render.json').write_text(json.dumps({
-        'schema_version': 'molecular-render/1',
-        'input_sha256': hashlib.sha256(source.read_bytes()).hexdigest(),
+        'schema_version': 'molecular-render/2',
+        'input_sha256': file_sha256(source),
         'renderer': {'name': 'xyzrender', 'version': importlib.metadata.version('xyzrender')},
         'style': args.style, 'size': args.size, 'charge': args.charge, 'multiplicity': args.multiplicity,
         'files': ['geometry.svg', 'geometry.png'],

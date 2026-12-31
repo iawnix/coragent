@@ -1,17 +1,14 @@
 """File and validation helpers for scientific Skill scripts; no host dependency."""
 from pathlib import Path
-import hashlib
 import json
 import math
 import os
 import shutil
 import sys
 import tempfile
+
+from evidence_digest import file_sha256 as digest
 from xyz import read_xyz, validate_electronic_state
-
-
-def digest(path):
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
 def write_json(path, value):
@@ -55,7 +52,7 @@ def prepare(args, method, basis=None):
 
 def new_result(args, method, basis, source):
     solvent = getattr(args, 'solvent', None)
-    return {'schema_version': 'science-result/2', 'method': method, 'basis': basis,
+    return {'schema_version': 'science-result/3', 'method': method, 'basis': basis,
             'charge': args.charge, 'multiplicity': args.multiplicity,
             **({'solvent': solvent} if solvent else {}),
             'input_sha256': digest(source),

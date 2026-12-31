@@ -1,6 +1,5 @@
 """Resolve identities, validate graphs, generate seeds, or inspect an explicit reaction map."""
 from collections import Counter
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -17,7 +16,7 @@ for _part in ('materials', 'reaction', 'geometry', 'diagnostics', 'tensor', '_sh
     sys.path.insert(0, str(_SCRIPTS / _part if _part != '_shared' else _skills / _part))
 
 from chemical_identity import identity, compare
-from material import graph_material
+from material import digest, graph_material
 
 
 def inspect(smiles):
@@ -66,9 +65,9 @@ def seeds(smiles, charge, multiplicity, output, enumerate_stereo=False):
                   if atom.GetAtomicNum() == 1 and atom.GetDegree() == 1 else None}
                  for atom in structure.GetAtoms()]
         generated.append({'smiles': Chem.MolToSmiles(isomer), 'xyz': str(path.resolve()),
-                          'sha256': hashlib.sha256(xyz.encode()).hexdigest(), 'identity': identity(isomer),
+                          'sha256': digest(path.read_bytes()), 'identity': identity(isomer),
                           'atom_index_base': 0, 'atoms': atoms})
-    return {'schema_version': 'chemical-seeds/1', **metadata, 'multiplicity': multiplicity,
+    return {'schema_version': 'chemical-seeds/2', **metadata, 'multiplicity': multiplicity,
             'source_smiles': smiles,
             'embedding': {'method': 'ETKDGv3', 'random_seed': 61453},
             'seeds': generated, 'geometry_status': 'initial_seed',

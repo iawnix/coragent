@@ -16,6 +16,7 @@ Job，恢复执行器不修改或重放旧 Job。
 
 ```json
 {
+  "schema_version": "chemical-search-recovery-input/1",
   "attempt": {
     "id": "attempt-07",
     "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",

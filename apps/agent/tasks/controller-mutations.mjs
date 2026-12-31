@@ -249,10 +249,12 @@ export function createTaskMutations({
       const item = basis.execution_plan.items.find(row => row.id === params.execution_item_id);
       itemAcceptance = await verifyExecutionAcceptance({ kernel, task: basis, item, job, params, verifyEvidence, ctx });
       if (rejecting) {
-        const previous = item.rejection?.rejected_result_refs ?? [];
-        const results = params.evidence_refs.filter(ref => ref.startsWith("result_"));
+        // The journal orders publications even when the host clocks differ or timestamps coincide.
+        const { index_sequence } = await kernel.execute_command("research_search", { kind: "result", limit: 1 });
+        requireValue(Number.isSafeInteger(index_sequence) && index_sequence >= 0,
+          "execution_item_rejection_invalid", "Cannot establish the research journal position for this review");
         rejection = { job_id: job.job_id, receipt_id: job.latest_result_receipt_ref, reason: params.reason,
-          rejected_result_refs: [...new Set([...previous, ...results])],
+          review_sequence: index_sequence,
           artifact_ids: params.artifact_ids, evidence_refs: params.evidence_refs,
           evidence_identities: itemAcceptance.evidence_identities };
       }
@@ -323,13 +325,13 @@ export function createTaskMutations({
       requireValue(task.state !== "paused", "task_paused", "Only the user may resume a paused task");
       requireValue(task.state !== "blocked" || ["refine", "correct_execution", "progress", "set_research", "block", "set_execution_limits"].includes(params.action),
         "task_blocked", "Resolve the blocker with refine and the new user submission ID before continuing work");
-      let limitAudit = {};
+      let auditDetails = {};
       if (settingLimits) {
         requireValue(sources.some(source => !task.sources.some(previous => previous.submission_id === source.submission_id)),
           "task_source_required", "Adjusting execution limits requires a new user instruction");
         const before = executionLimits(task.execution_policy);
         task.execution_policy = { ...task.execution_policy, ...limits };
-        limitAudit = {
+        auditDetails = {
           execution_limits_before: before,
           execution_limits_after: executionLimits(task.execution_policy),
           source_submission_ids: sources.map(source => source.submission_id),
@@ -409,7 +411,14 @@ export function createTaskMutations({
         task.active_execution_item = params.execution_item_id;
       } else if (assessingItem) {
         const item = task.execution_plan.items.find(row => row.id === params.execution_item_id);
+        auditDetails = { execution_item_id: item.id, job_id: itemAcceptance.job_id,
+          receipt_id: itemAcceptance.receipt_id ?? null, artifact_ids: params.artifact_ids, evidence_refs: params.evidence_refs };
+        if (item.rejection && item.rejection.review_sequence === undefined) {
+          // Older decisions only kept their evidence on the live plan item.
+          auditDetails.previous_rejection = item.rejection;
+        }
         if (rejection) {
+          auditDetails.review_sequence = rejection.review_sequence;
           item.rejection = { ...rejection, at: stamp() };
         } else {
           delete item.rejection;
@@ -498,7 +507,7 @@ export function createTaskMutations({
         task.completion_control_epoch = task.control_epoch;
         task.execution_recovery = null;
       } else throw taskError("task_action_invalid", "Unknown task update action");
-      changed(task, params.action, "agent", params.reason || null, limitAudit);
+      changed(task, params.action, "agent", params.reason || null, auditDetails);
       return copy(task);
     }), ctx);
   }

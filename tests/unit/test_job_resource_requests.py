@@ -465,6 +465,7 @@ def test_gaussian_raw_collection_can_be_reparsed_without_gaussian(tmp_path, queu
 
     source = gjf(root / 'input.gjf', 'SP SCF=Tight Int=UltraFine')
     raw, report = submit(prepare(config, placement, 'chemical.gaussian-raw', '1', {'input': source}))
+    assert report['input_sha256'] == 'sha256:' + hashlib.sha256(source.read_bytes()).hexdigest()
     assert raw['status']['state'] == report['execution_status'] == 'succeeded'
     assert report['parsing']['status'] == 'not_run' and report['check_status'] == 'not_assessed'
     assert report['normal_termination'] is None and 'checks_passed' not in report
