@@ -1896,6 +1896,18 @@ test("first calculation binding resolves once, survives recovery and cannot repl
   assert.equal(f.calls.filter(call => call.command === "job_resolve_target").length, 1);
 });
 
+test("assessing an item requires a plan after binding execution", async t => {
+  const f = await fixture(t);
+  let task = await f.begin();
+  task = await f.controller.update({ action: "bind_execution", expected_revision: task.revision }, "bind-before-plan", context);
+  await assert.rejects(f.controller.update({ action: "complete_execution_item", expected_revision: task.revision,
+    execution_item_id: "missing", artifact_ids: ["art_1"], evidence_refs: ["result_1"] }, "complete-before-plan", context),
+    { code: "execution_plan_invalid" });
+  await assert.rejects(f.controller.update({ action: "reject_execution_item", expected_revision: task.revision,
+    execution_item_id: "missing", artifact_ids: ["art_1"], evidence_refs: ["result_1"], reason: "No plan exists" }, "reject-before-plan", context),
+    { code: "execution_plan_invalid" });
+});
+
 test("an unavailable calculation platform leaves ordinary task state and revision unchanged", async t => {
   const f = await fixture(t);
   const task = await f.begin();

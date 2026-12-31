@@ -277,7 +277,7 @@
         "scripts/gaussian/gaussian_binding.py": "sha256:e7b2d3dc7e91b8d62bb2647f0e680f4c726a7ea74a7019855b9cac5a7f2e9810",
         "scripts/gaussian/gaussian_cclib.py": "sha256:1381875e1181152fd505f6ff784fe4f60bc138ad43519315b473d840f3c056f3",
         "scripts/gaussian/gaussian_io.py": "sha256:7b73eee837ef636d9118851e304655aacf94af39aee97cb71e3cb6ffbf58e791",
-        "scripts/gaussian/input_job.py": "sha256:d9cd851097dc81c432c27a17560762549c1d7efd2e7301c72dcf09697e566f8d",
+        "scripts/gaussian/input_job.py": "sha256:98ca9fc509919bb92117d093e365d096479f8755d21453665c14e99374990b21",
         "scripts/gaussian/run.py": "sha256:cfd6b6562e361471248e909ac172d474550046b529ab4e45b39d99194ba84b1d"
       },
       "module_paths": [
@@ -362,7 +362,7 @@
         "scripts/gaussian/gaussian_binding.py": "sha256:e7b2d3dc7e91b8d62bb2647f0e680f4c726a7ea74a7019855b9cac5a7f2e9810",
         "scripts/gaussian/gaussian_cclib.py": "sha256:1381875e1181152fd505f6ff784fe4f60bc138ad43519315b473d840f3c056f3",
         "scripts/gaussian/gaussian_io.py": "sha256:7b73eee837ef636d9118851e304655aacf94af39aee97cb71e3cb6ffbf58e791",
-        "scripts/gaussian/input_job.py": "sha256:d9cd851097dc81c432c27a17560762549c1d7efd2e7301c72dcf09697e566f8d",
+        "scripts/gaussian/input_job.py": "sha256:98ca9fc509919bb92117d093e365d096479f8755d21453665c14e99374990b21",
         "scripts/gaussian/run.py": "sha256:cfd6b6562e361471248e909ac172d474550046b529ab4e45b39d99194ba84b1d"
       },
       "module_paths": [
@@ -427,7 +427,7 @@
         "_shared/science.py": "sha256:55e3449ef636e92ad4aa30d13af4259ed7ea04f78bca0d87ea71e65e5371ca02",
         "_shared/xyz.py": "sha256:40144fd8c30dac3b650a89064b49821f22a90e06f2063e5e27f1a49e3df7b1a9",
         "scripts/gaussian/gaussian_binding.py": "sha256:e7b2d3dc7e91b8d62bb2647f0e680f4c726a7ea74a7019855b9cac5a7f2e9810",
-        "scripts/gaussian/input_job.py": "sha256:d9cd851097dc81c432c27a17560762549c1d7efd2e7301c72dcf09697e566f8d",
+        "scripts/gaussian/input_job.py": "sha256:98ca9fc509919bb92117d093e365d096479f8755d21453665c14e99374990b21",
         "scripts/gaussian/raw.py": "sha256:ba772a0f6e2a787712a02ac53894c1072f57268ea3912307ab43d05500b4038b"
       },
       "module_paths": [

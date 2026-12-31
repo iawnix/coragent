@@ -2,6 +2,7 @@
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -130,6 +131,7 @@ def run_input(args, *, execution_only=False):
     if execution_only:
         result['error'] = {'type': type(error).__name__, 'message': str(error)}
         write_json(out/'result.json', result)
+        print(f'{type(error).__name__}: {error}', file=sys.stderr)
     else:
         finish(out, result, __file__, error)
     return return_code

@@ -242,6 +242,8 @@ export function createTaskMutations({
     if (params.action === "select_execution_item") executionItemContext(basis, params.execution_item_id);
     let itemAcceptance = null, rejection = null;
     if (assessingItem) {
+      requireValue(basis.execution_plan,
+        "execution_plan_invalid", "Create an execution plan before assessing an execution item");
       executionItemContext(basis, params.execution_item_id);
       const job = planJobs.findLast(row => row.execution_item?.id === params.execution_item_id);
       const item = basis.execution_plan.items.find(row => row.id === params.execution_item_id);

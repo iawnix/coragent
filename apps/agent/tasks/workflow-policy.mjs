@@ -43,7 +43,9 @@ export async function verifyExecutionAcceptance({ kernel, task, item, job, param
   requirePolicy(Array.isArray(params.evidence_refs) && params.evidence_refs.length > 0,
     "task_evidence_required", "Execution acceptance requires evidence references");
   if (params.action === "reject_execution_item") {
-    requirePolicy(acceptance.mode === "scientific_result" && params.reason?.trim() && job.latest_result_receipt_ref,
+    requirePolicy(acceptance.mode === "scientific_result",
+      "execution_item_rejection_invalid", "reject_execution_item requires scientific_result acceptance");
+    requirePolicy(params.reason?.trim() && job.latest_result_receipt_ref,
       "execution_item_rejection_invalid", "Explain the negative assessment of a collected scientific result");
   }
   if (acceptance.mode === "scientific_result") {

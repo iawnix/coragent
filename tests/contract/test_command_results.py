@@ -2,6 +2,7 @@
 import json
 import sys
 import time
+from pathlib import Path
 
 import pytest
 from jsonschema import Draft202012Validator
@@ -85,7 +86,8 @@ def test_all_command_results_match_actual_api_replies(command_workspace):
         collection = call('job_collect', job_id=job['job_id'])
         directory = root / 'runs/jobs' / job['job_id']
         assert collection['output_dir'] == str(directory)
-        files = json.loads((root / collection['artifact_index']).read_text())
+        assert Path(collection['artifact_index']).is_absolute()
+        files = json.loads(Path(collection['artifact_index']).read_text())
         assert {file['artifact_id'] for file in files} == set(collection['result_receipt']['artifact_refs'])
         assert any(file['path'] == 'nested/logs/stdout.log' for file in files)
         for file in files:

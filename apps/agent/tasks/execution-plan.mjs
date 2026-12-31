@@ -125,7 +125,7 @@ export async function resolveExecutionPlan(kernel, draft, policy, previous, jobs
   const draftIds = new Set(draftItems.map(item => item.id));
   const restoredIds = new Set();
   for (const item of previous?.items || []) {
-    const committed = Boolean(item.completion)
+    const committed = Boolean(item.completion || item.rejection)
       || jobs.some(job => job.execution_item?.id === item.id);
     if (committed && !draftIds.has(item.id)) {
       draftItems.push(item);
@@ -145,7 +145,7 @@ export async function resolveExecutionPlan(kernel, draft, policy, previous, jobs
   // Pre-account unsubmitted explicit-target items so auto-placement is invariant
   // to item ordering, while never double-counting completed or already-submitted
   // items whose resource usage is already reflected (or released) by the scheduler.
-  const isCommittedItem = item => Boolean(previousItems.get(item.id)?.completion)
+  const isCommittedItem = item => Boolean(previousItems.get(item.id)?.completion || previousItems.get(item.id)?.rejection)
     || jobs.some(job => job.execution_item?.id === item.id);
   const resolvedFixedSelections = new Map();
   for (const item of draftItems) {
@@ -189,7 +189,8 @@ export async function resolveExecutionPlan(kernel, draft, policy, previous, jobs
           && allowed.route_digest === resolved.route_digest)) fail("Candidate is outside the pinned policy");
         resolvedCandidates.push(resolved);
       }
-      if (previousItem && (previousItem.completion || jobs.some(job => job.execution_item?.id === item.id))) {
+      if (previousItem && (previousItem.completion || previousItem.rejection
+        || jobs.some(job => job.execution_item?.id === item.id))) {
         if (!resolvedCandidates.some(row => key(row.target) === key(previousItem.selection.target)))
           fail("Submitted items cannot be moved outside their candidate set");
         selection = previousItem.selection;
@@ -285,7 +286,7 @@ export async function resolveExecutionPlan(kernel, draft, policy, previous, jobs
   for (const old of previous?.items || []) {
     const current = byId.get(old.id);
     const submitted = jobs.some(job => job.execution_item?.id === old.id);
-    if ((submitted || old.completion) && (!current || comparable(current) !== comparable(old))) {
+    if ((submitted || old.completion || old.rejection) && (!current || comparable(current) !== comparable(old))) {
       const reason = !current ? "removed" : "modified";
       fail(`Submitted or completed items cannot be changed or removed (item ${old.id} was ${reason}; do not modify submitted/completed items—omitted committed items are retained automatically)`);
     }
