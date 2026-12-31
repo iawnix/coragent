@@ -259,9 +259,17 @@ def test_report_normalizes_only_legacy_runner_digests(tmp_path):
     row = build([f'local={source}'])['results'][0]
     assert row['checks_passed'] is True and row['input_sha256'] == 'sha256:' + 'b'*64
     assert json.loads(source.read_text()) == legacy
-    current = {**legacy, 'schema_version': 'science-result/3', 'input_sha256': 'sha256:' + 'a'*64}
+    current = {**legacy, 'schema_version': 'science-result/3', 'input_sha256': 'a'*64, 'steps': [{'task': 'sp', 'input_sha256': 'sha256:' + 'b'*64}]}
     source.write_text(json.dumps(current))
     with pytest.raises(ValueError, match='sha256:'):
+        build([f'local={source}'])
+    current['input_sha256'] = 'sha256:' + 'a'*64
+    current['scripts'] = None
+    source.write_text(json.dumps(current))
+    build([f'local={source}'])
+    current['scripts'] = ['sha256:' + 'a'*64]
+    source.write_text(json.dumps(current))
+    with pytest.raises(ValueError, match='scripts must be an object'):
         build([f'local={source}'])
 
 

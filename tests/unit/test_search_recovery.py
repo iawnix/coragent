@@ -2,6 +2,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -112,6 +113,16 @@ def test_cli_writes_new_decision_directory(tmp_path):
     result = run(parse_arguments(["--input", str(source), "--output-dir", str(output)]))
     assert result["next_route"] == "qst2"
     assert json.loads((output / "result.json").read_text(encoding="utf-8")) == result
+
+
+def test_cli_run_imports_shared_helpers_without_pythonpath(tmp_path, monkeypatch):
+    from recovery_cli import parse_arguments, run
+
+    source = tmp_path / "input.json"
+    source.write_text(json.dumps(spec()), encoding="utf-8")
+    output = tmp_path / "results"
+    monkeypatch.setattr(sys, "path", [item for item in sys.path if "_shared" not in item])
+    assert run(parse_arguments(["--input", str(source), "--output-dir", str(output)]) )["next_route"] == "qst2"
 
 
 @pytest.mark.usefixtures("execution_target_fixture")

@@ -1361,7 +1361,7 @@
         "_shared/reaction_checks.py": "sha256:a8d4b1bd463521213d092a74222c9ff7c2f5802a3dc4d84fb7e14bf770a56191",
         "_shared/science.py": "sha256:f55b7b11eb203fdf3024a863f27826f2523da8d200a0a83dab98b904d32af071",
         "_shared/xyz.py": "sha256:40144fd8c30dac3b650a89064b49821f22a90e06f2063e5e27f1a49e3df7b1a9",
-        "scripts/chemical-report/build.py": "sha256:ee0e77f37c56187aa07c818236086434024610b3759caef796081c6b7aba8da3",
+        "scripts/chemical-report/build.py": "sha256:644884f7460e2a0e393c8a7c56c1a4e000518a77c91001ed9c38e05bab6e50a1",
         "scripts/chemical-report/render.py": "sha256:1b5fa2c2a7e8122527b215284896dae604b2a72573be2ba4fe2f15b9cf2415fd",
         "scripts/chemical-report/render_cli.py": "sha256:99e43d16785c16239697aee9ade7d501b9504321a18fb19e37e798a61a8c54d8"
       },
@@ -2562,7 +2562,7 @@
       "resources": {
         "_shared/evidence_digest.py": "sha256:97d28ce982fe02641fba7d35e37ea45ce955eba855b8dc2daae075558fe1defe",
         "scripts/candidate-generation/search/recovery.py": "sha256:22e915cdb63b212e438d029fb1b5e5b09ee3c8f74ec7773ba68d458c405dc028",
-        "scripts/candidate-generation/search/recovery_cli.py": "sha256:9ea1d48609481cde011f9120718288e14487c0b403ecfbf114a3ee23f0517e97"
+        "scripts/candidate-generation/search/recovery_cli.py": "sha256:11dd457493b5c1a345f9f64a343076a33ee5b8076559e11d26fa5264e6076e72"
       },
       "module_paths": [
         "_shared",

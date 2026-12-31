@@ -20,7 +20,10 @@ def build(entries):
         checks = result.get('checks_passed') if schema in ('science-result/2', 'science-result/3') else None
         if schema == 'science-result/3':
             normalize_sha256(result.get('input_sha256'))
-            for digest in result.get('scripts', {}).values():
+            scripts = result.get('scripts', {})
+            if scripts is not None and not isinstance(scripts, dict):
+                raise ValueError('science-result/3 scripts must be an object')
+            for digest in (scripts or {}).values():
                 normalize_sha256(digest)
         for step in result.get('steps',[]):
             input_digest = step.get('input_sha256')

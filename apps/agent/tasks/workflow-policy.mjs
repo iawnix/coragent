@@ -40,7 +40,7 @@ async function reviewResults(kernel, rejection, refs) {
 
   const fresh = new Set();
   let offset = 0;
-  while (candidates.size && offset !== null) {
+  while (candidates.size && offset != null) {
     const page = await kernel.execute_command("research_search", {
       kind: "result", after_sequence: rejection.review_sequence, limit: 100, offset,
     });

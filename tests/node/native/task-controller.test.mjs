@@ -2743,3 +2743,43 @@ test("negative scientific evidence cannot release dependent work or be reused as
   ]);
   assert.equal((await f.controller.current(context)).execution_progress.items[1].state, "ready");
 });
+
+test("legacy rejection is copied to audit when corrected", async t => {
+  const f = await fixture(t);
+  f.artifacts.set("art_1", "a".repeat(64));
+  let task = await f.begin();
+  const execute = f.kernel.execute_command;
+  const publications = [{ ref: "result_1", sequence: 10 }];
+  f.kernel.execute_command = async (command, params) => {
+    if (command === "research_search") return {
+      index_sequence: publications.at(-1).sequence, next_offset: null,
+      records: publications.filter(row => row.sequence > (params.after_sequence ?? 0)),
+    };
+    if (command === "research_read" && params.ref?.startsWith("result_")) {
+      const created_at = params.ref === "result_2" ? new Date(Date.now() + 1000).toISOString() : undefined;
+      return { ref: params.ref, text: JSON.stringify({ created_at, inputs: ["art_1"], evidence_refs: [] }), next_offset: null };
+    }
+    return execute(command, params);
+  };
+  task = await f.controller.update({ action: "set_execution_plan", expected_revision: task.revision,
+    execution_plan: { items: [{ id: "a", work_id: "a", resources: { cpus: 1, memory_mb: 512 } }] } }, "plan", context);
+  f.jobStates.set("job_1", { state: "succeeded", collection_state: "complete", artifact_refs: ["art_1"],
+    latest_result_receipt_ref: "job_result_1", execution_item: { id: "a" } });
+  task = await f.controller.update({ action: "reject_execution_item", expected_revision: task.revision,
+    execution_item_id: "a", artifact_ids: ["art_1"], evidence_refs: ["result_1"], reason: "Needs a revised interpretation" }, "reject", context);
+  const rejected = (await f.controller.current(context)).execution_plan.items[0].rejection;
+  await f.conversation.commit(async tx => {
+    const stored = await tx.doc(UserTask, f.conversation.id, task.user_task_id, null);
+    stored.execution_plan.items[0].rejection = { ...rejected, rejected_result_refs: ["result_1"] };
+    delete stored.execution_plan.items[0].rejection.review_sequence;
+  }, context);
+  f.jobStates.set("job_1", { state: "succeeded", collection_state: "complete", artifact_refs: ["art_1"],
+    latest_result_receipt_ref: "job_result_2", execution_item: { id: "a" } });
+  publications.push({ ref: "result_2", sequence: 11 });
+  task = await f.controller.update({ action: "complete_execution_item", expected_revision: task.revision,
+    execution_item_id: "a", artifact_ids: ["art_1"], evidence_refs: ["result_2"] }, "correct", context);
+  const audit = (await f.controller.current(context)).audit.find(row => row.action === "complete_execution_item");
+  const legacyRejection = { ...rejected, rejected_result_refs: ["result_1"] };
+  delete legacyRejection.review_sequence;
+  assert.deepEqual(audit.previous_rejection, legacyRejection);
+});

@@ -16,6 +16,9 @@ def parse_arguments(argv=None):
 
 
 def run(args):
+    shared = str(Path(__file__).resolve().parents[3] / "_shared")
+    if shared not in sys.path:
+        sys.path.insert(0, shared)
     from recovery import decide
 
     output = args.output_dir
@@ -29,5 +32,4 @@ def run(args):
 
 
 if __name__ == "__main__":
-    sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "_shared"))
     run(parse_arguments())
