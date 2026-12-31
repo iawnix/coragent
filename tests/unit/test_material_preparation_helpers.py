@@ -1,3 +1,4 @@
+import hashlib
 import importlib.util
 import json
 from pathlib import Path
@@ -19,6 +20,8 @@ def test_reproducible_seed_from_supplied_structure(tmp_path, smiles, formula, at
     first = helper.seeds(smiles, 0, 1, tmp_path/'first')
     second = helper.seeds(smiles, 0, 1, tmp_path/'second')
     assert first['formula'] == formula
+    assert first['schema_version'] == 'chemical-seeds/2'
+    assert first['seeds'][0]['sha256'] == 'sha256:' + hashlib.sha256((tmp_path/'first/seed-1.xyz').read_bytes()).hexdigest()
     assert first['seeds'][0]['sha256'] == second['seeds'][0]['sha256']
     assert (tmp_path/'first/seed-1.xyz').read_text().splitlines()[0] == str(atoms)
     with pytest.raises(ValueError, match='multiplicity'):

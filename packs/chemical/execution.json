@@ -55,11 +55,12 @@
         ]
       },
       "resources": {
+        "_shared/evidence_digest.py": "sha256:97d28ce982fe02641fba7d35e37ea45ce955eba855b8dc2daae075558fe1defe",
         "_shared/geometry_safety.py": "sha256:641ebf0dc98a5a11251b97ed1d50e6ddf57e6258cc64078acfaeb0311312a314",
         "_shared/job_resources.py": "sha256:cc4b36b51963297b159bc009b483c674634117a45091d22efb1f761ba456f18a",
         "_shared/path_validation.py": "sha256:9da86b96640ebb969ebc675d09eb91a995b0ac9773af024a64ef0d6528758db2",
         "_shared/reaction_checks.py": "sha256:a8d4b1bd463521213d092a74222c9ff7c2f5802a3dc4d84fb7e14bf770a56191",
-        "_shared/science.py": "sha256:55e3449ef636e92ad4aa30d13af4259ed7ea04f78bca0d87ea71e65e5371ca02",
+        "_shared/science.py": "sha256:f55b7b11eb203fdf3024a863f27826f2523da8d200a0a83dab98b904d32af071",
         "_shared/workflow_ops.py": "sha256:50d3fb2b0eedd80392990e736f4b2356ef24ecaa2a02355f86b05929a3a6a92e",
         "_shared/xyz.py": "sha256:40144fd8c30dac3b650a89064b49821f22a90e06f2063e5e27f1a49e3df7b1a9",
         "scripts/cf22d/cli.py": "sha256:a85c457654637952746dcc820e1ff213c7e76fabcb80ba8cab936ce5762cd579",
@@ -126,11 +127,12 @@
         ]
       },
       "resources": {
+        "_shared/evidence_digest.py": "sha256:97d28ce982fe02641fba7d35e37ea45ce955eba855b8dc2daae075558fe1defe",
         "_shared/geometry_safety.py": "sha256:641ebf0dc98a5a11251b97ed1d50e6ddf57e6258cc64078acfaeb0311312a314",
         "_shared/job_resources.py": "sha256:cc4b36b51963297b159bc009b483c674634117a45091d22efb1f761ba456f18a",
         "_shared/path_validation.py": "sha256:9da86b96640ebb969ebc675d09eb91a995b0ac9773af024a64ef0d6528758db2",
         "_shared/reaction_checks.py": "sha256:a8d4b1bd463521213d092a74222c9ff7c2f5802a3dc4d84fb7e14bf770a56191",
-        "_shared/science.py": "sha256:55e3449ef636e92ad4aa30d13af4259ed7ea04f78bca0d87ea71e65e5371ca02",
+        "_shared/science.py": "sha256:f55b7b11eb203fdf3024a863f27826f2523da8d200a0a83dab98b904d32af071",
         "_shared/workflow_ops.py": "sha256:50d3fb2b0eedd80392990e736f4b2356ef24ecaa2a02355f86b05929a3a6a92e",
         "_shared/xyz.py": "sha256:40144fd8c30dac3b650a89064b49821f22a90e06f2063e5e27f1a49e3df7b1a9",
         "scripts/cf22d/cli.py": "sha256:a85c457654637952746dcc820e1ff213c7e76fabcb80ba8cab936ce5762cd579",
@@ -196,11 +198,12 @@
         ]
       },
       "resources": {
+        "_shared/evidence_digest.py": "sha256:97d28ce982fe02641fba7d35e37ea45ce955eba855b8dc2daae075558fe1defe",
         "_shared/geometry_safety.py": "sha256:641ebf0dc98a5a11251b97ed1d50e6ddf57e6258cc64078acfaeb0311312a314",
         "_shared/job_resources.py": "sha256:cc4b36b51963297b159bc009b483c674634117a45091d22efb1f761ba456f18a",
         "_shared/path_validation.py": "sha256:9da86b96640ebb969ebc675d09eb91a995b0ac9773af024a64ef0d6528758db2",
         "_shared/reaction_checks.py": "sha256:a8d4b1bd463521213d092a74222c9ff7c2f5802a3dc4d84fb7e14bf770a56191",
-        "_shared/science.py": "sha256:55e3449ef636e92ad4aa30d13af4259ed7ea04f78bca0d87ea71e65e5371ca02",
+        "_shared/science.py": "sha256:f55b7b11eb203fdf3024a863f27826f2523da8d200a0a83dab98b904d32af071",
         "_shared/workflow_ops.py": "sha256:50d3fb2b0eedd80392990e736f4b2356ef24ecaa2a02355f86b05929a3a6a92e",
         "_shared/xyz.py": "sha256:40144fd8c30dac3b650a89064b49821f22a90e06f2063e5e27f1a49e3df7b1a9",
         "scripts/xtb/cli.py": "sha256:4c4f32b3a074977a5a4f9c1b6ae7bdb9ab183e4f399cd7b58cb13f582c73e826",
@@ -265,19 +268,20 @@
         ]
       },
       "resources": {
+        "_shared/evidence_digest.py": "sha256:97d28ce982fe02641fba7d35e37ea45ce955eba855b8dc2daae075558fe1defe",
         "_shared/gaussian_input.py": "sha256:6214023d12f3bd0b4970f252f7b4d8d96e56b59e5c9eaa19d769a571209603a0",
         "_shared/geometry_safety.py": "sha256:641ebf0dc98a5a11251b97ed1d50e6ddf57e6258cc64078acfaeb0311312a314",
         "_shared/job_resources.py": "sha256:cc4b36b51963297b159bc009b483c674634117a45091d22efb1f761ba456f18a",
         "_shared/path_validation.py": "sha256:9da86b96640ebb969ebc675d09eb91a995b0ac9773af024a64ef0d6528758db2",
         "_shared/reaction_checks.py": "sha256:a8d4b1bd463521213d092a74222c9ff7c2f5802a3dc4d84fb7e14bf770a56191",
-        "_shared/science.py": "sha256:55e3449ef636e92ad4aa30d13af4259ed7ea04f78bca0d87ea71e65e5371ca02",
+        "_shared/science.py": "sha256:f55b7b11eb203fdf3024a863f27826f2523da8d200a0a83dab98b904d32af071",
         "_shared/workflow_ops.py": "sha256:50d3fb2b0eedd80392990e736f4b2356ef24ecaa2a02355f86b05929a3a6a92e",
         "_shared/xyz.py": "sha256:40144fd8c30dac3b650a89064b49821f22a90e06f2063e5e27f1a49e3df7b1a9",
         "scripts/gaussian/cli.py": "sha256:5e78f482b080bbdca11eb297b753f574d9c259a99f6ccff40af308448bb1a0a4",
         "scripts/gaussian/gaussian_binding.py": "sha256:e7b2d3dc7e91b8d62bb2647f0e680f4c726a7ea74a7019855b9cac5a7f2e9810",
         "scripts/gaussian/gaussian_cclib.py": "sha256:1381875e1181152fd505f6ff784fe4f60bc138ad43519315b473d840f3c056f3",
         "scripts/gaussian/gaussian_io.py": "sha256:7b73eee837ef636d9118851e304655aacf94af39aee97cb71e3cb6ffbf58e791",
-        "scripts/gaussian/input_job.py": "sha256:98ca9fc509919bb92117d093e365d096479f8755d21453665c14e99374990b21",
+        "scripts/gaussian/input_job.py": "sha256:9a95ca220817174224ff1d80282b6bb0f62c8efed51c4d336ef4379f905c6a0d",
         "scripts/gaussian/run.py": "sha256:cfd6b6562e361471248e909ac172d474550046b529ab4e45b39d99194ba84b1d"
       },
       "module_paths": [
@@ -350,19 +354,20 @@
         ]
       },
       "resources": {
+        "_shared/evidence_digest.py": "sha256:97d28ce982fe02641fba7d35e37ea45ce955eba855b8dc2daae075558fe1defe",
         "_shared/gaussian_input.py": "sha256:6214023d12f3bd0b4970f252f7b4d8d96e56b59e5c9eaa19d769a571209603a0",
         "_shared/geometry_safety.py": "sha256:641ebf0dc98a5a11251b97ed1d50e6ddf57e6258cc64078acfaeb0311312a314",
         "_shared/job_resources.py": "sha256:cc4b36b51963297b159bc009b483c674634117a45091d22efb1f761ba456f18a",
         "_shared/path_validation.py": "sha256:9da86b96640ebb969ebc675d09eb91a995b0ac9773af024a64ef0d6528758db2",
         "_shared/reaction_checks.py": "sha256:a8d4b1bd463521213d092a74222c9ff7c2f5802a3dc4d84fb7e14bf770a56191",
-        "_shared/science.py": "sha256:55e3449ef636e92ad4aa30d13af4259ed7ea04f78bca0d87ea71e65e5371ca02",
+        "_shared/science.py": "sha256:f55b7b11eb203fdf3024a863f27826f2523da8d200a0a83dab98b904d32af071",
         "_shared/workflow_ops.py": "sha256:50d3fb2b0eedd80392990e736f4b2356ef24ecaa2a02355f86b05929a3a6a92e",
         "_shared/xyz.py": "sha256:40144fd8c30dac3b650a89064b49821f22a90e06f2063e5e27f1a49e3df7b1a9",
         "scripts/gaussian/cli.py": "sha256:5e78f482b080bbdca11eb297b753f574d9c259a99f6ccff40af308448bb1a0a4",
         "scripts/gaussian/gaussian_binding.py": "sha256:e7b2d3dc7e91b8d62bb2647f0e680f4c726a7ea74a7019855b9cac5a7f2e9810",
         "scripts/gaussian/gaussian_cclib.py": "sha256:1381875e1181152fd505f6ff784fe4f60bc138ad43519315b473d840f3c056f3",
         "scripts/gaussian/gaussian_io.py": "sha256:7b73eee837ef636d9118851e304655aacf94af39aee97cb71e3cb6ffbf58e791",
-        "scripts/gaussian/input_job.py": "sha256:98ca9fc509919bb92117d093e365d096479f8755d21453665c14e99374990b21",
+        "scripts/gaussian/input_job.py": "sha256:9a95ca220817174224ff1d80282b6bb0f62c8efed51c4d336ef4379f905c6a0d",
         "scripts/gaussian/run.py": "sha256:cfd6b6562e361471248e909ac172d474550046b529ab4e45b39d99194ba84b1d"
       },
       "module_paths": [
@@ -421,13 +426,14 @@
         ]
       },
       "resources": {
+        "_shared/evidence_digest.py": "sha256:97d28ce982fe02641fba7d35e37ea45ce955eba855b8dc2daae075558fe1defe",
         "_shared/gaussian_input.py": "sha256:6214023d12f3bd0b4970f252f7b4d8d96e56b59e5c9eaa19d769a571209603a0",
         "_shared/geometry_safety.py": "sha256:641ebf0dc98a5a11251b97ed1d50e6ddf57e6258cc64078acfaeb0311312a314",
         "_shared/job_resources.py": "sha256:cc4b36b51963297b159bc009b483c674634117a45091d22efb1f761ba456f18a",
-        "_shared/science.py": "sha256:55e3449ef636e92ad4aa30d13af4259ed7ea04f78bca0d87ea71e65e5371ca02",
+        "_shared/science.py": "sha256:f55b7b11eb203fdf3024a863f27826f2523da8d200a0a83dab98b904d32af071",
         "_shared/xyz.py": "sha256:40144fd8c30dac3b650a89064b49821f22a90e06f2063e5e27f1a49e3df7b1a9",
         "scripts/gaussian/gaussian_binding.py": "sha256:e7b2d3dc7e91b8d62bb2647f0e680f4c726a7ea74a7019855b9cac5a7f2e9810",
-        "scripts/gaussian/input_job.py": "sha256:98ca9fc509919bb92117d093e365d096479f8755d21453665c14e99374990b21",
+        "scripts/gaussian/input_job.py": "sha256:9a95ca220817174224ff1d80282b6bb0f62c8efed51c4d336ef4379f905c6a0d",
         "scripts/gaussian/raw.py": "sha256:ba772a0f6e2a787712a02ac53894c1072f57268ea3912307ab43d05500b4038b"
       },
       "module_paths": [
@@ -486,13 +492,14 @@
         ]
       },
       "resources": {
+        "_shared/evidence_digest.py": "sha256:97d28ce982fe02641fba7d35e37ea45ce955eba855b8dc2daae075558fe1defe",
         "_shared/gaussian_input.py": "sha256:6214023d12f3bd0b4970f252f7b4d8d96e56b59e5c9eaa19d769a571209603a0",
         "_shared/geometry_safety.py": "sha256:641ebf0dc98a5a11251b97ed1d50e6ddf57e6258cc64078acfaeb0311312a314",
-        "_shared/science.py": "sha256:55e3449ef636e92ad4aa30d13af4259ed7ea04f78bca0d87ea71e65e5371ca02",
+        "_shared/science.py": "sha256:f55b7b11eb203fdf3024a863f27826f2523da8d200a0a83dab98b904d32af071",
         "_shared/xyz.py": "sha256:40144fd8c30dac3b650a89064b49821f22a90e06f2063e5e27f1a49e3df7b1a9",
         "scripts/gaussian/gaussian_cclib.py": "sha256:1381875e1181152fd505f6ff784fe4f60bc138ad43519315b473d840f3c056f3",
         "scripts/gaussian/gaussian_io.py": "sha256:7b73eee837ef636d9118851e304655aacf94af39aee97cb71e3cb6ffbf58e791",
-        "scripts/gaussian/parse.py": "sha256:059710370057d18bc6727b744053b3b4c325418b20eb1f22bd3cd2fa96ba798d"
+        "scripts/gaussian/parse.py": "sha256:8a66aba4137f6c7f663cd460d573bf59f9d79b91c318ecbfe3844edc0faafd38"
       },
       "module_paths": [
         "_shared"
@@ -534,9 +541,10 @@
       },
       "resources": {
         "_shared/chemical_identity.py": "sha256:14160579cc59849209b7a4424accd460aeb051e42df6c5097d2eadcc9a74f6c0",
+        "_shared/evidence_digest.py": "sha256:97d28ce982fe02641fba7d35e37ea45ce955eba855b8dc2daae075558fe1defe",
         "_shared/path_validation.py": "sha256:9da86b96640ebb969ebc675d09eb91a995b0ac9773af024a64ef0d6528758db2",
         "_shared/reaction_checks.py": "sha256:a8d4b1bd463521213d092a74222c9ff7c2f5802a3dc4d84fb7e14bf770a56191",
-        "_shared/science.py": "sha256:55e3449ef636e92ad4aa30d13af4259ed7ea04f78bca0d87ea71e65e5371ca02",
+        "_shared/science.py": "sha256:f55b7b11eb203fdf3024a863f27826f2523da8d200a0a83dab98b904d32af071",
         "_shared/xyz.py": "sha256:40144fd8c30dac3b650a89064b49821f22a90e06f2063e5e27f1a49e3df7b1a9",
         "scripts/material-preparation/diagnostics/diagnostics_cli.py": "sha256:4a955b9ea8268f7f768d909c5215dcc609989d07beb66ee5867c467356850e9f",
         "scripts/material-preparation/diagnostics/diagnostics_job.py": "sha256:a730fc9f92f67ab73df6fdeccb414d05169f7e385809a8701c48824c988eb45d",
@@ -551,7 +559,7 @@
         "scripts/material-preparation/reaction/cli.py": "sha256:22a4bda2795c61557d976ae85423d0dcc2eebf51354becadb7cd8d5cb0181d4b",
         "scripts/material-preparation/reaction/conformers.py": "sha256:b00130242ebdaa570ea9de16b565da694fd54eedf21358c3d5e2a092fb11327b",
         "scripts/material-preparation/reaction/correspondence.py": "sha256:94904b62ada9ed4d28fa7a2f1c4ed8f8ffe6add2e71fd89c0c681e7a9c8d2c9d",
-        "scripts/material-preparation/reaction/prepare.py": "sha256:f81270dabe91dd3e19a586fd7a02d848a7ea613556ac3e3ba3f174e95646335f",
+        "scripts/material-preparation/reaction/prepare.py": "sha256:67a931e090858fe550cc8576c87b879183c9e554e998d26ce9dad1e52b2156c8",
         "scripts/material-preparation/tensor/tensor_order.py": "sha256:9feb9baf1e773ad252ec20e80e9f517cbf162acdaf59290a0180d48e34a4e706"
       },
       "module_paths": [
@@ -603,9 +611,10 @@
       },
       "resources": {
         "_shared/chemical_identity.py": "sha256:14160579cc59849209b7a4424accd460aeb051e42df6c5097d2eadcc9a74f6c0",
+        "_shared/evidence_digest.py": "sha256:97d28ce982fe02641fba7d35e37ea45ce955eba855b8dc2daae075558fe1defe",
         "_shared/path_validation.py": "sha256:9da86b96640ebb969ebc675d09eb91a995b0ac9773af024a64ef0d6528758db2",
         "_shared/reaction_checks.py": "sha256:a8d4b1bd463521213d092a74222c9ff7c2f5802a3dc4d84fb7e14bf770a56191",
-        "_shared/science.py": "sha256:55e3449ef636e92ad4aa30d13af4259ed7ea04f78bca0d87ea71e65e5371ca02",
+        "_shared/science.py": "sha256:f55b7b11eb203fdf3024a863f27826f2523da8d200a0a83dab98b904d32af071",
         "_shared/xyz.py": "sha256:40144fd8c30dac3b650a89064b49821f22a90e06f2063e5e27f1a49e3df7b1a9",
         "scripts/material-preparation/diagnostics/diagnostics_cli.py": "sha256:4a955b9ea8268f7f768d909c5215dcc609989d07beb66ee5867c467356850e9f",
         "scripts/material-preparation/diagnostics/diagnostics_job.py": "sha256:a730fc9f92f67ab73df6fdeccb414d05169f7e385809a8701c48824c988eb45d",
@@ -620,7 +629,7 @@
         "scripts/material-preparation/reaction/cli.py": "sha256:22a4bda2795c61557d976ae85423d0dcc2eebf51354becadb7cd8d5cb0181d4b",
         "scripts/material-preparation/reaction/conformers.py": "sha256:b00130242ebdaa570ea9de16b565da694fd54eedf21358c3d5e2a092fb11327b",
         "scripts/material-preparation/reaction/correspondence.py": "sha256:94904b62ada9ed4d28fa7a2f1c4ed8f8ffe6add2e71fd89c0c681e7a9c8d2c9d",
-        "scripts/material-preparation/reaction/prepare.py": "sha256:f81270dabe91dd3e19a586fd7a02d848a7ea613556ac3e3ba3f174e95646335f",
+        "scripts/material-preparation/reaction/prepare.py": "sha256:67a931e090858fe550cc8576c87b879183c9e554e998d26ce9dad1e52b2156c8",
         "scripts/material-preparation/tensor/tensor_order.py": "sha256:9feb9baf1e773ad252ec20e80e9f517cbf162acdaf59290a0180d48e34a4e706"
       },
       "module_paths": [
@@ -668,9 +677,10 @@
       },
       "resources": {
         "_shared/chemical_identity.py": "sha256:14160579cc59849209b7a4424accd460aeb051e42df6c5097d2eadcc9a74f6c0",
+        "_shared/evidence_digest.py": "sha256:97d28ce982fe02641fba7d35e37ea45ce955eba855b8dc2daae075558fe1defe",
         "_shared/path_validation.py": "sha256:9da86b96640ebb969ebc675d09eb91a995b0ac9773af024a64ef0d6528758db2",
         "_shared/reaction_checks.py": "sha256:a8d4b1bd463521213d092a74222c9ff7c2f5802a3dc4d84fb7e14bf770a56191",
-        "_shared/science.py": "sha256:55e3449ef636e92ad4aa30d13af4259ed7ea04f78bca0d87ea71e65e5371ca02",
+        "_shared/science.py": "sha256:f55b7b11eb203fdf3024a863f27826f2523da8d200a0a83dab98b904d32af071",
         "_shared/xyz.py": "sha256:40144fd8c30dac3b650a89064b49821f22a90e06f2063e5e27f1a49e3df7b1a9",
         "scripts/material-preparation/diagnostics/diagnostics_cli.py": "sha256:4a955b9ea8268f7f768d909c5215dcc609989d07beb66ee5867c467356850e9f",
         "scripts/material-preparation/diagnostics/diagnostics_job.py": "sha256:a730fc9f92f67ab73df6fdeccb414d05169f7e385809a8701c48824c988eb45d",
@@ -685,7 +695,7 @@
         "scripts/material-preparation/reaction/cli.py": "sha256:22a4bda2795c61557d976ae85423d0dcc2eebf51354becadb7cd8d5cb0181d4b",
         "scripts/material-preparation/reaction/conformers.py": "sha256:b00130242ebdaa570ea9de16b565da694fd54eedf21358c3d5e2a092fb11327b",
         "scripts/material-preparation/reaction/correspondence.py": "sha256:94904b62ada9ed4d28fa7a2f1c4ed8f8ffe6add2e71fd89c0c681e7a9c8d2c9d",
-        "scripts/material-preparation/reaction/prepare.py": "sha256:f81270dabe91dd3e19a586fd7a02d848a7ea613556ac3e3ba3f174e95646335f",
+        "scripts/material-preparation/reaction/prepare.py": "sha256:67a931e090858fe550cc8576c87b879183c9e554e998d26ce9dad1e52b2156c8",
         "scripts/material-preparation/tensor/tensor_order.py": "sha256:9feb9baf1e773ad252ec20e80e9f517cbf162acdaf59290a0180d48e34a4e706"
       },
       "module_paths": [
@@ -741,9 +751,10 @@
       },
       "resources": {
         "_shared/chemical_identity.py": "sha256:14160579cc59849209b7a4424accd460aeb051e42df6c5097d2eadcc9a74f6c0",
+        "_shared/evidence_digest.py": "sha256:97d28ce982fe02641fba7d35e37ea45ce955eba855b8dc2daae075558fe1defe",
         "_shared/path_validation.py": "sha256:9da86b96640ebb969ebc675d09eb91a995b0ac9773af024a64ef0d6528758db2",
         "_shared/reaction_checks.py": "sha256:a8d4b1bd463521213d092a74222c9ff7c2f5802a3dc4d84fb7e14bf770a56191",
-        "_shared/science.py": "sha256:55e3449ef636e92ad4aa30d13af4259ed7ea04f78bca0d87ea71e65e5371ca02",
+        "_shared/science.py": "sha256:f55b7b11eb203fdf3024a863f27826f2523da8d200a0a83dab98b904d32af071",
         "_shared/xyz.py": "sha256:40144fd8c30dac3b650a89064b49821f22a90e06f2063e5e27f1a49e3df7b1a9",
         "scripts/material-preparation/diagnostics/diagnostics_cli.py": "sha256:4a955b9ea8268f7f768d909c5215dcc609989d07beb66ee5867c467356850e9f",
         "scripts/material-preparation/diagnostics/diagnostics_job.py": "sha256:a730fc9f92f67ab73df6fdeccb414d05169f7e385809a8701c48824c988eb45d",
@@ -758,7 +769,7 @@
         "scripts/material-preparation/reaction/cli.py": "sha256:22a4bda2795c61557d976ae85423d0dcc2eebf51354becadb7cd8d5cb0181d4b",
         "scripts/material-preparation/reaction/conformers.py": "sha256:b00130242ebdaa570ea9de16b565da694fd54eedf21358c3d5e2a092fb11327b",
         "scripts/material-preparation/reaction/correspondence.py": "sha256:94904b62ada9ed4d28fa7a2f1c4ed8f8ffe6add2e71fd89c0c681e7a9c8d2c9d",
-        "scripts/material-preparation/reaction/prepare.py": "sha256:f81270dabe91dd3e19a586fd7a02d848a7ea613556ac3e3ba3f174e95646335f",
+        "scripts/material-preparation/reaction/prepare.py": "sha256:67a931e090858fe550cc8576c87b879183c9e554e998d26ce9dad1e52b2156c8",
         "scripts/material-preparation/tensor/tensor_order.py": "sha256:9feb9baf1e773ad252ec20e80e9f517cbf162acdaf59290a0180d48e34a4e706"
       },
       "module_paths": [
@@ -806,9 +817,10 @@
       },
       "resources": {
         "_shared/chemical_identity.py": "sha256:14160579cc59849209b7a4424accd460aeb051e42df6c5097d2eadcc9a74f6c0",
+        "_shared/evidence_digest.py": "sha256:97d28ce982fe02641fba7d35e37ea45ce955eba855b8dc2daae075558fe1defe",
         "_shared/path_validation.py": "sha256:9da86b96640ebb969ebc675d09eb91a995b0ac9773af024a64ef0d6528758db2",
         "_shared/reaction_checks.py": "sha256:a8d4b1bd463521213d092a74222c9ff7c2f5802a3dc4d84fb7e14bf770a56191",
-        "_shared/science.py": "sha256:55e3449ef636e92ad4aa30d13af4259ed7ea04f78bca0d87ea71e65e5371ca02",
+        "_shared/science.py": "sha256:f55b7b11eb203fdf3024a863f27826f2523da8d200a0a83dab98b904d32af071",
         "_shared/xyz.py": "sha256:40144fd8c30dac3b650a89064b49821f22a90e06f2063e5e27f1a49e3df7b1a9",
         "scripts/material-preparation/diagnostics/diagnostics_cli.py": "sha256:4a955b9ea8268f7f768d909c5215dcc609989d07beb66ee5867c467356850e9f",
         "scripts/material-preparation/diagnostics/diagnostics_job.py": "sha256:a730fc9f92f67ab73df6fdeccb414d05169f7e385809a8701c48824c988eb45d",
@@ -823,7 +835,7 @@
         "scripts/material-preparation/reaction/cli.py": "sha256:22a4bda2795c61557d976ae85423d0dcc2eebf51354becadb7cd8d5cb0181d4b",
         "scripts/material-preparation/reaction/conformers.py": "sha256:b00130242ebdaa570ea9de16b565da694fd54eedf21358c3d5e2a092fb11327b",
         "scripts/material-preparation/reaction/correspondence.py": "sha256:94904b62ada9ed4d28fa7a2f1c4ed8f8ffe6add2e71fd89c0c681e7a9c8d2c9d",
-        "scripts/material-preparation/reaction/prepare.py": "sha256:f81270dabe91dd3e19a586fd7a02d848a7ea613556ac3e3ba3f174e95646335f",
+        "scripts/material-preparation/reaction/prepare.py": "sha256:67a931e090858fe550cc8576c87b879183c9e554e998d26ce9dad1e52b2156c8",
         "scripts/material-preparation/tensor/tensor_order.py": "sha256:9feb9baf1e773ad252ec20e80e9f517cbf162acdaf59290a0180d48e34a4e706"
       },
       "module_paths": [
@@ -916,7 +928,7 @@
         "scripts/material-preparation/reaction/cli.py": "sha256:22a4bda2795c61557d976ae85423d0dcc2eebf51354becadb7cd8d5cb0181d4b",
         "scripts/material-preparation/reaction/conformers.py": "sha256:b00130242ebdaa570ea9de16b565da694fd54eedf21358c3d5e2a092fb11327b",
         "scripts/material-preparation/reaction/correspondence.py": "sha256:94904b62ada9ed4d28fa7a2f1c4ed8f8ffe6add2e71fd89c0c681e7a9c8d2c9d",
-        "scripts/material-preparation/reaction/prepare.py": "sha256:f81270dabe91dd3e19a586fd7a02d848a7ea613556ac3e3ba3f174e95646335f",
+        "scripts/material-preparation/reaction/prepare.py": "sha256:67a931e090858fe550cc8576c87b879183c9e554e998d26ce9dad1e52b2156c8",
         "scripts/material-preparation/tensor/tensor_order.py": "sha256:9feb9baf1e773ad252ec20e80e9f517cbf162acdaf59290a0180d48e34a4e706",
         "scripts/reactive-geometry/geometry_contract.py": "sha256:ddd5a55b40c928315245c4d8d49a9d40665ffaecbcfe3fa7ea8403bf4582a11d",
         "scripts/reactive-geometry/geometry_ops.py": "sha256:1440804e727e17675e01baab5427958e4bad0c62a47fe2f16770ef9ef2a53cb0",
@@ -998,7 +1010,7 @@
         "scripts/material-preparation/reaction/cli.py": "sha256:22a4bda2795c61557d976ae85423d0dcc2eebf51354becadb7cd8d5cb0181d4b",
         "scripts/material-preparation/reaction/conformers.py": "sha256:b00130242ebdaa570ea9de16b565da694fd54eedf21358c3d5e2a092fb11327b",
         "scripts/material-preparation/reaction/correspondence.py": "sha256:94904b62ada9ed4d28fa7a2f1c4ed8f8ffe6add2e71fd89c0c681e7a9c8d2c9d",
-        "scripts/material-preparation/reaction/prepare.py": "sha256:f81270dabe91dd3e19a586fd7a02d848a7ea613556ac3e3ba3f174e95646335f",
+        "scripts/material-preparation/reaction/prepare.py": "sha256:67a931e090858fe550cc8576c87b879183c9e554e998d26ce9dad1e52b2156c8",
         "scripts/material-preparation/tensor/tensor_order.py": "sha256:9feb9baf1e773ad252ec20e80e9f517cbf162acdaf59290a0180d48e34a4e706",
         "scripts/reactive-geometry/reactive_sites.py": "sha256:eccfca727f98b343d9302e20514d2b552680876dcb79c48095351956773d3b60",
         "scripts/reactive-geometry/reactive_sites_cli.py": "sha256:a8ea97dd78c3ab2e648ba1f00ac7e18737e8ee7d533076fa68aae2ff440a96dc"
@@ -1093,7 +1105,7 @@
         "scripts/material-preparation/reaction/cli.py": "sha256:22a4bda2795c61557d976ae85423d0dcc2eebf51354becadb7cd8d5cb0181d4b",
         "scripts/material-preparation/reaction/conformers.py": "sha256:b00130242ebdaa570ea9de16b565da694fd54eedf21358c3d5e2a092fb11327b",
         "scripts/material-preparation/reaction/correspondence.py": "sha256:94904b62ada9ed4d28fa7a2f1c4ed8f8ffe6add2e71fd89c0c681e7a9c8d2c9d",
-        "scripts/material-preparation/reaction/prepare.py": "sha256:f81270dabe91dd3e19a586fd7a02d848a7ea613556ac3e3ba3f174e95646335f",
+        "scripts/material-preparation/reaction/prepare.py": "sha256:67a931e090858fe550cc8576c87b879183c9e554e998d26ce9dad1e52b2156c8",
         "scripts/material-preparation/tensor/tensor_order.py": "sha256:9feb9baf1e773ad252ec20e80e9f517cbf162acdaf59290a0180d48e34a4e706",
         "scripts/reactive-geometry/pose_cli.py": "sha256:8c95da6067fa9111b6fbbd42ee5c153bf86eba73e82c20314c67f745b9263d5b",
         "scripts/reactive-geometry/reactive_pose.py": "sha256:025e0374b93271c529b1a20e85375d1a17023477aebba9c3c77a2ea06c8b2991"
@@ -1156,12 +1168,13 @@
         ]
       },
       "resources": {
+        "_shared/evidence_digest.py": "sha256:97d28ce982fe02641fba7d35e37ea45ce955eba855b8dc2daae075558fe1defe",
         "_shared/gaussian_input.py": "sha256:6214023d12f3bd0b4970f252f7b4d8d96e56b59e5c9eaa19d769a571209603a0",
         "_shared/geometry_safety.py": "sha256:641ebf0dc98a5a11251b97ed1d50e6ddf57e6258cc64078acfaeb0311312a314",
         "_shared/job_resources.py": "sha256:cc4b36b51963297b159bc009b483c674634117a45091d22efb1f761ba456f18a",
         "_shared/path_validation.py": "sha256:9da86b96640ebb969ebc675d09eb91a995b0ac9773af024a64ef0d6528758db2",
         "_shared/reaction_checks.py": "sha256:a8d4b1bd463521213d092a74222c9ff7c2f5802a3dc4d84fb7e14bf770a56191",
-        "_shared/science.py": "sha256:55e3449ef636e92ad4aa30d13af4259ed7ea04f78bca0d87ea71e65e5371ca02",
+        "_shared/science.py": "sha256:f55b7b11eb203fdf3024a863f27826f2523da8d200a0a83dab98b904d32af071",
         "_shared/xyz.py": "sha256:40144fd8c30dac3b650a89064b49821f22a90e06f2063e5e27f1a49e3df7b1a9",
         "scripts/candidate-generation/backends/gaussian_path.py": "sha256:2a0b513857171afc9686ff72be350c3fd91e1a90716891afc1b681006cec47d1",
         "scripts/candidate-generation/backends/path_gaussian.py": "sha256:0225d90b86e2b78cfc24be07177bb0b3859d27378d012a22d4b9fec2c82d26ca",
@@ -1272,9 +1285,10 @@
         ]
       },
       "resources": {
+        "_shared/evidence_digest.py": "sha256:97d28ce982fe02641fba7d35e37ea45ce955eba855b8dc2daae075558fe1defe",
         "_shared/path_validation.py": "sha256:9da86b96640ebb969ebc675d09eb91a995b0ac9773af024a64ef0d6528758db2",
         "_shared/reaction_checks.py": "sha256:a8d4b1bd463521213d092a74222c9ff7c2f5802a3dc4d84fb7e14bf770a56191",
-        "_shared/science.py": "sha256:55e3449ef636e92ad4aa30d13af4259ed7ea04f78bca0d87ea71e65e5371ca02",
+        "_shared/science.py": "sha256:f55b7b11eb203fdf3024a863f27826f2523da8d200a0a83dab98b904d32af071",
         "_shared/xyz.py": "sha256:40144fd8c30dac3b650a89064b49821f22a90e06f2063e5e27f1a49e3df7b1a9",
         "scripts/cf22d/cli.py": "sha256:a85c457654637952746dcc820e1ff213c7e76fabcb80ba8cab936ce5762cd579",
         "scripts/cf22d/doctor.py": "sha256:4455e8f7c09390d2575fc3a186170421a8da4d54570556c8565d726c12d5ddb6",
@@ -1342,12 +1356,13 @@
         ]
       },
       "resources": {
+        "_shared/evidence_digest.py": "sha256:97d28ce982fe02641fba7d35e37ea45ce955eba855b8dc2daae075558fe1defe",
         "_shared/path_validation.py": "sha256:9da86b96640ebb969ebc675d09eb91a995b0ac9773af024a64ef0d6528758db2",
         "_shared/reaction_checks.py": "sha256:a8d4b1bd463521213d092a74222c9ff7c2f5802a3dc4d84fb7e14bf770a56191",
-        "_shared/science.py": "sha256:55e3449ef636e92ad4aa30d13af4259ed7ea04f78bca0d87ea71e65e5371ca02",
+        "_shared/science.py": "sha256:f55b7b11eb203fdf3024a863f27826f2523da8d200a0a83dab98b904d32af071",
         "_shared/xyz.py": "sha256:40144fd8c30dac3b650a89064b49821f22a90e06f2063e5e27f1a49e3df7b1a9",
-        "scripts/chemical-report/build.py": "sha256:f6094cf2cb907e4c648b3d3c21623e29526473d94d60f80d7749ad541935e08c",
-        "scripts/chemical-report/render.py": "sha256:8051c71dadca3485efa053638445501d413876d693736112cf4dafe0251dcf3f",
+        "scripts/chemical-report/build.py": "sha256:ee0e77f37c56187aa07c818236086434024610b3759caef796081c6b7aba8da3",
+        "scripts/chemical-report/render.py": "sha256:1b5fa2c2a7e8122527b215284896dae604b2a72573be2ba4fe2f15b9cf2415fd",
         "scripts/chemical-report/render_cli.py": "sha256:99e43d16785c16239697aee9ade7d501b9504321a18fb19e37e798a61a8c54d8"
       },
       "module_paths": [
@@ -1398,9 +1413,10 @@
       },
       "resources": {
         "_shared/chemical_identity.py": "sha256:14160579cc59849209b7a4424accd460aeb051e42df6c5097d2eadcc9a74f6c0",
+        "_shared/evidence_digest.py": "sha256:97d28ce982fe02641fba7d35e37ea45ce955eba855b8dc2daae075558fe1defe",
         "_shared/path_validation.py": "sha256:9da86b96640ebb969ebc675d09eb91a995b0ac9773af024a64ef0d6528758db2",
         "_shared/reaction_checks.py": "sha256:a8d4b1bd463521213d092a74222c9ff7c2f5802a3dc4d84fb7e14bf770a56191",
-        "_shared/science.py": "sha256:55e3449ef636e92ad4aa30d13af4259ed7ea04f78bca0d87ea71e65e5371ca02",
+        "_shared/science.py": "sha256:f55b7b11eb203fdf3024a863f27826f2523da8d200a0a83dab98b904d32af071",
         "_shared/xyz.py": "sha256:40144fd8c30dac3b650a89064b49821f22a90e06f2063e5e27f1a49e3df7b1a9",
         "scripts/material-preparation/diagnostics/diagnostics_cli.py": "sha256:4a955b9ea8268f7f768d909c5215dcc609989d07beb66ee5867c467356850e9f",
         "scripts/material-preparation/diagnostics/diagnostics_job.py": "sha256:a730fc9f92f67ab73df6fdeccb414d05169f7e385809a8701c48824c988eb45d",
@@ -1415,7 +1431,7 @@
         "scripts/material-preparation/reaction/cli.py": "sha256:22a4bda2795c61557d976ae85423d0dcc2eebf51354becadb7cd8d5cb0181d4b",
         "scripts/material-preparation/reaction/conformers.py": "sha256:b00130242ebdaa570ea9de16b565da694fd54eedf21358c3d5e2a092fb11327b",
         "scripts/material-preparation/reaction/correspondence.py": "sha256:94904b62ada9ed4d28fa7a2f1c4ed8f8ffe6add2e71fd89c0c681e7a9c8d2c9d",
-        "scripts/material-preparation/reaction/prepare.py": "sha256:f81270dabe91dd3e19a586fd7a02d848a7ea613556ac3e3ba3f174e95646335f",
+        "scripts/material-preparation/reaction/prepare.py": "sha256:67a931e090858fe550cc8576c87b879183c9e554e998d26ce9dad1e52b2156c8",
         "scripts/material-preparation/tensor/tensor_order.py": "sha256:9feb9baf1e773ad252ec20e80e9f517cbf162acdaf59290a0180d48e34a4e706"
       },
       "module_paths": [
@@ -1497,7 +1513,7 @@
         "scripts/material-preparation/reaction/cli.py": "sha256:22a4bda2795c61557d976ae85423d0dcc2eebf51354becadb7cd8d5cb0181d4b",
         "scripts/material-preparation/reaction/conformers.py": "sha256:b00130242ebdaa570ea9de16b565da694fd54eedf21358c3d5e2a092fb11327b",
         "scripts/material-preparation/reaction/correspondence.py": "sha256:94904b62ada9ed4d28fa7a2f1c4ed8f8ffe6add2e71fd89c0c681e7a9c8d2c9d",
-        "scripts/material-preparation/reaction/prepare.py": "sha256:f81270dabe91dd3e19a586fd7a02d848a7ea613556ac3e3ba3f174e95646335f",
+        "scripts/material-preparation/reaction/prepare.py": "sha256:67a931e090858fe550cc8576c87b879183c9e554e998d26ce9dad1e52b2156c8",
         "scripts/material-preparation/tensor/tensor_order.py": "sha256:9feb9baf1e773ad252ec20e80e9f517cbf162acdaf59290a0180d48e34a4e706"
       },
       "module_paths": [
@@ -1567,7 +1583,7 @@
         "scripts/material-preparation/reaction/cli.py": "sha256:22a4bda2795c61557d976ae85423d0dcc2eebf51354becadb7cd8d5cb0181d4b",
         "scripts/material-preparation/reaction/conformers.py": "sha256:b00130242ebdaa570ea9de16b565da694fd54eedf21358c3d5e2a092fb11327b",
         "scripts/material-preparation/reaction/correspondence.py": "sha256:94904b62ada9ed4d28fa7a2f1c4ed8f8ffe6add2e71fd89c0c681e7a9c8d2c9d",
-        "scripts/material-preparation/reaction/prepare.py": "sha256:f81270dabe91dd3e19a586fd7a02d848a7ea613556ac3e3ba3f174e95646335f",
+        "scripts/material-preparation/reaction/prepare.py": "sha256:67a931e090858fe550cc8576c87b879183c9e554e998d26ce9dad1e52b2156c8",
         "scripts/material-preparation/tensor/tensor_order.py": "sha256:9feb9baf1e773ad252ec20e80e9f517cbf162acdaf59290a0180d48e34a4e706"
       },
       "module_paths": [
@@ -1637,7 +1653,7 @@
         "scripts/material-preparation/reaction/cli.py": "sha256:22a4bda2795c61557d976ae85423d0dcc2eebf51354becadb7cd8d5cb0181d4b",
         "scripts/material-preparation/reaction/conformers.py": "sha256:b00130242ebdaa570ea9de16b565da694fd54eedf21358c3d5e2a092fb11327b",
         "scripts/material-preparation/reaction/correspondence.py": "sha256:94904b62ada9ed4d28fa7a2f1c4ed8f8ffe6add2e71fd89c0c681e7a9c8d2c9d",
-        "scripts/material-preparation/reaction/prepare.py": "sha256:f81270dabe91dd3e19a586fd7a02d848a7ea613556ac3e3ba3f174e95646335f",
+        "scripts/material-preparation/reaction/prepare.py": "sha256:67a931e090858fe550cc8576c87b879183c9e554e998d26ce9dad1e52b2156c8",
         "scripts/material-preparation/tensor/tensor_order.py": "sha256:9feb9baf1e773ad252ec20e80e9f517cbf162acdaf59290a0180d48e34a4e706"
       },
       "module_paths": [
@@ -1707,7 +1723,7 @@
         "scripts/material-preparation/reaction/cli.py": "sha256:22a4bda2795c61557d976ae85423d0dcc2eebf51354becadb7cd8d5cb0181d4b",
         "scripts/material-preparation/reaction/conformers.py": "sha256:b00130242ebdaa570ea9de16b565da694fd54eedf21358c3d5e2a092fb11327b",
         "scripts/material-preparation/reaction/correspondence.py": "sha256:94904b62ada9ed4d28fa7a2f1c4ed8f8ffe6add2e71fd89c0c681e7a9c8d2c9d",
-        "scripts/material-preparation/reaction/prepare.py": "sha256:f81270dabe91dd3e19a586fd7a02d848a7ea613556ac3e3ba3f174e95646335f",
+        "scripts/material-preparation/reaction/prepare.py": "sha256:67a931e090858fe550cc8576c87b879183c9e554e998d26ce9dad1e52b2156c8",
         "scripts/material-preparation/tensor/tensor_order.py": "sha256:9feb9baf1e773ad252ec20e80e9f517cbf162acdaf59290a0180d48e34a4e706"
       },
       "module_paths": [
@@ -1783,7 +1799,7 @@
         "scripts/material-preparation/reaction/cli.py": "sha256:22a4bda2795c61557d976ae85423d0dcc2eebf51354becadb7cd8d5cb0181d4b",
         "scripts/material-preparation/reaction/conformers.py": "sha256:b00130242ebdaa570ea9de16b565da694fd54eedf21358c3d5e2a092fb11327b",
         "scripts/material-preparation/reaction/correspondence.py": "sha256:94904b62ada9ed4d28fa7a2f1c4ed8f8ffe6add2e71fd89c0c681e7a9c8d2c9d",
-        "scripts/material-preparation/reaction/prepare.py": "sha256:f81270dabe91dd3e19a586fd7a02d848a7ea613556ac3e3ba3f174e95646335f",
+        "scripts/material-preparation/reaction/prepare.py": "sha256:67a931e090858fe550cc8576c87b879183c9e554e998d26ce9dad1e52b2156c8",
         "scripts/material-preparation/tensor/tensor_order.py": "sha256:9feb9baf1e773ad252ec20e80e9f517cbf162acdaf59290a0180d48e34a4e706",
         "scripts/validation/check_cli.py": "sha256:d63f373a84b29f8eff1e8042f926df559a7f31630cb631a6caadd8b9816a5b9b",
         "scripts/validation/check_common.py": "sha256:731ad2905f50457208fae4ddc4c5cf1e5e947b9c0fc0dea49a693e6b6d9f05c3",
@@ -1869,7 +1885,7 @@
         "scripts/material-preparation/reaction/cli.py": "sha256:22a4bda2795c61557d976ae85423d0dcc2eebf51354becadb7cd8d5cb0181d4b",
         "scripts/material-preparation/reaction/conformers.py": "sha256:b00130242ebdaa570ea9de16b565da694fd54eedf21358c3d5e2a092fb11327b",
         "scripts/material-preparation/reaction/correspondence.py": "sha256:94904b62ada9ed4d28fa7a2f1c4ed8f8ffe6add2e71fd89c0c681e7a9c8d2c9d",
-        "scripts/material-preparation/reaction/prepare.py": "sha256:f81270dabe91dd3e19a586fd7a02d848a7ea613556ac3e3ba3f174e95646335f",
+        "scripts/material-preparation/reaction/prepare.py": "sha256:67a931e090858fe550cc8576c87b879183c9e554e998d26ce9dad1e52b2156c8",
         "scripts/material-preparation/tensor/tensor_order.py": "sha256:9feb9baf1e773ad252ec20e80e9f517cbf162acdaf59290a0180d48e34a4e706",
         "scripts/validation/check_cli.py": "sha256:d63f373a84b29f8eff1e8042f926df559a7f31630cb631a6caadd8b9816a5b9b",
         "scripts/validation/check_common.py": "sha256:731ad2905f50457208fae4ddc4c5cf1e5e947b9c0fc0dea49a693e6b6d9f05c3",
@@ -1964,7 +1980,7 @@
         "scripts/material-preparation/reaction/cli.py": "sha256:22a4bda2795c61557d976ae85423d0dcc2eebf51354becadb7cd8d5cb0181d4b",
         "scripts/material-preparation/reaction/conformers.py": "sha256:b00130242ebdaa570ea9de16b565da694fd54eedf21358c3d5e2a092fb11327b",
         "scripts/material-preparation/reaction/correspondence.py": "sha256:94904b62ada9ed4d28fa7a2f1c4ed8f8ffe6add2e71fd89c0c681e7a9c8d2c9d",
-        "scripts/material-preparation/reaction/prepare.py": "sha256:f81270dabe91dd3e19a586fd7a02d848a7ea613556ac3e3ba3f174e95646335f",
+        "scripts/material-preparation/reaction/prepare.py": "sha256:67a931e090858fe550cc8576c87b879183c9e554e998d26ce9dad1e52b2156c8",
         "scripts/material-preparation/tensor/tensor_order.py": "sha256:9feb9baf1e773ad252ec20e80e9f517cbf162acdaf59290a0180d48e34a4e706",
         "scripts/validation/check_cli.py": "sha256:d63f373a84b29f8eff1e8042f926df559a7f31630cb631a6caadd8b9816a5b9b",
         "scripts/validation/check_common.py": "sha256:731ad2905f50457208fae4ddc4c5cf1e5e947b9c0fc0dea49a693e6b6d9f05c3",
@@ -2047,7 +2063,7 @@
         "scripts/material-preparation/reaction/cli.py": "sha256:22a4bda2795c61557d976ae85423d0dcc2eebf51354becadb7cd8d5cb0181d4b",
         "scripts/material-preparation/reaction/conformers.py": "sha256:b00130242ebdaa570ea9de16b565da694fd54eedf21358c3d5e2a092fb11327b",
         "scripts/material-preparation/reaction/correspondence.py": "sha256:94904b62ada9ed4d28fa7a2f1c4ed8f8ffe6add2e71fd89c0c681e7a9c8d2c9d",
-        "scripts/material-preparation/reaction/prepare.py": "sha256:f81270dabe91dd3e19a586fd7a02d848a7ea613556ac3e3ba3f174e95646335f",
+        "scripts/material-preparation/reaction/prepare.py": "sha256:67a931e090858fe550cc8576c87b879183c9e554e998d26ce9dad1e52b2156c8",
         "scripts/material-preparation/tensor/tensor_order.py": "sha256:9feb9baf1e773ad252ec20e80e9f517cbf162acdaf59290a0180d48e34a4e706",
         "scripts/validation/check_cli.py": "sha256:d63f373a84b29f8eff1e8042f926df559a7f31630cb631a6caadd8b9816a5b9b",
         "scripts/validation/check_common.py": "sha256:731ad2905f50457208fae4ddc4c5cf1e5e947b9c0fc0dea49a693e6b6d9f05c3",
@@ -2142,7 +2158,7 @@
         "scripts/material-preparation/reaction/cli.py": "sha256:22a4bda2795c61557d976ae85423d0dcc2eebf51354becadb7cd8d5cb0181d4b",
         "scripts/material-preparation/reaction/conformers.py": "sha256:b00130242ebdaa570ea9de16b565da694fd54eedf21358c3d5e2a092fb11327b",
         "scripts/material-preparation/reaction/correspondence.py": "sha256:94904b62ada9ed4d28fa7a2f1c4ed8f8ffe6add2e71fd89c0c681e7a9c8d2c9d",
-        "scripts/material-preparation/reaction/prepare.py": "sha256:f81270dabe91dd3e19a586fd7a02d848a7ea613556ac3e3ba3f174e95646335f",
+        "scripts/material-preparation/reaction/prepare.py": "sha256:67a931e090858fe550cc8576c87b879183c9e554e998d26ce9dad1e52b2156c8",
         "scripts/material-preparation/tensor/tensor_order.py": "sha256:9feb9baf1e773ad252ec20e80e9f517cbf162acdaf59290a0180d48e34a4e706"
       },
       "module_paths": [
@@ -2227,7 +2243,7 @@
         "scripts/material-preparation/reaction/cli.py": "sha256:22a4bda2795c61557d976ae85423d0dcc2eebf51354becadb7cd8d5cb0181d4b",
         "scripts/material-preparation/reaction/conformers.py": "sha256:b00130242ebdaa570ea9de16b565da694fd54eedf21358c3d5e2a092fb11327b",
         "scripts/material-preparation/reaction/correspondence.py": "sha256:94904b62ada9ed4d28fa7a2f1c4ed8f8ffe6add2e71fd89c0c681e7a9c8d2c9d",
-        "scripts/material-preparation/reaction/prepare.py": "sha256:f81270dabe91dd3e19a586fd7a02d848a7ea613556ac3e3ba3f174e95646335f",
+        "scripts/material-preparation/reaction/prepare.py": "sha256:67a931e090858fe550cc8576c87b879183c9e554e998d26ce9dad1e52b2156c8",
         "scripts/material-preparation/tensor/tensor_order.py": "sha256:9feb9baf1e773ad252ec20e80e9f517cbf162acdaf59290a0180d48e34a4e706"
       },
       "module_paths": [
@@ -2312,7 +2328,7 @@
         "scripts/material-preparation/reaction/cli.py": "sha256:22a4bda2795c61557d976ae85423d0dcc2eebf51354becadb7cd8d5cb0181d4b",
         "scripts/material-preparation/reaction/conformers.py": "sha256:b00130242ebdaa570ea9de16b565da694fd54eedf21358c3d5e2a092fb11327b",
         "scripts/material-preparation/reaction/correspondence.py": "sha256:94904b62ada9ed4d28fa7a2f1c4ed8f8ffe6add2e71fd89c0c681e7a9c8d2c9d",
-        "scripts/material-preparation/reaction/prepare.py": "sha256:f81270dabe91dd3e19a586fd7a02d848a7ea613556ac3e3ba3f174e95646335f",
+        "scripts/material-preparation/reaction/prepare.py": "sha256:67a931e090858fe550cc8576c87b879183c9e554e998d26ce9dad1e52b2156c8",
         "scripts/material-preparation/tensor/tensor_order.py": "sha256:9feb9baf1e773ad252ec20e80e9f517cbf162acdaf59290a0180d48e34a4e706"
       },
       "module_paths": [
@@ -2490,7 +2506,7 @@
         "scripts/material-preparation/reaction/cli.py": "sha256:22a4bda2795c61557d976ae85423d0dcc2eebf51354becadb7cd8d5cb0181d4b",
         "scripts/material-preparation/reaction/conformers.py": "sha256:b00130242ebdaa570ea9de16b565da694fd54eedf21358c3d5e2a092fb11327b",
         "scripts/material-preparation/reaction/correspondence.py": "sha256:94904b62ada9ed4d28fa7a2f1c4ed8f8ffe6add2e71fd89c0c681e7a9c8d2c9d",
-        "scripts/material-preparation/reaction/prepare.py": "sha256:f81270dabe91dd3e19a586fd7a02d848a7ea613556ac3e3ba3f174e95646335f",
+        "scripts/material-preparation/reaction/prepare.py": "sha256:67a931e090858fe550cc8576c87b879183c9e554e998d26ce9dad1e52b2156c8",
         "scripts/material-preparation/tensor/tensor_order.py": "sha256:9feb9baf1e773ad252ec20e80e9f517cbf162acdaf59290a0180d48e34a4e706",
         "scripts/xtb/parser.py": "sha256:6c290336e2dfe6f614adab114a84c15085cba516b4aed99b0a3e7fb472acaa71"
       },
@@ -2514,7 +2530,7 @@
       "skill": "reaction-mechanism",
       "backend": "structure",
       "runtime": "python",
-      "entry": "scripts/candidate-generation/search/recovery.py",
+      "entry": "scripts/candidate-generation/search/recovery_cli.py",
       "cli": "scripts/candidate-generation/search/recovery_cli.py",
       "argv": [
         "{entry}",
@@ -2544,10 +2560,12 @@
         "python": ">=3.11"
       },
       "resources": {
-        "scripts/candidate-generation/search/recovery.py": "sha256:980ef09e26b1c11c00c17a0695e2776e11cceae7eae56b7baf935bc154526ff0",
-        "scripts/candidate-generation/search/recovery_cli.py": "sha256:e2050c3d76af41e47eb1185efc80b490f58ac20e8739512a407f23374e84bc74"
+        "_shared/evidence_digest.py": "sha256:97d28ce982fe02641fba7d35e37ea45ce955eba855b8dc2daae075558fe1defe",
+        "scripts/candidate-generation/search/recovery.py": "sha256:22e915cdb63b212e438d029fb1b5e5b09ee3c8f74ec7773ba68d458c405dc028",
+        "scripts/candidate-generation/search/recovery_cli.py": "sha256:9ea1d48609481cde011f9120718288e14487c0b403ecfbf114a3ee23f0517e97"
       },
       "module_paths": [
+        "_shared",
         "scripts/candidate-generation/search"
       ]
     },
@@ -2696,7 +2714,7 @@
         "scripts/material-preparation/reaction/cli.py": "sha256:22a4bda2795c61557d976ae85423d0dcc2eebf51354becadb7cd8d5cb0181d4b",
         "scripts/material-preparation/reaction/conformers.py": "sha256:b00130242ebdaa570ea9de16b565da694fd54eedf21358c3d5e2a092fb11327b",
         "scripts/material-preparation/reaction/correspondence.py": "sha256:94904b62ada9ed4d28fa7a2f1c4ed8f8ffe6add2e71fd89c0c681e7a9c8d2c9d",
-        "scripts/material-preparation/reaction/prepare.py": "sha256:f81270dabe91dd3e19a586fd7a02d848a7ea613556ac3e3ba3f174e95646335f",
+        "scripts/material-preparation/reaction/prepare.py": "sha256:67a931e090858fe550cc8576c87b879183c9e554e998d26ce9dad1e52b2156c8",
         "scripts/material-preparation/tensor/tensor_order.py": "sha256:9feb9baf1e773ad252ec20e80e9f517cbf162acdaf59290a0180d48e34a4e706",
         "scripts/xtb/parser.py": "sha256:6c290336e2dfe6f614adab114a84c15085cba516b4aed99b0a3e7fb472acaa71"
       },
@@ -2808,7 +2826,7 @@
         "scripts/material-preparation/reaction/cli.py": "sha256:22a4bda2795c61557d976ae85423d0dcc2eebf51354becadb7cd8d5cb0181d4b",
         "scripts/material-preparation/reaction/conformers.py": "sha256:b00130242ebdaa570ea9de16b565da694fd54eedf21358c3d5e2a092fb11327b",
         "scripts/material-preparation/reaction/correspondence.py": "sha256:94904b62ada9ed4d28fa7a2f1c4ed8f8ffe6add2e71fd89c0c681e7a9c8d2c9d",
-        "scripts/material-preparation/reaction/prepare.py": "sha256:f81270dabe91dd3e19a586fd7a02d848a7ea613556ac3e3ba3f174e95646335f",
+        "scripts/material-preparation/reaction/prepare.py": "sha256:67a931e090858fe550cc8576c87b879183c9e554e998d26ce9dad1e52b2156c8",
         "scripts/material-preparation/tensor/tensor_order.py": "sha256:9feb9baf1e773ad252ec20e80e9f517cbf162acdaf59290a0180d48e34a4e706",
         "scripts/xtb/parser.py": "sha256:6c290336e2dfe6f614adab114a84c15085cba516b4aed99b0a3e7fb472acaa71"
       },
@@ -2920,7 +2938,7 @@
         "scripts/material-preparation/reaction/cli.py": "sha256:22a4bda2795c61557d976ae85423d0dcc2eebf51354becadb7cd8d5cb0181d4b",
         "scripts/material-preparation/reaction/conformers.py": "sha256:b00130242ebdaa570ea9de16b565da694fd54eedf21358c3d5e2a092fb11327b",
         "scripts/material-preparation/reaction/correspondence.py": "sha256:94904b62ada9ed4d28fa7a2f1c4ed8f8ffe6add2e71fd89c0c681e7a9c8d2c9d",
-        "scripts/material-preparation/reaction/prepare.py": "sha256:f81270dabe91dd3e19a586fd7a02d848a7ea613556ac3e3ba3f174e95646335f",
+        "scripts/material-preparation/reaction/prepare.py": "sha256:67a931e090858fe550cc8576c87b879183c9e554e998d26ce9dad1e52b2156c8",
         "scripts/material-preparation/tensor/tensor_order.py": "sha256:9feb9baf1e773ad252ec20e80e9f517cbf162acdaf59290a0180d48e34a4e706",
         "scripts/xtb/parser.py": "sha256:6c290336e2dfe6f614adab114a84c15085cba516b4aed99b0a3e7fb472acaa71"
       },
@@ -3007,7 +3025,7 @@
         "scripts/material-preparation/reaction/cli.py": "sha256:22a4bda2795c61557d976ae85423d0dcc2eebf51354becadb7cd8d5cb0181d4b",
         "scripts/material-preparation/reaction/conformers.py": "sha256:b00130242ebdaa570ea9de16b565da694fd54eedf21358c3d5e2a092fb11327b",
         "scripts/material-preparation/reaction/correspondence.py": "sha256:94904b62ada9ed4d28fa7a2f1c4ed8f8ffe6add2e71fd89c0c681e7a9c8d2c9d",
-        "scripts/material-preparation/reaction/prepare.py": "sha256:f81270dabe91dd3e19a586fd7a02d848a7ea613556ac3e3ba3f174e95646335f",
+        "scripts/material-preparation/reaction/prepare.py": "sha256:67a931e090858fe550cc8576c87b879183c9e554e998d26ce9dad1e52b2156c8",
         "scripts/material-preparation/tensor/tensor_order.py": "sha256:9feb9baf1e773ad252ec20e80e9f517cbf162acdaf59290a0180d48e34a4e706"
       },
       "module_paths": [
@@ -3087,7 +3105,7 @@
         "scripts/material-preparation/reaction/cli.py": "sha256:22a4bda2795c61557d976ae85423d0dcc2eebf51354becadb7cd8d5cb0181d4b",
         "scripts/material-preparation/reaction/conformers.py": "sha256:b00130242ebdaa570ea9de16b565da694fd54eedf21358c3d5e2a092fb11327b",
         "scripts/material-preparation/reaction/correspondence.py": "sha256:94904b62ada9ed4d28fa7a2f1c4ed8f8ffe6add2e71fd89c0c681e7a9c8d2c9d",
-        "scripts/material-preparation/reaction/prepare.py": "sha256:f81270dabe91dd3e19a586fd7a02d848a7ea613556ac3e3ba3f174e95646335f",
+        "scripts/material-preparation/reaction/prepare.py": "sha256:67a931e090858fe550cc8576c87b879183c9e554e998d26ce9dad1e52b2156c8",
         "scripts/material-preparation/tensor/tensor_order.py": "sha256:9feb9baf1e773ad252ec20e80e9f517cbf162acdaf59290a0180d48e34a4e706"
       },
       "module_paths": [
@@ -3167,7 +3185,7 @@
         "scripts/material-preparation/reaction/cli.py": "sha256:22a4bda2795c61557d976ae85423d0dcc2eebf51354becadb7cd8d5cb0181d4b",
         "scripts/material-preparation/reaction/conformers.py": "sha256:b00130242ebdaa570ea9de16b565da694fd54eedf21358c3d5e2a092fb11327b",
         "scripts/material-preparation/reaction/correspondence.py": "sha256:94904b62ada9ed4d28fa7a2f1c4ed8f8ffe6add2e71fd89c0c681e7a9c8d2c9d",
-        "scripts/material-preparation/reaction/prepare.py": "sha256:f81270dabe91dd3e19a586fd7a02d848a7ea613556ac3e3ba3f174e95646335f",
+        "scripts/material-preparation/reaction/prepare.py": "sha256:67a931e090858fe550cc8576c87b879183c9e554e998d26ce9dad1e52b2156c8",
         "scripts/material-preparation/tensor/tensor_order.py": "sha256:9feb9baf1e773ad252ec20e80e9f517cbf162acdaf59290a0180d48e34a4e706"
       },
       "module_paths": [
@@ -3247,7 +3265,7 @@
         "scripts/material-preparation/reaction/cli.py": "sha256:22a4bda2795c61557d976ae85423d0dcc2eebf51354becadb7cd8d5cb0181d4b",
         "scripts/material-preparation/reaction/conformers.py": "sha256:b00130242ebdaa570ea9de16b565da694fd54eedf21358c3d5e2a092fb11327b",
         "scripts/material-preparation/reaction/correspondence.py": "sha256:94904b62ada9ed4d28fa7a2f1c4ed8f8ffe6add2e71fd89c0c681e7a9c8d2c9d",
-        "scripts/material-preparation/reaction/prepare.py": "sha256:f81270dabe91dd3e19a586fd7a02d848a7ea613556ac3e3ba3f174e95646335f",
+        "scripts/material-preparation/reaction/prepare.py": "sha256:67a931e090858fe550cc8576c87b879183c9e554e998d26ce9dad1e52b2156c8",
         "scripts/material-preparation/tensor/tensor_order.py": "sha256:9feb9baf1e773ad252ec20e80e9f517cbf162acdaf59290a0180d48e34a4e706"
       },
       "module_paths": [
@@ -3327,7 +3345,7 @@
         "scripts/material-preparation/reaction/cli.py": "sha256:22a4bda2795c61557d976ae85423d0dcc2eebf51354becadb7cd8d5cb0181d4b",
         "scripts/material-preparation/reaction/conformers.py": "sha256:b00130242ebdaa570ea9de16b565da694fd54eedf21358c3d5e2a092fb11327b",
         "scripts/material-preparation/reaction/correspondence.py": "sha256:94904b62ada9ed4d28fa7a2f1c4ed8f8ffe6add2e71fd89c0c681e7a9c8d2c9d",
-        "scripts/material-preparation/reaction/prepare.py": "sha256:f81270dabe91dd3e19a586fd7a02d848a7ea613556ac3e3ba3f174e95646335f",
+        "scripts/material-preparation/reaction/prepare.py": "sha256:67a931e090858fe550cc8576c87b879183c9e554e998d26ce9dad1e52b2156c8",
         "scripts/material-preparation/tensor/tensor_order.py": "sha256:9feb9baf1e773ad252ec20e80e9f517cbf162acdaf59290a0180d48e34a4e706"
       },
       "module_paths": [
@@ -3407,7 +3425,7 @@
         "scripts/material-preparation/reaction/cli.py": "sha256:22a4bda2795c61557d976ae85423d0dcc2eebf51354becadb7cd8d5cb0181d4b",
         "scripts/material-preparation/reaction/conformers.py": "sha256:b00130242ebdaa570ea9de16b565da694fd54eedf21358c3d5e2a092fb11327b",
         "scripts/material-preparation/reaction/correspondence.py": "sha256:94904b62ada9ed4d28fa7a2f1c4ed8f8ffe6add2e71fd89c0c681e7a9c8d2c9d",
-        "scripts/material-preparation/reaction/prepare.py": "sha256:f81270dabe91dd3e19a586fd7a02d848a7ea613556ac3e3ba3f174e95646335f",
+        "scripts/material-preparation/reaction/prepare.py": "sha256:67a931e090858fe550cc8576c87b879183c9e554e998d26ce9dad1e52b2156c8",
         "scripts/material-preparation/tensor/tensor_order.py": "sha256:9feb9baf1e773ad252ec20e80e9f517cbf162acdaf59290a0180d48e34a4e706"
       },
       "module_paths": [
@@ -3487,7 +3505,7 @@
         "scripts/material-preparation/reaction/cli.py": "sha256:22a4bda2795c61557d976ae85423d0dcc2eebf51354becadb7cd8d5cb0181d4b",
         "scripts/material-preparation/reaction/conformers.py": "sha256:b00130242ebdaa570ea9de16b565da694fd54eedf21358c3d5e2a092fb11327b",
         "scripts/material-preparation/reaction/correspondence.py": "sha256:94904b62ada9ed4d28fa7a2f1c4ed8f8ffe6add2e71fd89c0c681e7a9c8d2c9d",
-        "scripts/material-preparation/reaction/prepare.py": "sha256:f81270dabe91dd3e19a586fd7a02d848a7ea613556ac3e3ba3f174e95646335f",
+        "scripts/material-preparation/reaction/prepare.py": "sha256:67a931e090858fe550cc8576c87b879183c9e554e998d26ce9dad1e52b2156c8",
         "scripts/material-preparation/tensor/tensor_order.py": "sha256:9feb9baf1e773ad252ec20e80e9f517cbf162acdaf59290a0180d48e34a4e706"
       },
       "module_paths": [
@@ -3560,7 +3578,7 @@
         "scripts/material-preparation/reaction/cli.py": "sha256:22a4bda2795c61557d976ae85423d0dcc2eebf51354becadb7cd8d5cb0181d4b",
         "scripts/material-preparation/reaction/conformers.py": "sha256:b00130242ebdaa570ea9de16b565da694fd54eedf21358c3d5e2a092fb11327b",
         "scripts/material-preparation/reaction/correspondence.py": "sha256:94904b62ada9ed4d28fa7a2f1c4ed8f8ffe6add2e71fd89c0c681e7a9c8d2c9d",
-        "scripts/material-preparation/reaction/prepare.py": "sha256:f81270dabe91dd3e19a586fd7a02d848a7ea613556ac3e3ba3f174e95646335f",
+        "scripts/material-preparation/reaction/prepare.py": "sha256:67a931e090858fe550cc8576c87b879183c9e554e998d26ce9dad1e52b2156c8",
         "scripts/material-preparation/tensor/tensor_order.py": "sha256:9feb9baf1e773ad252ec20e80e9f517cbf162acdaf59290a0180d48e34a4e706",
         "scripts/reaction-investigation/pathway.py": "sha256:51bda670bfa2a8f3ce02df30e6e9dd50841b90f55f31384803e1bdf52245997f",
         "scripts/reaction-investigation/pathway_cli.py": "sha256:2c25affc3ba06c5dc2decf3ff2128054d0ef0a198c65e6842eefa9153eea1460",
@@ -3679,7 +3697,7 @@
         "scripts/material-preparation/reaction/cli.py": "sha256:22a4bda2795c61557d976ae85423d0dcc2eebf51354becadb7cd8d5cb0181d4b",
         "scripts/material-preparation/reaction/conformers.py": "sha256:b00130242ebdaa570ea9de16b565da694fd54eedf21358c3d5e2a092fb11327b",
         "scripts/material-preparation/reaction/correspondence.py": "sha256:94904b62ada9ed4d28fa7a2f1c4ed8f8ffe6add2e71fd89c0c681e7a9c8d2c9d",
-        "scripts/material-preparation/reaction/prepare.py": "sha256:f81270dabe91dd3e19a586fd7a02d848a7ea613556ac3e3ba3f174e95646335f",
+        "scripts/material-preparation/reaction/prepare.py": "sha256:67a931e090858fe550cc8576c87b879183c9e554e998d26ce9dad1e52b2156c8",
         "scripts/material-preparation/tensor/tensor_order.py": "sha256:9feb9baf1e773ad252ec20e80e9f517cbf162acdaf59290a0180d48e34a4e706"
       },
       "module_paths": [
@@ -3793,7 +3811,7 @@
         "scripts/material-preparation/reaction/cli.py": "sha256:22a4bda2795c61557d976ae85423d0dcc2eebf51354becadb7cd8d5cb0181d4b",
         "scripts/material-preparation/reaction/conformers.py": "sha256:b00130242ebdaa570ea9de16b565da694fd54eedf21358c3d5e2a092fb11327b",
         "scripts/material-preparation/reaction/correspondence.py": "sha256:94904b62ada9ed4d28fa7a2f1c4ed8f8ffe6add2e71fd89c0c681e7a9c8d2c9d",
-        "scripts/material-preparation/reaction/prepare.py": "sha256:f81270dabe91dd3e19a586fd7a02d848a7ea613556ac3e3ba3f174e95646335f",
+        "scripts/material-preparation/reaction/prepare.py": "sha256:67a931e090858fe550cc8576c87b879183c9e554e998d26ce9dad1e52b2156c8",
         "scripts/material-preparation/tensor/tensor_order.py": "sha256:9feb9baf1e773ad252ec20e80e9f517cbf162acdaf59290a0180d48e34a4e706"
       },
       "module_paths": [
@@ -3908,7 +3926,7 @@
         "scripts/material-preparation/reaction/cli.py": "sha256:22a4bda2795c61557d976ae85423d0dcc2eebf51354becadb7cd8d5cb0181d4b",
         "scripts/material-preparation/reaction/conformers.py": "sha256:b00130242ebdaa570ea9de16b565da694fd54eedf21358c3d5e2a092fb11327b",
         "scripts/material-preparation/reaction/correspondence.py": "sha256:94904b62ada9ed4d28fa7a2f1c4ed8f8ffe6add2e71fd89c0c681e7a9c8d2c9d",
-        "scripts/material-preparation/reaction/prepare.py": "sha256:f81270dabe91dd3e19a586fd7a02d848a7ea613556ac3e3ba3f174e95646335f",
+        "scripts/material-preparation/reaction/prepare.py": "sha256:67a931e090858fe550cc8576c87b879183c9e554e998d26ce9dad1e52b2156c8",
         "scripts/material-preparation/tensor/tensor_order.py": "sha256:9feb9baf1e773ad252ec20e80e9f517cbf162acdaf59290a0180d48e34a4e706",
         "scripts/surface-crossing/crossing.py": "sha256:a4103b1b599e2b99a31a70bd3eb7ec89b80295fc04133351ab69ba55e83df241",
         "scripts/surface-crossing/crossing_check.py": "sha256:78a08bec48529ead1db27651f2bb71bc4e5a43819bfe191073da4ca5e53b7450",
@@ -4027,7 +4045,7 @@
         "scripts/material-preparation/reaction/cli.py": "sha256:22a4bda2795c61557d976ae85423d0dcc2eebf51354becadb7cd8d5cb0181d4b",
         "scripts/material-preparation/reaction/conformers.py": "sha256:b00130242ebdaa570ea9de16b565da694fd54eedf21358c3d5e2a092fb11327b",
         "scripts/material-preparation/reaction/correspondence.py": "sha256:94904b62ada9ed4d28fa7a2f1c4ed8f8ffe6add2e71fd89c0c681e7a9c8d2c9d",
-        "scripts/material-preparation/reaction/prepare.py": "sha256:f81270dabe91dd3e19a586fd7a02d848a7ea613556ac3e3ba3f174e95646335f",
+        "scripts/material-preparation/reaction/prepare.py": "sha256:67a931e090858fe550cc8576c87b879183c9e554e998d26ce9dad1e52b2156c8",
         "scripts/material-preparation/tensor/tensor_order.py": "sha256:9feb9baf1e773ad252ec20e80e9f517cbf162acdaf59290a0180d48e34a4e706",
         "scripts/surface-crossing/crossing.py": "sha256:a4103b1b599e2b99a31a70bd3eb7ec89b80295fc04133351ab69ba55e83df241",
         "scripts/surface-crossing/crossing_check.py": "sha256:78a08bec48529ead1db27651f2bb71bc4e5a43819bfe191073da4ca5e53b7450",
@@ -4153,7 +4171,7 @@
         "scripts/material-preparation/reaction/cli.py": "sha256:22a4bda2795c61557d976ae85423d0dcc2eebf51354becadb7cd8d5cb0181d4b",
         "scripts/material-preparation/reaction/conformers.py": "sha256:b00130242ebdaa570ea9de16b565da694fd54eedf21358c3d5e2a092fb11327b",
         "scripts/material-preparation/reaction/correspondence.py": "sha256:94904b62ada9ed4d28fa7a2f1c4ed8f8ffe6add2e71fd89c0c681e7a9c8d2c9d",
-        "scripts/material-preparation/reaction/prepare.py": "sha256:f81270dabe91dd3e19a586fd7a02d848a7ea613556ac3e3ba3f174e95646335f",
+        "scripts/material-preparation/reaction/prepare.py": "sha256:67a931e090858fe550cc8576c87b879183c9e554e998d26ce9dad1e52b2156c8",
         "scripts/material-preparation/tensor/tensor_order.py": "sha256:9feb9baf1e773ad252ec20e80e9f517cbf162acdaf59290a0180d48e34a4e706",
         "scripts/xtb/parser.py": "sha256:6c290336e2dfe6f614adab114a84c15085cba516b4aed99b0a3e7fb472acaa71"
       },
@@ -4282,7 +4300,7 @@
         "scripts/material-preparation/reaction/cli.py": "sha256:22a4bda2795c61557d976ae85423d0dcc2eebf51354becadb7cd8d5cb0181d4b",
         "scripts/material-preparation/reaction/conformers.py": "sha256:b00130242ebdaa570ea9de16b565da694fd54eedf21358c3d5e2a092fb11327b",
         "scripts/material-preparation/reaction/correspondence.py": "sha256:94904b62ada9ed4d28fa7a2f1c4ed8f8ffe6add2e71fd89c0c681e7a9c8d2c9d",
-        "scripts/material-preparation/reaction/prepare.py": "sha256:f81270dabe91dd3e19a586fd7a02d848a7ea613556ac3e3ba3f174e95646335f",
+        "scripts/material-preparation/reaction/prepare.py": "sha256:67a931e090858fe550cc8576c87b879183c9e554e998d26ce9dad1e52b2156c8",
         "scripts/material-preparation/tensor/tensor_order.py": "sha256:9feb9baf1e773ad252ec20e80e9f517cbf162acdaf59290a0180d48e34a4e706",
         "scripts/xtb/parser.py": "sha256:6c290336e2dfe6f614adab114a84c15085cba516b4aed99b0a3e7fb472acaa71"
       },
@@ -4411,7 +4429,7 @@
         "scripts/material-preparation/reaction/cli.py": "sha256:22a4bda2795c61557d976ae85423d0dcc2eebf51354becadb7cd8d5cb0181d4b",
         "scripts/material-preparation/reaction/conformers.py": "sha256:b00130242ebdaa570ea9de16b565da694fd54eedf21358c3d5e2a092fb11327b",
         "scripts/material-preparation/reaction/correspondence.py": "sha256:94904b62ada9ed4d28fa7a2f1c4ed8f8ffe6add2e71fd89c0c681e7a9c8d2c9d",
-        "scripts/material-preparation/reaction/prepare.py": "sha256:f81270dabe91dd3e19a586fd7a02d848a7ea613556ac3e3ba3f174e95646335f",
+        "scripts/material-preparation/reaction/prepare.py": "sha256:67a931e090858fe550cc8576c87b879183c9e554e998d26ce9dad1e52b2156c8",
         "scripts/material-preparation/tensor/tensor_order.py": "sha256:9feb9baf1e773ad252ec20e80e9f517cbf162acdaf59290a0180d48e34a4e706",
         "scripts/xtb/parser.py": "sha256:6c290336e2dfe6f614adab114a84c15085cba516b4aed99b0a3e7fb472acaa71"
       },
@@ -4514,7 +4532,7 @@
         "scripts/material-preparation/reaction/cli.py": "sha256:22a4bda2795c61557d976ae85423d0dcc2eebf51354becadb7cd8d5cb0181d4b",
         "scripts/material-preparation/reaction/conformers.py": "sha256:b00130242ebdaa570ea9de16b565da694fd54eedf21358c3d5e2a092fb11327b",
         "scripts/material-preparation/reaction/correspondence.py": "sha256:94904b62ada9ed4d28fa7a2f1c4ed8f8ffe6add2e71fd89c0c681e7a9c8d2c9d",
-        "scripts/material-preparation/reaction/prepare.py": "sha256:f81270dabe91dd3e19a586fd7a02d848a7ea613556ac3e3ba3f174e95646335f",
+        "scripts/material-preparation/reaction/prepare.py": "sha256:67a931e090858fe550cc8576c87b879183c9e554e998d26ce9dad1e52b2156c8",
         "scripts/material-preparation/tensor/tensor_order.py": "sha256:9feb9baf1e773ad252ec20e80e9f517cbf162acdaf59290a0180d48e34a4e706",
         "scripts/xtb/parser.py": "sha256:6c290336e2dfe6f614adab114a84c15085cba516b4aed99b0a3e7fb472acaa71"
       },
@@ -4637,7 +4655,7 @@
         "scripts/material-preparation/reaction/cli.py": "sha256:22a4bda2795c61557d976ae85423d0dcc2eebf51354becadb7cd8d5cb0181d4b",
         "scripts/material-preparation/reaction/conformers.py": "sha256:b00130242ebdaa570ea9de16b565da694fd54eedf21358c3d5e2a092fb11327b",
         "scripts/material-preparation/reaction/correspondence.py": "sha256:94904b62ada9ed4d28fa7a2f1c4ed8f8ffe6add2e71fd89c0c681e7a9c8d2c9d",
-        "scripts/material-preparation/reaction/prepare.py": "sha256:f81270dabe91dd3e19a586fd7a02d848a7ea613556ac3e3ba3f174e95646335f",
+        "scripts/material-preparation/reaction/prepare.py": "sha256:67a931e090858fe550cc8576c87b879183c9e554e998d26ce9dad1e52b2156c8",
         "scripts/material-preparation/tensor/tensor_order.py": "sha256:9feb9baf1e773ad252ec20e80e9f517cbf162acdaf59290a0180d48e34a4e706",
         "scripts/xtb/parser.py": "sha256:6c290336e2dfe6f614adab114a84c15085cba516b4aed99b0a3e7fb472acaa71"
       },
@@ -4760,7 +4778,7 @@
         "scripts/material-preparation/reaction/cli.py": "sha256:22a4bda2795c61557d976ae85423d0dcc2eebf51354becadb7cd8d5cb0181d4b",
         "scripts/material-preparation/reaction/conformers.py": "sha256:b00130242ebdaa570ea9de16b565da694fd54eedf21358c3d5e2a092fb11327b",
         "scripts/material-preparation/reaction/correspondence.py": "sha256:94904b62ada9ed4d28fa7a2f1c4ed8f8ffe6add2e71fd89c0c681e7a9c8d2c9d",
-        "scripts/material-preparation/reaction/prepare.py": "sha256:f81270dabe91dd3e19a586fd7a02d848a7ea613556ac3e3ba3f174e95646335f",
+        "scripts/material-preparation/reaction/prepare.py": "sha256:67a931e090858fe550cc8576c87b879183c9e554e998d26ce9dad1e52b2156c8",
         "scripts/material-preparation/tensor/tensor_order.py": "sha256:9feb9baf1e773ad252ec20e80e9f517cbf162acdaf59290a0180d48e34a4e706",
         "scripts/xtb/parser.py": "sha256:6c290336e2dfe6f614adab114a84c15085cba516b4aed99b0a3e7fb472acaa71"
       },
@@ -4874,7 +4892,7 @@
         "scripts/material-preparation/reaction/cli.py": "sha256:22a4bda2795c61557d976ae85423d0dcc2eebf51354becadb7cd8d5cb0181d4b",
         "scripts/material-preparation/reaction/conformers.py": "sha256:b00130242ebdaa570ea9de16b565da694fd54eedf21358c3d5e2a092fb11327b",
         "scripts/material-preparation/reaction/correspondence.py": "sha256:94904b62ada9ed4d28fa7a2f1c4ed8f8ffe6add2e71fd89c0c681e7a9c8d2c9d",
-        "scripts/material-preparation/reaction/prepare.py": "sha256:f81270dabe91dd3e19a586fd7a02d848a7ea613556ac3e3ba3f174e95646335f",
+        "scripts/material-preparation/reaction/prepare.py": "sha256:67a931e090858fe550cc8576c87b879183c9e554e998d26ce9dad1e52b2156c8",
         "scripts/material-preparation/tensor/tensor_order.py": "sha256:9feb9baf1e773ad252ec20e80e9f517cbf162acdaf59290a0180d48e34a4e706",
         "scripts/structure-assessment/cli.py": "sha256:2c20f6eee0c7efa972c230c2938a31ca2e887e7121ca352d16cbc41d9424d7cc",
         "scripts/structure-assessment/cognition.py": "sha256:51903429b2a0a2802c2fcabdaac890ecfb859a18fe9432cc2eab58d0729203ac",
@@ -4963,7 +4981,7 @@
         "scripts/material-preparation/reaction/cli.py": "sha256:22a4bda2795c61557d976ae85423d0dcc2eebf51354becadb7cd8d5cb0181d4b",
         "scripts/material-preparation/reaction/conformers.py": "sha256:b00130242ebdaa570ea9de16b565da694fd54eedf21358c3d5e2a092fb11327b",
         "scripts/material-preparation/reaction/correspondence.py": "sha256:94904b62ada9ed4d28fa7a2f1c4ed8f8ffe6add2e71fd89c0c681e7a9c8d2c9d",
-        "scripts/material-preparation/reaction/prepare.py": "sha256:f81270dabe91dd3e19a586fd7a02d848a7ea613556ac3e3ba3f174e95646335f",
+        "scripts/material-preparation/reaction/prepare.py": "sha256:67a931e090858fe550cc8576c87b879183c9e554e998d26ce9dad1e52b2156c8",
         "scripts/material-preparation/tensor/tensor_order.py": "sha256:9feb9baf1e773ad252ec20e80e9f517cbf162acdaf59290a0180d48e34a4e706",
         "scripts/validation/check_cli.py": "sha256:d63f373a84b29f8eff1e8042f926df559a7f31630cb631a6caadd8b9816a5b9b",
         "scripts/validation/check_common.py": "sha256:731ad2905f50457208fae4ddc4c5cf1e5e947b9c0fc0dea49a693e6b6d9f05c3",
@@ -5060,7 +5078,7 @@
         "scripts/material-preparation/reaction/cli.py": "sha256:22a4bda2795c61557d976ae85423d0dcc2eebf51354becadb7cd8d5cb0181d4b",
         "scripts/material-preparation/reaction/conformers.py": "sha256:b00130242ebdaa570ea9de16b565da694fd54eedf21358c3d5e2a092fb11327b",
         "scripts/material-preparation/reaction/correspondence.py": "sha256:94904b62ada9ed4d28fa7a2f1c4ed8f8ffe6add2e71fd89c0c681e7a9c8d2c9d",
-        "scripts/material-preparation/reaction/prepare.py": "sha256:f81270dabe91dd3e19a586fd7a02d848a7ea613556ac3e3ba3f174e95646335f",
+        "scripts/material-preparation/reaction/prepare.py": "sha256:67a931e090858fe550cc8576c87b879183c9e554e998d26ce9dad1e52b2156c8",
         "scripts/material-preparation/tensor/tensor_order.py": "sha256:9feb9baf1e773ad252ec20e80e9f517cbf162acdaf59290a0180d48e34a4e706",
         "scripts/validation/check_cli.py": "sha256:d63f373a84b29f8eff1e8042f926df559a7f31630cb631a6caadd8b9816a5b9b",
         "scripts/validation/check_common.py": "sha256:731ad2905f50457208fae4ddc4c5cf1e5e947b9c0fc0dea49a693e6b6d9f05c3",

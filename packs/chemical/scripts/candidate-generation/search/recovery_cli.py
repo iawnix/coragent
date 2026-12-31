@@ -4,9 +4,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
-
-from recovery import decide
 
 
 def parse_arguments(argv=None):
@@ -17,6 +16,8 @@ def parse_arguments(argv=None):
 
 
 def run(args):
+    from recovery import decide
+
     output = args.output_dir
     if output.exists():
         raise ValueError("new output directory required")
@@ -28,4 +29,5 @@ def run(args):
 
 
 if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "_shared"))
     run(parse_arguments())

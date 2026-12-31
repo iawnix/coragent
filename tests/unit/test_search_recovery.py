@@ -1,5 +1,8 @@
 import json
 import os
+import shutil
+import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -122,3 +125,34 @@ def test_registered_recovery_executor_prepares_a_pinned_job(tmp_path):
     assert request["outputs"] == [{"path": "results", "recursive": True, "required": False, "min_bytes": 0},
                                   {"path": "results/result.json", "required": True, "min_bytes": 2,
                                    "media_type": "application/json"}]
+
+    stage = tmp_path / "stage"
+    for row in request["inputs"]:
+        target = stage / row["destination"]
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(row["source"], target)
+    subprocess.run(request["command"], cwd=stage, check=True, timeout=30)
+    assert json.loads((stage / "results/result.json").read_text()) == decide(spec())
+
+
+def test_recovery_normalizes_legacy_digests_without_mutating_the_attempt():
+    value = spec()
+    value["attempt"]["input_sha256"] = "a" * 64
+    assert decide(value)["parent_input_sha256"] == "sha256:" + "a" * 64
+    assert value["attempt"]["input_sha256"] == "a" * 64
+    for invalid in ("a" * 63, "sha256:" + "A" * 64, "sha256:sha256:" + "a" * 64, None):
+        value["attempt"]["input_sha256"] = invalid
+        with pytest.raises(ValueError, match="sha256:"):
+            decide(value)
+
+
+@pytest.mark.parametrize("suffix", ["", ".zh-CN"])
+def test_documented_recovery_input_is_executable(suffix):
+    directory = Path(__file__).resolve().parents[2] / "packs/chemical/skills/validation-energetics/references"
+    text = (directory / f"search_recovery{suffix}.md").read_text()
+    value = json.loads(text.split("```json", 1)[1].split("```", 1)[0])
+    decision = decide(value)
+    assert decision["parent_input_sha256"] == value["attempt"]["input_sha256"]
+    assert decision["next_route"] == "scan-xtb"
+    del value["attempt"]["diagnosis"]["events"]
+    assert decide(value) == decision

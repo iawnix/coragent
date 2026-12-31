@@ -1,5 +1,6 @@
 """Behavioral regression coverage for the executable scientific Skills."""
 from pathlib import Path
+import hashlib
 import json
 import importlib.util
 import subprocess
@@ -130,7 +131,6 @@ def test_pyscf_entrypoint_requires_explicit_xc_and_supports_general_functionals(
 
 
 def test_report_bash_preserves_source_digests_and_accepts_empty_output(tmp_path):
-    import hashlib
     source = tmp_path/'result.json'
     source.write_text(json.dumps({'method':'fixture','validated':True,'steps':[{'task':'sp','energy_hartree':-1}]}))
     out = tmp_path/'results'; out.mkdir()
@@ -141,7 +141,9 @@ def test_report_bash_preserves_source_digests_and_accepts_empty_output(tmp_path)
     report = json.loads((out/'report.json').read_text())
     assert report['results'][0]['energy_hartree'] == -1
     assert report['sources'][0]['path'] == str(source)
-    assert report['sources'][0]['sha256'] == hashlib.sha256(source.read_bytes()).hexdigest()
+    assert report['schema_version'] == 'science-report/3'
+    assert report['results'][0]['checks_passed'] is None
+    assert report['sources'][0]['sha256'] == 'sha256:' + hashlib.sha256(source.read_bytes()).hexdigest()
     assert (out/'report.md').is_file()
 
 
@@ -214,7 +216,12 @@ def test_doublet_runner_and_report_separate_numeric_checks_from_scientific_accep
     else:
         assert '\n0 2\n' in (out/'sp/supplied.gjf').read_text()
     record = json.loads((out/'result.json').read_text())
-    assert record['schema_version'] == 'science-result/2' and record['multiplicity'] == 2
+    assert record['schema_version'] == 'science-result/3' and record['multiplicity'] == 2
+    expected = 'sha256:' + hashlib.sha256(source.read_bytes()).hexdigest()
+    assert record['input_sha256'] == record['steps'][0]['input_sha256'] == expected
+    assert record['steps'][0]['geometry_sha256'] == expected
+    assert record['scripts'] and all(value == 'sha256:' + hashlib.sha256((SKILLS/name).read_bytes()).hexdigest()
+                                     for name, value in record['scripts'].items())
     assert record['checks_passed'] is True and record['scientific_validation'] == 'not_assessed'
     assert 'validated' not in record and 'spin' not in record
     report = tmp_path/'report'
@@ -224,6 +231,7 @@ def test_doublet_runner_and_report_separate_numeric_checks_from_scientific_accep
     rows = json.loads((report/'report.json').read_text())['results']
     assert len(rows) == 1 and rows[0]['checks_passed'] is True
     assert rows[0]['scientific_validation'] == 'not_assessed'
+    assert rows[0]['input_sha256'] == expected
 
 
 def test_shared_xyz_reader_requires_explicit_frame_and_preserves_trajectory_identity(tmp_path):
@@ -239,3 +247,36 @@ def test_shared_xyz_reader_requires_explicit_frame_and_preserves_trajectory_iden
     path.write_text(path.read_text().replace('H 1D0', 'He 1D0'))
     with pytest.raises(ValueError, match='element order'):
         xyz.read_xyz_frames(path)
+
+
+def test_report_normalizes_only_legacy_runner_digests(tmp_path):
+    import runpy
+    build = runpy.run_path(str(SKILLS/'scripts/chemical-report/build.py'))['build']
+    source = tmp_path/'result.json'
+    legacy = {'schema_version': 'science-result/2', 'method': 'fixture', 'checks_passed': True,
+              'input_sha256': 'a'*64, 'steps': [{'task': 'sp', 'input_sha256': 'b'*64}]}
+    source.write_text(json.dumps(legacy))
+    row = build([f'local={source}'])['results'][0]
+    assert row['checks_passed'] is True and row['input_sha256'] == 'sha256:' + 'b'*64
+    assert json.loads(source.read_text()) == legacy
+    current = {**legacy, 'schema_version': 'science-result/3', 'input_sha256': 'sha256:' + 'a'*64}
+    source.write_text(json.dumps(current))
+    with pytest.raises(ValueError, match='sha256:'):
+        build([f'local={source}'])
+
+
+def test_render_digest_matches_input_file(tmp_path, monkeypatch):
+    import importlib.metadata
+    import runpy
+    from types import SimpleNamespace
+    directory = SKILLS/'scripts/chemical-report'
+    source, out = tmp_path/'input.xyz', tmp_path/'out'
+    source.write_text('1\nH atom\nH 0 0 0\n')
+    monkeypatch.syspath_prepend(str(directory))
+    monkeypatch.setitem(sys.modules, 'xyzrender.cli', SimpleNamespace(main=lambda: Path(sys.argv[-1]).touch()))
+    monkeypatch.setattr(importlib.metadata, 'version', lambda name: 'fixture')
+    monkeypatch.setattr(sys, 'argv', ['render.py', '--xyz', str(source), '--output-dir', str(out)])
+    runpy.run_path(str(directory/'render.py'))['main']()
+    result = json.loads((out/'render.json').read_text())
+    assert result['schema_version'] == 'molecular-render/2'
+    assert result['input_sha256'] == 'sha256:' + hashlib.sha256(source.read_bytes()).hexdigest()

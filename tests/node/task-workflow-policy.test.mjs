@@ -75,3 +75,45 @@ test("default gate requires a Result citing every handoff and retains current-ev
   f.input.kernel.execute_command = async () => ({ text: JSON.stringify({ inputs: ["art_1"], evidence_refs: [] }), next_offset: null });
   await assert.rejects(verifyExecutionAcceptance(f.input), { code: "execution_item_validation_unrelated" });
 });
+
+test("only Results published after rejection can cover the handoff, including across search pages", async () => {
+  const { input, verified } = fixture();
+  input.item = { acceptance: newExecutionAcceptance(input.task), rejection: { review_sequence: 42 } };
+  const pages = [];
+  input.kernel.execute_command = async (command, params) => {
+    if (command === "research_search") {
+      assert.equal(params.kind, "result");
+      assert.equal(params.after_sequence, 42);
+      pages.push(params.offset);
+      return params.offset === 0
+        ? { records: [{ ref: "result_3", sequence: 44 }], next_offset: 1 }
+        : { records: [{ ref: "result_2", sequence: 43 }], next_offset: null };
+    }
+    assert.equal(command, "research_read");
+    assert.notEqual(params.ref, "result_1");
+    return { text: JSON.stringify({ inputs: [params.ref === "result_2" ? "art_1" : "art_2"], evidence_refs: [] }),
+      next_offset: null };
+  };
+  input.params.evidence_refs = ["result_1", "result_2"];
+  await assert.rejects(verifyExecutionAcceptance(input), { code: "execution_item_validation_unrelated" });
+  assert.deepEqual(pages, [0, 1]);
+  input.params.evidence_refs.push("result_3");
+  await verifyExecutionAcceptance(input);
+  assert.deepEqual(verified[0].refs, ["result_1", "result_2", "result_3", "art_1", "art_2"]);
+});
+
+test("stored rejections without a journal position require a provably later publication", async () => {
+  const { input } = fixture();
+  const at = "2026-01-01T00:00:00.000Z";
+  input.item = { acceptance: newExecutionAcceptance(input.task), rejection: { at, rejected_result_refs: ["result_1"] } };
+  input.params.evidence_refs = ["result_1", "result_2"];
+  for (const created_at of [undefined, "invalid", at, "2026-01-01T00:00:01+00:00"]) {
+    input.kernel.execute_command = async (command, { ref }) => {
+      assert.equal(command, "research_read");
+      assert.equal(ref, "result_2");
+      return { text: JSON.stringify({ created_at, inputs: ["art_1", "art_2"], evidence_refs: [] }), next_offset: null };
+    };
+    if (Date.parse(created_at) > Date.parse(at)) await verifyExecutionAcceptance(input);
+    else await assert.rejects(verifyExecutionAcceptance(input), { code: "execution_item_validation_unrelated" });
+  }
+});

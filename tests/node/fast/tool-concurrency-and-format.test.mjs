@@ -79,7 +79,8 @@ test("formatJobCollectResult emits one consistent compact schema for both small 
     output_validation: { complete: true, errors: [] },
     artifacts,
     result_receipt: {
-      receipt_id: "res_9",
+      schema_version: "job-result/2",
+      receipt_id: "job_result_9",
       collection_state: "complete",
       artifact_refs: artifacts.map(a => a.artifact_id),
     },
@@ -90,8 +91,11 @@ test("formatJobCollectResult emits one consistent compact schema for both small 
   const parsed = JSON.parse(compactedText);
   assert.equal(parsed.job_id, "job_9");
   assert.deepEqual(parsed.shared_provenance, { job_id: "job_9", node_id: "node_2", node_revision: 3 });
-  assert.equal(parsed.result_receipt.artifact_count, 13);
-  assert.equal(parsed.result_receipt.artifact_refs, undefined);
+  assert.equal(parsed.result_receipt, undefined);
+  assert.deepEqual(parsed.receipt_summary, { receipt_id: "job_result_9", collection_state: "complete", artifact_count: 13 });
+  assert.equal(raw.result_receipt.schema_version, "job-result/2");
+  assert.deepEqual(raw.result_receipt.artifact_refs, artifacts.map(a => a.artifact_id));
+  assert.equal(raw.result_receipt.artifact_count, undefined);
   assert.equal(parsed.artifacts[0].artifact_id, "art_99", "shallower paths sort before deeply nested paths without extension bias");
   assert.equal(parsed.artifacts[0].path, "top.out");
   assert.equal(parsed.artifacts.length, 13);
@@ -325,7 +329,11 @@ test("job_collect preserves the full index and local base when files exceed the 
   const output_dir = "/project/runs/jobs/job_1", artifact_index = "/project/operations/result-files/job_result_1.json";
   const artifacts = Array.from({ length: 70 }, (_, i) => ({ artifact_id: `art_${i + 1}`, size_bytes: i,
     provenance: { job_id: "job_1", source_path: `runs/jobs/job_1/nested/results/${i}.out` } }));
-  const visible = JSON.parse(formatJobCollectResult({ job_id: "job_1", artifacts, output_dir, artifact_index }));
+  const result_receipt = { schema_version: "job-result/2", receipt_id: "job_result_1",
+    collection_state: "partial", artifact_refs: artifacts.map(row => row.artifact_id) };
+  const visible = JSON.parse(formatJobCollectResult({ job_id: "job_1", artifacts, output_dir, artifact_index, result_receipt }));
+  assert.equal(visible.receipt_summary.artifact_count, 70);
+  assert.equal(visible.receipt_summary.collection_state, "partial");
   assert.equal(visible.artifacts.length, 64);
   assert.equal(visible.omitted_artifact_count, 6);
   assert.equal(visible.artifacts[0].path, "nested/results/0.out");

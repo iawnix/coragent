@@ -1,10 +1,18 @@
 # 科学 runner 结果
 
-CF22D、xTB 和 Gaussian 输出 `science-result/2`。`checks_passed` 表示
+CF22D、xTB 和 Gaussian 输出 `science-result/3`。`checks_passed` 表示
 runner 完成了请求的数值和输出检查，不代表极小值、鞍点、机理或用户要求已经
 得到确认。`scientific_validation` 保持 `not_assessed`，科学评估由验证器
 和 Research Memory 分别记录。执行与收集状态以 Job 回执为准，保留失败结果
 和原始日志，不改写结果来提升判定。
+
+化学证据的公开摘要统一为 `sha256:` 加 64 位小写十六进制字符，包括
+`science-result/3`、`science-report/3`、`chemical-seeds/2`、`molecular-render/2`
+里的输入、结构、来源、脚本和文件摘要。文件摘要按原始字节计算，使用规范化 JSON
+的操作仍按规范化后的内容计算。只比较同一表示的摘要。Gaussian 单独执行时用
+`input_sha256` 记录提交的输入，独立解析用 `source_sha256` 记录日志，两者均不作科学验收。
+报告读取 `science-result/2` 及更早的历史结果时会规范化裸摘要。搜索恢复也会
+将历史尝试的摘要规范化后写入 `parent_input_sha256`。原文件保持不变。
 
 坐标单位为 angstrom，电子能量为 hartree，其它量的字段名标明单位。公开参数
 统一使用整数电荷和 `--multiplicity`（2S+1，默认 1）。runner 检查 XYZ 的

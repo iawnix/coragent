@@ -1,8 +1,11 @@
 """Summarize supplied runner evidence without certifying scientific conclusions."""
 import argparse
-import hashlib
 import json
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / '_shared'))
+from evidence_digest import file_sha256, normalize_sha256
 
 
 def build(entries):
@@ -10,21 +13,31 @@ def build(entries):
     for entry in entries:
         environment,filename=entry.split('=',1);path=Path(filename)
         result=json.loads(path.read_text())
-        sources.append({'environment':environment,'path':str(path),'sha256':hashlib.sha256(path.read_bytes()).hexdigest()})
+        sources.append({'environment':environment,'path':str(path),'sha256':file_sha256(path)})
         # The old validated flag had incompatible meanings across runners. Keep
         # historical files intact; never translate it into scientific acceptance.
-        checks = result.get('checks_passed') if result.get('schema_version') == 'science-result/2' else None
+        schema = result.get('schema_version')
+        checks = result.get('checks_passed') if schema in ('science-result/2', 'science-result/3') else None
+        if schema == 'science-result/3':
+            normalize_sha256(result.get('input_sha256'))
+            for digest in result.get('scripts', {}).values():
+                normalize_sha256(digest)
         for step in result.get('steps',[]):
+            input_digest = step.get('input_sha256')
+            if input_digest is not None or schema == 'science-result/3':
+                input_digest = normalize_sha256(input_digest, legacy=schema in (None, 'science-result/1', 'science-result/2'))
+            if schema == 'science-result/3' and 'geometry_sha256' in step:
+                normalize_sha256(step['geometry_sha256'])
             rows.append({'environment':environment,'method':result['method'],'basis':result.get('basis'),
                          'task':step['task'],'energy_hartree':step.get('energy_hartree'),
                          'checks_passed':checks, 'scientific_validation':'not_assessed',
-                         'source_schema':result.get('schema_version'), 'input_sha256':step.get('input_sha256')})
+                         'source_schema':schema, 'input_sha256':input_digest})
         if checks is not True:
             rows.append({'environment':environment,'method':result.get('method'),
                          'task':'failure' if result.get('error') else 'unverified',
                          'scientific_validation':'not_assessed',
                          'checks_passed':checks, 'error':result.get('error')})
-    return {'schema_version':'science-report/2','results':rows,'sources':sources}
+    return {'schema_version':'science-report/3','results':rows,'sources':sources}
 
 
 def main():
@@ -65,7 +78,7 @@ def main():
         member = out / name
         manifest_files.append({
             'ref': name,
-            'sha256': 'sha256:' + hashlib.sha256(member.read_bytes()).hexdigest(),
+            'sha256': file_sha256(member),
             'size_bytes': member.stat().st_size,
         })
     manifest = {

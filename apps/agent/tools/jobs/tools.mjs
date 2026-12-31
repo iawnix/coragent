@@ -55,7 +55,7 @@ export function formatJobCollectResult(result) {
     : [];
   let compactReceipt = result.result_receipt;
   if (compactReceipt && typeof compactReceipt === "object") {
-    const { artifact_refs: _refs, ...restReceipt } = compactReceipt;
+    const { schema_version: _schema, artifact_refs: _refs, ...restReceipt } = compactReceipt;
     compactReceipt = { ...restReceipt, artifact_count: sortedArtifacts.length };
   }
   const summary = {
@@ -64,7 +64,7 @@ export function formatJobCollectResult(result) {
     artifact_index: result.artifact_index,
     ...(result.status !== undefined ? { status: result.status } : {}),
     ...(result.output_validation !== undefined ? { output_validation: result.output_validation } : {}),
-    ...(compactReceipt !== undefined ? { result_receipt: compactReceipt } : {}),
+    ...(compactReceipt !== undefined ? { receipt_summary: compactReceipt } : {}),
     shared_provenance: sharedProvenance,
     artifact_location_template: "artifacts/<artifact_id>/payload",
     artifacts: inlineArtifacts,
