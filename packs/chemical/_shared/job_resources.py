@@ -80,7 +80,7 @@ def _gjf(path):
 def _declared(descriptor, arguments, inputs):
     name = descriptor['id']
     cpus, memory = _option(arguments, '--threads'), _option(arguments, '--memory-mb')
-    if name == 'chemical.gaussian-input':
+    if name in ('chemical.gaussian-input', 'chemical.gaussian-raw'):
         file_cpus, file_memory = _gjf(inputs['input'])
         if cpus is not None and cpus != file_cpus or memory is not None and memory != file_memory:
             raise ValueError('job_resource_conflict: runner arguments disagree with the explicit Gaussian input')
@@ -158,7 +158,7 @@ def prepare(descriptor, arguments, inputs, resources):
               'threads': total_cpus, 'concurrent_processes': 1,
               **({'program_memory_mb': memory, 'overhead_budget_mb': resources['memory_mb'] - memory,
                   'memory_policy': 'program_memory_within_job_allocation'} if has_memory else {})}
-    if descriptor['id'] == 'chemical.gaussian-input':
+    if descriptor['id'] in ('chemical.gaussian-input', 'chemical.gaussian-raw'):
         report['input_validation'] = _inspect_gaussian(descriptor, arguments, inputs['input'])
         if report['input_validation']['references']:
             report['required_input_files'] = report['input_validation']['references']

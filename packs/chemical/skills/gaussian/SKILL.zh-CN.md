@@ -51,6 +51,21 @@ route 与解析细节见 [L101 输入指南](references/l101_input_guide.zh-CN.m
 
 资源统一在 Job 准备阶段设置：`--cpus 12 --job-memory-mb 16384` 申请 12 核、16 GiB 总内存。省略的程序线程数跟随申请，Gaussian 的 `%mem` 会留出至少 256 MiB 且不少于总量 10% 的开销（此例为 14745 MiB）。显式 GJF 的 `%nprocshared`/`%mem` 会被读取但不改写；未指定作业资源时用于推导申请，已指定时检查线程冲突和内存余量。调整资源必须重新准备请求；默认值不是硬件上限。
 
+## 查看和重新解析日志
+
+探索性显式输入可选 `chemical.gaussian-raw@1`。它保留输入、依赖和资源检查，返回原生进程退出码，输出检查标为未评估。需要逐步验证的流程继续使用带检查的适配器。即使指定 `--validation none`，`chemical.gaussian-input@1` 仍会解析日志并检查终止状态、路线和能量。
+
+下面两条命令分别准备请求，各自通过 `job_start` 提交。先收集第一项，再在已绑定 Task 的工作区中把 `art_12` 换成实际日志 ID 来准备第二项。已有日志时只用第二条。
+
+```bash
+"$CORAGENT_PYTHON" -m research_agent.application.executors --config "$CORAGENT_JOB_CONFIG" --executor chemical.gaussian-raw --version 1 --input input=sp.gjf --output prepared/raw.json -- --method M062X --basis '6-31G**'
+"$CORAGENT_PYTHON" -m research_agent.application.executors --config "$CORAGENT_JOB_CONFIG" --executor chemical.gaussian-parse --version 1 --input log=art_12 --output prepared/analysis.json
+```
+
+`job_collect` 后查看 `output_dir` 下的 `results/gaussian.out` 或 `results/<step>/gaussian.out`，例如 `grep -nE 'SCF Done|Frequencies --|termination' -- "<output_dir>/results/gaussian.out"`。从 `job_logs` 可看包装脚本的输出。查看 `results/result.json` 里的 `program_returncode`、`parsing` 和 `check_status`，XYZ 步骤见 `last_attempt`。
+
+`chemical.gaussian-parse@1` 使用 structure 后端，无需启动 Gaussian。默认解析最后一段，可在命令末尾添加 `-- --section-index 0` 选择首段。查看 `parsed.json` 中的终止状态和解析器冲突，得出科学结论前仍须领域验证。仅解析出错时先检查原日志并重试分析。
+
 ## 科学解释
 
 快捷任务输出 `ts_diagnostics`，`scientific_validation` 保持 `not_assessed`。

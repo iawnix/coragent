@@ -157,6 +157,6 @@ export function wakeMessage(event) {
     `job_id=${event.job_id}`, event.node_id ? `node_id=${event.node_id}` : undefined, `state=${event.state}`, event.status?.reason ? `reason=${event.status.reason}` : undefined,
     `program_status=${event.program_status || "unknown"}`, event.error_class ? `error_class=${event.error_class}` : undefined,
     "Read research_read and inspect the Job result before deciding what to do.",
-    "Use job_status, job_collect, or job_reconcile to reconcile status. A completed scheduler job is not a parsed result; register its raw outputs as Artifacts and check evidence before publishing a research result.",
+    "Use job_status, job_collect, or job_reconcile to reconcile status. Collect available files even on failure. Inspect output_dir and artifact_index before retrying. Check scientific evidence before publishing a research result.",
   ].filter(Boolean).join("\n");
 }

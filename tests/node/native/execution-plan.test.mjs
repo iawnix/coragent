@@ -309,3 +309,20 @@ test("L02: completed and already-submitted items do not reduce scheduler free ca
     /No permitted candidate/,
   );
 });
+
+test("a negative assessment settles only the reviewed collection and survives plan revision", async () => {
+  const plan = await resolveExecutionPlan(kernel, { items: [item("a", "Com30"), item("b", "Com30", ["a"])] }, policy, null, []);
+  const job = { job_id: "job_1", state: "succeeded", collection_state: "complete", execution_item: { id: "a" },
+    latest_result_receipt_ref: "job_result_1" };
+  plan.items[0].rejection = { job_id: "job_1", receipt_id: "job_result_1" };
+  const task = { execution_plan: plan };
+  assert.equal(hasPendingExecutionWork(task, [job]), false);
+  assert.deepEqual(projectExecutionPlan(task, [job]).items.map(row => row.state), ["rejected", "blocked"]);
+  for (const change of [{ execution_conflict: {} }, { latest_result_receipt_ref: "job_result_2" },
+    { collection_state: "partial" }, { job_id: "job_2" }]) {
+    assert.equal(hasPendingExecutionWork(task, [{ ...job, ...change }]), true);
+  }
+  task.execution_plan = await resolveExecutionPlan(kernel, { items: [item("a", "Com30"), item("c", "Com30")] },
+    policy, plan, [job]);
+  assert.deepEqual(pendingExecutionWork(task, [job]).map(row => row.item_id), ["c"]);
+});

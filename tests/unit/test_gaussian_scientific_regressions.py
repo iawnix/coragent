@@ -51,7 +51,7 @@ def test_negligible_force_completion_does_not_mask_failed_or_missing_evidence(tm
 
 
 @pytest.mark.parametrize('mode', ['xyz', 'explicit'])
-@pytest.mark.parametrize('status', ['negligible', 'limit', 'nonzero'])
+@pytest.mark.parametrize('status', ['negligible', 'limit', 'nonzero', 'malformed'])
 def test_runners_preserve_last_geometry_and_use_solver_completion(tmp_path, mode, status):
     from tests.unit.test_gaussian_explicit_input import gjf
     route = '#p M062X/6-31G** Opt=Tight SCF=Tight Int=UltraFine'
@@ -59,7 +59,9 @@ def test_runners_preserve_last_geometry_and_use_solver_completion(tmp_path, mode
                    ' Number Number Type X Y Z\n ----\n 1 8 0 0.0 0.0 0.0\n'
                    ' 2 1 0 0.0 0.0 1.0\n 3 1 0 0.0 1.0 0.0\n ----\n')
     text = route + '\n ----\n' + orientation + ' SCF Done: E(RM062X) = -76.0 A.U.\n'
-    text += (NEGLIGIBLE + ' Normal termination of Gaussian\n' if status == 'negligible' else
+    if status == 'malformed':
+        text += ' Frequencies -- ********\n'
+    text += (NEGLIGIBLE + ' Normal termination of Gaussian\n' if status in ('negligible', 'malformed') else
              ' Maximum Force 0.1 0.00045 NO\n Optimization stopped.\n Error termination via Lnk1e\n')
     log = tmp_path / 'fixture.out'; log.write_text(text)
     program = tmp_path / 'fixture-gaussian'
@@ -78,6 +80,15 @@ def test_runners_preserve_last_geometry_and_use_solver_completion(tmp_path, mode
         capture_output=True, text=True, timeout=30)
     assert completed.returncode == (0 if status == 'negligible' else 1), completed.stderr
     result = json.loads((out / 'result.json').read_text())
+    if status == 'malformed':
+        attempt = result if mode == 'explicit' else result['last_attempt']
+        assert attempt['program_returncode'] == 0 and attempt['execution_status'] == 'succeeded'
+        assert attempt['parsing']['status'] == 'failed' and attempt['check_status'] == 'not_assessed'
+        if mode == 'explicit':
+            assert result['normal_termination'] is None
+        folder = out if mode == 'explicit' else out / 'opt'
+        assert (folder / 'gaussian.out').read_text() == text
+        return
     assert (out / result['last_attempt']['geometry']).read_text().startswith('3\n')
     assert result['last_attempt']['summary']['optimization_completed'] == (status == 'negligible')
     assert result['checks_passed'] == (status == 'negligible')
@@ -306,10 +317,11 @@ def test_runners_retain_output_but_reject_mp2_reference_energy(tmp_path, mode):
     parsed = json.loads((folder / 'parsed.json').read_text())
     assert parsed['summary']['reference_scf_energy_hartree'] == -76.0
     assert parsed['summary']['electronic_energy_hartree'] is None
-    if mode == 'explicit':
-        assert result['execution_status'] == 'succeeded'
-        assert result['parsing']['status'] == 'completed'
-        assert result['check_status'] == 'not_satisfied'
+    attempt = result if mode == 'explicit' else result['last_attempt']
+    assert attempt['program_returncode'] == 0
+    assert attempt['execution_status'] == 'succeeded'
+    assert attempt['parsing']['status'] == 'completed'
+    assert attempt['check_status'] == 'not_satisfied'
 
 
 def test_unsupported_scan_keeps_reference_points_without_target_energies(tmp_path):

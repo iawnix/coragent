@@ -62,6 +62,21 @@ Read [L101 input guide](references/l101_input_guide.md), [electronic states](ref
 
 Resource settings belong to the Job: preparer `--cpus 12 --job-memory-mb 16384` requests 12 CPUs and 16 GiB total. Omitted runner threads follow that allocation; Gaussian `%mem` leaves the greater of 256 MiB or 10% for overhead (14745 MiB here). Explicit GJF `%nprocshared`/`%mem` are read at preparation and are never rewritten. Without job overrides they supply requirements; with overrides, conflicting threads or insufficient total memory fail before submission. Re-prepare to change resources. Defaults are not hardware limits.
 
+## Inspect or reparse a log
+
+For exploratory explicit inputs, `chemical.gaussian-raw@1` keeps input, dependency and resource checks. It returns the native exit status and leaves output checks unassessed. Use the checked adapters for workflows that require validated steps. Even with `--validation none`, `chemical.gaussian-input@1` parses the log and checks termination, route and energy.
+
+Prepare and submit each request separately with `job_start`. Collect the first Job before preparing the second. Replace `art_12` with the collected log ID in the bound Task workspace. For an existing log, run only the second command.
+
+```bash
+"$CORAGENT_PYTHON" -m research_agent.application.executors --config "$CORAGENT_JOB_CONFIG" --executor chemical.gaussian-raw --version 1 --input input=sp.gjf --output prepared/raw.json -- --method M062X --basis '6-31G**'
+"$CORAGENT_PYTHON" -m research_agent.application.executors --config "$CORAGENT_JOB_CONFIG" --executor chemical.gaussian-parse --version 1 --input log=art_12 --output prepared/analysis.json
+```
+
+After `job_collect`, inspect `results/gaussian.out` or `results/<step>/gaussian.out` under `output_dir`. For example, run `grep -nE 'SCF Done|Frequencies --|termination' -- "<output_dir>/results/gaussian.out"`. `job_logs` shows wrapper streams. Check `program_returncode`, `parsing` and `check_status` in `results/result.json` (under `last_attempt` for XYZ steps).
+
+`chemical.gaussian-parse@1` uses the structure backend without invoking Gaussian. It extracts the last section by default. Append `-- --section-index 0` for the first section. Inspect `parsed.json`, including termination and parser conflicts. Use domain validation before making claims. A parser error alone calls for reviewing the log and retrying analysis.
+
 ## Scientific interpretation
 
 The shortcut tasks produce `ts_diagnostics` with `scientific_validation: not_assessed`.

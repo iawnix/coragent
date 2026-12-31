@@ -79,6 +79,10 @@ the handoff artifacts as inputs; the preparer stages their verified payloads at 
 Collection/transfer failure requires recollection, not another execution. Native exit success alone does not
 release dependencies. Completing a step does not complete the Task or relax any final criterion assessment.
 
+For a raw log passed solely to a parser, `artifact_integrity` can gate the file transfer. Keep `scientific_result` for the assessment.
+
+When a successful, fully collected Job fails scientific criteria, publish a current Result citing the assessed files. Use `task_update action=reject_execution_item` with `execution_item_id`, `artifact_ids`, `evidence_refs` including that Result, and `reason`. This settles the reviewed collection as `rejected` and keeps dependents blocked. A different receipt requires review. A correction requires a new Result citing the files. Resolve collection and parsing problems separately before deciding the scientific outcome.
+
 ## Retries and capacity
 
 Pause stops new dispatch; cancellation distinguishes retaining Jobs from requesting their cancellation.

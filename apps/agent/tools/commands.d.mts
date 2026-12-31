@@ -802,6 +802,8 @@ export interface CommandResults {
   };
   "job_collect": {
     "job_id": string;
+    "output_dir": string;
+    "artifact_index": string;
     "status": {
       "job_id": string;
       "state": "created" | "submitted" | "running" | "queued" | "held" | "succeeded" | "failed" | "timed_out" | "cancelled" | "unknown" | "collected";

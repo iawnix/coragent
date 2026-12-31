@@ -1403,6 +1403,14 @@
         "job_id": {
           "type": "string"
         },
+        "output_dir": {
+          "type": "string",
+          "description": "Absolute local Job root for browsing collected paths, including any cwd prefix. Working copies may change."
+        },
+        "artifact_index": {
+          "type": "string",
+          "description": "Absolute path to the full JSON list of collected paths relative to output_dir, Artifact IDs, sizes and digests for this receipt."
+        },
         "status": {
           "$ref": "results.json#/definitions/JobStatus"
         },
@@ -1453,6 +1461,8 @@
       },
       "required": [
         "job_id",
+        "output_dir",
+        "artifact_index",
         "status",
         "outputs",
         "output_validation",
