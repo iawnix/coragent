@@ -615,7 +615,7 @@ def _gc_installation_locked(
 ) -> dict[str, object]:
     releases = physical_path(layout.releases, directory=True)
     pi_root = physical_path(layout.pi_runtime, directory=True)
-    store = layout.env_root
+    store = layout.resolve_env_root(require_physical=True)
     kernels_dir = physical_path(store / env.KERNEL_ENV_DIRECTORY, directory=True)
     active_release = None
     active_kernel = None
@@ -624,13 +624,18 @@ def _gc_installation_locked(
         if current.parent != releases or not current.is_dir():
             raise ValueError("current must select one direct release")
         active_release = current.name
+    elif layout.current.exists():
+        raise ValueError("current must be a symbolic link")
 
-    if layout.install_state.is_file():
-        state = json.loads(layout.install_state.read_text(encoding="utf-8"))
+    install_state = physical_path(layout.install_state, regular_file=True)
+    if install_state.is_file():
+        state = json.loads(install_state.read_text(encoding="utf-8"))
         if not isinstance(state, dict):
-            raise ValueError(f"invalid installation state file: {layout.install_state}")
-        recorded = state.get("current_release_id")
-        if isinstance(recorded, str):
+            raise ValueError(f"invalid installation state file: {install_state}")
+        if "current_release_id" in state:
+            recorded = state["current_release_id"]
+            if not isinstance(recorded, str) or not recorded.strip():
+                raise ValueError(f"invalid current_release_id in {install_state}")
             if active_release and recorded != active_release:
                 raise ValueError("current and installation receipt disagree")
             active_release = recorded
@@ -660,7 +665,7 @@ def _gc_installation_locked(
     pi_pins = set()
     pi_pins_complete = True
     kernel_pins: dict[str, str] = {}
-    kernel_gc_skipped = None
+    kernel_issues: list[str] = []
     for name in sorted(kept_releases):
         agent = releases / name / "agent"
         pin_file = physical_path(agent / "packaging/coragent_packaging/pi/source.json", regular_file=True)
@@ -676,17 +681,21 @@ def _gc_installation_locked(
             kernel_pins[name] = _release_kernel(agent, store).name
         except (OSError, ValueError, env.RuntimeEnvironmentError) as exc:
             # A legacy or damaged release cannot establish which overlay is safe to drop.
-            kernel_gc_skipped = f"cannot identify kernel for {name}: {exc}"
+            kernel_issues.append(f"cannot identify kernel for {name}: {exc}")
 
-    if not kernel_gc_skipped:
+    if not kernel_issues:
         if not active_release or active_kernel != kernels_dir / kernel_pins[active_release]:
-            kernel_gc_skipped = "active runtime manifest missing or inconsistent with selected release"
+            kernel_issues.append("active runtime manifest missing or inconsistent with selected release")
         else:
             owner = physical_path(store / "installation-owner.json", regular_file=True)
-            record = json.loads(owner.read_text(encoding="utf-8")) if owner.is_file() else None
-            if (not isinstance(record, dict) or record.get("install_root") != str(layout.root)
-                    or record.get("installation_id") != layout.identity):
-                kernel_gc_skipped = "cannot confirm Host environment store ownership"
+            try:
+                record = json.loads(owner.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+                kernel_issues.append(f"cannot read {owner.name}: {exc}")
+            else:
+                if (not isinstance(record, dict) or record.get("install_root") != str(layout.root)
+                        or record.get("installation_id") != layout.identity):
+                    kernel_issues.append("cannot confirm Host environment store ownership")
 
     old_releases = [p for p in candidates if p.name not in kept_releases]
     old_pi = []
@@ -694,7 +703,7 @@ def _gc_installation_locked(
         old_pi = [p for p in sorted(pi_root.iterdir()) if p.is_dir() and not p.is_symlink()
                   and not p.name.startswith(".") and p.name not in pi_pins]
     old_kernels = []
-    if kernels_dir.is_dir() and not kernel_gc_skipped:
+    if kernels_dir.is_dir() and not kernel_issues:
         old_kernels = [p for p in sorted(kernels_dir.iterdir()) if p.is_dir() and not p.is_symlink()
                        and re.fullmatch(r"[0-9a-f]{16}", p.name) and p.name not in kernel_pins.values()]
 
@@ -708,7 +717,7 @@ def _gc_installation_locked(
         "dry_run": dry_run,
         "kept_releases": sorted(kept_releases),
         "release_kernels": kernel_pins,
-        "kernel_gc_skipped": kernel_gc_skipped,
+        "kernel_gc_skipped": "\n".join(kernel_issues) or None,
         "removed_releases": [p.name for p in old_releases],
         "removed_pi_runtimes": [p.name for p in old_pi],
         "removed_kernels": [p.name for p in old_kernels],

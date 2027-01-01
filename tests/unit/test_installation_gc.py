@@ -149,3 +149,96 @@ def test_gc_does_not_traverse_redirected_kernel_store(installation):
     with pytest.raises(ValueError, match="symbolic link"):
         migration.gc_installation(app.root)
     assert (moved / live.name / "marker").is_file()
+
+
+@pytest.mark.parametrize("damage", ["truncated", "encoding", "permission"])
+def test_owner_read_failure_skips_only_kernel_gc(installation, monkeypatch, damage):
+    app, live = installation
+    old = _release(app, "old", 2, source="old", pi="old")
+    owner = app.env_root / "installation-owner.json"
+    if damage == "permission":
+        original = Path.read_text
+
+        def read_text(path, *args, **kwargs):
+            if path == owner:
+                raise PermissionError("unreadable owner")
+            return original(path, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "read_text", read_text)
+    else:
+        owner.write_bytes(b"{" if damage == "truncated" else b"\xff")
+
+    for dry_run in (True, False):
+        plan = migration.gc_installation(app.root, keep_releases=1, dry_run=dry_run)
+        assert plan["removed_kernels"] == []
+        assert "installation-owner.json" in plan["kernel_gc_skipped"]
+        assert live.is_dir() and old.is_dir()
+        assert plan["removed_releases"] == plan["removed_pi_runtimes"] == ["old"]
+        assert (app.releases / "old").exists() == dry_run
+        assert (app.pi_runtime / "old").exists() == dry_run
+
+
+@pytest.mark.parametrize("target", ["receipt", "state_dir", "owner", "owner_dir",
+                                    "default_store", "env_store", "configured_store"])
+def test_gc_rejects_redirected_paths_before_cleanup(installation, monkeypatch, target):
+    app, live = installation
+    old = _release(app, "old", 2, source="old", pi="old")
+    if target == "receipt":
+        path = app.install_state
+    elif target == "state_dir":
+        path = app.install_state.parent
+    elif target in ("owner", "owner_dir"):
+        path = app.env_root / "installation-owner.json"
+    elif target == "env_store":
+        path = app.env_root
+    else:
+        # Exercise the default and configured sources independently of the
+        # autouse fixture's isolated CORAGENT_HOST_ENV_ROOT override.
+        path = app.root / "host-envs"
+        if target == "default_store":
+            monkeypatch.delenv("CORAGENT_HOST_ENV_ROOT")
+        else:
+            app.configuration.update(runtime={"env_root": str(path)})
+        path.symlink_to(live.parent.parent)
+    if target == "owner_dir":
+        path.unlink()
+        path.mkdir()
+    elif target not in ("default_store", "configured_store"):
+        moved = path.rename(path.with_name("redirected"))
+        path.symlink_to(moved)
+
+    for dry_run in (True, False):
+        with pytest.raises(ValueError, match="symbolic link|regular file"):
+            migration.gc_installation(app.root, keep_releases=1, dry_run=dry_run)
+        assert old.exists() and (app.releases / "old").exists() and (app.pi_runtime / "old").exists()
+
+
+@pytest.mark.parametrize("kind", ["file", "directory"])
+def test_gc_rejects_nonlink_current(installation, kind):
+    app, _ = installation
+    app.current.unlink()
+    if kind == "file":
+        app.current.touch()
+    else:
+        app.current.mkdir()
+    with pytest.raises(ValueError, match="current must be a symbolic link"):
+        migration.gc_installation(app.root)
+
+
+@pytest.mark.parametrize("release_id", [None, False, 42, "", "  "])
+def test_gc_rejects_invalid_recorded_release(installation, release_id):
+    app, _ = installation
+    _write(app.install_state, {"current_release_id": release_id})
+    with pytest.raises(ValueError, match="current_release_id"):
+        migration.gc_installation(app.root, dry_run=True)
+
+
+def test_gc_reports_each_incomplete_release(installation):
+    app, _ = installation
+    _release(app, "rollback", 2, source="prior")
+    for name in ("live", "rollback"):
+        (app.releases / name / "agent/.coragent-release.json").unlink()
+    result = migration.gc_installation(app.root, dry_run=True)
+    for name in ("live", "rollback"):
+        assert f"cannot identify kernel for {name}:" in result["kernel_gc_skipped"]
+    assert not result["removed_kernels"]
