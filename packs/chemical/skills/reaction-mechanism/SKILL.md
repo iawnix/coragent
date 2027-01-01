@@ -13,6 +13,8 @@ Select the executor in [Operation entrypoints](references/commands.md), then loa
 
 Use this Skill to plan and drive end-to-end reaction mechanism studies: modeling competing pathways, preparing reactive complexes and interpolated paths, generating TS/intermediate candidates (constrained scans, ASE NEB, LLM-guided TS construction), locating spin/state surface crossings (MECP), and recovering stalled or off-target searches.
 
+When interpolation fails or several optimizations stall, read [LLM TS construction](references/llm_ts_construction.md) before proposing another seed. Revisit the atom map and mechanism alongside the trajectory. Before stopping, check [recovery and stopping](references/reaction_investigation.md).
+
 ## Reference routing
 
 - **Investigation planning & reflection**:

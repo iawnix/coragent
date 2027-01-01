@@ -4,6 +4,8 @@
 
 Use this guide when constructing transition-state candidates from chemical reasoning rather than relying solely on blind endpoint interpolation or rigid sequential edits. It separates **creative construction freedom** (mechanistic framing, Code-as-Geometry synthesis, pre-compute self-critique, visual inspection, and physical failure reflection) from **hard verification guardrails** (`structure-prep`, checked solver inputs, and `validation-energetics`).
 
+Before submission, read back the final solver coordinates after all edits. Check the map and element order. Use `audit_ts_seed(reference, seed, forming=..., breaking=..., spectators=...)` from `ts_geometry_primitives.py` with mapped reactant and candidate arrays in Å and zero-based pairs. Include both sides of transfers and nearby unchanged bonds. Record the distances and signed changes. Review reversed or unchanged edits and spectator drift against the specific hypothesis, revising the geometry or explaining exceptions such as asynchronous motion. The tolerances are adjustable. Check clashes and absolute target distances separately. Repeating the same geometry with different optimizer settings tests numerical recovery only. Compare the trajectory to the predictions before choosing a new seed or revising the map.
+
 ## Contents
 
 - [Mechanistic framing before coordinates](#mechanistic-framing-before-coordinates)

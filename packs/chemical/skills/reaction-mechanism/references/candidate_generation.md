@@ -3,6 +3,8 @@
 Candidate generation creates structures for transition-state optimization and
 characterization.
 
+Before direct construction or reseeding after a failed interpolation, read [LLM TS construction](llm_ts_construction.md). Compare plausible element-preserving maps by hydrogen ownership, conserved heavy-atom bonds, stereochemistry and the full edit set. Fewer edits suggest a hypothesis but cannot prove a mechanism. Separate numerical retries of one geometry from independent seeds. A monotone single-coordinate scan tests only that coordinate. Reassess alternatives within scope before stopping.
+
 ## Root Choice
 
 Choose among chemically informed construction, xTB NEB / semi-empirical scans,

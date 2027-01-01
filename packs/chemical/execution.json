@@ -2612,7 +2612,7 @@
       },
       "resources": {
         "_shared/geometry_safety.py": "sha256:641ebf0dc98a5a11251b97ed1d50e6ddf57e6258cc64078acfaeb0311312a314",
-        "_shared/ts_geometry_primitives.py": "sha256:bba0f6d542aca8e9477ab774e6ac2a50b4047c27b914ebbd45cf36075d26a7cb",
+        "_shared/ts_geometry_primitives.py": "sha256:0ee55f480967a8f4206effc665bb24593617c4a5001a8de963aaa9a76dd70d63",
         "scripts/candidate-generation/search/attempt_diagnostics.py": "sha256:0dd16cac92c46177130401c06573bc0a55ff2d541ae84d3e95e7b7cc68d54e2c",
         "scripts/candidate-generation/search/attempt_diagnostics_cli.py": "sha256:c33fd57e7aa434bd4460d60e612fceaa89c190f073c906533cee6206f259fb70"
       },

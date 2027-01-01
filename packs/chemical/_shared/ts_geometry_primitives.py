@@ -391,3 +391,49 @@ def set_dihedral(
     pivot = xyz[c_idx].copy()
     xyz[mobile] = (xyz[mobile] - pivot) @ rot.T + pivot
     return xyz
+
+
+def audit_ts_seed(
+    reference: Sequence[Sequence[float]],
+    seed: Sequence[Sequence[float]],
+    *,
+    forming: Iterable[tuple[int, int]] = (),
+    breaking: Iterable[tuple[int, int]] = (),
+    spectators: Iterable[tuple[int, int]] = (),
+    direction_tol: float = 0.01,
+    spectator_tol: float = 0.15,
+) -> list[dict]:
+    """Compare a final seed to its mapped reactant, in Å with zero-based atom pairs.
+
+    Tolerances are review heuristics for a declared hypothesis. They do not
+    establish connectivity, detect all clashes or validate a saddle point.
+    """
+    start = _coords_array(reference, "reference")
+    end = _coords_array(seed, "seed")
+    if start.shape != end.shape:
+        raise ValueError("reference and seed must share atom count and order")
+    eps = _finite_number(direction_tol, "direction_tol", low=0)
+    drift = _finite_number(spectator_tol, "spectator_tol", low=0)
+    rows = []
+    seen = set()
+    for role, pairs in (("forming", forming), ("breaking", breaking), ("spectator", spectators)):
+        for i, j in pairs:
+            _validate_atom_index(len(start), i, "pair index")
+            _validate_atom_index(len(start), j, "pair index")
+            pair = tuple(sorted((i, j)))
+            if i == j or pair in seen:
+                raise ValueError("expected distinct atoms and unique undirected pairs")
+            seen.add(pair)
+            before = internal_distance(start[i], start[j])
+            after = internal_distance(end[i], end[j])
+            delta = after - before
+            if role == "spectator":
+                status = "distorted" if abs(delta) > drift else "consistent"
+            else:
+                progress = -delta if role == "forming" else delta
+                status = "unchanged" if abs(progress) <= eps else "reversed" if progress < 0 else "consistent"
+            rows.append({"atoms": [i, j], "role": role, "before": before, "after": after,
+                         "delta": delta, "status": status})
+    if not rows:
+        raise ValueError("declare at least one pair to audit")
+    return rows

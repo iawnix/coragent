@@ -20,6 +20,7 @@ for _part in (PACK / "_shared", PACK / "scripts" / "candidate-generation" / "sea
 from attempt_diagnostics import diagnose  # noqa: E402
 from attempt_diagnostics_cli import parse_arguments  # noqa: E402
 from ts_geometry_primitives import (  # noqa: E402
+    audit_ts_seed,
     connected_mobile_group,
     internal_angle,
     internal_dihedral,
@@ -525,3 +526,31 @@ if __name__ == "__main__":
     })
     found = execute("research_search", ws, {"query": "Counterfactual reflection"})
     assert found["records"] and found["total"] >= 1, found
+
+
+def test_audit_ts_seed_checks_final_geometry_and_spectator_drift():
+    ref = np.array([[0., 0., 0.], [1., 0., 0.], [3., 0., 0.], [4., 0., 0.]])
+    pairs = dict(breaking=[(0, 1)], forming=[(1, 2)], spectators=[(2, 3)])
+    candidate = ref.copy()
+    candidate[1, 0] += 0.4
+    assert [r["status"] for r in audit_ts_seed(ref, candidate + 4, **pairs)] == ["consistent"] * 3
+    candidate[1, 0] -= 0.6  # A later edit undid the original intent.
+    candidate[3, 0] += 0.4
+    rows = audit_ts_seed(ref, candidate, **pairs)
+    assert [r["status"] for r in rows] == ["reversed", "reversed", "distorted"]
+    assert rows[0]["delta"] == pytest.approx(0.2)
+    assert audit_ts_seed(ref, ref, **pairs)[0]["status"] == "unchanged"
+    assert json.loads(json.dumps(rows)) == rows
+
+
+@pytest.mark.parametrize("kwargs", [
+    {}, {"forming": [(0, 0)]}, {"breaking": [(0, 2)]},
+    {"forming": [(1, 0)], "spectators": [(0, 1)]},
+    {"forming": [(0, 1)], "direction_tol": float("nan")},
+])
+def test_audit_ts_seed_rejects_ambiguous_inputs(kwargs):
+    xyz = [[0, 0, 0], [1, 0, 0]]
+    with pytest.raises(ValueError):
+        audit_ts_seed(xyz, xyz, **kwargs)
+    with pytest.raises(ValueError, match="atom count"):
+        audit_ts_seed(xyz, xyz[:1], breaking=[(0, 1)])
