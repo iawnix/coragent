@@ -332,3 +332,27 @@ def test_prepare_job_accepts_valid_recursive_directory_output(tmp_path):
     path = prepared(tmp_path, outputs=[{"path": "results/", "recursive": True, "required": True}])
     result = prepare_job(tmp_path, {"request_file": str(path)})
     assert result["prepared_ref"] == "prepared_1"
+
+
+def test_session_selection_applies_to_resolved_job_commands(tmp_path, monkeypatch):
+    from research_agent.foundation import plugin_sessions
+
+    workspace(tmp_path)
+    (tmp_path / "input.xyz").write_text("geometry")
+    store = tmp_path / "plugins/.versions/demo"
+    active, stale = store / ("a" * 64), store / ("b" * 64)
+    for revision in (active, stale):
+        revision.mkdir(parents=True)
+        (revision / "run.py").write_text("pass")
+    alias = tmp_path / "old-script"
+    alias.symlink_to(stale / "run.py")
+    command = [sys.executable, str(alias)]
+    path = prepared(tmp_path, command=command)
+    ref = prepare_job(tmp_path, {"request_file": str(path)})["prepared_ref"]
+    monkeypatch.setenv(plugin_sessions.ENVIRONMENT, "fixture")
+    monkeypatch.setattr(plugin_sessions, "read_binding", lambda _: {"plugins": [{"root": str(active)}]})
+    for params in ({"command": command}, {"prepared_ref": ref},
+                   {"request_file": str(path), "request_sha256": hashlib.sha256(path.read_bytes()).hexdigest()}):
+        with pytest.raises(ValueError, match="inactive_plugin_resource"):
+            execute_job("start", {"workspace_root": str(tmp_path), **params})
+    assert not list((tmp_path / "runs/jobs").glob("*"))

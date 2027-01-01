@@ -101,6 +101,30 @@ def _job_manager(root: Path) -> JobManager:
     return _load_execution_runtime()[1]
 
 
+def _check_session_command(command):
+    """Apply the same revision selection after resolving a prepared Job.
+
+    InputSourceResolver separately checks staged files against session catalogs.
+    The command may also contain absolute script paths outside those inputs.
+    """
+    lock = os.environ.get("CORAGENT_SESSION_PLUGIN_LOCK")
+    if not lock:
+        return
+    from research_agent.foundation.plugin_sessions import read_binding
+
+    roots = [Path(row["root"]) for row in read_binding(lock)["plugins"]]
+    stores = {root.parent.parent for root in roots if root.parent.parent.name == ".versions"}
+    for argument in command:
+        if not isinstance(argument, str):
+            continue
+        argument = re.sub(r"^--[\w-]+=(?=/)", "", argument)
+        if not Path(argument).is_absolute():
+            continue
+        path = Path(argument).resolve()
+        if any(path.is_relative_to(store) for store in stores) and not any(path.is_relative_to(base) for base in roots):
+            raise ValueError("inactive_plugin_resource: re-prepare the Job using this session's selected plugin paths")
+
+
 def dispatch(operation: str, params: dict[str, Any]) -> dict[str, Any]:
     from .api import validate_command_params
 
@@ -179,6 +203,7 @@ def dispatch(operation: str, params: dict[str, Any]) -> dict[str, Any]:
     if operation == "start":
         from research_agent.jobs.config_contract import bound_target, target_identity
 
+        _check_session_command(params.get("command", []))
         settings, runtime = _load_execution_runtime()
         actual = bound_target(settings, params.get("execution_target"), params.get("execution_context"))
         params["execution_target"] = target_identity(actual)
