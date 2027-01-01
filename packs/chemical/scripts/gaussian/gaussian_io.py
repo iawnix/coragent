@@ -1044,6 +1044,7 @@ def parse_thermochemistry(lines: list[str]) -> dict[str, object]:
 
 def failure_diagnostics(lines: list[str], start_line: int = 1) -> dict[str, object]:
     patterns = (
+        ("wrong_negative_eigenvalues", _WRONG_CURVATURE),
         ("input_syntax", r"QPErr"),
         ("optimization_limit", r"Number of steps exceeded"),
         ("scf_convergence", r"Convergence failure"),
@@ -1053,7 +1054,6 @@ def failure_diagnostics(lines: list[str], start_line: int = 1) -> dict[str, obje
         ("checkpoint_io", r"Old file\s+\"[^\"]+\"\s+could not be opened|FileIO operation on non-existent file"),
         ("internal_coordinate", r"FormBX had a problem|Bend failed for angle|Error in internal coordinate system"),
         ("memory_allocation", r"galloc:\s*could not allocate memory"),
-        ("wrong_negative_eigenvalues", _WRONG_CURVATURE),
         ("coordinate_transform", r"RedCar/ORedCr failed for GTrans"),
         ("signal", r"segmentation violation"),
         ("execution_error", r"Error termination"),
@@ -1065,7 +1065,10 @@ def failure_diagnostics(lines: list[str], start_line: int = 1) -> dict[str, obje
                 events.append({"kind": kind, "line": start_line + index, "text": line.strip()})
                 break
     explicit = [event for event in events if event["kind"] not in {"signal", "execution_error"}]
-    primary = (explicit or events or [None])[0]
+    # Match classify_gaussian_failure even when another error appears earlier.
+    # Keep the full diagnostic timeline in its original order.
+    primary = next((event for event in explicit if event["kind"] == "wrong_negative_eigenvalues"),
+                   (explicit or events or [None])[0])
     return {"primary_failure": primary, "diagnostics": events}
 
 

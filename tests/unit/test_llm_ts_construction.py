@@ -610,3 +610,36 @@ def test_seed_audit_rejects_malformed_comparisons(invalid):
     spec["seed_audit"].update(invalid)
     with pytest.raises(ValueError, match="spectators|previous_seeds"):
         diagnose(spec)
+
+
+def test_seed_audit_identifies_each_hydrogen_with_its_own_reason():
+    spec = _transfer()
+    spec["atom_ids"].append("second")
+    spec["elements"].append("H")
+    spec["initial_coordinates"].append([0, 1, 0])
+    spec["seed_audit"]["reactant_coordinates"].append([0, 1, 0])
+    for change in spec["bond_changes"]:
+        change["before"], change["after"] = change["after"], change["before"]
+    spec["bond_changes"].append({"atoms": ["donor", "second"], "before": 1, "after": 0})
+    audit = diagnose(spec)["seed_audit"]
+    assert audit["review_flags"].count("review_hydrogen_ownership") == 1
+    assert audit["hydrogen_issues"] == [
+        {"atom_id": "proton", "reason": "reactant_donor_not_closer_than_acceptor"},
+        {"atom_id": "second", "reason": "expected_one_breaking_and_one_forming_bond"},
+    ]
+
+
+@pytest.mark.parametrize("units", ["Units=Angstrom", "UNITS=(Angstrom, Deg)", "units = (Rad,\n Angstrom)"])
+def test_seed_audit_explicit_angstroms(units):
+    spec = _transfer()
+    spec["seed_audit"]["gaussian_input"] = f"# {units} opt=ts\n\nTS\n\n0 1\nO 0 0 0\nH 1.3 0 0\nN 2.65 0 0\n\n"
+    audit = diagnose(spec)["seed_audit"]
+    assert audit["hydrogen_issues"] == audit["review_flags"] == []
+
+
+@pytest.mark.parametrize("units", ["Bohr", "(Bohr,Deg)", "(Angstrom,Bohr)", "Angstrom Units=Bohr", "unknown"])
+def test_seed_audit_rejects_non_angstrom_or_ambiguous_units(units):
+    spec = _transfer()
+    spec["seed_audit"]["gaussian_input"] = f"# Units={units}\n\nTS\n\n0 1\nO 0 0 0\nH 1.3 0 0\nN 2.65 0 0\n\n"
+    with pytest.raises(ValueError, match="angstrom"):
+        diagnose(spec)

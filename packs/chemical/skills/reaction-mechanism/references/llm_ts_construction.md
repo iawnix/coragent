@@ -19,7 +19,7 @@ spec["seed_audit"] = {
 }
 ```
 
-Use zero-based indices for spectator pairs. For a first attempt omit `previous_seeds`. The optional input text supports one explicit Gaussian Cartesian seed or the third QST3 block in default units. For other engines read back the seed as `initial_coordinates`. Review `seed_audit.review_flags`, distances and geometry safety. A mismatch requires checking the actual solver file. Rigid alignment compares the maximum atom displacement to `equivalence_tol` (default 0.0001 Å). An equivalent seed tests at most a numerical change. Review incomplete or reversed hydrogen transfers against the mapping. A clear audit cannot establish atom identity, a saddle or connectivity.
+Use zero-based indices for spectator pairs. For a first attempt omit `previous_seeds`. The optional input text supports one explicit Gaussian Cartesian seed or the third QST3 block in default or explicit angstrom units (such as `Units=(Angstrom,Deg)`). For other engines read back the seed as `initial_coordinates`. Review `seed_audit.review_flags`, distances and geometry safety. A mismatch requires checking the actual solver file. Rigid alignment compares the maximum atom displacement to `equivalence_tol` (default 0.0001 Å). An equivalent seed tests at most a numerical change. Use each `atom_id` and `reason` in `seed_audit.hydrogen_issues` to review incomplete or reversed transfers against the mapping. A clear audit cannot establish atom identity, a saddle or connectivity.
 
 ## Contents
 
