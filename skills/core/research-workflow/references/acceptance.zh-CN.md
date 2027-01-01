@@ -66,6 +66,8 @@ Task 使用 `coragent-user-task/7`，必须保存 `workflow_policy="research-evi
 }
 ```
 
+搜索复核中按不同假设分组，归并重试。每个发现引用当前有效的原始证据，不能用验收评估自身佐证。同一引用支持的同一发现只计一次。交付时将再次核验搜索证据。
+
 - `full`：所有条目均为 `met`，不传 `stop_basis`。科学否定结果可以满足“完成调查并报告”的要求，不能满足“建立连接”或“成功完成计算”的要求。
 - `partial`：保留至少一项 `unmet`/`undetermined`，提供停止依据。`budget_exhausted`/`search_exhausted` 需固定证据说明适用限制与已耗尽的工作；`user_requested` 需真实 `source_submission_ids` 和引用用户停止并部分交付指令的 `source_text`。停滞、单个候选失败或报告存在都不是停止依据。
 - 仍有可推进的授权工作时使用 `progress`；暂时缺少必要前提时使用 `block`，均不算完成。

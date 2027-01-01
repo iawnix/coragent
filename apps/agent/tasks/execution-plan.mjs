@@ -41,7 +41,7 @@ function settledTerminalFailure(job) {
 }
 
 function pendingWorkReason(job) {
-  if (!job) return { reason: "ready", action: "advance or submit this execution item" };
+  if (!job) return { reason: "ready", action: "validate the input and proceed, or revise unsubmitted work with set_execution_plan and execution_plan.withdrawal if preflight failed" };
   if (job.execution_conflict) return { reason: "execution conflict", action: "reconcile this Job" };
   if (!terminalJobStates.has(job.state)) return { reason: `Job is ${job.state}`, action: "wait for the Job to reach a terminal state" };
   if (job.collection_state === "not_collected") return { reason: "terminal Job has not been collected", action: "collect this Job" };
@@ -75,7 +75,7 @@ export function pendingExecutionWork(task, jobs) {
     }
     if (!job && (item.depends_on || []).every(id => byId.get(id)?.completion)) {
       return [{ item_id: item.id, job_id: null, state: "ready", collection_state: null,
-        reason: "execution item is ready", action: "advance or submit this execution item" }];
+        ...pendingWorkReason(null) }];
     }
     return [];
   });

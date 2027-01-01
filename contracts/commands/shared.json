@@ -1718,14 +1718,48 @@
                 ],
                 "additionalProperties": false
               },
-              "minItems": 1,
               "description": "Execution plan items. No fixed item count cap; the request must fit the transport message size limit."
+            },
+            "withdrawal": {
+              "type": "object",
+              "description": "Document omitted unsubmitted items invalidated by preflight. Use items=[] only to withdraw all remaining drafts. Submitted work is retained.",
+              "properties": {
+                "reason": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 600,
+                  "pattern": "\\S"
+                },
+                "evidence_ref": {
+                  "type": "string",
+                  "pattern": "^(art|result)_[1-9][0-9]*$"
+                }
+              },
+              "required": [
+                "reason",
+                "evidence_ref"
+              ],
+              "additionalProperties": false
             }
           },
           "required": [
             "items"
           ],
-          "additionalProperties": false
+          "additionalProperties": false,
+          "anyOf": [
+            {
+              "properties": {
+                "items": {
+                  "minItems": 1
+                }
+              }
+            },
+            {
+              "required": [
+                "withdrawal"
+              ]
+            }
+          ]
         },
         "execution_item_id": {
           "type": "string",
@@ -1809,7 +1843,7 @@
             "viable_routes"
           ],
           "additionalProperties": false,
-          "description": "For scientific_dead_end or partial search_exhausted. Group retries per hypothesis, cite its fixed evidence from the stopping evidence_refs, explain alternatives and remaining budget. Replan if viable authorized routes remain."
+          "description": "For scientific_dead_end or partial search_exhausted. Use distinct hypotheses and group retries per hypothesis, cite its fixed evidence from the stopping evidence_refs, explain alternatives and remaining budget. Replan if viable authorized routes remain."
         }
       },
       "required": [

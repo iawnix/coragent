@@ -319,6 +319,10 @@ export interface ToolParameters {
           "scheduler_entry"?: string;
         }>;
       }>;
+      "withdrawal"?: {
+        "reason": string;
+        "evidence_ref": string;
+      };
     };
     "execution_item_id"?: string;
     "artifact_ids"?: Array<string>;

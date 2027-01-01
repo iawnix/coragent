@@ -79,6 +79,10 @@ test('task action contracts require their own payloads and reject ignored fields
   const firstPlan={...base,action:'set_execution_plan',execution_target:{platform:'Com30',scheduler_entry:'qrun'},
     execution_plan:{items:[{id:'a',work_id:'a',resources:{cpus:1,memory_mb:512}}]}};
   check('task_update',firstPlan);
+  assert.throws(()=>check('task_update',{...firstPlan,execution_plan:{items:[]}}));
+  const withdrawal={reason:'Preflight rejected this draft',evidence_ref:'result_1'};
+  check('task_update',{...firstPlan,execution_plan:{items:[],withdrawal}});
+  assert.throws(()=>check('task_update',{...firstPlan,execution_plan:{items:[],withdrawal:{...withdrawal,evidence_ref:'job_1'}}}));
   assert.throws(()=>check('task_update',{...firstPlan,source_submission_ids:['12']}));
   const actions=[
     ['refine',{source_submission_ids:['12'],objective:'Updated objective'}],

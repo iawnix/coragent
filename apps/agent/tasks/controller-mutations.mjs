@@ -39,6 +39,16 @@ function checkSearchReview(review, refs) {
     "task_search_review_required", "Review independent hypotheses, findings, alternatives, remaining budget and viable_routes");
   requireValue(review.attempts.every(attempt => refs.includes(attempt.evidence_ref)),
     "task_search_review_invalid", "Cite each reviewed hypothesis in the stopping evidence_refs");
+  const normalize = text => text.trim().replace(/\s+/gu, " ");
+  const hypotheses = new Set(), findings = new Set();
+  for (const attempt of review.attempts) {
+    const hypothesis = normalize(attempt.hypothesis);
+    const finding = JSON.stringify([attempt.evidence_ref, normalize(attempt.finding)]);
+    requireValue(!hypotheses.has(hypothesis) && !findings.has(finding), "task_search_review_invalid",
+      "Group retries under one hypothesis. Do not count the same finding and evidence as independent searches");
+    hypotheses.add(hypothesis);
+    findings.add(finding);
+  }
   requireValue(!review.viable_routes.length, "task_replan_required",
     "An authorized alternative remains feasible within budget. Revise the plan and test it before declaring exhaustion");
 }
@@ -258,6 +268,21 @@ export function createTaskMutations({
     const executionPlan = params.action === "set_execution_plan"
       ? await resolveExecutionPlan(kernel, params.execution_plan, policy || basis.execution_policy, basis.execution_plan, planJobs, basis) : null;
     if (params.action === "select_execution_item") executionItemContext(basis, params.execution_item_id);
+    let withdrawal;
+    if (executionPlan) {
+      const details = params.execution_plan.withdrawal;
+      requireValue(params.execution_plan.items.length || details, "execution_plan_invalid",
+        "An empty revision needs a documented withdrawal of unsubmitted work");
+      if (details !== undefined) {
+        const remaining = new Set(executionPlan.items.map(item => item.id));
+        const removed = (basis.execution_plan?.items || []).filter(item => !remaining.has(item.id));
+        requireValue(removed.length && Value.Check(shared.tools.task_update.properties.execution_plan.properties.withdrawal, details),
+          "execution_plan_invalid", "Omit the invalid unsubmitted items and cite a preflight Result or Artifact with a reason");
+        const identities = await verifyEvidence([details.evidence_ref], ctx,
+          { completion: true, current: true, userTaskId: basis.user_task_id });
+        withdrawal = { ...details, item_ids: removed.map(item => item.id), evidence_identities: identities };
+      }
+    }
     let itemAcceptance = null, rejection = null;
     if (assessingItem) {
       requireValue(basis.execution_plan,
@@ -289,17 +314,17 @@ export function createTaskMutations({
       const pendingBlockerSummary = pendingBlockers
         .map(item => `${item.item_id} (${item.job_id || "unsubmitted"}: ${item.reason}; ${item.action})`).join("; ");
       requireValue(!pendingBlockers.length, "task_replan_required",
-        `The execution plan still has pending work. Blocked items: ${pendingBlockerSummary}. Resolve the cited Job or advance the cited item before declaring a scientific dead end`);
+        `The execution plan still has pending work. Blocked items: ${pendingBlockerSummary}. Resolve pending work or revise invalid drafts before declaring a scientific dead end`);
       const requiresEvidence = params.block_kind !== "missing_user_input";
       requireValue(!requiresEvidence || Array.isArray(params.evidence_refs) && params.evidence_refs.length > 0,
         "task_block_evidence_required", "This blocker kind requires evidence_refs");
       const blockEvidence = params.evidence_refs
-        ? await verifyEvidence(params.evidence_refs, ctx, { userTaskId: basis?.user_task_id }) : [];
+        ? await verifyEvidence(params.evidence_refs, ctx, { current: deadEnd, userTaskId: basis?.user_task_id }) : [];
       requireValue(!requiresEvidence || blockEvidence.length > 0,
         "task_block_evidence_required", "A blocker needs verified Result, Artifact or owned Job evidence; plans and notes alone are insufficient");
       if (deadEnd) checkSearchReview(params.search_review, params.evidence_refs);
     }
-    let assessed = null;
+    let assessed = null, stopIdentities;
     if (params.action === "propose_completion") {
       checkCompletion(basis, params);
       for (const item of params.completion) await verifyEvidence(item.evidence_refs, ctx, { completion: true, userTaskId: basis.user_task_id });
@@ -319,10 +344,13 @@ export function createTaskMutations({
             const pendingBlockerSummary = pendingBlockers
               .map(item => `${item.item_id} (${item.job_id || "unsubmitted"}: ${item.reason}; ${item.action})`).join("; ");
             requireValue(!pendingBlockers.length, "task_replan_required",
-              `The execution plan still has pending work. Blocked items: ${pendingBlockerSummary}. Resolve the cited Job or advance the cited item before partial closure`);
+              `The execution plan still has pending work. Blocked items: ${pendingBlockerSummary}. Resolve pending work or revise invalid drafts before partial closure`);
           }
-          await verifyEvidence(stop.evidence_refs, ctx, { completion: true, userTaskId: basis.user_task_id });
-          if (exhausted) checkSearchReview(params.search_review, stop.evidence_refs);
+          stopIdentities = await verifyEvidence(stop.evidence_refs, ctx, { completion: true, current: exhausted, userTaskId: basis.user_task_id });
+          if (exhausted) {
+            const assessments = new Set(params.completion.map(item => item.assessment_ref));
+            checkSearchReview(params.search_review, stop.evidence_refs.filter(ref => !assessments.has(ref)));
+          }
         }
       }
       requireValue(jobs.every(job => !job.execution_conflict),
@@ -423,6 +451,7 @@ export function createTaskMutations({
           task.execution_selection = selection;
           task.execution_policy = policy;
         }
+        if (withdrawal) auditDetails.withdrawal = withdrawal;
         task.execution_plan = executionPlan;
         task.active_execution_item = null;
         task.control_epoch += 1;
@@ -524,7 +553,7 @@ export function createTaskMutations({
         task.completion = assessed;
         task.completion_outcome = params.completion_outcome;
         task.completion_stop_basis = exhausted
-          ? { ...params.stop_basis, search_review: copy(params.search_review) } : params.stop_basis || null;
+          ? { ...params.stop_basis, search_review: copy(params.search_review), evidence_identities: stopIdentities } : params.stop_basis || null;
         task.completion_submission_id = live.run.inputs[0];
         task.completion_control_epoch = task.control_epoch;
         task.execution_recovery = null;
