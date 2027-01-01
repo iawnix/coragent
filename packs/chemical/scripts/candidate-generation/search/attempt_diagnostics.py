@@ -303,6 +303,22 @@ def _force_trend(max_forces: list[float] | None) -> dict | None:
     }
 
 
+def _angstrom_route(route: str) -> bool:
+    """Only audit Cartesian lengths known to be in angstroms."""
+    declarations = list(re.finditer(r"\bunits\b", route, re.I))
+    if not declarations:
+        return True
+    if len(declarations) != 1:
+        return False
+    value = re.match(r"\s*=\s*(?:\(([^()]*)\)|(\w+))(?=\s|$)", route[declarations[0].end():])
+    if not value:
+        return False
+    options = {option.strip().lower() for option in (value[1] or value[2] or "").split(",")}
+    lengths = {"ang", "angstrom", "angstroms"}
+    angles = {"deg", "degrees", "rad", "radians"}
+    return bool(options & lengths) and options <= lengths | angles
+
+
 def _seed_audit(request, data):
     """Review the actual input in the declared atom order, independently of optimizer drift."""
     if not isinstance(request, dict):
@@ -316,8 +332,8 @@ def _seed_audit(request, data):
         text = request["gaussian_input"]
         # A whitespace-only line terminates the route, including in CRLF inputs.
         route = re.search(r"(?m)^[ \t]*#[^\n]*(?:\n(?=[ \t]*\S)[^\n]+)*", text) if isinstance(text, str) else None
-        if not route or re.search(r"(?im)^\s*--link1--", text) or re.search(r"\bunits\b", route[0], re.I):
-            raise ValueError("use a single Gaussian input with default angstrom units")
+        if not route or re.search(r"(?im)^\s*--link1--", text) or not _angstrom_route(route[0]):
+            raise ValueError("use a single Gaussian input with default or explicit angstrom units")
         blocks = parse_gaussian_coordinate_blocks(text)
         # QST2 has no TS seed. QST3 puts the guess after the two endpoints.
         if re.search(r"\bqst2\b", route[0], re.I):
@@ -340,16 +356,24 @@ def _seed_audit(request, data):
     for status in ("unchanged", "reversed", "distorted"):
         if any(row["status"] == status for row in edits):
             tags.append("seed_pair_" + status)
+    hydrogen_issues = []
     for i, element in enumerate(elements):
         if element != "H":
             continue
         transfers = [row for row in changes if i in row["indices"]]
         partners = {row["role"]: j for row in transfers for j in row["indices"] if j != i}
-        if transfers and (len(transfers) != 2 or len(partners) != 2 or
-                         internal_distance(reference[i], reference[partners["breaking"]]) >=
-                         internal_distance(reference[i], reference[partners["forming"]])):
-            tags.append("review_hydrogen_ownership")
-            break
+        if not transfers:
+            continue
+        if len(transfers) != 2 or len(partners) != 2:
+            reason = "expected_one_breaking_and_one_forming_bond"
+        elif (internal_distance(reference[i], reference[partners["breaking"]]) >=
+              internal_distance(reference[i], reference[partners["forming"]])):
+            reason = "reactant_donor_not_closer_than_acceptor"
+        else:
+            continue
+        hydrogen_issues.append({"atom_id": data["atom_ids"][i], "reason": reason})
+    if hydrogen_issues:
+        tags.append("review_hydrogen_ownership")
 
     previous = request.get("previous_seeds", {})
     if (not isinstance(previous, dict) or "reactant" in previous
@@ -376,7 +400,8 @@ def _seed_audit(request, data):
     safety = assess(elements, seed.tolist(), profile="ts_candidate", reaction_pairs=data["declared_pairs"])
     if safety["verdict"] != "safe":
         tags.append("unsafe_seed_geometry")
-    return {"edits": edits, "comparisons": comparisons, "geometry_safety": safety, "review_flags": tags}
+    return {"edits": edits, "comparisons": comparisons, "geometry_safety": safety,
+            "hydrogen_issues": hydrogen_issues, "review_flags": tags}
 
 
 def diagnose(spec: dict) -> dict:

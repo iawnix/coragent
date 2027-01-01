@@ -19,7 +19,7 @@ spec["seed_audit"] = {
 }
 ```
 
-旁观键原子对用零基索引。首次尝试可省略 `previous_seeds`。可选输入文本支持默认单位的单个 Gaussian 笛卡尔初猜或 QST3 的第三块。其他引擎直接将回读坐标写入 `initial_coordinates`。检查 `seed_audit.review_flags`、距离和几何安全性。发现不一致时核对实际求解器文件。刚体对齐后用最大原子位移与 `equivalence_tol`（默认 0.0001 Å）比较。等价几何至多用于数值重试。转移氢声明不完整或方向相反时复核映射。通过检查仍需验证原子身份、鞍点和连通性。
+旁观键原子对用零基索引。首次尝试可省略 `previous_seeds`。可选输入文本支持单个 Gaussian 笛卡尔初猜或 QST3 的第三块，长度单位可以默认或显式指定为 Å（如 `Units=(Angstrom,Deg)`）。其他引擎直接将回读坐标写入 `initial_coordinates`。检查 `seed_audit.review_flags`、距离和几何安全性。发现不一致时核对实际求解器文件。刚体对齐后用最大原子位移与 `equivalence_tol`（默认 0.0001 Å）比较。等价几何至多用于数值重试。根据 `seed_audit.hydrogen_issues` 中每个氢的 `atom_id` 和 `reason`，逐个复核声明不完整或方向异常的转移氢映射。通过检查仍需验证原子身份、鞍点和连通性。
 
 ## 内容
 

@@ -4,7 +4,7 @@ from tests.unit.chemical_paths import configure
 
 configure()
 
-from gaussian_io import classify_gaussian_failure
+from gaussian_io import classify_gaussian_failure, failure_diagnostics
 
 
 def test_redcar_failure_is_classified_as_gaussian_backend_error():
@@ -99,3 +99,16 @@ def test_curvature_mismatch_precedes_secondary_link_signal():
     assert failure["code"] == "gaussian_wrong_negative_eigenvalues"
     assert failure["retryable"] is False
     assert "found 0" in failure["detail"]
+
+
+def test_curvature_mismatch_is_primary_regardless_of_diagnostic_order():
+    curvature = "Wrong number of Negative eigenvalues: Desired= 1 Actual= 0"
+    for other in ["FileIO operation on non-existent file", "FormBX had a problem",
+                  "galloc: could not allocate memory", "RedCar/ORedCr failed for GTrans"]:
+        for lines in ([other, curvature], [curvature, other]):
+            failure = classify_gaussian_failure("\n".join(lines), 1)
+            parsed = failure_diagnostics(lines, start_line=10)
+            assert failure["code"] == "gaussian_wrong_negative_eigenvalues"
+            assert parsed["primary_failure"]["kind"] == "wrong_negative_eigenvalues"
+            assert parsed["primary_failure"]["line"] == 10 + lines.index(curvature)
+            assert [row["text"] for row in parsed["diagnostics"]] == lines
