@@ -15,6 +15,8 @@ Use this Skill to plan and drive end-to-end reaction mechanism studies: modeling
 
 For TS discovery, start with [structure preparation](../structure-prep/SKILL.md) and [candidate generation](references/candidate_generation.md). Check [atom mapping](../structure-prep/references/reaction_mapping.md) when correspondence is uncertain. Verify hydrogen ownership and the reaction center before using QST or a direct seed. Use the configured structure environment for numerical construction if local Python lacks scientific packages.
 
+Before making an atom-count, endpoint-balance, atom-mapping or invalid-input claim, run `chemical.endpoint-balance@1` as specified in [Reaction task interface](references/reaction_task_interface.md) and retain its report as evidence.
+
 For Link 101, unsafe interpolation, a minimum, or an off-target mode, consult the [recovery playbook](references/recovery_playbook.md) and [search recovery](../validation-energetics/references/search_recovery.md). Preserve the diagnosis. Rebuild a physically distinct candidate or justify a numerical retry. Never substitute an unchanged endpoint to fill a pending item.
 
 When interpolation fails or several optimizations stall, read [LLM TS construction](references/llm_ts_construction.md) before proposing another seed. Revisit the atom map and mechanism alongside the trajectory. Before stopping, check [recovery and stopping](references/reaction_investigation.md).

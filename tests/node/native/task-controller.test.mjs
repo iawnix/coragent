@@ -398,6 +398,58 @@ test("partial search closure cannot bypass the independent route review", async 
   assert.equal((await f.controller.current(context)).state, "active");
 });
 
+test("search exhaustion requires a settled managed job", async t => {
+  const f = await fixture(t);
+  const task = await f.begin();
+  const assessment = f.assess(task, ["result_1"], "unmet");
+  await assert.rejects(f.controller.update({
+    action: "propose_completion",
+    expected_revision: task.revision,
+    completion_outcome: "partial",
+    completion: [assessment],
+    stop_basis: { kind: "search_exhausted", reason: "The only route was checked", evidence_refs: ["result_1"] },
+    search_review: {
+      attempts: [{ hypothesis: "Endpoint validation", finding: "No usable endpoint", evidence_ref: "result_1" }],
+      alternatives: "Run the deterministic endpoint preflight as a managed Job",
+      budget: "No calculation job was submitted",
+      viable_routes: [],
+    },
+  }, "partial-without-managed-job", context), { code: "task_search_without_execution" });
+});
+
+test("search exhaustion accepts a collected terminal managed job and rejects cancelled or uncollected jobs", async t => {
+  const f = await fixture(t);
+  const task = await f.begin();
+  let entered, finish;
+  const ready = new Promise(resolve => { entered = resolve; });
+  f.faux.setResponses([() => new Promise(resolve => { entered(); finish = () => resolve(fauxAssistantMessage("Closing the reviewed search")); })]);
+  await f.controller.reconcile(); await ready;
+  const assessment = f.assess(task, ["result_1"], "unmet");
+  const params = {
+    action: "propose_completion", expected_revision: task.revision, completion_outcome: "partial",
+    completion: [assessment],
+    stop_basis: { kind: "search_exhausted", reason: "The route was checked", evidence_refs: ["result_1"] },
+    search_review: { attempts: [{ hypothesis: "Route", finding: "Failed", evidence_ref: "result_1" }],
+      alternatives: "None", budget: "No remaining route", viable_routes: [] },
+  };
+  try {
+    for (const value of [
+      { state: "cancelled", collection_state: "complete" },
+      { state: "failed", collection_state: "not_collected" },
+      { state: "succeeded", collection_state: "partial" },
+      { state: "failed", collection_state: "partial", output_validation: { errors: [{ error: "transport" }] } },
+    ]) {
+      f.jobStates.set("job_1", value);
+      await assert.rejects(f.controller.update(params, `invalid-${value.state}-${value.collection_state}`, context),
+        { code: "task_search_without_execution" });
+    }
+    f.jobStates.set("job_1", { state: "failed", collection_state: "partial" });
+    const closed = await f.controller.update(params, "collected-terminal-job", context);
+    assert.equal(closed.completion_outcome, "partial");
+  } finally { finish(); }
+  await f.conversation.waitForIdle(context);
+});
+
 test("withdraw a failed preflight without submitting a placeholder or dropping committed work", async t => {
   const f = await fixture(t);
   let task = await f.begin();
@@ -2093,7 +2145,8 @@ test("correcting a misread original target is distinct from changing user requir
 });
 
 for (const mutation of ["stale_result", "artifact_changed", "search_evidence_changed"]) test(`completion rechecks ${mutation} before closing`, async t => {
-  const { controller, begin, conversation, faux, assess, kernel, artifacts } = await fixture(t);
+  const f = await fixture(t);
+  const { controller, begin, conversation, faux, assess, kernel, artifacts } = f;
   await begin();
   let entered, finish;
   const ready = new Promise(resolve => { entered = resolve; });
@@ -2102,6 +2155,7 @@ for (const mutation of ["stale_result", "artifact_changed", "search_evidence_cha
   try {
     let task = await controller.current(context);
     const partial = mutation === "search_evidence_changed";
+    if (partial) f.jobStates.set("job_1", { state: "failed", collection_state: "complete" });
     const item = assess(task, ["result_1"], partial ? "unmet" : "met");
     if (partial) artifacts.set("art_999", "c".repeat(64));
     await controller.update({ action: "propose_completion", expected_revision: task.revision,

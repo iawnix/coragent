@@ -20,6 +20,7 @@ async function fixture(t) {
   const faux = fauxProvider(), models = createModels(); models.setProvider(faux.provider);
   const artifacts = new Map();
   const jobs = new Map(), cancellations = [], failures = new Set(), events = new Map(), cancelOutcomes = new Map();
+  const jobState = value => typeof value === "string" ? value : value?.state;
   let controller, admission, monitor, harness, beforeAutomatic = async () => {}, beforeAssess = async () => {};
   let requests = 0;
   const registry = createRegistry();
@@ -46,8 +47,9 @@ async function fixture(t) {
       return { identifier: allocatedTasks.get(key) };
     }
     if (method === "job_resolve_target") return { target: params.target || { platform: "local", scheduler_entry: "main" }, executor: params.target?.platform === "cluster_a" ? "slurm" : "qrun", route_digest: "sha256:" + "a".repeat(64), selection_mode: params.target ? "explicit" : "default" };
-    if (method === "job_list") return { jobs: [...jobs].map(([job_id, state]) => ({ job_id, state })), next_cursor: null };
-    if (method === "job_status") return { job_id: params.job_id, state: jobs.get(params.job_id) };
+    if (method === "job_list") return { jobs: [...jobs].map(([job_id, value]) =>
+      typeof value === "string" ? { job_id, state: value } : { job_id, ...value }), next_cursor: null };
+    if (method === "job_status") return { job_id: params.job_id, state: jobState(jobs.get(params.job_id)) };
     if (method === "job_cancel") {
       if (failures.delete(params.job_id)) throw Object.assign(new Error("Fixture cancellation connection failed"), { code: "connection_lost" });
       cancellations.push(params.job_id);
@@ -61,7 +63,7 @@ async function fixture(t) {
       await beforeAssess();
       const task = await controller.current(context);
       return { admitted: true, obsolete: false, event_id: params.event_id, delivery_token: "event-fact",
-        event: events.get(params.event_id) || { event_id: params.event_id, user_task_id: task.user_task_id, job_id: "job_a", state: jobs.get("job_a") } };
+        event: events.get(params.event_id) || { event_id: params.event_id, user_task_id: task.user_task_id, job_id: "job_a", state: jobState(jobs.get("job_a")) } };
     }
     throw new Error(`Unexpected fixture command ${method}`);
   } };
@@ -181,6 +183,7 @@ for (const outcome of ["full", "partial"]) test(`failed ${outcome} delivery reta
   const task = await env.controller.current(context);
   const review = { attempts: [{ hypothesis: "Lower cost route", finding: "Violates fixed bounds", evidence_ref: "result_1" }],
     alternatives: "Other inputs require changing scope", budget: "Two attempts left", viable_routes: [] };
+  if (outcome === "partial") env.jobs.set("job_a", { state: "failed", collection_state: "complete" });
   await env.controller.update({ expected_revision: task.revision, action: "propose_completion",
     completion_outcome: outcome, completion: [env.assess(task, outcome === "full" ? "met" : "unmet")],
     ...(outcome === "partial" ? { search_review: review, stop_basis: { kind: "search_exhausted", reason: "Bounded search exhausted", evidence_refs: ["result_1"] } } : {}) }, "complete", context);

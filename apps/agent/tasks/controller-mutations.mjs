@@ -58,6 +58,17 @@ function checkSearchReview(review, refs) {
     "An authorized alternative remains feasible within budget. Revise the plan and test it before declaring exhaustion");
 }
 
+const settledExecutionStates = new Set(["succeeded", "failed", "timed_out"]);
+function hasSettledManagedJob(jobs) {
+  return jobs.some(job => {
+    if (!settledExecutionStates.has(job?.state) || job.execution_conflict) return false;
+    if (job.collection_state === "complete") return true;
+    if (job.state === "succeeded" || job.collection_state !== "partial") return false;
+    const errors = Array.isArray(job.output_validation?.errors) ? job.output_validation.errors : [];
+    return !errors.some(error => ["permission", "transport"].includes(error?.error));
+  });
+}
+
 export function createTaskMutations({
   store,
   harness,
@@ -356,6 +367,11 @@ export function createTaskMutations({
             const assessments = new Set(params.completion.map(item => item.assessment_ref));
             checkSearchReview(params.search_review, stop.evidence_refs.filter(ref => !assessments.has(ref)));
           }
+        }
+        if (exhausted) {
+          requireValue(hasSettledManagedJob(jobs),
+            "task_search_without_execution",
+            "Search exhaustion needs at least one executed and collected managed Job. Run a deterministic preflight or calculation as a managed Job before closing the task");
         }
       }
       requireValue(jobs.every(job => !job.execution_conflict),

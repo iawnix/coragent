@@ -38,3 +38,38 @@ observed and limitations. A generated geometry is a candidate fact. A successful
 calculation is execution evidence. A scientific verdict is emitted only by the
 operation's documented evidence checks.
 
+## Endpoint preflight is mandatory
+
+Before proposing atom mapping, a TS seed, or an input-invalid stopping reason,
+run `chemical.endpoint-balance@1` on the exact endpoint text that will be used
+for the calculation. The executor returns an immutable
+`chemical-endpoint-balance/1` report with per-file hashes and aggregate element
+counts. Treat `verdict=mismatch` as a diagnostic finding that requires review.
+Do not infer elemental balance by counting coordinate rows in the model context.
+The report is required evidence for any conclusion that endpoint nuclei are not
+conserved.
+
+The input is a JSON object. `content` must be the exact single-frame XYZ text
+captured from the endpoint source, including its atom count and coordinates.
+Use a deterministic file-to-JSON step or an artifact reader to populate it
+instead of retyping coordinates in the model response. `topology` is `M->N`
+and must match the number of entries in the two arrays.
+
+```json
+{
+  "schema_version": "chemical-endpoint-balance-input/1",
+  "topology": "2->1",
+  "reactants": [
+    {"name": "fragment_a.xyz", "content": "2\nfragment A\nC 0 0 0\nH 0 0 1\n"},
+    {"name": "fragment_b.xyz", "content": "1\nfragment B\nH 0 1 0\n"}
+  ],
+  "products": [
+    {"name": "product.xyz", "content": "3\nproduct\nC 0 0 0\nH 0 0 1\nH 0 1 0\n"}
+  ]
+}
+```
+
+The result has schema `chemical-endpoint-balance/1`. It records the SHA-256
+of every captured content string, per-endpoint counts, aggregate counts and a
+`balanced` or `mismatch` verdict. Leading or trailing blank lines are accepted,
+while truncated or multi-frame XYZ text is rejected.
