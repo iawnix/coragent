@@ -38,3 +38,13 @@ observed and limitations. A generated geometry is a candidate fact. A successful
 calculation is execution evidence. A scientific verdict is emitted only by the
 operation's documented evidence checks.
 
+## Endpoint preflight is mandatory
+
+Before proposing atom mapping, a TS seed, or an input-invalid stopping reason,
+run `chemical.endpoint-balance@1` on the exact endpoint text that will be used
+for the calculation. The executor returns an immutable
+`chemical-endpoint-balance/1` report with per-file hashes and aggregate element
+counts. Treat `verdict=mismatch` as a diagnostic finding that requires review.
+Do not infer elemental balance by counting coordinate rows in the model context.
+The report is required evidence for any conclusion that endpoint nuclei are not
+conserved.

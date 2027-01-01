@@ -357,6 +357,11 @@ export function createTaskMutations({
             checkSearchReview(params.search_review, stop.evidence_refs.filter(ref => !assessments.has(ref)));
           }
         }
+        if (params.stop_basis?.kind === "search_exhausted") {
+          requireValue(jobs.length > 0,
+            "task_search_without_execution",
+            "Search exhaustion needs at least one settled Job. Run a deterministic preflight or calculation as a managed Job before closing the task");
+        }
       }
       requireValue(jobs.every(job => !job.execution_conflict),
         "task_jobs_unsettled", "Reconcile conflicted Jobs before closing the task");

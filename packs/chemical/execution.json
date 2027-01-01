@@ -5098,6 +5098,43 @@
         "scripts/material-preparation/diagnostics",
         "scripts/material-preparation/tensor"
       ]
+    },
+    {
+      "id": "chemical.endpoint-balance",
+      "version": "1",
+      "skill": "reaction-mechanism",
+      "backend": "structure",
+      "runtime": "python",
+      "entry": "scripts/validation/endpoint_balance.py",
+      "cli": "scripts/validation/endpoint_balance_cli.py",
+      "argv": [
+        "{entry}",
+        "--input",
+        "{input:input}",
+        "--output",
+        "results/result.json"
+      ],
+      "inputs": {
+        "input": "input.json"
+      },
+      "outputs": [
+        {
+          "path": "results/result.json",
+          "required": true,
+          "min_bytes": 2,
+          "media_type": "application/json"
+        }
+      ],
+      "requirements": {
+        "python": ">=3.11"
+      },
+      "resources": {
+        "scripts/validation/endpoint_balance.py": "sha256:5cc53c685caa66eba65bf64cab48b59ddbc81cf26444151e65f28fc31ddda1cd",
+        "scripts/validation/endpoint_balance_cli.py": "sha256:9a9ad1ed802ab50f0c3420a86606bfb71a2aa525a84e1e7510bca25ca4e45627"
+      },
+      "module_paths": [
+        "scripts/validation"
+      ]
     }
   ],
   "validators": [

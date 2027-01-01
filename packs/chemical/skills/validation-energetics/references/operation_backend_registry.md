@@ -4,6 +4,7 @@ This cross-reference is exhaustive for the current `execution.json`: every execu
 
 | Registered ID | Type | Owner Skill | Backend | Entry | CLI |
 | --- | --- | --- | --- | --- | --- |
+| `chemical.endpoint-balance` | `executor` | `reaction-mechanism` | `structure` | [scripts/validation/endpoint_balance.py](../../../scripts/validation/endpoint_balance.py) | [scripts/validation/endpoint_balance_cli.py](../../../scripts/validation/endpoint_balance_cli.py) |
 | `chemical.attempt-diagnostics` | `executor` | `reaction-mechanism` | `structure` | [scripts/candidate-generation/search/attempt_diagnostics.py](../../../scripts/candidate-generation/search/attempt_diagnostics.py) | [scripts/candidate-generation/search/attempt_diagnostics_cli.py](../../../scripts/candidate-generation/search/attempt_diagnostics_cli.py) |
 | `chemical.branching` | `executor` | `validation-energetics` | `structure` | [scripts/energetics/energy.py](../../../scripts/energetics/energy.py) | [scripts/energetics/energy_cli.py](../../../scripts/energetics/energy_cli.py) |
 | `chemical.cf22d` | `executor` | `cf22d` | `pyscf` | [scripts/cf22d/run.py](../../../scripts/cf22d/run.py) | [scripts/cf22d/cli.py](../../../scripts/cf22d/cli.py) |
