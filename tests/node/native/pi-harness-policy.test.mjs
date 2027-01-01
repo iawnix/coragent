@@ -177,3 +177,74 @@ test("missing old release Skill reads suggest only exact files in the current ve
     assert.equal(read(path), undefined);
   }
 });
+
+test("missing Core and plugin files resolve through the nearest existing symlinked parent", async t => {
+  const cwd = await mkdtemp(join(tmpdir(), "skill-alias-"));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const install = join(cwd, "physical");
+  const alias = join(cwd, "alias");
+  const packageRoot = join(install, "releases/new/agent");
+  const skill = "skills/core/workflow";
+  const plugin = join(install, "plugins/.versions/example/pinned");
+  const roots = [join(packageRoot, skill), join(plugin, "skills/demo")];
+  const files = roots.map(root => join(root, "SKILL.md"));
+  for (const root of roots) {
+    await mkdir(root, { recursive: true });
+    await writeFile(join(root, "SKILL.md"), "verified");
+  }
+  await symlink(install, alias);
+  const guard = createPackageSourceReadGuard({ packageRoot, cwd, publicKnowledgeRoots: roots,
+    publicResourceFiles: files, pluginRoots: [plugin] });
+  for (const [path, expected] of [
+    [join(alias, "releases/deleted/agent", skill, "SKILL.md"), files[0]],
+    [join(alias, "plugins/.versions/example/deleted/skills/demo/SKILL.md"), files[1]],
+  ]) {
+    const hint = JSON.parse(guard({ toolName: "read", args: { path } }).block.reason);
+    assert.equal(hint.code, "skill_resource_not_found");
+    assert.equal(hint.resource_location, expected);
+  }
+  assert.equal(guard({ toolName: "read", args: { path: join(alias, "plugins/.versions/example/pinned/skills/demo/SKILL.md") } }), undefined);
+});
+
+test("retained Core releases are inactive even when their Skill files still exist", async t => {
+  const cwd = await mkdtemp(join(tmpdir(), "rollback-skill-"));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const packageRoot = join(cwd, "releases/new/agent");
+  const old = join(cwd, "releases/rollback/agent");
+  const skill = "skills/core/workflow";
+  for (const base of [old, packageRoot]) {
+    await mkdir(join(base, skill, "references"), { recursive: true });
+    await writeFile(join(base, skill, "SKILL.md"), base);
+    await writeFile(join(base, skill, "references/jobs.md"), base);
+    await writeFile(join(base, "private.mjs"), "private");
+  }
+  const current = join(packageRoot, skill, "SKILL.md");
+  const stale = join(old, skill, "SKILL.md");
+  const alias = join(cwd, "old-skill");
+  await symlink(stale, alias);
+  const guard = createPackageSourceReadGuard({ packageRoot, cwd, publicKnowledgeRoots: [join(packageRoot, skill)],
+    publicResourceFiles: [current, join(packageRoot, skill, "references/jobs.md"), join(packageRoot, "private.mjs")] });
+  for (const event of [
+    { toolName: "read", args: { path: stale } },
+    { toolName: "read", args: { path: alias } },
+    { toolName: "grep", args: { path: stale } },
+    { toolName: "bash", args: { command: `cat "${stale}"` } },
+    { toolName: "job_start", args: { inputs: [{ source: stale }] } },
+  ]) {
+    const decision = guard(event);
+    const hint = JSON.parse(decision.block.reason);
+    assert.equal(hint.code, "inactive_core_resource");
+    assert.equal(hint.resource_location, current);
+    assert.equal(decision.arguments, undefined);
+  }
+  const read = path => guard({ toolName: "read", args: { path } });
+  assert.equal(JSON.parse(read(join(old, skill, "references/jobs.md")).block.reason).resource_location,
+    join(packageRoot, skill, "references/jobs.md"));
+  assert.equal(JSON.parse(read(join(old, "private.mjs")).block.reason).resource_location, undefined);
+  for (const toolName of ["ls", "find"]) {
+    assert.ok(guard({ toolName, args: { path: old } }).block);
+  }
+  assert.equal(read(current), undefined);
+  assert.equal(guard({ toolName: "bash", args: { command: `cat "${current}"` } }), undefined);
+  assert.equal(read(join(cwd, "releases-backup/rollback/agent", skill, "SKILL.md")), undefined);
+});

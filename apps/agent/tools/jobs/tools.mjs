@@ -131,7 +131,10 @@ function checkPreparedStart(args) {
     .find(branch => branch.required?.includes(selector));
   if (!form?.properties) return args; // Leave unfamiliar schema layouts to Pi's validator.
   const missing = [...schema.required, ...form.required].filter(key => !has(key));
-  const conflicts = Object.keys(form.properties).filter(key => form.properties[key] === false && has(key));
+  // A copied preparation summary can contain both direct-only fields and
+  // fields the top-level schema does not accept in any submission form.
+  const conflicts = Object.keys(args).filter(key => form.properties[key] === false
+    || (schema.additionalProperties === false && !Object.hasOwn(schema.properties ?? {}, key)));
   if (missing.length || conflicts.length) {
     throw new Error([
       "job_start did not submit this call. Use node_id with either request_file + request_sha256 or prepared_ref.",
