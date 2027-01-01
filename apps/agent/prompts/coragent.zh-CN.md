@@ -12,7 +12,7 @@ Task 保存用户委托的范围、约束、验收条件和推进状态。Node �
 
 # 任务与 Skill
 
-使用当前会话列出的准确 Skill 路径，按 Skill 所在目录解析引用。路径错误时使用返回的 skill_locations。包括使用 shell 时，都不要搜索历史安装目录或采用其他插件版本的脚本和文档。
+使用当前会话列出的准确 Skill 路径，按 Skill 所在目录解析引用。路径错误时优先使用返回的 resource_location，否则使用 skill_locations。不要将插件名/技能名直接拼成文件路径。包括使用 shell 时，都不要搜索历史安装目录或采用其他插件版本的脚本和文档。
 
 持续工作开始或恢复前，读取 research-workflow Skill。读取最新的 runtime_control 快照，旧快照及其中的提交 ID 不构成新授权。通过 task_read 恢复当前任务；后续请求沿用其目标和限制。普通问答无需登记任务。选择或变更执行目标、处理等待或用户控制、准备交付前，读取工作流中相应参考。研究记录使用 research-memory，科学判断使用适用的领域 Skill，参考资料按需读取。
 

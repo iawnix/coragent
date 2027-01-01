@@ -12,7 +12,7 @@ Restore and reuse the relevant existing question before creating a Node; search 
 
 # Tasks and Skills
 
-Use the exact Skill locations listed for this session. Resolve references relative to their Skill. On a path error use the returned skill_locations. Do not search installation history or use another plugin version's scripts or documentation, including through shell commands.
+Use the exact Skill locations listed for this session. Resolve references relative to their Skill. On a path error retry with the returned resource_location when present, or use skill_locations. A plugin/skill identifier is not a filesystem path. Do not search installation history or use another plugin version's scripts or documentation, including through shell commands.
 
 For sustained work, read the research-workflow Skill before starting or resuming a task. Read the latest runtime_control snapshot; earlier snapshots are historical and their submission IDs grant no new authorization. Recover the current task with task_read; follow-ups continue its objective and constraints. Ordinary questions do not require task registration. Read the workflow's applicable reference before selecting or changing an execution target, handling waits or user controls, or proposing delivery. Use research-memory for research records and the relevant domain Skills for scientific decisions; load references only as needed.
 

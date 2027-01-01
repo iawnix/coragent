@@ -22,6 +22,7 @@ test("Harness package-source guard blocks private package reads but allows publi
     const missing = guard({ toolName: "read", args: { path: join(packageRoot, "skills/other/demo/SKILL.md") } });
     const recovery = JSON.parse(missing.block.reason);
     assert.equal(recovery.code, "skill_resource_not_found");
+    assert.equal(recovery.resource_location, join(skillRoot, "SKILL.md"));
     assert.deepEqual(recovery.skill_locations, [join(skillRoot, "SKILL.md")]);
     const alias = guard({ toolName: "read", args: { path: join(packageRoot, "skills/demo/SKILL.md") } });
     assert.equal(JSON.parse(alias.block.reason).code, "skill_resource_not_found");
@@ -75,10 +76,13 @@ test("Harness package-source guard returns skill_resource_not_found for mistyped
   await mkdir(join(pluginRoot, "scripts"), { recursive: true });
   await writeFile(join(pluginSkillRoot, "SKILL.md"), "# Qrun\n");
   await writeFile(join(pluginRoot, "scripts", "qrun.py"), "print('ok')\n");
+  await mkdir(join(pluginSkillRoot, "references"));
+  await writeFile(join(pluginSkillRoot, "references", "usage.md"), "active");
   const guard = createPackageSourceReadGuard({
     packageRoot,
     cwd: workspace,
     publicKnowledgeRoots: [pluginSkillRoot],
+    publicResourceFiles: [join(pluginRoot, "scripts", "qrun.py"), join(pluginSkillRoot, "references", "usage.md")],
     pluginRoots: [pluginRoot],
   });
   try {
@@ -96,12 +100,26 @@ test("Harness package-source guard returns skill_resource_not_found for mistyped
       { toolName: "grep", args: { path: stale } },
       { toolName: "ls", args: { path: join(versionsRoot, "qrun") } },
       { toolName: "job_start", args: { command: ["python3", oldFile] } },
+      { toolName: "job_start", args: { inputs: [{ source: "old" }] } },
+      { toolName: "job_start", args: { inputs: [oldFile] } },
+      { toolName: "job_start", args: { command: ["run", "--script=" + oldFile] } },
+      { toolName: "bash", args: { command: `find "${versionsRoot}/qrun" -name SKILL.md | head` } },
+      { toolName: "bash", args: { command: `cat '${oldFile}'` } },
+      { toolName: "bash", args: { command: `prepare --dependency ${oldFile}=staged` } },
     ]) {
       const rejected = JSON.parse(guard(event).block.reason);
       assert.equal(rejected.code, "inactive_plugin_resource");
       assert.deepEqual(rejected.skill_locations, [join(pluginSkillRoot, "SKILL.md")]);
     }
     assert.equal(guard({ toolName: "job_start", args: { command: ["python3", join(pluginRoot, "scripts", "qrun.py")] } }), undefined);
+    assert.equal(guard({ toolName: "bash", args: { command: `cat ${pluginSkillRoot}/SKILL.md` } }), undefined);
+    assert.equal(guard({ toolName: "bash", args: { command: `find ${versionsRoot}-backup` } }), undefined);
+    const wrong = join(pluginRoot, "skills/qrun/qrun/references/usage.md");
+    const hint = JSON.parse(guard({ toolName: "read", args: { path: wrong } }).block.reason);
+    assert.equal(hint.resource_location, join(pluginSkillRoot, "references", "usage.md"));
+    const misplaced = join(packageRoot, "skills/core/workflow/references/usage.md");
+    const suggestion = JSON.parse(guard({ toolName: "read", args: { path: misplaced } }).block.reason);
+    assert.equal(suggestion.resource_location, join(pluginSkillRoot, "references", "usage.md"));
     const mistyped = guard({
       toolName: "read",
       args: { path: join(versionsRoot, "qrun", typoDigest, "skills", "qrun", "SKILL.md") },
@@ -113,6 +131,7 @@ test("Harness package-source guard returns skill_resource_not_found for mistyped
       toolName: "job_start",
       args: { command: ["python3", join(versionsRoot, "qrun", typoDigest, "scripts", "qrun.py")] },
     });
+    assert.equal(JSON.parse(mistypedJob.block.reason).resource_location, join(pluginRoot, "scripts", "qrun.py"));
     assert.equal(JSON.parse(mistypedJob.block.reason).code, "skill_resource_not_found");
     assert.deepEqual(JSON.parse(mistypedJob.block.reason).skill_locations, [join(pluginSkillRoot, "SKILL.md")]);
     assert.equal(guard({ toolName: "read", args: { path: join(workspace, "does-not-exist.txt") } }), undefined);
