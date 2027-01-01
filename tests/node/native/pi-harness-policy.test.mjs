@@ -65,7 +65,7 @@ test("Harness package-source guard returns skill_resource_not_found for mistyped
   const root = await mkdtemp(join(tmpdir(), "t-"));
   const packageRoot = join(root, "package");
   const workspace = join(root, "workspace");
-  const versionsRoot = join(root, "install", "plugins", ".versions");
+  const versionsRoot = join(root, "scripts", "install", "plugins", ".versions");
   const digest = "6d2b28233f7e0d47ccb1ef43d118a3b03bb84f8826f3bbcc7639da88f7d180e1";
   const typoDigest = "6d2b28233f7e0d47ccb1ef43d118a3b03bb84f8826fbbcc7639da88f7d180e1";
   const pluginRoot = join(versionsRoot, "qrun", digest);
@@ -93,6 +93,22 @@ test("Harness package-source guard returns skill_resource_not_found for mistyped
     const oldFile = join(stale, "skills", "qrun", "SKILL.md");
     await writeFile(oldFile, "obsolete");
     await symlink(oldFile, join(workspace, "old"));
+    const home = process.env.HOME;
+    try {
+      process.env.HOME = root;
+      const shorthand = path => "~" + path.slice(root.length);
+      for (const path of [oldFile, shorthand(oldFile)]) {
+        const command = "PYTHONPATH=/other:" + path + ":/more python3 run.py";
+        const error = JSON.parse(guard({ toolName: "bash", args: { command } }).block.reason);
+        assert.equal(error.code, "inactive_plugin_resource");
+        assert.equal(error.path, oldFile);
+      }
+      const active = shorthand(pluginRoot) + "/scripts";
+      assert.equal(guard({ toolName: "bash", args: { command: "PYTHONPATH=" + active + ":/more python3" } }), undefined);
+    } finally {
+      if (home === undefined) delete process.env.HOME;
+      else process.env.HOME = home;
+    }
     for (const event of [
       { toolName: "read", args: { path: oldFile } },
       { toolName: "read", args: { path: "old" } },
@@ -117,6 +133,8 @@ test("Harness package-source guard returns skill_resource_not_found for mistyped
     const wrong = join(pluginRoot, "skills/qrun/qrun/references/usage.md");
     const hint = JSON.parse(guard({ toolName: "read", args: { path: wrong } }).block.reason);
     assert.equal(hint.resource_location, join(pluginSkillRoot, "references", "usage.md"));
+    const staleHint = JSON.parse(guard({ toolName: "read", args: { path: join(stale, "scripts", "qrun.py") } }).block.reason);
+    assert.equal(staleHint.resource_location, join(pluginRoot, "scripts", "qrun.py"));
     const misplaced = join(packageRoot, "skills/core/workflow/references/usage.md");
     const suggestion = JSON.parse(guard({ toolName: "read", args: { path: misplaced } }).block.reason);
     assert.equal(suggestion.resource_location, join(pluginSkillRoot, "references", "usage.md"));
