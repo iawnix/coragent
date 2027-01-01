@@ -31,7 +31,7 @@ description: 开始或恢复持续研究任务、选择执行目标、管理 Job
 不需要模型重复抄写整份计划。执行计划仍有运行中、待收集或可执行的工作时，不能使用
 `scientific_dead_end`。只有独立路线或明确的搜索预算确实耗尽，并且有对应证据时，才使用这个阻塞类型。
 
-声明科学路径耗尽时，先按任务生命周期填写顶层 `search_review`。区分独立假设和同一路线的参数重试。预算内还有可行且已授权的方案时，更新计划并继续。
+对 `scientific_dead_end` 阻塞或 `search_exhausted` 部分交付，必须在 `task_update` 顶层提供 `search_review`。在 `attempts` 里按独立假设归并重试，每项填写 `hypothesis`、`finding`、`evidence_ref`。该引用须为相应阻塞或停止依据的 `evidence_refs` 中的固定 Result 或 Artifact。在 `alternatives` 说明替代方案及排除理由，在 `budget` 说明剩余额度或未规定额度。用 `viable_routes` 列出预算内可执行的授权方案。仍有可行方案时先修订计划。只有确实没有时才传空数组。无需用光预算。若实际限制已用尽，应以证据支持 `budget_exhausted`。
 
 ## 等待、控制与恢复
 

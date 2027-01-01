@@ -33,7 +33,7 @@ Do not declare `scientific_dead_end` after one failed hypothesis or while the pl
 collectible or ready work. Reserve it for an evidenced exhaustion of independent routes or an explicit
 search budget.
 
-Before declaring scientific exhaustion, supply the top-level `search_review` described in Task lifecycle. Distinguish independent hypotheses from retries. Replan when an authorized route remains feasible within budget.
+For `scientific_dead_end` or partial `search_exhausted`, include `search_review` at the top level of `task_update`. Group retries by independent hypothesis in `attempts`. Each entry needs `hypothesis`, `finding` and an `evidence_ref` citing a fixed Result or Artifact listed in the block or stop basis evidence. Explain alternatives and their exclusions in `alternatives`. State remaining allowance or lack of a specified cap in `budget`. List authorized, feasible alternatives within budget in `viable_routes`. Replan if any remain. Use an empty array only when none remain. Do not spend the entire budget by default. Use evidenced `budget_exhausted` for an actual limit.
 
 ## Wait, control and recover
 

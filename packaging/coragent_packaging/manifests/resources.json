@@ -15,8 +15,8 @@
     "skills/core/research-memory/references/planning.zh-CN.md": "sha256:ceb31268c1814f66cb50e5b1315fd3ea2037e9d1df8fcda5ea6b680d399e5dc4",
     "skills/core/research-memory/references/storage.md": "sha256:d2534e7278fe4e96b207205cb5c05a229e7315b380e6809f358d133b28987d78",
     "skills/core/research-memory/references/storage.zh-CN.md": "sha256:72fe92d3d922d417f8927c91f20ba4e5590a779c6a650d7b65398a0580bd591e",
-    "skills/core/research-workflow/SKILL.md": "sha256:a9ae23a7e3c563b1c0905ec90625a67062459cdbefcce4f35ca5640b50164451",
-    "skills/core/research-workflow/SKILL.zh-CN.md": "sha256:1ff6572e956bafc4d73e1b6882419a1540c30fdf02555e43d33e36094f43aa10",
+    "skills/core/research-workflow/SKILL.md": "sha256:ed52c1e0492d6938a02809d7af89fcbfd042ac2afe0b8fb5a6c1f0616c98f2e9",
+    "skills/core/research-workflow/SKILL.zh-CN.md": "sha256:49247ebd9b4f5f3efbc48ab75cf9dbb7e8d5ae07887c35a1a81f5049d97837e3",
     "skills/core/research-workflow/references/acceptance.md": "sha256:4b327f3c1d0dacea7da577473399193e018d2c564e7b5968ee9b7bcd40df7e28",
     "skills/core/research-workflow/references/acceptance.zh-CN.md": "sha256:1703f7fc7e5a6e5f55555021807067fdd6f0d62ad879fa993a307c7b01d7df15",
     "skills/core/research-workflow/references/execution-targets.md": "sha256:1101c8af99cbe852071088120d4962f1b7dc0894858e053f7df59ec5c27e17ba",
@@ -25,8 +25,8 @@
     "skills/core/research-workflow/references/jobs-and-artifacts.zh-CN.md": "sha256:a6a65d137b397829817c7658470a2bfebafc215444f76b8243a6e82c9c981686",
     "skills/core/research-workflow/references/skills.md": "sha256:03a2f8c03cf7b225104c49114fd100a85e4f161f8a931e2ddfc7ef759085671f",
     "skills/core/research-workflow/references/skills.zh-CN.md": "sha256:e80c827f8f4d8d1009d1cb81f20ac13681d465fd3ad27fd26be1706d40be0b46",
-    "skills/core/research-workflow/references/task-lifecycle.md": "sha256:eb93680df382232a58d1871b517888c754c5f6944fe02ad9c3c3f477cf12d283",
-    "skills/core/research-workflow/references/task-lifecycle.zh-CN.md": "sha256:e614797ba7c71210b9cb0c9a3450b42c24b9fcb8d9ad76c5b50e4987f08bec4d",
+    "skills/core/research-workflow/references/task-lifecycle.md": "sha256:ed4b6339a85b1287e53a64f5c85ae991c4c57fb6baac7a8e1a9d6175c42e4be7",
+    "skills/core/research-workflow/references/task-lifecycle.zh-CN.md": "sha256:5515826a92e43a493a6878c43e70c202e7d2f10e7b9ef4cf1a725a1cf3e5e6dd",
     "apps/agent/prompts/coragent.md": "sha256:8b6a09c2d7712c722aa6aab2562f196b6460a47d63654a3b048acdea01582f8e",
     "apps/agent/prompts/coragent.zh-CN.md": "sha256:4c585637331241175d773086b3db3e5709cd0c6a23b527ce307d7d582cb52a55"
   }
