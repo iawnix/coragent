@@ -157,3 +157,23 @@ test("Harness package-source guard returns skill_resource_not_found for mistyped
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("missing old release Skill reads suggest only exact files in the current verified Skill", async t => {
+  const cwd = await mkdtemp(join(tmpdir(), "old-skill-"));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const packageRoot = join(cwd, "releases/new/agent");
+  const old = join(cwd, "releases/old/agent");
+  const skill = "skills/core/workflow";
+  const current = join(packageRoot, skill, "SKILL.md");
+  await mkdir(join(packageRoot, skill), { recursive: true });
+  await writeFile(current, "current");
+  const guard = createPackageSourceReadGuard({ cwd, packageRoot,
+    publicKnowledgeRoots: [join(packageRoot, skill)], publicResourceFiles: [current, join(packageRoot, "private")] });
+  const read = path => guard({ toolName: "read", args: { path } });
+  const hint = read(join(old, skill, "SKILL.md"));
+  assert.equal(JSON.parse(hint.block.reason).resource_location, current);
+  assert.equal(hint.arguments, undefined);
+  for (const path of [current, join(old, "private"), join(old, skill, "missing.md"), join(cwd, skill, "SKILL.md")]) {
+    assert.equal(read(path), undefined);
+  }
+});

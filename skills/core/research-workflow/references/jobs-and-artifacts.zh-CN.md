@@ -10,6 +10,10 @@
 
 已有操作覆盖计算需求时，使用它自带检查的准备入口和运行器。自定义科学脚本通过配置的执行准备入口使用 `--script <file.py> --backend <binding>`，并保留适用的领域输入检查。直接 argv 提交不会选择科学 Python 或软件后端，也不会运行领域检查器。环境探测不等于输入验证。准备请求、报告排版，以及基于已收集 Artifact 的轻量确定性后处理（精确加减差值、单位换算、不调用科学软件的摘要表）可直接在本地运行并用 `artifact_create` 存证，无需单独提交调度器 Job；科学计算与已注册验证器使用受管 Job。
 
+Python 导入失败时，先核对模块名和解释器。用 `"$CORAGENT_PYTHON" -m research_agent.application.executors --list-python` 查询当前目标和计划项配置的后端。本地目标加 `--backend NAME` 可获取解释器参数数组 `local_helper_argv`，确认可用后再用于本地辅助操作。SSH 目标的远程脚本通过受管 Job 执行。保持控制环境不变。
+
+预生成请求的 `job_start` 报字段冲突时，先与准备摘要核对。提交 `node_id` 与文件和摘要值组合，或 `node_id` 与 `prepared_ref`，保留需要的超时或重复执行控制字段。执行设置有变时重新准备请求。此前提交结果不确定时，先核实原作业再重试。
+
 适配层在提交时固定 Node 版本和实际输入；后来修改方案不改变旧 Job 检验的内容。Job Manager 是派发和终止事实的来源。job_status 查看、job_cancel 请求取消、job_reconcile 协调不确定性、job_collect 保存输出和来源，重复收集不会重新执行。
 
 在 `job_collect` 返回的本地 `output_dir` 下按相对 `path` 查找文件，即使 Job 失败也可用 `read`、`grep` 或 bash 检查工作副本。内联列表最多显示 64 个文件。可搜索完整 JSON 索引 `artifact_index`，或用 `read` 的 offset 和 limit 分页查看路径、大小、摘要和 Artifact ID。只有索引中的文件属于此次收集。工作副本可能变化，引用和重新处理时使用固定的 Artifact ID。

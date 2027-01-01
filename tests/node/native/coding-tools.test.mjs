@@ -91,3 +91,19 @@ test("ordinary bash runs locally for a task with no calculation destination", as
   assert.ok(response.text.includes(cwd));
   assert.ok(response.text.includes(JSON.stringify({ unselected: true, workspace_root: cwd })));
 });
+
+test("bash keeps Python failures and adds one discovery hint without replay", async t => {
+  const { cwd, invoke } = await fixture(t, async () => ({ unselected: true }));
+  const command = "echo attempt >> attempts; python3 -I -c 'import coragent_absent_fixture_module'";
+  const result = await invoke("bash", { command });
+  assert.equal(await readFile(join(cwd, "attempts"), "utf8"), "attempt\n");
+  assert.equal(result.isError, true);
+  assert.equal(result.structuredOutput.exitCode, 1);
+  assert.match(result.text, /ModuleNotFoundError/);
+  assert.deepEqual(result.diagnostics.map(item => item.code), ["exit_code", "python_binding_hint"]);
+  assert.match(result.diagnostics[1].message, /select a ready plan item.*--list-python.*--backend/);
+  for (const command of ["echo 'ModuleNotFoundError: No module named demo'", "exit 2"]) {
+    const other = await invoke("bash", { command });
+    assert.ok(!other.diagnostics?.some(item => item.code === "python_binding_hint"));
+  }
+});

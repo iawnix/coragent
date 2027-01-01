@@ -16,6 +16,7 @@ export function createPackageSourceReadGuard({
   pluginRoots = [],
 }) {
   const root = canonicalPath(packageRoot);
+  const releases = dirname(dirname(root));
   const publicRoots = publicKnowledgeRoots.map(canonicalPath);
   const publicFiles = new Set(publicResourceFiles.map(canonicalPath));
   // Pin the registry snapshot for this session, including plugins with no Skills.
@@ -95,6 +96,17 @@ export function createPackageSourceReadGuard({
     if (!PACKAGE_READ_TOOLS.includes(event.toolName)) return undefined;
     const rawPath = typeof args.path === "string" && args.path.trim() ? args.path.trim() : "";
     const target = resolveToolPath(rawPath || cwd, cwd);
+    // Resumed histories may contain absolute Core paths from a collected release.
+    // Only suggest the corresponding file in this session's verified Skill tree.
+    if (event.toolName === "read" && basename(root) === "agent" && basename(releases) === "releases"
+        && isWithin(releases, target) && !isWithin(root, target) && !existsSync(target)) {
+      const [, agent, ...parts] = relative(releases, target).split(sep);
+      const current = resolve(root, ...parts);
+      if (agent === "agent" && publicFiles.has(current) && publicRoots.some(path => isWithin(path, current))) {
+        return { block: { reason: JSON.stringify({ code: "skill_resource_not_found", path: target,
+          message: "This release path is missing. Read the current Skill resource.", resource_location: current }) } };
+      }
+    }
     const blocked = checkResource(target);
     if (blocked) return blocked;
     if (!isWithin(root, target) || publicRoots.some(path => isWithin(path, target)) || publicFiles.has(target)) return undefined;

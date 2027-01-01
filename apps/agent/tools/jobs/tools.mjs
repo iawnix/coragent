@@ -118,6 +118,31 @@ export function formatJobLogsResult(result) {
   return text ? `${header}\n${text}` : header;
 }
 
+// Pi runs prepareArguments before validating the union of submission forms.
+// Report the relevant branch without changing or replaying a write request.
+function checkPreparedStart(args) {
+  if (!args || typeof args !== "object" || Array.isArray(args)) return args;
+  const has = key => Object.hasOwn(args, key);
+  const file = has("request_file") || has("request_sha256");
+  if (!file && !has("prepared_ref")) return args;
+  const schema = TOOL_CONTRACTS.job_start.parameters;
+  const selector = file ? "request_file" : "prepared_ref";
+  const form = schema.allOf?.flatMap(rule => rule.oneOf ?? [])
+    .find(branch => branch.required?.includes(selector));
+  if (!form?.properties) return args; // Leave unfamiliar schema layouts to Pi's validator.
+  const missing = [...schema.required, ...form.required].filter(key => !has(key));
+  const conflicts = Object.keys(form.properties).filter(key => form.properties[key] === false && has(key));
+  if (missing.length || conflicts.length) {
+    throw new Error([
+      "job_start did not submit this call. Use node_id with either request_file + request_sha256 or prepared_ref.",
+      missing.length && `Missing for the ${selector} form: ${missing.join(", ")}.`,
+      conflicts.length && `Conflicting fields: ${conflicts.join(", ")}.`,
+      "Keep summary fields out of job_start. Prepare a new request if execution settings must change.",
+    ].filter(Boolean).join(" "));
+  }
+  return args;
+}
+
 export function createJobTools({ commandBridge, getTaskBinding = async () => null, getWaitedJobIds = async () => [] }) {
   // Advisory only: always query live execution state, never cache a running
   // result or change task scheduling in response to repeated reads.
@@ -127,6 +152,7 @@ export function createJobTools({ commandBridge, getTaskBinding = async () => nul
     "job_cancel", "job_probe", "job_reconcile", "job_platforms", "job_resources",
   ].map((name) => ({
     ...TOOL_CONTRACTS[name],
+    ...(name === "job_start" ? { prepareArguments: checkPreparedStart } : {}),
     async execute(params, api, context) {
       context?.abortSignal?.throwIfAborted();
       const toolContext = api.coragent;
