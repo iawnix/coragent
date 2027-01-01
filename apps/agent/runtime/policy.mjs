@@ -16,12 +16,38 @@ export function createPackageSourceReadGuard({
   pluginRoots = [],
 }) {
   const root = canonicalPath(packageRoot);
+  const releases = dirname(dirname(root));
+  const installed = basename(root) === "agent" && basename(releases) === "releases";
   const publicRoots = publicKnowledgeRoots.map(canonicalPath);
   const publicFiles = new Set(publicResourceFiles.map(canonicalPath));
   // Pin the registry snapshot for this session, including plugins with no Skills.
   const selected = pluginRoots.map(canonicalPath);
   const stores = new Set(selected.map(path => dirname(dirname(path)))
     .filter(path => basename(path) === ".versions"));
+  const historyRoots = new Set(stores);
+  if (installed) {
+    historyRoots.add(releases);
+    const alias = dirname(dirname(resolve(packageRoot)));
+    if (basename(alias) === "releases") historyRoots.add(alias);
+  }
+  // A session may remember a previous Core release, whether retained for
+  // rollback or removed. Only suggest the same verified Skill file.
+  function checkInactiveCore(target) {
+    if (!installed || !isWithin(releases, target) || isWithin(dirname(root), target)) return undefined;
+    const [, component, ...parts] = relative(releases, target).split(sep);
+    if (component && component !== "agent") return undefined;
+    const current = resolve(root, ...parts);
+    const location = publicFiles.has(current) && publicRoots.some(path => isWithin(path, current))
+      ? current : undefined;
+    const exists = existsSync(target);
+    if (!exists && !location) return undefined;
+    return { block: { reason: JSON.stringify({
+      code: exists ? "inactive_core_resource" : "skill_resource_not_found",
+      path: target,
+      message: "Use the current session's listed Core Skills instead of historical release paths.",
+      resource_location: location,
+    }) } };
+  }
   // Suggest only registered, unambiguous resources. Never rewrite tool arguments.
   function replacement(target, matches) {
     if (basename(target) === "SKILL.md" && matches.length === 1) return resolve(matches[0], "SKILL.md");
@@ -37,7 +63,7 @@ export function createPackageSourceReadGuard({
   function checkResource(target) {
     const inStore = [...stores].some(path => isWithin(path, target));
     const active = selected.some(path => isWithin(path, target));
-    if (!inStore && !active && !isWithin(root, target)) return undefined;
+    if (!inStore && !active && !isWithin(root, target)) return checkInactiveCore(target);
     const exists = existsSync(target);
     if (exists && (!inStore || active)) return undefined;
     const segments = target.split(/[\\/]/);
@@ -56,7 +82,7 @@ export function createPackageSourceReadGuard({
     // paths and --dependency source=destination. This is not a shell sandbox.
     if (event.toolName === "bash" && typeof args.command === "string") {
       const command = args.command.replace(/(^|[\s"'=:;|&(<>\x60])~(?=\/)/g, (_, boundary) => boundary + homedir());
-      for (const store of stores) {
+      for (const store of historyRoots) {
         let offset = 0;
         while ((offset = command.indexOf(store, offset)) !== -1) {
           const start = offset;
@@ -65,7 +91,7 @@ export function createPackageSourceReadGuard({
           const tail = command.slice(offset).match(/^[^\s"'=:;|&()<>\x60]*/)[0];
           if (tail && !tail.startsWith("/")) continue;
           const target = canonicalPath(store + tail);
-          if (selected.some(base => isWithin(base, target))) continue;
+          if (isWithin(root, target) || selected.some(base => isWithin(base, target))) continue;
           const blocked = checkResource(target);
           if (blocked) return blocked;
         }
@@ -119,8 +145,17 @@ function resolveToolPath(value, cwd) {
 }
 
 function canonicalPath(path) {
-  if (!existsSync(path)) return resolve(path);
-  return realpathSync.native(path);
+  // A missing leaf can still be below an installation alias. Resolve the
+  // existing prefix so comparisons use the same physical root on both sides.
+  const absolute = resolve(path);
+  let ancestor = absolute;
+  while (!existsSync(ancestor)) {
+    const parent = dirname(ancestor);
+    if (parent === ancestor) return absolute;
+    ancestor = parent;
+  }
+  const physical = realpathSync.native(ancestor);
+  return ancestor === absolute ? physical : resolve(physical, relative(ancestor, absolute));
 }
 
 function isWithin(root, target) {

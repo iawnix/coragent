@@ -140,3 +140,13 @@ Qrun 有未结束作业时拒绝移除，除非明确要求取消。多个入口
 TRI 部署维护放在 [普通文档](TRI_OPERATIONS.zh-CN.md)。
 CentOS 7 的 Qrun portable 仍使用 CPU affinity 与 RSS 采样，不是 cgroup 内核硬限制，
 生命周期也不跟随 PBS。本次源码重构不会自动登记或重新部署生产集群。
+
+## 查找 Python 解释器
+
+在 Bash 运行 `"$CORAGENT_PYTHON" -m research_agent.application.executors --list-python`，
+查看当前目标和已选计划项允许的 Python 后端。加上 `--backend NAME` 可查询解释器参数。
+查询仅读取配置，不检查模块、不激活软件，也不连接调度器。
+
+本地传输会返回 `local_helper_argv` 参数数组。确认主机上存在该解释器后，可用于允许的本地准备
+或轻量后处理。数组不含 Job 环境变量和激活脚本。SSH 目标不会返回此字段。
+科学脚本仍须用 `--script` 和 `--backend` 准备，再交给 `job_start` 提交。

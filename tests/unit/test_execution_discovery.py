@@ -217,3 +217,55 @@ def test_target_cli_outputs_json_and_failure_exit_code(tmp_path, monkeypatch, ca
         cli(environment_check, monkeypatch, capsys, *args[:-1], 'missing')
     assert caught.value.code == 1
     assert json.loads(capsys.readouterr().out)['status'] == 'not_configured'
+
+
+def test_python_discovery_uses_bound_interpreter_without_probing(tmp_path, monkeypatch, capsys):
+    from research_agent.jobs.config_contract import resolve_selection
+    config = tmp_path / 'job.toml'
+    config.write_text(binding(config) + """
+[execution.platforms.local.bindings.analysis]
+python = {manager="custom", executable="/fixture/custom python", verification="requirements"}
+environment = {DEMO="private-value"}
+[execution.platforms.local.bindings.other]
+python = {manager="conda", prefix="/fixture/env", conda_executable="/fixture/conda", verification="requirements"}
+""")
+    monkeypatch.setattr(executors, "probe_binding", lambda *_: pytest.fail("must not probe"))
+    monkeypatch.delenv("CORAGENT_TASK_EXECUTION", raising=False)
+    options = ("--list-python", "--config", str(config))
+    report = json.loads(cli(executors, monkeypatch, capsys, *options))
+    assert report["python_backends"] == ["analysis", "other"]
+    assert "local_helper_argv" not in report and report["software_availability"] == "not_checked"
+    assert json.loads(cli(executors, monkeypatch, capsys, *options, "--backend", "other"))[
+        "local_helper_argv"][-6:] == ["/fixture/conda", "run", "--no-capture-output", "-p", "/fixture/env", "python"]
+    settings = load_job_config(config)
+    context = {"selection": resolve_selection(settings), "item": {"id": "selected", "backend": "analysis"}}
+    monkeypatch.setenv("CORAGENT_TASK_EXECUTION", json.dumps(context))
+    output = cli(executors, monkeypatch, capsys, *options, "--backend", "analysis")
+    assert "private-value" not in output
+    assert json.loads(output)["local_helper_argv"][-1] == "/fixture/custom python"
+    assert executors.list_python_bindings(settings)["python_backends"] == ["analysis"]
+    with pytest.raises(ValueError, match="execution_item_backend_mismatch"):
+        executors.list_python_bindings(settings, backend="other")
+    for extra in [("--list",), ("--output", "unused"), ("--gpus", "0"), ("--", "script.py")]:
+        with pytest.raises(SystemExit) as error:
+            cli(executors, monkeypatch, capsys, *options, *extra)
+        assert error.value.code == 2
+
+
+def test_python_discovery_never_suggests_local_execution_for_ssh(monkeypatch):
+    from research_agent.jobs.config_contract import resolve_selection
+    settings = targets()
+    settings["targets"]["cluster/main"]["python"] = {
+        "manager": "custom", "executable": "/remote/python", "verification": "requirements"}
+    context = {"selection": resolve_selection(settings, {"platform": "cluster"})}
+    monkeypatch.setenv("CORAGENT_TASK_EXECUTION", json.dumps(context))
+    report = executors.list_python_bindings(settings, backend="shell")
+    assert report["transport"] == "ssh" and report["python_backends"] == ["shell"]
+    assert "local_helper_argv" not in report and "/remote/python" not in json.dumps(report)
+    with pytest.raises(ValueError, match="execution_target_mismatch"):
+        executors.list_python_bindings(settings, {"platform": "local"})
+    with pytest.raises(ValueError, match="python_binding_missing"):
+        executors.list_python_bindings(settings, backend="unknown")
+    monkeypatch.setenv("CORAGENT_TASK_EXECUTION", '{"unselected":true}')
+    with pytest.raises(ValueError, match="execution_item_required"):
+        executors.list_python_bindings(settings)

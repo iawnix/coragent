@@ -340,3 +340,35 @@ test("job_collect preserves the full index and local base when files exceed the 
   assert.equal(visible.output_dir, output_dir);
   assert.equal(visible.artifact_index, artifact_index);
 });
+
+test("prepared job_start diagnoses conflicting fields before Pi validation without mutating requests", () => {
+  const tools = createJobTools({ commandBridge: { execute_command: () => assert.fail("unexpected transport") } });
+  const start = wrapToolForHarness(tools.find(t => t.name === "job_start"));
+  const file = { node_id: "node_1", request_file: "private.json", request_sha256: "a".repeat(64) };
+  const ref = { node_id: "node_1", prepared_ref: "prepared_1" };
+  for (const extra of ["outputs", "execution_target", "work_id", "request_id", "command", "submission",
+    "summary", "backend", "resources", "execution_argv", "input_roles", "resource_file_count"]) {
+    for (const base of [file, ref]) {
+      const args = Object.freeze({ ...base, [extra]: "sensitive-value" });
+      assert.throws(() => start.prepareArguments(args), error => {
+        assert.match(error.message, new RegExp("Conflicting fields: " + extra));
+        assert.doesNotMatch(error.message, /sensitive-value|private.json/);
+        return true;
+      });
+    }
+  }
+  const mixed = Object.freeze({ ...file, work_id: "private-work", backend: "private-backend",
+    summary: { command: "private-command" }, resources: { cpus: 9876 } });
+  assert.throws(() => start.prepareArguments(mixed), error => {
+    for (const key of ["work_id", "backend", "summary", "resources"]) assert.ok(error.message.includes(key));
+    assert.doesNotMatch(error.message, /private|9876/);
+    return true;
+  });
+  assert.throws(() => start.prepareArguments({ request_file: "f" }), /Missing.*node_id, request_sha256/);
+  assert.throws(() => start.prepareArguments({ ...file, ...ref }), /Conflicting fields: prepared_ref/);
+  for (const args of [file, { ...file, timeout_seconds: 60, repeat: { predecessor_job_id: "job_1", reason: "retry", budget: "one" } },
+    ref, { node_id: "node_1", command: ["true"] }, { validator_id: "check" }]) {
+    assert.equal(start.prepareArguments(args), args);
+  }
+  assert.equal(start.replay, "unsafe");
+});

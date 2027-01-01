@@ -17,7 +17,8 @@ import re
 from pathlib import Path
 
 from research_agent.jobs.config_contract import (
-    binding_digest, configured_targets, load_job_config, bound_target, resolve_job_config_path, target_identity,
+    binding_digest, configured_targets, load_job_config, bound_target, python_command,
+    resolve_job_config_path, resolve_python, target_identity,
 )
 from research_agent.jobs.environment import probe_binding, guarded_command
 from research_agent.jobs.inputs import content_digest
@@ -170,15 +171,43 @@ def prepare_script(config, target, backend, script, arguments=(), *, dependencie
                     {}, arguments, dependencies=dependencies, collect=collect, work_id=work_id, input_artifact_ids=input_artifact_ids, submission=submission)
 
 
+def _task_execution():
+    value = os.environ.get("CORAGENT_TASK_EXECUTION")
+    return json.loads(value) if value else None
+
+
 def preparation_target(settings, requested=None):
-    context = json.loads(os.environ["CORAGENT_TASK_EXECUTION"]) if os.environ.get("CORAGENT_TASK_EXECUTION") else None
-    return bound_target(settings, requested, context)
+    return bound_target(settings, requested, _task_execution())
+
+
+def list_python_bindings(settings, requested=None, backend=None):
+    """Discover configured interpreters without probing, activating or changing targets."""
+    context = _task_execution()
+    name = bound_target(settings, requested, context)
+    target = configured_targets(settings)[name]
+    item = (context or {}).get("item") or {}
+    if backend is not None:
+        if not backend:
+            raise ValueError("python_binding_missing: --backend requires a name")
+        check_item_backend(item, backend)
+    selected = backend or item.get("backend")
+    names = sorted(key for key, binding in target["backends"].items()
+                   if (not selected or key == selected) and ("python" in binding or "python" in target))
+    if selected and not names:
+        raise ValueError("python_binding_missing: selected backend has no Python on the bound target")
+    result = {"target": target_identity(name), "transport": target["transport"],
+              "software_availability": "not_checked", "python_backends": names}
+    # A scheduler may use the same host or a shared filesystem. The interpreter
+    # is only a candidate for local helpers, never a replacement for a Job.
+    if backend and target["transport"] == "local":
+        result["local_helper_argv"] = python_command(resolve_python(settings, name, backend))
+    return result
 
 
 def _prepare(config, target, base, descriptor, resources, inputs, arguments, *, dependencies, collect, work_id, input_artifact_ids, submission):
     settings = load_job_config(config)
-    target = preparation_target(settings, target)
-    context = json.loads(os.environ["CORAGENT_TASK_EXECUTION"]) if os.environ.get("CORAGENT_TASK_EXECUTION") else None
+    context = _task_execution()
+    target = bound_target(settings, target, context)
     if context and context.get("item"):
         item = context["item"]
         check_item_backend(item, descriptor["backend"])
@@ -331,6 +360,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False, add_help=False)
     parser.add_argument("-h", "--help", action="store_true", help="Show preparer help, or the selected executor's runner help")
     parser.add_argument("--list", action="store_true", help="List predefined recipes; this is not a software availability check")
+    parser.add_argument("--list-python", action="store_true",
+                        help="List Python backends on the bound target. Add --backend NAME for local helper argv when available.")
     parser.add_argument("--details", action="store_true", help="Include full descriptors with --list")
     parser.add_argument("--skill", help="Filter --list by Skill name (plugin/skill for plugin Skills)")
     parser.add_argument("--config")
@@ -368,6 +399,16 @@ def main():
             print_runner_help(args.executor, args.version)
         else:
             parser.print_help()
+        return
+    if args.list_python:
+        if any(value != parser.get_default(key) for key, value in vars(args).items()
+               if key not in {"list_python", "config", "platform", "scheduler_entry", "backend", "arguments"}) or args.arguments:
+            parser.error("--list-python accepts only --config, --platform, --scheduler-entry and --backend")
+        try:
+            settings = load_job_config(resolve_job_config_path(args.config))
+            print(json.dumps(list_python_bindings(settings, selection, args.backend)))
+        except (ValueError, OSError) as exc:
+            parser.error(str(exc))
         return
     if args.list:
         try:

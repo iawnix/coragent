@@ -196,3 +196,15 @@ storage and handoff. [batch-schedulers](../packs/batch-schedulers/skills/batch-s
 TRI deployment/maintenance lives in [ordinary operations documentation](TRI_OPERATIONS.md).
 On CentOS 7, Qrun portable mode still uses CPU affinity and RSS sampling, not cgroup hard isolation.
 Its lifecycle remains independent of PBS. This source refactor does not register or redeploy production hosts.
+
+## Finding a Python interpreter
+
+Run `"$CORAGENT_PYTHON" -m research_agent.application.executors --list-python` in Bash to
+list Python backends for the selected target and active plan item. Add `--backend NAME`
+to request the configured interpreter arguments. Discovery reads configuration only.
+It does not check installed modules, activate software or contact a scheduler.
+
+For local transport, `local_helper_argv` can be used as an argument array for permitted
+local preparation or lightweight post-processing if the interpreter exists on the host.
+It excludes Job environment variables and activation scripts. SSH targets omit this field.
+Prepare scientific scripts with `--script` and `--backend` and submit through `job_start`.
