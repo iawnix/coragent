@@ -4,7 +4,6 @@ This cross-reference is exhaustive for the current `execution.json`: every execu
 
 | Registered ID | Type | Owner Skill | Backend | Entry | CLI |
 | --- | --- | --- | --- | --- | --- |
-| `chemical.endpoint-balance` | `executor` | `reaction-mechanism` | `structure` | [scripts/validation/endpoint_balance.py](../../../scripts/validation/endpoint_balance.py) | [scripts/validation/endpoint_balance_cli.py](../../../scripts/validation/endpoint_balance_cli.py) |
 | `chemical.attempt-diagnostics` | `executor` | `reaction-mechanism` | `structure` | [scripts/candidate-generation/search/attempt_diagnostics.py](../../../scripts/candidate-generation/search/attempt_diagnostics.py) | [scripts/candidate-generation/search/attempt_diagnostics_cli.py](../../../scripts/candidate-generation/search/attempt_diagnostics_cli.py) |
 | `chemical.branching` | `executor` | `validation-energetics` | `structure` | [scripts/energetics/energy.py](../../../scripts/energetics/energy.py) | [scripts/energetics/energy_cli.py](../../../scripts/energetics/energy_cli.py) |
 | `chemical.cf22d` | `executor` | `cf22d` | `pyscf` | [scripts/cf22d/run.py](../../../scripts/cf22d/run.py) | [scripts/cf22d/cli.py](../../../scripts/cf22d/cli.py) |
@@ -22,6 +21,7 @@ This cross-reference is exhaustive for the current `execution.json`: every execu
 | `chemical.gaussian` | `executor` | `gaussian` | `gaussian` | [scripts/gaussian/run.py](../../../scripts/gaussian/run.py) | [scripts/gaussian/cli.py](../../../scripts/gaussian/cli.py) |
 | `chemical.ts-connectivity-inputs` | `executor` | `validation-energetics` | `structure` | [scripts/validation/connectivity.py](../../../scripts/validation/connectivity.py) | [scripts/validation/connectivity_cli.py](../../../scripts/validation/connectivity_cli.py) |
 | `chemical.displacement-check` | `executor` | `validation-energetics` | `structure` | [scripts/validation/connectivity.py](../../../scripts/validation/connectivity.py) | [scripts/validation/connectivity_cli.py](../../../scripts/validation/connectivity_cli.py) |
+| `chemical.endpoint-balance` | `executor` | `reaction-mechanism` | `structure` | [scripts/validation/endpoint_balance.py](../../../scripts/validation/endpoint_balance.py) | [scripts/validation/endpoint_balance_cli.py](../../../scripts/validation/endpoint_balance_cli.py) |
 | `chemical.gaussian-evidence` | `executor` | `validation-energetics` | `structure` | [scripts/validation/evidence_check.py](../../../scripts/validation/evidence_check.py) | [scripts/validation/check_cli.py](../../../scripts/validation/check_cli.py) |
 | `chemical.gaussian-input` | `executor` | `gaussian` | `gaussian` | [scripts/gaussian/run.py](../../../scripts/gaussian/run.py) | [scripts/gaussian/cli.py](../../../scripts/gaussian/cli.py) |
 | `chemical.gaussian-raw` | `executor` | `gaussian` | `gaussian` | [scripts/gaussian/raw.py](../../../scripts/gaussian/raw.py) | [scripts/gaussian/raw.py](../../../scripts/gaussian/raw.py) |

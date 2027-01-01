@@ -417,6 +417,37 @@ test("search exhaustion requires a settled managed job", async t => {
   }, "partial-without-managed-job", context), { code: "task_search_without_execution" });
 });
 
+test("search exhaustion accepts a collected terminal managed job and rejects cancelled or uncollected jobs", async t => {
+  const f = await fixture(t);
+  const task = await f.begin();
+  let entered, finish;
+  const ready = new Promise(resolve => { entered = resolve; });
+  f.faux.setResponses([() => new Promise(resolve => { entered(); finish = () => resolve(fauxAssistantMessage("Closing the reviewed search")); })]);
+  await f.controller.reconcile(); await ready;
+  const assessment = f.assess(task, ["result_1"], "unmet");
+  const params = {
+    action: "propose_completion", expected_revision: task.revision, completion_outcome: "partial",
+    completion: [assessment],
+    stop_basis: { kind: "search_exhausted", reason: "The route was checked", evidence_refs: ["result_1"] },
+    search_review: { attempts: [{ hypothesis: "Route", finding: "Failed", evidence_ref: "result_1" }],
+      alternatives: "None", budget: "No remaining route", viable_routes: [] },
+  };
+  try {
+    for (const value of [
+      { state: "cancelled", collection_state: "complete" },
+      { state: "failed", collection_state: "not_collected" },
+    ]) {
+      f.jobStates.set("job_1", value);
+      await assert.rejects(f.controller.update(params, `invalid-${value.state}-${value.collection_state}`, context),
+        { code: "task_search_without_execution" });
+    }
+    f.jobStates.set("job_1", { state: "failed", collection_state: "partial" });
+    const closed = await f.controller.update(params, "collected-terminal-job", context);
+    assert.equal(closed.completion_outcome, "partial");
+  } finally { finish(); }
+  await f.conversation.waitForIdle(context);
+});
+
 test("withdraw a failed preflight without submitting a placeholder or dropping committed work", async t => {
   const f = await fixture(t);
   let task = await f.begin();

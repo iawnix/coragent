@@ -4,9 +4,9 @@
 
 | 执行器 | 后端 | 入口脚本 | 参数定义 |
 | --- | --- | --- | --- |
-| `chemical.endpoint-balance@1` | `structure` | `../../scripts/validation/endpoint_balance.py` | `../../scripts/validation/endpoint_balance_cli.py` |
 | `chemical.attempt-diagnostics@1` | `structure` | `../../scripts/candidate-generation/search/attempt_diagnostics.py` | `../../scripts/candidate-generation/search/attempt_diagnostics_cli.py` |
 | `chemical.crossing-check@1` | `structure` | `../../scripts/surface-crossing/crossing.py` | `../../scripts/surface-crossing/crossing_cli.py` |
+| `chemical.endpoint-balance@1` | `structure` | `../../scripts/validation/endpoint_balance.py` | `../../scripts/validation/endpoint_balance_cli.py` |
 | `chemical.gradient-gaussian@1` | `path_gaussian` | `../../scripts/candidate-generation/backends/gaussian_path.py` | `../../scripts/candidate-generation/search/search_cli.py` |
 | `chemical.gradient-xtb@1` | `path_xtb` | `../../scripts/candidate-generation/search/search.py` | `../../scripts/candidate-generation/search/search_cli.py` |
 | `chemical.mecp-gaussian@1` | `path_gaussian` | `../../scripts/surface-crossing/crossing.py` | `../../scripts/surface-crossing/crossing_cli.py` |

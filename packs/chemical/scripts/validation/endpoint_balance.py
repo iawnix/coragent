@@ -11,43 +11,25 @@ import hashlib
 import json
 from collections import Counter
 from pathlib import Path
+import re
+import sys
 
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "_shared"))
+from xyz import read_xyz_frames_text, select_frame
 from endpoint_balance_cli import parse_arguments
 
 
 SCHEMA = "chemical-endpoint-balance-input/1"
 REPORT_SCHEMA = "chemical-endpoint-balance/1"
-ELEMENTS = {
-    "H", "He", "Li", "Be", "B", "C", "N", "O", "F", "Ne", "Na", "Mg", "Al", "Si", "P", "S", "Cl", "Ar",
-    "K", "Ca", "Sc", "Ti", "V", "Cr", "Mn", "Fe", "Co", "Ni", "Cu", "Zn", "Ga", "Ge", "As", "Se", "Br", "Kr",
-    "Rb", "Sr", "Y", "Zr", "Nb", "Mo", "Tc", "Ru", "Rh", "Pd", "Ag", "Cd", "In", "Sn", "Sb", "Te", "I", "Xe",
-}
 
 
 def _parse_xyz(text: str) -> list[str]:
-    lines = text.splitlines()
-    if len(lines) < 2:
-        raise ValueError("XYZ frame is incomplete")
     try:
-        count = int(lines[0].strip())
-    except ValueError as exc:
-        raise ValueError("XYZ atom count is not an integer") from exc
-    if count < 1 or len(lines) != count + 2:
-        raise ValueError("XYZ input must contain exactly one complete frame")
-    symbols = []
-    for line in lines[2:]:
-        fields = line.split()
-        if len(fields) != 4 or fields[0] not in ELEMENTS:
-            raise ValueError("XYZ atom rows must contain an element and three coordinates")
-        for value in fields[1:]:
-            try:
-                number = float(value.replace("D", "E").replace("d", "e"))
-            except ValueError as exc:
-                raise ValueError("XYZ coordinates must be numeric") from exc
-            if not (number == number and abs(number) != float("inf")):
-                raise ValueError("XYZ coordinates must be finite")
-        symbols.append(fields[0])
-    return symbols
+        _, _, atoms = select_frame(read_xyz_frames_text(text), "only")
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"invalid single-frame XYZ input: {exc}") from exc
+    return [atom[0] for atom in atoms]
 
 
 def _composition(symbols: list[str]) -> dict[str, int]:
@@ -55,7 +37,8 @@ def _composition(symbols: list[str]) -> dict[str, int]:
 
 
 def _read_species(row: object, role: str) -> dict:
-    if not isinstance(row, dict) or not isinstance(row.get("name"), str) or not isinstance(row.get("content"), str):
+    if (not isinstance(row, dict) or not isinstance(row.get("name"), str)
+            or not row["name"].strip() or not isinstance(row.get("content"), str)):
         raise ValueError(f"{role} entries require name and content strings")
     content = row["content"]
     symbols = _parse_xyz(content)
@@ -68,6 +51,8 @@ def _read_species(row: object, role: str) -> dict:
 
 
 def validate(value: dict) -> dict:
+    if not isinstance(value, dict):
+        raise ValueError("input must be a JSON object")
     if value.get("schema_version") != SCHEMA:
         raise ValueError(f"{SCHEMA} required")
     reactants = value.get("reactants")
@@ -75,8 +60,9 @@ def validate(value: dict) -> dict:
     if not isinstance(reactants, list) or not reactants or not isinstance(products, list) or not products:
         raise ValueError("reactants and products must be nonempty lists")
     topology = value.get("topology")
-    if topology not in {"1->1", "1->2"} or len(reactants) != 1 or len(products) != int(topology[-1]):
-        raise ValueError("topology must match one reactant and one or two products")
+    match = re.fullmatch(r"([1-9][0-9]*)->([1-9][0-9]*)", topology) if isinstance(topology, str) else None
+    if not match or len(reactants) != int(match.group(1)) or len(products) != int(match.group(2)):
+        raise ValueError("topology must be M->N with positive integers matching reactants and products")
     r = [_read_species(row, "reactant") for row in reactants]
     p = [_read_species(row, "product") for row in products]
     reactant_total = Counter()

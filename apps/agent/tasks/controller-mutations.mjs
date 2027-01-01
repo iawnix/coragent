@@ -58,6 +58,13 @@ function checkSearchReview(review, refs) {
     "An authorized alternative remains feasible within budget. Revise the plan and test it before declaring exhaustion");
 }
 
+const settledExecutionStates = new Set(["succeeded", "failed", "timed_out"]);
+function hasSettledManagedJob(jobs) {
+  return jobs.some(job => settledExecutionStates.has(job?.state)
+    && ["complete", "partial"].includes(job?.collection_state)
+    && !job.execution_conflict);
+}
+
 export function createTaskMutations({
   store,
   harness,
@@ -358,9 +365,9 @@ export function createTaskMutations({
           }
         }
         if (params.stop_basis?.kind === "search_exhausted") {
-          requireValue(jobs.length > 0,
+          requireValue(hasSettledManagedJob(jobs),
             "task_search_without_execution",
-            "Search exhaustion needs at least one settled Job. Run a deterministic preflight or calculation as a managed Job before closing the task");
+            "Search exhaustion needs at least one executed and collected managed Job. Run a deterministic preflight or calculation as a managed Job before closing the task");
         }
       }
       requireValue(jobs.every(job => !job.execution_conflict),

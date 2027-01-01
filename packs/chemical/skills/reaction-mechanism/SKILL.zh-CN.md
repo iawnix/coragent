@@ -15,6 +15,8 @@ description: 开展化学反应机理研究：构建反应复合物、生成 TS 
 
 搜索 TS 时先读[结构准备](../structure-prep/SKILL.zh-CN.md)和[候选生成](references/candidate_generation.zh-CN.md)。原子对应关系不确定时查[反应映射](../structure-prep/references/reaction_mapping.zh-CN.md)。使用 QST 或直接初猜前核对氢归属和反应中心。本地 Python 缺少科学计算包时，用已配置的 structure 环境构造几何。
 
+在提出原子计数、端点守恒、原子映射或输入无效结论前，必须按[反应任务接口](references/reaction_task_interface.zh-CN.md)运行 `chemical.endpoint-balance@1`，并保留其报告作为证据。
+
 遇到 Link 101、插值碰撞、极小点或偏离目标的虚频时，查[恢复手册](references/recovery_playbook.zh-CN.md)和[搜索恢复](../validation-energetics/references/search_recovery.zh-CN.md)。保留诊断，构造几何上不同的候选或说明数值重试的依据。禁止为完成待办而用未改变的端点替代初猜。
 
 插值失败或优化反复停滞时，提出下一个初猜前先读 [LLM TS 构造](references/llm_ts_construction.zh-CN.md)，结合轨迹复核原子映射和机理。停止前检查[恢复与停止条件](references/reaction_investigation.zh-CN.md)。

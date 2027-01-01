@@ -25,7 +25,12 @@ def _number(text):
 
 def read_xyz_frames(path):
     path = Path(path)
-    lines = path.read_text(encoding='utf-8').splitlines()
+    return read_xyz_frames_text(path.read_text(encoding='utf-8'))
+
+
+def read_xyz_frames_text(text):
+    """Read XYZ frames from already captured text using the same rules as files."""
+    lines = text.splitlines()
     frames, identity, index = [], None, 0
     while index < len(lines):
         if not lines[index].strip():

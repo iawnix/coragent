@@ -35,3 +35,24 @@
 ## 端点预检是必需步骤
 
 在提出原子映射、TS 初始结构或“输入无效”的停止理由前，必须对实际用于计算的端点文本运行 `chemical.endpoint-balance@1`。该执行器返回带有逐文件哈希和总元素计数的不可变 `chemical-endpoint-balance/1` 报告。`verdict=mismatch` 只表示需要审查的诊断结果。不要在模型上下文中手工统计坐标行来判断元素守恒。任何声称端点原子核不守恒的结论都必须引用该报告。
+
+输入是一个 JSON 对象。`content` 必须是从端点来源捕获的完整单帧 XYZ 原文，包含原子数和坐标。
+应通过确定性的文件到 JSON 步骤或 Artifact 读取器填充它，不能在模型回复中重新抄写坐标。
+`topology` 使用 `M->N` 格式，并且必须分别与两个数组的长度一致。
+
+```json
+{
+  "schema_version": "chemical-endpoint-balance-input/1",
+  "topology": "2->1",
+  "reactants": [
+    {"name": "fragment_a.xyz", "content": "2\nfragment A\nC 0 0 0\nH 0 0 1\n"},
+    {"name": "fragment_b.xyz", "content": "1\nfragment B\nH 0 1 0\n"}
+  ],
+  "products": [
+    {"name": "product.xyz", "content": "3\nproduct\nC 0 0 0\nH 0 0 1\nH 0 1 0\n"}
+  ]
+}
+```
+
+结果使用 `chemical-endpoint-balance/1` schema，记录每段原文的 SHA-256、逐端点计数、总计数以及
+`balanced` 或 `mismatch` 结论。允许开头和结尾空行，但会拒绝截断或多帧 XYZ 文本。
