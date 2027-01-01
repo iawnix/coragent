@@ -90,3 +90,12 @@ def test_failure_classification_uses_the_final_link1_section():
     )
 
     assert classify_gaussian_failure(output, 0) is None
+
+
+def test_curvature_mismatch_precedes_secondary_link_signal():
+    failure = classify_gaussian_failure(
+        "Wrong number of Negative eigenvalues: Desired=  1 Actual=  0\n"
+        "Error termination via Lnk1e in /opt/g16/l9999.exe\nError: segmentation violation\n", 1)
+    assert failure["code"] == "gaussian_wrong_negative_eigenvalues"
+    assert failure["retryable"] is False
+    assert "found 0" in failure["detail"]

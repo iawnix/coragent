@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from pathlib import Path
 import sys
 
@@ -21,8 +22,12 @@ for _path in (_PACK_ROOT / "_shared", Path(__file__).resolve().parent):
         sys.path.insert(0, str(_path))
 
 from attempt_diagnostics_cli import parse_arguments  # noqa: E402
-from geometry_safety import COVALENT_RADII, _symbol as _normalize_element_symbol  # noqa: E402
+from geometry_safety import (  # noqa: E402
+    COVALENT_RADII, _symbol as _normalize_element_symbol, assess, parse_gaussian_coordinate_blocks,
+)
 from ts_geometry_primitives import (  # noqa: E402
+    audit_ts_seed,
+    kabsch_align,
     internal_angle,
     internal_dihedral,
     internal_distance,
@@ -298,6 +303,82 @@ def _force_trend(max_forces: list[float] | None) -> dict | None:
     }
 
 
+def _seed_audit(request, data):
+    """Review the actual input in the declared atom order, independently of optimizer drift."""
+    if not isinstance(request, dict):
+        raise ValueError("seed_audit must be an object")
+    elements = [_normalize_element_symbol(e.strip()) for e in data["elements"]]
+    count = len(elements)
+    reference = _coords(request.get("reactant_coordinates"), count, "reactant_coordinates")
+    seed = data["initial"]
+    tags = []
+    if "gaussian_input" in request:
+        text = request["gaussian_input"]
+        # A whitespace-only line terminates the route, including in CRLF inputs.
+        route = re.search(r"(?m)^[ \t]*#[^\n]*(?:\n(?=[ \t]*\S)[^\n]+)*", text) if isinstance(text, str) else None
+        if not route or re.search(r"(?im)^\s*--link1--", text) or re.search(r"\bunits\b", route[0], re.I):
+            raise ValueError("use a single Gaussian input with default angstrom units")
+        blocks = parse_gaussian_coordinate_blocks(text)
+        # QST2 has no TS seed. QST3 puts the guess after the two endpoints.
+        if re.search(r"\bqst2\b", route[0], re.I):
+            raise ValueError("QST2 supplies endpoints, not an explicit TS seed")
+        expected = 3 if re.search(r"\bqst3\b", route[0], re.I) else 1
+        if len(blocks) != expected or any([row[0] for row in block] != elements for block in blocks):
+            raise ValueError("expected one Cartesian seed or QST3 with matching element order")
+        seed = _coords([row[1:] for row in blocks[-1]], count, "solver coordinates")
+        if not np.allclose(seed, data["initial"], rtol=0, atol=1e-5):
+            tags.append("solver_seed_mismatch")
+
+    changes = data["bond_changes"]
+    pairs = {role: [row["indices"] for row in changes if row["role"] == role] for role in ("forming", "breaking")}
+    spectators = request.get("spectators", [])
+    if not isinstance(spectators, list) or any(not isinstance(pair, list) or len(pair) != 2 for pair in spectators):
+        raise ValueError("spectators must be an array of zero-based index pairs")
+    edits = audit_ts_seed(reference, seed, **pairs, spectators=spectators,
+                          direction_tol=request.get("direction_tol", 0.01),
+                          spectator_tol=request.get("spectator_tol", 0.15))
+    for status in ("unchanged", "reversed", "distorted"):
+        if any(row["status"] == status for row in edits):
+            tags.append("seed_pair_" + status)
+    for i, element in enumerate(elements):
+        if element != "H":
+            continue
+        transfers = [row for row in changes if i in row["indices"]]
+        partners = {row["role"]: j for row in transfers for j in row["indices"] if j != i}
+        if transfers and (len(transfers) != 2 or len(partners) != 2 or
+                         internal_distance(reference[i], reference[partners["breaking"]]) >=
+                         internal_distance(reference[i], reference[partners["forming"]])):
+            tags.append("review_hydrogen_ownership")
+            break
+
+    previous = request.get("previous_seeds", {})
+    if (not isinstance(previous, dict) or "reactant" in previous
+            or any(not isinstance(label, str) or not label.strip() for label in previous)):
+        raise ValueError("previous_seeds must map distinct labels other than reactant to mapped coordinates")
+    tol = _finite_float(request.get("equivalence_tol", 1e-4), "equivalence_tol")
+    if tol < 0:
+        raise ValueError("equivalence_tol must be non-negative")
+    comparisons = {}
+    for label, coords in {"reactant": reference, **previous}.items():
+        target = _coords(coords, count, "comparison coordinates")
+        if count == 2:
+            # Also report coincident atoms, for which a rotation axis is undefined.
+            maximum = rmsd = abs(internal_distance(*seed) - internal_distance(*target)) / 2
+        else:
+            aligned, rmsd = kabsch_align(seed, range(count), target)
+            # A single moving hydrogen can be diluted in a whole-molecule RMSD.
+            maximum = float(np.linalg.norm(aligned - target, axis=1).max())
+        comparisons[label] = {"rmsd": rmsd, "max_displacement": maximum, "equivalent": maximum <= tol}
+    if comparisons["reactant"]["equivalent"]:
+        tags.append("seed_matches_reactant")
+    if any(comparisons[label]["equivalent"] for label in previous):
+        tags.append("seed_repeats_previous")
+    safety = assess(elements, seed.tolist(), profile="ts_candidate", reaction_pairs=data["declared_pairs"])
+    if safety["verdict"] != "safe":
+        tags.append("unsafe_seed_geometry")
+    return {"edits": edits, "comparisons": comparisons, "geometry_safety": safety, "review_flags": tags}
+
+
 def diagnose(spec: dict) -> dict:
     """Produce observational trajectory, gradient, mode, and spectator diagnostics."""
     data = _validate(spec)
@@ -502,8 +583,16 @@ def diagnose(spec: dict) -> dict:
     if spin_delta is not None and abs(spin_delta) > thresholds["spin_contamination_delta"]:
         observation_tags.append("elevated_spin_contamination")
 
+    audit = {}
+    if "seed_audit" in spec:
+        if spec.get("initial_coordinates") is None:
+            raise ValueError("seed_audit requires explicit initial_coordinates")
+        audit["seed_audit"] = _seed_audit(spec["seed_audit"], data)
+        observation_tags.extend(audit["seed_audit"]["review_flags"])
+
     return {
         "schema_version": SCHEMA_OUTPUT,
+        **audit,
         "frame_count": len(frames),
         "reaction_center_atoms": [atom_ids[i] for i in center_indices],
         "bond_evolution": bond_evolution,

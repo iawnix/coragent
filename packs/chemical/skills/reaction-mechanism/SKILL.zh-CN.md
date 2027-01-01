@@ -13,6 +13,12 @@ description: 开展化学反应机理研究：构建反应复合物、生成 TS 
 
 使用本 Skill 规划并推进端到端反应机理研究：构建竞争路径模型、准备反应复合物与插值路径、生成 TS/中间体候选（受限扫描、ASE NEB、LLM 引导 TS 构造）、搜索自旋/电子态势能面交叉点（MECP），以及在搜索受阻或偏离目标时进行恢复。
 
+搜索 TS 时先读[结构准备](../structure-prep/SKILL.zh-CN.md)和[候选生成](references/candidate_generation.zh-CN.md)。原子对应关系不确定时查[反应映射](../structure-prep/references/reaction_mapping.zh-CN.md)。使用 QST 或直接初猜前核对氢归属和反应中心。本地 Python 缺少科学计算包时，用已配置的 structure 环境构造几何。
+
+遇到 Link 101、插值碰撞、极小点或偏离目标的虚频时，查[恢复手册](references/recovery_playbook.zh-CN.md)和[搜索恢复](../validation-energetics/references/search_recovery.zh-CN.md)。保留诊断，构造几何上不同的候选或说明数值重试的依据。禁止为完成待办而用未改变的端点替代初猜。
+
+插值失败或优化反复停滞时，提出下一个初猜前先读 [LLM TS 构造](references/llm_ts_construction.zh-CN.md)，结合轨迹复核原子映射和机理。停止前检查[恢复与停止条件](references/reaction_investigation.zh-CN.md)。
+
 ## 参考文档路由
 
 - **机理规划与反思恢复**：

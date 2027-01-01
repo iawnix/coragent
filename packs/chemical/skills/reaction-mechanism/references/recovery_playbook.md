@@ -3,8 +3,14 @@
 Use failure evidence to revise a hypothesis, not to silently retry the same
 input. Each retry should change a declared variable or add evidence.
 
+Read the earliest specific Gaussian failure before interpreting a trailing Link 9999 or signal. Distinguish a Hessian index check during optimization from a converged frequency calculation. Keep negative results and group numerical retries under the same hypothesis. Before stopping, explain other routes and remaining resources using [recovery and stopping](reaction_investigation.md).
+
 | Observation | First interpretation | Useful next action |
 | --- | --- | --- |
+| Link 101 RedCar or clashing interpolation | Check the map, conformer and reaction center | Rebuild with internal coordinates, a restrained scan or a path method before refinement |
+| Wrong negative eigenvalue count or all real frequencies | Review curvature or a minimum | Inspect trajectory and Hessian, then select a displaced candidate or a path peak |
+| Torsional or wrong imaginary mode | Compare displacements with intended bond changes | Revise the conformation or mechanism and seed |
+| IRC reaches MaxPoints or both directions appear alike | Check accepted points and trajectory | Relax and identify endpoints where justified. Revisit the mode if both reach the same basin |
 | `atomic_clash` or catastrophic overlap | Rigid placement entered a nonreactive contact | Increase distance, sample another face/cone, or use another conformer |
 | Mobile fragment is far away after pose generation | Fixed/mobile role or local frame is unsuitable | Inspect `reactive-sites`, reverse the fragment role hypothesis, and regenerate |
 | `multi_pair_rigid_fit_residual` | Requested contacts cannot be made by one rigid pose | Split the hypothesis, change the distance set, or use a flexible constrained scan |

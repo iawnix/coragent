@@ -13,6 +13,8 @@ Select the executor in [Operation entrypoints](references/commands.md), then rea
 
 Use this Skill when Gaussian is the chosen backend for optimization, single point, QST/TS, frequency, IRC, relaxed scan, electronic-state tracking, or final log evidence. It handles route construction, staged files, native execution, and parsing; the operation Skill defines the scientific question and acceptance criteria.
 
+For TS inputs, follow [candidate generation](../reaction-mechanism/references/candidate_generation.md). Read back the final coordinates before submission. An unchanged minimum is not an independent guess. `NoEigenTest` skips a curvature test and cannot supply a missing reaction coordinate. On a rejected seed, wrong Hessian index, zero imaginary frequencies, or unrelated mode, follow the [recovery playbook](../reaction-mechanism/references/recovery_playbook.md) before retrying. Inspect mode displacements against the proposed bond changes before IRC.
+
 ## Registered adapters
 
 - `chemical.gaussian@1`: XYZ shortcut for `sp`, `opt`, `opt-sp`, `opt-freq`, closed-loop `opt-freq-refine` (automatic imaginary-mode displacement & re-opt), and single-Job `ts-irc-verify` (`Opt=(TS,CalcFC) Freq` → forward/reverse IRC → endpoint `Opt Freq` → unified barriers, with optional `--solvent` SMD).

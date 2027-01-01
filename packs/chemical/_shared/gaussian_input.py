@@ -229,7 +229,13 @@ def inspect_input(path, method, basis, charge, multiplicity, threads, memory_mb)
             raise ValueError('Gaussian input coordinates could not be parsed for geometry safety preflight')
     geometry_reports = assess_gaussian_input(text, profile='ts_candidate')
     for report in geometry_reports:
-        require_safe(report)
+        try:
+            require_safe(report)
+        except ValueError as error:
+            if any(re.search(r"\b(?:qst[23]|ts)\b", route, re.I) for route in routes):
+                raise ValueError(f"{error}. Recheck atom mapping and construct a new seed using reaction-mechanism "
+                                 "references/llm_ts_construction.md. Do not substitute an unchanged endpoint.") from error
+            raise
     return {'routes': routes, 'references': sorted(references), 'checkpoints': sorted(checkpoints),
             'geometry_safety': {'status': 'passed' if geometry_reports else 'not_assessed',
                                 'blocks': geometry_reports}}

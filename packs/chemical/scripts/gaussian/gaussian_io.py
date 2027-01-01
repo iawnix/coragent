@@ -41,6 +41,9 @@ from xyz import PERIODIC_TABLE, read_xyz_frames, select_frame
 from gaussian_input import serialize_structures
 
 
+_WRONG_CURVATURE = r"Wrong number of Negative eigenvalues:\s*Desired=\s*(\d+)\s+Actual=\s*(\d+)"
+
+
 def classify_gaussian_failure(output: str, returncode: int | None = None) -> dict[str, object] | None:
     """Classify a Gaussian backend failure from its captured output.
 
@@ -58,6 +61,16 @@ def classify_gaussian_failure(output: str, returncode: int | None = None) -> dic
     section_lines = selected.get("lines")
     if isinstance(section_lines, list):
         text = "\n".join(section_lines)
+    mismatch = re.search(_WRONG_CURVATURE, text, re.IGNORECASE)
+    if mismatch:
+        return {
+            "code": "gaussian_wrong_negative_eigenvalues",
+            "stage": "backend_execution",
+            "retryable": False,
+            "detail": f"Optimizer Hessian expected {mismatch[1]} negative eigenvalues and found {mismatch[2]}. "
+                      "Inspect the mode and reaction center, then revise the seed or Hessian. "
+                      "This count is not an analytical frequency result.",
+        }
     if re.search(r"RedCar/ORedCr failed for GTrans", text, re.IGNORECASE):
         detail = "Gaussian Link 101 failed during redundant-coordinate transformation (RedCar/ORedCr)"
         if re.search(r"segmentation violation", text, re.IGNORECASE):
@@ -1040,6 +1053,7 @@ def failure_diagnostics(lines: list[str], start_line: int = 1) -> dict[str, obje
         ("checkpoint_io", r"Old file\s+\"[^\"]+\"\s+could not be opened|FileIO operation on non-existent file"),
         ("internal_coordinate", r"FormBX had a problem|Bend failed for angle|Error in internal coordinate system"),
         ("memory_allocation", r"galloc:\s*could not allocate memory"),
+        ("wrong_negative_eigenvalues", _WRONG_CURVATURE),
         ("coordinate_transform", r"RedCar/ORedCr failed for GTrans"),
         ("signal", r"segmentation violation"),
         ("execution_error", r"Error termination"),
