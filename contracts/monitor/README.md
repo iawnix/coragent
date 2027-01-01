@@ -115,6 +115,23 @@ type ExecutionSelection = {
   sources: { submission_id: string; text: string }[];
   resolved_at: string;
 };
+type SearchReview = {
+  attempts: { hypothesis: string; finding: string; evidence_ref: string }[];
+  alternatives: string;
+  budget: string;
+  viable_routes: string[];
+};
+type CompletionStopBasis =
+  | { kind: "user_requested"; reason: string; source_submission_ids: string[]; source_text: string; evidence_refs?: string[] }
+  | { kind: "budget_exhausted"; reason: string; evidence_refs: string[] }
+  | {
+      kind: "search_exhausted";
+      reason: string;
+      evidence_refs: string[];
+      // New search stops persist both fields. Older records may omit them.
+      search_review?: SearchReview;
+      evidence_identities?: string[]; // result:<ref> or artifact:<sha256>, checked again at delivery.
+    };
 type UserTask = {
   schema_version: "coragent-user-task/7";
   workflow_policy: "research-evidence/1";
@@ -129,11 +146,11 @@ type UserTask = {
   criteria: Criterion[];
   requirements_revision: number;
   completion_outcome: "full" | "partial" | null;
-  completion_stop_basis?: unknown | null;
+  completion_stop_basis?: CompletionStopBasis | null;
   completion_history?: {
     completion: CompletionEvidence[] | null;
     outcome: "full" | "partial" | null;
-    stop_basis: unknown | null;
+    stop_basis: CompletionStopBasis | null;
     closed_at: string;
   }[];
   execution_target: ExecutionTarget | null;
@@ -169,12 +186,7 @@ type UserTask = {
     kind: "missing_user_input" | "resource_unavailable" | "execution_failure" | "budget_exhausted" | "scientific_dead_end";
     resume_when: string;
     evidence_refs: string[];
-    search_review?: {
-      attempts: { hypothesis: string; finding: string; evidence_ref: string }[];
-      alternatives: string;
-      budget: string;
-      viable_routes: string[];
-    };
+    search_review?: SearchReview; // scientific_dead_end
     failure_domain?: string;
     failure_kind?: string;
     submission_id?: number | null;
@@ -227,7 +239,20 @@ type UserTask = {
     wait_hint?: { control_epoch: number; job_ids: string[] };
     no_progress: number; // advisory; never automatically blocks research
   };
-  audit: { action: string; actor: string; reason: string | null; revision: number; at: string; [key: string]: unknown }[];
+  audit: {
+    action: string;
+    actor: string;
+    reason: string | null;
+    revision: number;
+    at: string;
+    withdrawal?: { // set_execution_plan records the omitted, unsubmitted drafts.
+      reason: string;
+      evidence_ref: string; // Fixed Result or Artifact from preflight.
+      item_ids: string[];
+      evidence_identities: string[];
+    };
+    [key: string]: unknown;
+  }[];
   created_at: string;
   updated_at: string;
 };

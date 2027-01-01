@@ -340,6 +340,10 @@ test("structured blockers require a concrete resume condition and evidence when 
     "unlinked-review", context), { code: "task_search_review_invalid" });
   const first = search_review.attempts[0];
   for (const repeat of [{ ...first, hypothesis: " Lower   cost route ", finding: "Retried" },
+    { ...first, hypothesis: "Lower cost route.", finding: "Retried" },
+    { ...first, hypothesis: " 「Lower  cost route」！", finding: "New attempt" },
+    { ...first, hypothesis: "Renamed retry", finding: "Violates fixed bounds。" },
+    { ...first, hypothesis: "No observation", finding: " …！ " },
     { ...first, hypothesis: "Renamed retry" }]) {
     await assert.rejects(controller.update({ ...stop, search_review: { ...search_review, attempts: [first, repeat] } },
       "duplicate-" + repeat.hypothesis, context), { code: "task_search_review_invalid" });
@@ -361,6 +365,19 @@ test("structured blockers require a concrete resume condition and evidence when 
     expected_revision: progressed.revision, request_id: "user-resume" }, context);
   assert.equal(resumed.task.state, "active");
   assert.equal(resumed.task.block_details, null);
+});
+
+test("search review preserves scientific case and charge distinctions", async t => {
+  const { controller, begin } = await fixture(t);
+  const task = await begin();
+  const attempts = ["CO", "Co", "Co+", "Co-"].map(label => ({
+    hypothesis: "Investigate " + label, finding: "Excluded " + label, evidence_ref: "result_1",
+  }));
+  const blocked = await controller.update({ action: "block", expected_revision: task.revision,
+    block_kind: "scientific_dead_end", reason: "All candidates excluded", resume_when: "New candidate",
+    evidence_refs: ["result_1"], search_review: { attempts, alternatives: "None in scope",
+      budget: "One run remaining", viable_routes: [] } }, "distinct-species", context);
+  assert.deepEqual(blocked.block_details.search_review.attempts, attempts);
 });
 
 test("partial search closure cannot bypass the independent route review", async t => {
