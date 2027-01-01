@@ -4,20 +4,20 @@ Use this reference for compound research or when evidence changes the next usefu
 
 ## Choose a useful question size
 
-First read the current task's research entries/focus and the relevant existing questions; search prior work when needed. Reuse the question that owns the intended investigation. Create a Node only when a new research objective needs its own continuing investigation and judgment. Being executable separately or producing a reusable intermediate Result is insufficient by itself. A different command, parameter, initial structure or platform is not a new question.
+First read the current task's research entries/focus and the relevant existing questions; search prior work when needed. Reuse the question that owns the intended investigation. Create a Node only when a new research objective needs its own continuing investigation and judgment. Being executable separately or producing a reusable intermediate Result is insufficient by itself. A different command, parameter, initial input or platform is not a new question.
 
-A useful check is whether the goal still holds after changing the program, geometry or next calculation. If so, continue the same Node. "Run frequencies" and "collect outputs" are actions in a plan or Job workflow. Expand the question graph as distinct research objectives emerge; do not prebuild a Node for every calculation step.
+A useful check is whether the goal still holds after changing the program, input or next analysis. If so, continue the same Node. "Run a sensitivity check" and "collect outputs" are actions in a plan or Job workflow. Expand the question graph as distinct research objectives emerge; do not prebuild a Node for every calculation step.
 
 | Study | Initial question | Work within that question |
 | --- | --- | --- |
 | System property | What property does this system have under the stated conditions? | Input preparation, convergence repair, repeat calculation |
-| Competing hypotheses | Which candidate mechanism or route is favored under the stated conditions, and is the evidence sufficient? | Candidate generation, refinement, validation checks, comparisons and retries |
+| Competing hypotheses | Which explanation best fits the observations, and is the evidence sufficient? | Candidate generation, refinement, validation checks, comparisons and retries |
 | Parameter convergence | What physical difference does the comparison establish? | Grid/mesh/cutoff convergence and parameter tables |
-| Trajectory/sampling | What state difference or statistical estimate is supported? | Equilibration, sampling checks, replicate runs and statistical windows |
+| Sampling | What estimate and uncertainty do the data support? | Sampling checks, replicate measurements and confidence intervals |
 | Model fitting | Which model supports the intended prediction? | Data checks, parameter searches and repeated fits |
 | Theory/derivation | Does the proposed conclusion follow under the stated assumptions? | Lemmas, approximation checks and local revisions; Jobs are optional |
 
-Split out a path mechanism or method-validity study when it becomes a distinct objective needing its own ongoing judgment. A bounded comparison may remain one Node with multiple Jobs and Results; neither one Node per Task nor one Node per path is mandatory.
+Split out a study of an alternative explanation or method validity when it becomes a distinct objective needing its own ongoing judgment. A bounded comparison may remain one Node with multiple Jobs and Results; neither one Node per Task nor one Node per path is mandatory.
 
 A root question is optional. Several task entries can represent independent questions. Use `part_of` from a subquestion to its broader question; a shared question can have several parents. `requires` records an actual research dependency, not the order in which tool calls occurred. Use `alternative_to` when approaches really are alternatives. Comparisons cite exact input Results.
 

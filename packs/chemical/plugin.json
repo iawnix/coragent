@@ -30,7 +30,21 @@
       "resources": "resources.json",
       "optional_requires": {
         "email": "*"
-      }
+      },
+      "material_extensions": [
+        ".cif",
+        ".com",
+        ".cub",
+        ".cube",
+        ".gjf",
+        ".inp",
+        ".mmcif",
+        ".mol",
+        ".mol2",
+        ".pdb",
+        ".sdf",
+        ".xyz"
+      ]
     }
   }
 }

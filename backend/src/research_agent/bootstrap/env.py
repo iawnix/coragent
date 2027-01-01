@@ -354,11 +354,11 @@ def require_runtime_python(
     if python is None:
         manifest = runtime_manifest_path(package_root, runtime_home, workspace_root, manifest_path)
         raise RuntimeEnvironmentError(
-            f"managed TS Python runtime is missing or stale: {manifest}; "
+            f"managed CoRAgent Python runtime is missing or stale: {manifest}; "
             "reinstall the package runtime with packaging/coragent_packaging/installer/install_env.py"
         )
     if not python.is_file() or not os.access(python, os.X_OK):
-        raise RuntimeEnvironmentError(f"managed TS Python is not executable: {python}")
+        raise RuntimeEnvironmentError(f"managed CoRAgent Python is not executable: {python}")
     return python
 
 
@@ -473,7 +473,7 @@ def ensure_runtime_python(
     if os.environ.get(DISABLE_REEXEC) == "1":
         if required and Path(sys.executable).resolve() != python:
             raise RuntimeEnvironmentError(
-                "managed TS Python is required but runtime re-exec is disabled"
+                "managed CoRAgent Python is required but runtime re-exec is disabled"
             )
         return python
 
@@ -490,7 +490,7 @@ def bind_runtime_process_environment(python: str | Path) -> None:
 
     executable = Path(python).expanduser().resolve()
     if not executable.is_file() or not os.access(executable, os.X_OK):
-        raise RuntimeEnvironmentError(f"managed TS Python is not executable: {executable}")
+        raise RuntimeEnvironmentError(f"managed CoRAgent Python is not executable: {executable}")
     bin_directory = str(executable.parent)
     existing = [item for item in os.environ.get("PATH", "").split(os.pathsep) if item]
     os.environ["PATH"] = os.pathsep.join(

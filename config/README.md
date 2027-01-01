@@ -5,7 +5,7 @@ Maintain one `config.toml` and an adjacent private `credentials.json`. Start fro
 Do not commit the actual files; package builds exclude both names under this directory.
 
 `config.toml` contains `paths`, `service`, `web`, `models`, optional `execution`,
-`notifications`, `name_resolver`, `remote_host`, `phone`, and `runtime`
+`notifications`, `plugins`, `remote_host`, `phone`, and `runtime`
 sections. Paths are absolute; the configuration directory is the parent of the
 selected file. `execution` uses the target schema from
 [job.execution.example.toml](job.execution.example.toml), without another nested
@@ -83,7 +83,7 @@ gzip -dc /absolute/path/to/attempt.request.json.gz | jq '.body | fromjson'
 
 The installer never implicitly imports `~/.pi/agent`. The optional
 `--import-config DIRECTORY` is an explicit one-time import of component files;
-`--agent-config-dir`, `--job-config`, and `--name-resolver-config` also explicitly
+`--agent-config-dir` and `--job-config` also explicitly
 import inputs. They are consolidated into the main configuration during install.
 Explicit SMTP password-file imports store the secret in `credentials.json` and
 write a credential reference into `config.toml`. Imported files remain owned by their original owner. Normal operation reads only

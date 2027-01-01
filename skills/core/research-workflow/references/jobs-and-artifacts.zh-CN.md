@@ -1,6 +1,6 @@
 # Job 与材料流程
 
-生成文件目录是工作流约定，不新增原生工具限制。`research_create` 和 Node `research_read` 返回绝对 `work_dir`，用于可修改的结构、脚本、临时文件和请求 JSON。未关联 Node 时使用工作区内的 `research/work/`；报告放在 `reports/`。优先指定绝对输出路径，也可以在生成命令开头使用 `cd -- "<返回的 work_dir>" && ...`，正确引用实际路径；未关联的工作目录如不存在则先创建。此时 `--output prepared/request.json` 与相对输入路径从该命令的 cwd 解析。`work_dir` 不是 bash 参数，不要假设一次 cd 会延续到后续调用或改变 read/write/edit 的路径解析。普通读取、搜索和不生成文件的诊断无需切换目录。
+生成文件目录是工作流约定，不新增原生工具限制。`research_create` 和 Node `research_read` 返回绝对 `work_dir`，用于可修改的输入、脚本、临时文件和请求 JSON。未关联 Node 时使用工作区内的 `research/work/`；报告放在 `reports/`。优先指定绝对输出路径，也可以在生成命令开头使用 `cd -- "<返回的 work_dir>" && ...`，正确引用实际路径；未关联的工作目录如不存在则先创建。此时 `--output prepared/request.json` 与相对输入路径从该命令的 cwd 解析。`work_dir` 不是 bash 参数，不要假设一次 cd 会延续到后续调用或改变 read/write/edit 的路径解析。普通读取、搜索和不生成文件的诊断无需切换目录。
 
 原始输入保留在 `inputs/`，保留运行时管理的 Job/Artifact 文件，不移动历史请求和证据。避免在工作区根目录散落生成文件。SSH 或远程 Job 使用配置的远程工作、scratch 目录或用户指定目标，本地 `work_dir` 不能当作远程路径。scp/rsync 应区分本地与远程两端，本地下载和重定向输出放入本地草稿或报告目录。这些约定指导 agent 选择文件位置，不增加文件系统隔离，也不改变已有工具权限。
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Runtime CLI for the transition-state workflow skill."""
+"""CoRAgent runtime CLI."""
 
 from __future__ import annotations
 

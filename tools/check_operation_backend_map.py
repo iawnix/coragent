@@ -3,21 +3,24 @@
 from __future__ import annotations
 import json
 import re
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-CATALOG = ROOT / 'packs/chemical/execution.json'
-REGISTRY = ROOT / 'packs/chemical/skills/validation-energetics/references/operation_backend_registry.md'
+sys.path.insert(0, str(ROOT))
+from tools.bundled_plugins import bundled_plugins
 
-def main() -> None:
-    catalog = json.loads(CATALOG.read_text())
-    valid_skills = {p.name for p in (ROOT / 'packs/chemical/skills').iterdir() if p.is_dir() and (p / 'SKILL.md').is_file()}
+
+def check_registry(skills: Path, registry: Path, catalogs: list[Path]) -> None:
+    documents = [json.loads(path.read_text()) for path in catalogs]
+    valid_skills = {p.name for p in skills.iterdir() if (p / 'SKILL.md').is_file()}
     expected = [
-        *((entry['id'], 'executor', entry['skill']) for entry in catalog['executors']),
-        *((entry['id'], 'validator', entry.get('skill')) for entry in catalog['validators']),
-        *((entry['id'], 'profile', entry.get('skill')) for entry in catalog.get('acceptance_profiles', [])),
+        (entry['id'], kind, entry['skill'] if kind == 'executor' else entry.get('skill'))
+        for catalog in documents
+        for group, kind in (('executors', 'executor'), ('validators', 'validator'), ('acceptance_profiles', 'profile'))
+        for entry in catalog.get(group, [])
     ]
-    rows = [line for line in REGISTRY.read_text().splitlines() if line.startswith('| `')]
+    rows = [line for line in registry.read_text().splitlines() if line.startswith('| `')]
     found = []
     for row in rows:
         match = re.match(r'^\| `([^`]+)` \| `([^`]+)` \| `([^`]+)` \|', row)
@@ -38,6 +41,14 @@ def main() -> None:
         if (rec_id, rec_type) in expected_skills and expected_skills[(rec_id, rec_type)] != skill:
             raise SystemExit(f'operation/backend registry owner skill mismatch for {rec_id}: expected {expected_skills[(rec_id, rec_type)]!r}, got {skill!r}')
     print(f'operation/backend registry covers {len(found)} registered records')
+
+
+def main() -> None:
+    for manifest, catalogs in bundled_plugins(ROOT):
+        skills = manifest.parent / 'skills'
+        for registry in skills.glob('*/references/operation_backend_registry.md'):
+            check_registry(skills, registry, catalogs)
+
 
 if __name__ == '__main__':
     main()

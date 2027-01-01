@@ -89,6 +89,19 @@ with `python3 tools/update_resources.py`. Python performs canonical resolution;
 Node consumes `coragent-capabilities/1` through the selected Host Python.
 The old `coragent-plugin/1` manifest is rejected.
 
+## Phone file formats
+
+A plugin may request workspace file suffixes through `extensions.org.coragent.material_extensions`.
+Use up to 64 distinct suffixes, each a dot and 1–16 lowercase ASCII letters or digits.
+The Host only accepts suffixes approved for that plugin ID in the installed release.
+Maintainers review changes to bundled manifests under `packs/` and regenerate the
+approval list with `python3 tools/update_resources.py`. A third-party installation
+cannot expand the list. See the [file access contract](../contracts/files/README.md).
+
+Upgrade Core before installing a plugin with this field. Older plugins without
+the field still load, but phone access to their additional formats requires a
+plugin update. Disabling the plugin removes access on the next request.
+
 ## Configuration and process tools
 
 Configuration lives under `[plugins.<name>.<section>]` and is projected to private
