@@ -5129,10 +5129,12 @@
         "python": ">=3.11"
       },
       "resources": {
+        "_shared/xyz.py": "sha256:83e856e8d146de75d94185ce6d02299e14d24782e0ca75265633bbab0e01f8f0",
         "scripts/validation/endpoint_balance.py": "sha256:4c8fe986ffb29ad9c86be0ab179a1b88ab1399206220a373809874b0c1a6e75b",
         "scripts/validation/endpoint_balance_cli.py": "sha256:5e4e5c2f9805fc38b98696f1baa106bcea52d709e689fdc19e919fc22ffe198b"
       },
       "module_paths": [
+        "_shared",
         "scripts/validation"
       ]
     }

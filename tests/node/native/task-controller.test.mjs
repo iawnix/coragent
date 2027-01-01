@@ -436,6 +436,8 @@ test("search exhaustion accepts a collected terminal managed job and rejects can
     for (const value of [
       { state: "cancelled", collection_state: "complete" },
       { state: "failed", collection_state: "not_collected" },
+      { state: "succeeded", collection_state: "partial" },
+      { state: "failed", collection_state: "partial", output_validation: { errors: [{ error: "transport" }] } },
     ]) {
       f.jobStates.set("job_1", value);
       await assert.rejects(f.controller.update(params, `invalid-${value.state}-${value.collection_state}`, context),

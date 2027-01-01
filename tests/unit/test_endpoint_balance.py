@@ -82,3 +82,28 @@ def test_endpoint_balance_rejects_multiple_frames_and_invalid_payload(tmp_path):
         validate({"schema_version": "chemical-endpoint-balance-input/1", "topology": "1->3",
                   "reactants": [{"name": "a", "content": "1\na\nH 0 0 0\n"}],
                   "products": [{"name": "b", "content": "1\nb\nH 0 0 0\n"}]})
+
+
+def test_endpoint_balance_declared_closure_runs_without_source_tree(tmp_path):
+    catalog = json.loads((ROOT / "packs/chemical/execution.json").read_text(encoding="utf-8"))
+    entry = next(item for item in catalog["executors"] if item["id"] == "chemical.endpoint-balance")
+    staged = tmp_path / "staged"
+    for relative in entry["resources"]:
+        destination = staged / relative
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes((ROOT / "packs/chemical" / relative).read_bytes())
+    payload = {
+        "schema_version": "chemical-endpoint-balance-input/1", "topology": "1->1",
+        "reactants": [{"name": "reactant.xyz", "content": "1\nreactant\nPt 0 0 0\n"}],
+        "products": [{"name": "product.xyz", "content": "1\nproduct\nPt 0 0 0\n"}],
+    }
+    source = tmp_path / "input.json"
+    output = tmp_path / "results" / "result.json"
+    source.write_text(json.dumps(payload), encoding="utf-8")
+    env = {"PATH": "", "PYTHONPATH": ":".join(str(staged / path) for path in entry["module_paths"])}
+    result = subprocess.run(
+        [sys.executable, str(staged / entry["entry"]), "--input", str(source), "--output", str(output)],
+        cwd=tmp_path, env=env, capture_output=True, text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert json.loads(output.read_text(encoding="utf-8"))["verdict"] == "balanced"
