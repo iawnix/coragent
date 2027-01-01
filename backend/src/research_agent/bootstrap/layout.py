@@ -9,6 +9,7 @@ import shutil
 import tomllib
 import uuid
 from research_agent.configuration.configuration import Configuration, atomic_write, toml_text
+from research_agent.foundation.path_safety import physical_path
 
 SCHEMA = 'coragent-installation/3'
 
@@ -271,8 +272,16 @@ class AppLayout:
 
     @property
     def env_root(self):
+        return self.resolve_env_root()
+
+    def resolve_env_root(self, *, require_physical=False):
         configured = self.configuration.read(required=False).get('runtime', {}).get('env_root')
-        value = _dedicated(configured or os.environ.get('CORAGENT_HOST_ENV_ROOT', self.root / 'host-envs'), 'Host environment store')
+        source = configured or os.environ.get('CORAGENT_HOST_ENV_ROOT', self.root / 'host-envs')
+        # GC needs the original path before _dedicated resolves any links.
+        checked = physical_path(source, directory=True) if require_physical else None
+        value = _dedicated(source, 'Host environment store')
+        if checked is not None and checked != value:
+            raise ValueError('Host environment store resolves outside the checked path')
         if value == self.root or self.root.is_relative_to(value):
             raise ValueError('Host environment store must be a dedicated directory')
         for protected in (self.config, self.state, self.generated, self.jobs, self.backups, self.plugins, self.workspace_root):

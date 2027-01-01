@@ -7,15 +7,18 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import sqlite3
 import stat
 import sys
 import tempfile
 
+from research_agent.bootstrap import env
 from research_agent.bootstrap.installation_maintenance import InstallationMaintenance
 from research_agent.bootstrap.layout import SCHEMA, paths as app_paths
 from research_agent.configuration.configuration import atomic_write
+from research_agent.foundation.path_safety import physical_path
 
 
 BACKUP_SCHEMA = "coragent-backup/1"
@@ -588,101 +591,136 @@ def gc_installation(
             maintenance.close()
 
 
+def _release_kernel(agent: Path, store: Path) -> Path:
+    """Reproduce the installer identity without executing code from the release."""
+    receipt = physical_path(agent / ".coragent-release.json", regular_file=True)
+    doc = json.loads(receipt.read_text(encoding="utf-8"))
+    dist = doc.get("python_distribution") if isinstance(doc, dict) else None
+    if not isinstance(dist, dict) or doc.get("schema_version") != "coragent-release/1":
+        raise ValueError(f"invalid release metadata: {receipt}")
+    for path in (env.environment_spec_path(agent), env.environment_lock_path(agent)):
+        physical_path(path, regular_file=True, must_exist=True)
+    payload = env.python_payload_sha256(agent)
+    if dist.get("payload_sha256") != payload:
+        raise ValueError(f"Python payload disagrees with release metadata: {receipt}")
+    prefix = env.default_kernel_prefix(agent, store, payload_sha256=payload)
+    return physical_path(prefix, directory=True, must_exist=True)
+
+
 def _gc_installation_locked(
     layout,
     *,
     keep_releases: int = 2,
     dry_run: bool = False,
 ) -> dict[str, object]:
-    active_release: str | None = None
+    releases = physical_path(layout.releases, directory=True)
+    pi_root = physical_path(layout.pi_runtime, directory=True)
+    store = layout.resolve_env_root(require_physical=True)
+    kernels_dir = physical_path(store / env.KERNEL_ENV_DIRECTORY, directory=True)
+    active_release = None
+    active_kernel = None
     if layout.current.is_symlink():
-        active_release = layout.current.resolve().name
-    active_pi_commits: set[str] = set()
-    active_kernels: set[str] = set()
+        current = layout.current.resolve(strict=True)
+        if current.parent != releases or not current.is_dir():
+            raise ValueError("current must select one direct release")
+        active_release = current.name
+    elif layout.current.exists():
+        raise ValueError("current must be a symbolic link")
 
-    if layout.install_state.is_file():
-        state = json.loads(layout.install_state.read_text(encoding="utf-8"))
+    install_state = physical_path(layout.install_state, regular_file=True)
+    if install_state.is_file():
+        state = json.loads(install_state.read_text(encoding="utf-8"))
         if not isinstance(state, dict):
-            raise ValueError(f"invalid installation state file: {layout.install_state}")
-        if isinstance(state.get("current_release_id"), str):
-            active_release = active_release or state["current_release_id"]
+            raise ValueError(f"invalid installation state file: {install_state}")
+        if "current_release_id" in state:
+            recorded = state["current_release_id"]
+            if not isinstance(recorded, str) or not recorded.strip():
+                raise ValueError(f"invalid current_release_id in {install_state}")
+            if active_release and recorded != active_release:
+                raise ValueError("current and installation receipt disagree")
+            active_release = recorded
         manifest_path = state.get("runtime_manifest")
         if isinstance(manifest_path, str):
-            manifest = Path(manifest_path)
-            if not manifest.is_file():
-                raise FileNotFoundError(f"referenced runtime manifest is missing: {manifest}")
+            manifest = physical_path(manifest_path, regular_file=True, must_exist=True)
             env_doc = json.loads(manifest.read_text(encoding="utf-8"))
             if not isinstance(env_doc, dict):
                 raise ValueError(f"invalid runtime manifest: {manifest}")
             kernel = env_doc.get("kernel_env_prefix")
             if isinstance(kernel, str):
-                active_kernels.add(Path(kernel).name)
+                active_kernel = Path(kernel)
 
-    removed_releases: list[str] = []
-    removed_pi: list[str] = []
-    removed_kernels: list[str] = []
-    reclaimed_bytes = 0
+    # Plan all three removals before mutating any tree, even when the active
+    # release sorts after a deletion candidate.
+    candidates = sorted(
+        (p for p in releases.iterdir() if p.is_dir() and not p.is_symlink() and not p.name.startswith(".")),
+        key=lambda p: (p.stat().st_mtime_ns, p.name), reverse=True,
+    ) if releases.is_dir() else []
+    if active_release and active_release not in {p.name for p in candidates}:
+        raise ValueError("active release is missing from the release store")
+    kept_releases = {active_release} if active_release else set()
+    for rel in candidates:
+        if len(kept_releases) < keep_releases:
+            kept_releases.add(rel.name)
 
-    kept_releases: set[str] = set()
-    if active_release:
-        kept_releases.add(active_release)
+    pi_pins = set()
     pi_pins_complete = True
-    if layout.releases.is_dir():
-        candidates = sorted(
-            (p for p in layout.releases.iterdir() if p.is_dir() and not p.is_symlink() and not p.name.startswith(".")),
-            key=lambda p: p.stat().st_mtime,
-            reverse=True,
-        )
-        candidate_names = {rel.name for rel in candidates}
-        if active_release and active_release not in candidate_names:
+    kernel_pins: dict[str, str] = {}
+    kernel_issues: list[str] = []
+    for name in sorted(kept_releases):
+        agent = releases / name / "agent"
+        pin_file = physical_path(agent / "packaging/coragent_packaging/pi/source.json", regular_file=True)
+        if pin_file.is_file():
+            pin_doc = json.loads(pin_file.read_text(encoding="utf-8"))
+            commit = pin_doc.get("commit") if isinstance(pin_doc, dict) else None
+            if not isinstance(commit, str) or not commit:
+                raise ValueError(f"invalid Pi pin file: {pin_file}")
+            pi_pins.add(commit)
+        else:
             pi_pins_complete = False
-        for rel in candidates:
-            if len(kept_releases) < keep_releases:
-                kept_releases.add(rel.name)
-        for rel in candidates:
-            if rel.name in kept_releases:
-                pin_file = rel / "agent/packaging/coragent_packaging/pi/source.json"
-                if pin_file.is_file():
-                    pin_doc = json.loads(pin_file.read_text(encoding="utf-8"))
-                    commit = pin_doc.get("commit") if isinstance(pin_doc, dict) else None
-                    if not isinstance(commit, str) or not commit:
-                        raise ValueError(f"invalid Pi pin file: {pin_file}")
-                    active_pi_commits.add(commit)
-                else:
-                    pi_pins_complete = False
-                continue
-            if not dry_run:
-                reclaimed_bytes += _remove_readonly_tree(rel)
-            removed_releases.append(rel.name)
+        try:
+            kernel_pins[name] = _release_kernel(agent, store).name
+        except (OSError, ValueError, env.RuntimeEnvironmentError) as exc:
+            # A legacy or damaged release cannot establish which overlay is safe to drop.
+            kernel_issues.append(f"cannot identify kernel for {name}: {exc}")
 
-    if layout.pi_runtime.is_dir() and pi_pins_complete and active_pi_commits:
-        for entry in sorted(layout.pi_runtime.iterdir()):
-            if not entry.is_dir() or entry.is_symlink() or entry.name.startswith("."):
-                continue
-            if entry.name in active_pi_commits:
-                continue
-            if not dry_run:
-                reclaimed_bytes += _remove_readonly_tree(entry)
-            removed_pi.append(entry.name)
+    if not kernel_issues:
+        if not active_release or active_kernel != kernels_dir / kernel_pins[active_release]:
+            kernel_issues.append("active runtime manifest missing or inconsistent with selected release")
+        else:
+            owner = physical_path(store / "installation-owner.json", regular_file=True)
+            try:
+                record = json.loads(owner.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+                kernel_issues.append(f"cannot read {owner.name}: {exc}")
+            else:
+                if (not isinstance(record, dict) or record.get("install_root") != str(layout.root)
+                        or record.get("installation_id") != layout.identity):
+                    kernel_issues.append("cannot confirm Host environment store ownership")
 
-    kernels_dir = layout.env_root / "kernels"
-    if kernels_dir.is_dir() and active_kernels:
-        for entry in sorted(kernels_dir.iterdir()):
-            if not entry.is_dir() or entry.is_symlink() or entry.name.startswith("."):
-                continue
-            if entry.name in active_kernels:
-                continue
-            if not dry_run:
-                reclaimed_bytes += _remove_readonly_tree(entry)
-            removed_kernels.append(entry.name)
+    old_releases = [p for p in candidates if p.name not in kept_releases]
+    old_pi = []
+    if pi_root.is_dir() and pi_pins_complete and pi_pins:
+        old_pi = [p for p in sorted(pi_root.iterdir()) if p.is_dir() and not p.is_symlink()
+                  and not p.name.startswith(".") and p.name not in pi_pins]
+    old_kernels = []
+    if kernels_dir.is_dir() and not kernel_issues:
+        old_kernels = [p for p in sorted(kernels_dir.iterdir()) if p.is_dir() and not p.is_symlink()
+                       and re.fullmatch(r"[0-9a-f]{16}", p.name) and p.name not in kernel_pins.values()]
+
+    reclaimed_bytes = 0
+    if not dry_run:
+        for path in (*old_releases, *old_pi, *old_kernels):
+            reclaimed_bytes += _remove_readonly_tree(path)
 
     return {
         "ok": True,
         "dry_run": dry_run,
         "kept_releases": sorted(kept_releases),
-        "removed_releases": removed_releases,
-        "removed_pi_runtimes": removed_pi,
-        "removed_kernels": removed_kernels,
+        "release_kernels": kernel_pins,
+        "kernel_gc_skipped": "\n".join(kernel_issues) or None,
+        "removed_releases": [p.name for p in old_releases],
+        "removed_pi_runtimes": [p.name for p in old_pi],
+        "removed_kernels": [p.name for p in old_kernels],
         "reclaimed_bytes": reclaimed_bytes,
     }
 
