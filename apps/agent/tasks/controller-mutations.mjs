@@ -39,11 +39,16 @@ function checkSearchReview(review, refs) {
     "task_search_review_required", "Review independent hypotheses, findings, alternatives, remaining budget and viable_routes");
   requireValue(review.attempts.every(attempt => refs.includes(attempt.evidence_ref)),
     "task_search_review_invalid", "Cite each reviewed hypothesis in the stopping evidence_refs");
-  const normalize = text => text.trim().replace(/\s+/gu, " ");
+  // Preserve case, charge signs and grouping that can distinguish scientific labels.
+  const normalize = text => text.replace(/^[\s.,!?;:。，、！？；：…"'“”‘’「」『』]+|[\s.,!?;:。，、！？；：…"'“”‘’「」『』]+$/gu, "")
+    .replace(/\s+/gu, " ");
   const hypotheses = new Set(), findings = new Set();
   for (const attempt of review.attempts) {
     const hypothesis = normalize(attempt.hypothesis);
-    const finding = JSON.stringify([attempt.evidence_ref, normalize(attempt.finding)]);
+    const observation = normalize(attempt.finding);
+    requireValue(hypothesis && observation, "task_search_review_invalid",
+      "A hypothesis and its finding must contain more than punctuation");
+    const finding = JSON.stringify([attempt.evidence_ref, observation]);
     requireValue(!hypotheses.has(hypothesis) && !findings.has(finding), "task_search_review_invalid",
       "Group retries under one hypothesis. Do not count the same finding and evidence as independent searches");
     hypotheses.add(hypothesis);
