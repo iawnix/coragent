@@ -13,7 +13,7 @@ import { createTaskController } from "../tasks/controller.mjs";
 import { createTaskTools } from "../tasks/tools.mjs";
 import { createMonitorService, recordRun, MONITOR_SERVICE_ID } from "../tasks/service.mjs";
 import { CLIENT_QUERIES_SERVICE_ID, createClientQueries } from "./services/queries.mjs";
-import { basename, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import { readFile } from "node:fs/promises";
 import { createHarnessSettings, configureHarnessHttp, ExecutionEnvs, findInitialAgentModel } from "./harness-config.mjs";
 import {
@@ -148,7 +148,7 @@ export async function createCoRAgentHarness(databasePath, options) {
     const pluginResourceRoots = [...new Set(
       loadedSkills.plugins
         .filter(plugin => !unavailablePlugins.has(plugin.id) && typeof plugin.root === "string")
-        .map(plugin => basename(dirname(dirname(plugin.root))) === ".versions" ? dirname(dirname(plugin.root)) : plugin.root),
+        .map(plugin => plugin.root),
     )];
     const packageReadGuard = createPackageSourceReadGuard({ packageRoot: loadedSkills.packageRoot, cwd,
       publicKnowledgeRoots: loadedSkills.skills.map(skill => dirname(skill.filePath)),

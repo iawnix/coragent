@@ -27,7 +27,7 @@
     "skills/core/research-workflow/references/skills.zh-CN.md": "sha256:e80c827f8f4d8d1009d1cb81f20ac13681d465fd3ad27fd26be1706d40be0b46",
     "skills/core/research-workflow/references/task-lifecycle.md": "sha256:ed4b6339a85b1287e53a64f5c85ae991c4c57fb6baac7a8e1a9d6175c42e4be7",
     "skills/core/research-workflow/references/task-lifecycle.zh-CN.md": "sha256:5515826a92e43a493a6878c43e70c202e7d2f10e7b9ef4cf1a725a1cf3e5e6dd",
-    "apps/agent/prompts/coragent.md": "sha256:8b6a09c2d7712c722aa6aab2562f196b6460a47d63654a3b048acdea01582f8e",
+    "apps/agent/prompts/coragent.md": "sha256:7c75d7bf7602425e720ebd35c2cfc6077de5271442aef732b54078ce02b61ff7",
     "apps/agent/prompts/coragent.zh-CN.md": "sha256:4c585637331241175d773086b3db3e5709cd0c6a23b527ce307d7d582cb52a55"
   }
 }

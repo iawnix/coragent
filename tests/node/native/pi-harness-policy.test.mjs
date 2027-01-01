@@ -79,11 +79,29 @@ test("Harness package-source guard returns skill_resource_not_found for mistyped
     packageRoot,
     cwd: workspace,
     publicKnowledgeRoots: [pluginSkillRoot],
-    pluginRoots: [versionsRoot],
+    pluginRoots: [pluginRoot],
   });
   try {
     assert.equal(guard({ toolName: "read", args: { path: join(pluginSkillRoot, "SKILL.md") } }), undefined);
     assert.equal(guard({ toolName: "read", args: { path: join(pluginRoot, "scripts", "qrun.py") } }), undefined);
+    const stale = join(versionsRoot, "qrun", "b".repeat(64));
+    await mkdir(join(stale, "skills", "qrun"), { recursive: true });
+    const oldFile = join(stale, "skills", "qrun", "SKILL.md");
+    await writeFile(oldFile, "obsolete");
+    await symlink(oldFile, join(workspace, "old"));
+    for (const event of [
+      { toolName: "read", args: { path: oldFile } },
+      { toolName: "read", args: { path: "old" } },
+      { toolName: "find", args: { path: versionsRoot } },
+      { toolName: "grep", args: { path: stale } },
+      { toolName: "ls", args: { path: join(versionsRoot, "qrun") } },
+      { toolName: "job_start", args: { command: ["python3", oldFile] } },
+    ]) {
+      const rejected = JSON.parse(guard(event).block.reason);
+      assert.equal(rejected.code, "inactive_plugin_resource");
+      assert.deepEqual(rejected.skill_locations, [join(pluginSkillRoot, "SKILL.md")]);
+    }
+    assert.equal(guard({ toolName: "job_start", args: { command: ["python3", join(pluginRoot, "scripts", "qrun.py")] } }), undefined);
     const mistyped = guard({
       toolName: "read",
       args: { path: join(versionsRoot, "qrun", typoDigest, "skills", "qrun", "SKILL.md") },
