@@ -56,6 +56,8 @@ Use task_read execution_progress for ready/blocked items and their Job states. D
 items within the budget; wait through the existing task workflow when all remaining work is blocked on Jobs.
 Never resubmit an uncertain item with a fresh request ID; use job_reconcile on its existing Job.
 
+If preflight invalidates an unsubmitted item, preserve the diagnostic as a Result or Artifact. Revise with `set_execution_plan` and omit only the invalid drafts. Keep other pending items and update their dependencies. Include `execution_plan.withdrawal` with `reason` and `evidence_ref` for the omitted items. Use `items: []` with this evidence if no drafts remain. Submitted work stays on record. Never submit a duplicate or placeholder to clear a plan. Withdrawal alone does not establish search exhaustion.
+
 ## Item acceptance
 
 Declare each item's dependency handoff gate in `acceptance` when setting the plan. New items default to

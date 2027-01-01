@@ -319,6 +319,10 @@ export interface ToolParameters {
           "scheduler_entry"?: string;
         }>;
       }>;
+      "withdrawal"?: {
+        "reason": string;
+        "evidence_ref": string;
+      };
     };
     "execution_item_id"?: string;
     "artifact_ids"?: Array<string>;
@@ -326,6 +330,16 @@ export interface ToolParameters {
       "max_in_flight"?: number | null;
       "max_attempts"?: number | null;
       "max_retries_per_work"?: number | null;
+    };
+    "search_review"?: {
+      "attempts": Array<{
+        "hypothesis": string;
+        "finding": string;
+        "evidence_ref": string;
+      }>;
+      "alternatives": string;
+      "budget": string;
+      "viable_routes": Array<string>;
     };
   };
   job_platforms: Record<string, never>;

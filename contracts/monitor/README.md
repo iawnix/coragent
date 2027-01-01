@@ -169,6 +169,12 @@ type UserTask = {
     kind: "missing_user_input" | "resource_unavailable" | "execution_failure" | "budget_exhausted" | "scientific_dead_end";
     resume_when: string;
     evidence_refs: string[];
+    search_review?: {
+      attempts: { hypothesis: string; finding: string; evidence_ref: string }[];
+      alternatives: string;
+      budget: string;
+      viable_routes: string[];
+    };
     failure_domain?: string;
     failure_kind?: string;
     submission_id?: number | null;

@@ -588,6 +588,13 @@ export function createTaskReconciler({
       let assessmentError = null;
       if (delivery.status === "done") {
         try {
+          const stop = task.completion_stop_basis;
+          if (stop?.kind === "search_exhausted" && stop.evidence_identities) {
+            const identities = await verifyEvidence(stop.evidence_refs, ctx,
+              { completion: true, current: true, userTaskId: task.user_task_id });
+            requireValue(JSON.stringify(identities) === JSON.stringify(stop.evidence_identities),
+              "task_evidence_changed", "Search review evidence changed after the completion proposal");
+          }
           for (const item of task.completion) {
             const checked = await verifyAssessment(kernel, task, item, verifyEvidence, ctx);
             requireValue(JSON.stringify(checked.evidence_identities) === JSON.stringify(item.evidence_identities),

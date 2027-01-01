@@ -58,7 +58,7 @@ async function fixture(t, storage = new MemoryStorage(), controllerOptions = {},
       typeof value === "string" ? { job_id, state: value } : { job_id, ...value }), next_cursor: null };
     if (command === "job_status") return { job_id: params.job_id, state: jobStates.get(params.job_id) };
     if (command === "job_cancel") { jobStates.set(params.job_id, "cancelled"); return { job_id: params.job_id, state: "cancelled" }; }
-    if (command === "research_read") { if (params.ref === "missing") throw new Error("unknown evidence"); return { ref: params.ref, node_id: params.ref }; }
+    if (command === "research_read") { if (params.ref === "missing" || params.ref === "result_999") throw new Error("unknown evidence"); return { ref: params.ref, node_id: params.ref }; }
     if (command === "artifact_read") return { artifact_id: params.artifact_id,
       ...(typeof artifacts.get(params.artifact_id) === "object" ? artifacts.get(params.artifact_id) : { sha256: artifacts.get(params.artifact_id) }) };
     throw new Error(`Unexpected test command ${command}`);
@@ -332,10 +332,25 @@ test("structured blockers require a concrete resume condition and evidence when 
   await assert.rejects(controller.update({ ...blocker, block_kind: "missing_user_input", reason: " " }, "blank-reason", context), { code: "task_reason_required" });
   await assert.rejects(controller.update({ ...blocker, evidence_refs: ["missing"] }, "missing-evidence", context), /unknown evidence/);
   assert.equal((await controller.current(context)).state, "active");
-  const blocked = await controller.update({ ...blocker, evidence_refs: ["result_1"] }, "evidenced-block", context);
+  const search_review = { attempts: [{ hypothesis: "Lower cost route", finding: "Violates fixed bounds", evidence_ref: "result_1" }],
+    alternatives: "Other inputs require changing scope", budget: "Two attempts left", viable_routes: [] };
+  const stop = { ...blocker, evidence_refs: ["result_1"] };
+  await assert.rejects(controller.update(stop, "missing-review", context), { code: "task_search_review_required" });
+  await assert.rejects(controller.update({ ...stop, evidence_refs: ["result_2"], search_review },
+    "unlinked-review", context), { code: "task_search_review_invalid" });
+  const first = search_review.attempts[0];
+  for (const repeat of [{ ...first, hypothesis: " Lower   cost route ", finding: "Retried" },
+    { ...first, hypothesis: "Renamed retry" }]) {
+    await assert.rejects(controller.update({ ...stop, search_review: { ...search_review, attempts: [first, repeat] } },
+      "duplicate-" + repeat.hypothesis, context), { code: "task_search_review_invalid" });
+  }
+  const viable = { ...search_review, viable_routes: ["Test another input"] };
+  await assert.rejects(controller.update({ ...stop, search_review: viable },
+    "premature-stop", context), { code: "task_replan_required" });
+  const blocked = await controller.update({ ...stop, search_review }, "evidenced-block", context);
   assert.equal(blocked.state, "blocked");
   assert.deepEqual(blocked.block_details, { kind: "scientific_dead_end",
-    resume_when: "A new independent route is identified.", evidence_refs: ["result_1"] });
+    resume_when: "A new independent route is identified.", evidence_refs: ["result_1"], search_review });
   const progressed = await controller.update({ action: "progress", expected_revision: blocked.revision,
     evidence_refs: ["result_2"], next_action: "Inspect another route once the blocker is resolved." }, "blocked-progress", context);
   assert.equal(progressed.state, "blocked");
@@ -346,6 +361,48 @@ test("structured blockers require a concrete resume condition and evidence when 
     expected_revision: progressed.revision, request_id: "user-resume" }, context);
   assert.equal(resumed.task.state, "active");
   assert.equal(resumed.task.block_details, null);
+});
+
+test("partial search closure cannot bypass the independent route review", async t => {
+  const f = await fixture(t);
+  const task = await f.begin();
+  const params = { action: "propose_completion", expected_revision: task.revision, completion_outcome: "partial",
+    completion: [f.assess(task, ["result_1"], "unmet")],
+    stop_basis: { kind: "search_exhausted", reason: "Current plan finished", evidence_refs: ["result_1"] } };
+  await assert.rejects(f.controller.update(params, "partial-without-review", context), { code: "task_search_review_required" });
+  const search_review = { attempts: [{ hypothesis: "First route", finding: "Failed", evidence_ref: "result_1" }],
+    alternatives: "Second route untested", budget: "Two attempts left", viable_routes: ["Second route"] };
+  const assessment = params.completion[0].assessment_ref;
+  await assert.rejects(f.controller.update({ ...params, stop_basis: { ...params.stop_basis, evidence_refs: [assessment] },
+    search_review: { ...search_review, attempts: [{ ...search_review.attempts[0], evidence_ref: assessment }], viable_routes: [] } },
+    "circular-review", context), { code: "task_search_review_invalid" });
+  await assert.rejects(f.controller.update({ ...params, search_review }, "partial-with-route", context),
+    { code: "task_replan_required" });
+  assert.equal((await f.controller.current(context)).state, "active");
+});
+
+test("withdraw a failed preflight without submitting a placeholder or dropping committed work", async t => {
+  const f = await fixture(t);
+  let task = await f.begin();
+  const item = id => ({ id, work_id: id, resources: { cpus: 1, memory_mb: 512 } });
+  const revise = (items, withdrawal, id) => f.controller.update({ action: "set_execution_plan",
+    expected_revision: task.revision, execution_plan: { items, ...(withdrawal ? { withdrawal } : {}) } }, id, context);
+  const withdrawal = { reason: "Constructed input failed preflight", evidence_ref: "result_1" };
+  await assert.rejects(revise([], withdrawal, "no-previous"), { code: "execution_plan_invalid" });
+  task = await revise([item("draft")], null, "initial");
+  await assert.rejects(revise([], null, "no-proof"), { code: "execution_plan_invalid" });
+  await assert.rejects(revise([], { ...withdrawal, evidence_ref: "result_999" }, "unknown-proof"), /unknown evidence/);
+  task = await revise([], withdrawal, "retire-only");
+  assert.deepEqual(task.execution_plan.items, []);
+  assert.deepEqual(task.audit.at(-1).withdrawal.item_ids, ["draft"]);
+  assert.equal(task.audit.at(-1).withdrawal.evidence_ref, "result_1");
+  assert.equal(task.state, "active");
+  task = await revise([item("submitted"), item("invalid")], null, "replan");
+  f.jobStates.set("job_1", { state: "failed", collection_state: "complete", execution_item: { id: "submitted" } });
+  task = await revise([item("alternative")], withdrawal, "replace");
+  assert.deepEqual(task.audit.at(-1).withdrawal.item_ids, ["invalid"]);
+  assert.deepEqual(task.execution_plan.items.map(row => row.id), ["alternative", "submitted"]);
+  await assert.rejects(revise([item("alternative")], withdrawal, "cannot-retire-job"), { code: "execution_plan_invalid" });
 });
 
 test("scientific dead-end is rejected while the execution plan still has independent work", async t => {
@@ -2018,7 +2075,7 @@ test("correcting a misread original target is distinct from changing user requir
     execution_target: { platform: "local", scheduler_entry: "main" }, source_submission_ids: [String(source.id)] }, "change-without-source", context), { code: "task_source_required" });
 });
 
-for (const mutation of ["stale_result", "artifact_changed"]) test(`completion rechecks ${mutation} before closing`, async t => {
+for (const mutation of ["stale_result", "artifact_changed", "search_evidence_changed"]) test(`completion rechecks ${mutation} before closing`, async t => {
   const { controller, begin, conversation, faux, assess, kernel, artifacts } = await fixture(t);
   await begin();
   let entered, finish;
@@ -2027,10 +2084,16 @@ for (const mutation of ["stale_result", "artifact_changed"]) test(`completion re
   await controller.reconcile(); await ready;
   try {
     let task = await controller.current(context);
-    const item = assess(task, ["result_1"]);
+    const partial = mutation === "search_evidence_changed";
+    const item = assess(task, ["result_1"], partial ? "unmet" : "met");
+    if (partial) artifacts.set("art_999", "c".repeat(64));
     await controller.update({ action: "propose_completion", expected_revision: task.revision,
-      completion_outcome: "full", completion: [item] }, "propose", context);
-    if (mutation === "stale_result") {
+      completion_outcome: partial ? "partial" : "full", completion: [item],
+      ...(partial ? { stop_basis: { kind: "search_exhausted", reason: "No feasible alternative", evidence_refs: ["art_999"] },
+        search_review: { attempts: [{ hypothesis: "Direct route", finding: "Blocked", evidence_ref: "art_999" }],
+          alternatives: "Outside scope", budget: "Two remaining", viable_routes: [] } } : {}) }, "propose", context);
+    if (partial) artifacts.set("art_999", "d".repeat(64));
+    else if (mutation === "stale_result") {
       const original = kernel.execute_command;
       kernel.execute_command = async (method, params) => method === "research_read"
         ? { ref: params.ref, review_notice_count: 1 } : original(method, params);

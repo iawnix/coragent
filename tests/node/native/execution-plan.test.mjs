@@ -69,6 +69,7 @@ test("scientific dead-end checks distinguish pending work from a settled failed 
     { id: "failed", depends_on: [], completion: null },
     { id: "ready", depends_on: [], completion: null },
   ] } };
+  assert.match(pendingExecutionWork(task, [])[0].action, /execution_plan.withdrawal/);
   const singleFailed = { execution_plan: { items: [task.execution_plan.items[0]] } };
   assert.equal(hasPendingExecutionWork(task, [{ job_id: "job_1", state: "failed", collection_state: "complete", execution_item: { id: "failed" } }]), true);
   assert.equal(hasPendingExecutionWork(singleFailed,

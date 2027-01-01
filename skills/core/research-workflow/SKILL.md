@@ -33,6 +33,10 @@ Do not declare `scientific_dead_end` after one failed hypothesis or while the pl
 collectible or ready work. Reserve it for an evidenced exhaustion of independent routes or an explicit
 search budget.
 
+For `scientific_dead_end` or partial `search_exhausted`, include `search_review` at the top level of `task_update`. Group retries by independent hypothesis in `attempts`. Each entry needs `hypothesis`, `finding` and an `evidence_ref` citing a fixed Result or Artifact listed in the block or stop basis evidence. Explain alternatives and their exclusions in `alternatives`. State remaining allowance or lack of a specified cap in `budget`. List authorized, feasible alternatives within budget in `viable_routes`. Replan if any remain. Use an empty array only when none remain. Do not spend the entire budget by default. Use evidenced `budget_exhausted` for an actual limit.
+
+If preflight invalidates an unsubmitted item, preserve the diagnostic as a Result or Artifact. Revise with `set_execution_plan` and omit only the invalid drafts. Keep other pending items and update their dependencies. Include `execution_plan.withdrawal` with `reason` and `evidence_ref` for the omitted items. Use `items: []` with this evidence if no drafts remain. Submitted work stays on record. Never submit a duplicate or placeholder to clear a plan. Withdrawal alone does not establish search exhaustion.
+
 ## Wait, control and recover
 
 Read [Task lifecycle](references/task-lifecycle.md) when waiting for Jobs, facing a blocker, applying a user pause/resume/cancel, or recovering a failed run. It distinguishes task control from Job control and execution recovery. Respect the returned polling interval; when no independent work remains, record the wait and the required concrete `next_action` in the same `task_update`, then end the turn for Monitor. That action must describe how to inspect and use the awaited results, replacing the previous step.

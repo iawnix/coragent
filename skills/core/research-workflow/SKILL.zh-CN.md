@@ -31,6 +31,10 @@ description: 开始或恢复持续研究任务、选择执行目标、管理 Job
 不需要模型重复抄写整份计划。执行计划仍有运行中、待收集或可执行的工作时，不能使用
 `scientific_dead_end`。只有独立路线或明确的搜索预算确实耗尽，并且有对应证据时，才使用这个阻塞类型。
 
+对 `scientific_dead_end` 阻塞或 `search_exhausted` 部分交付，必须在 `task_update` 顶层提供 `search_review`。在 `attempts` 里按独立假设归并重试，每项填写 `hypothesis`、`finding`、`evidence_ref`。该引用须为相应阻塞或停止依据的 `evidence_refs` 中的固定 Result 或 Artifact。在 `alternatives` 说明替代方案及排除理由，在 `budget` 说明剩余额度或未规定额度。用 `viable_routes` 列出预算内可执行的授权方案。仍有可行方案时先修订计划。只有确实没有时才传空数组。无需用光预算。若实际限制已用尽，应以证据支持 `budget_exhausted`。
+
+未提交项在预检中失效时，将诊断保存为 Result 或 Artifact。用 `set_execution_plan` 修订计划，仅省略失效的草案，保留其他待办并更新依赖。为省略项填写 `execution_plan.withdrawal` 的 `reason` 和 `evidence_ref`。没有剩余草案时可带该证据传 `items: []`。已提交项自动保留。禁止用重复计算或占位作业清空计划。撤回草案本身不能证明搜索已穷尽。
+
 ## 等待、控制与恢复
 
 等待 Job、遇到阻塞、处理用户暂停/恢复/取消或恢复失败运行时，读取[任务生命周期](references/task-lifecycle.zh-CN.md)，区分任务控制、Job 控制与执行恢复。遵循返回的查询间隔；没有独立工作时，在同一次 `task_update` 中登记等待和必填的具体 `next_action`，再结束本轮，交由 Monitor 唤醒。该行动明确如何检查和使用本次等待的结果，替换之前的步骤。

@@ -54,6 +54,8 @@ depends_on 引用工作项 ID，不能有循环或不存在的依赖。省略 ta
 在预算内推进独立可执行项；剩余工作都等待 Job 时使用现有任务等待流程。
 提交结果不明时用 job_reconcile 核对原 Job，不能换请求 ID 再提交。
 
+未提交项在预检中失效时，将诊断保存为 Result 或 Artifact。用 `set_execution_plan` 修订计划，仅省略失效的草案，保留其他待办并更新依赖。为省略项填写 `execution_plan.withdrawal` 的 `reason` 和 `evidence_ref`。没有剩余草案时可带该证据传 `items: []`。已提交项自动保留。禁止用重复计算或占位作业清空计划。撤回草案本身不能证明搜索已穷尽。
+
 ## 工作项验收
 
 设置计划时，在各项的 `acceptance` 中声明依赖交接验收方式。新项默认 `scientific_result`，

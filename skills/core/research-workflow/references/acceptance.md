@@ -46,6 +46,18 @@ Submit `task_update action=propose_completion` with the current `expected_revisi
     "assessment_ref": "art_2",
     "evidence_refs": ["result_1", "art_1"]
   }],
+  "search_review": {
+    "attempts": [
+      {
+        "hypothesis": "The sole accessible branch connects both endpoints",
+        "finding": "The terminal state differs",
+        "evidence_ref": "art_3"
+      }
+    ],
+    "alternatives": "Other branches require changing the specified boundary conditions",
+    "budget": "Two attempts remain",
+    "viable_routes": []
+  },
   "stop_basis": {
     "kind": "search_exhausted",
     "reason": "The agreed bounded search has exhausted its documented alternatives.",
@@ -53,6 +65,8 @@ Submit `task_update action=propose_completion` with the current `expected_revisi
   }
 }
 ```
+
+Use distinct hypotheses in the search review. Group retries together. Cite current primary evidence for each finding, separate from the criterion assessments. The same finding backed by the same reference counts once. Search evidence is checked again at delivery.
 
 - `full`: every criterion is `met`; omit `stop_basis`. A negative scientific finding may satisfy a criterion asking for an investigation/report, but cannot satisfy a criterion requiring an established connection or successful calculation.
 - `partial`: retain at least one `unmet`/`undetermined` criterion and a stopping basis. `budget_exhausted`/`search_exhausted` need fixed evidence of the applicable limit and exhausted work. `user_requested` needs actual `source_submission_ids` and `source_text` quoting the user's instruction to stop with a partial deliverable. A stall, a failed candidate or a report alone is not a stopping basis.

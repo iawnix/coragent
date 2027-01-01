@@ -179,14 +179,17 @@ for (const outcome of ["full", "partial"]) test(`failed ${outcome} delivery reta
   env.faux.setResponses([async () => { entered.resolve(); await fail.promise; throw new Error("Final delivery rejected"); }]);
   await env.controller.reconcile(context); await entered.promise;
   const task = await env.controller.current(context);
+  const review = { attempts: [{ hypothesis: "Lower cost route", finding: "Violates fixed bounds", evidence_ref: "result_1" }],
+    alternatives: "Other inputs require changing scope", budget: "Two attempts left", viable_routes: [] };
   await env.controller.update({ expected_revision: task.revision, action: "propose_completion",
     completion_outcome: outcome, completion: [env.assess(task, outcome === "full" ? "met" : "unmet")],
-    ...(outcome === "partial" ? { stop_basis: { kind: "search_exhausted", reason: "Bounded search exhausted", evidence_refs: ["result_1"] } } : {}) }, "complete", context);
+    ...(outcome === "partial" ? { search_review: review, stop_basis: { kind: "search_exhausted", reason: "Bounded search exhausted", evidence_refs: ["result_1"] } } : {}) }, "complete", context);
   fail.resolve(); await env.conversation.waitForIdle(context);
   await env.reopen(); await env.controller.reconcile(context);
   const recovered = await env.controller.current(context);
   assert.equal(recovered.state, "completing");
   assert.equal(recovered.completion[0].criterion_id, "report");
+  if (outcome === "partial") assert.deepEqual(recovered.completion_stop_basis.search_review, review);
   assert.equal(recovered.execution_recovery.state, "attention_required");
   assert.equal(recovered.execution_recovery.phase, "delivery");
   const finishing = gate(), release = gate();
