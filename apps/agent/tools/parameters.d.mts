@@ -327,6 +327,16 @@ export interface ToolParameters {
       "max_attempts"?: number | null;
       "max_retries_per_work"?: number | null;
     };
+    "search_review"?: {
+      "attempts": Array<{
+        "hypothesis": string;
+        "finding": string;
+        "evidence_ref": string;
+      }>;
+      "alternatives": string;
+      "budget": string;
+      "viable_routes": Array<string>;
+    };
   };
   job_platforms: Record<string, never>;
   job_resources: {

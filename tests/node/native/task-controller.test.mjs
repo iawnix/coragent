@@ -332,10 +332,19 @@ test("structured blockers require a concrete resume condition and evidence when 
   await assert.rejects(controller.update({ ...blocker, block_kind: "missing_user_input", reason: " " }, "blank-reason", context), { code: "task_reason_required" });
   await assert.rejects(controller.update({ ...blocker, evidence_refs: ["missing"] }, "missing-evidence", context), /unknown evidence/);
   assert.equal((await controller.current(context)).state, "active");
-  const blocked = await controller.update({ ...blocker, evidence_refs: ["result_1"] }, "evidenced-block", context);
+  const search_review = { attempts: [{ hypothesis: "Lower cost route", finding: "Violates fixed bounds", evidence_ref: "result_1" }],
+    alternatives: "Other inputs require changing scope", budget: "Two attempts left", viable_routes: [] };
+  const stop = { ...blocker, evidence_refs: ["result_1"] };
+  await assert.rejects(controller.update(stop, "missing-review", context), { code: "task_search_review_required" });
+  await assert.rejects(controller.update({ ...stop, evidence_refs: ["result_2"], search_review },
+    "unlinked-review", context), { code: "task_search_review_invalid" });
+  const viable = { ...search_review, viable_routes: ["Test another input"] };
+  await assert.rejects(controller.update({ ...stop, search_review: viable },
+    "premature-stop", context), { code: "task_replan_required" });
+  const blocked = await controller.update({ ...stop, search_review }, "evidenced-block", context);
   assert.equal(blocked.state, "blocked");
   assert.deepEqual(blocked.block_details, { kind: "scientific_dead_end",
-    resume_when: "A new independent route is identified.", evidence_refs: ["result_1"] });
+    resume_when: "A new independent route is identified.", evidence_refs: ["result_1"], search_review });
   const progressed = await controller.update({ action: "progress", expected_revision: blocked.revision,
     evidence_refs: ["result_2"], next_action: "Inspect another route once the blocker is resolved." }, "blocked-progress", context);
   assert.equal(progressed.state, "blocked");
@@ -346,6 +355,20 @@ test("structured blockers require a concrete resume condition and evidence when 
     expected_revision: progressed.revision, request_id: "user-resume" }, context);
   assert.equal(resumed.task.state, "active");
   assert.equal(resumed.task.block_details, null);
+});
+
+test("partial search closure cannot bypass the independent route review", async t => {
+  const f = await fixture(t);
+  const task = await f.begin();
+  const params = { action: "propose_completion", expected_revision: task.revision, completion_outcome: "partial",
+    completion: [f.assess(task, ["result_1"], "unmet")],
+    stop_basis: { kind: "search_exhausted", reason: "Current plan finished", evidence_refs: ["result_1"] } };
+  await assert.rejects(f.controller.update(params, "partial-without-review", context), { code: "task_search_review_required" });
+  const search_review = { attempts: [{ hypothesis: "First route", finding: "Failed", evidence_ref: "result_1" }],
+    alternatives: "Second route untested", budget: "Two attempts left", viable_routes: ["Second route"] };
+  await assert.rejects(f.controller.update({ ...params, search_review }, "partial-with-route", context),
+    { code: "task_replan_required" });
+  assert.equal((await f.controller.current(context)).state, "active");
 });
 
 test("scientific dead-end is rejected while the execution plan still has independent work", async t => {

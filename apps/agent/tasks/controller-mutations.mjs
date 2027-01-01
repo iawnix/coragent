@@ -6,6 +6,8 @@ import {
   pendingExecutionWork,
   validateExecutionLimits,
 } from "./execution-plan.mjs";
+import { Value } from "../runtime/typebox.mjs";
+import shared from "../tools/tool-schemas.json" with { type: "json" };
 import { verifyAssessment, checkCompletion } from "./assessment.mjs";
 import { WORKFLOW_POLICY, verifyExecutionAcceptance } from "./workflow-policy.mjs";
 import { classifyExecutionFailure, isHistoricalExecutionRecovery, isProviderQuotaRecovery, recoveryOwnsSubmission } from "./recovery.mjs";
@@ -29,6 +31,17 @@ import {
   changed,
   recordProgress,
 } from "./controller-store.mjs";
+
+// The domain agent judges scientific plausibility. Core checks the declared
+// alternatives and binds each finding to already verified stopping evidence.
+function checkSearchReview(review, refs) {
+  requireValue(review && Value.Check(shared.tools.task_update.properties.search_review, review),
+    "task_search_review_required", "Review independent hypotheses, findings, alternatives, remaining budget and viable_routes");
+  requireValue(review.attempts.every(attempt => refs.includes(attempt.evidence_ref)),
+    "task_search_review_invalid", "Cite each reviewed hypothesis in the stopping evidence_refs");
+  requireValue(!review.viable_routes.length, "task_replan_required",
+    "An authorized alternative remains feasible within budget. Revise the plan and test it before declaring exhaustion");
+}
 
 export function createTaskMutations({
   store,
@@ -208,6 +221,11 @@ export function createTaskMutations({
         jobs: params.jobs,
       }, ctx, { sources, payload: params, control_epoch: basis.control_epoch });
     }
+    const deadEnd = params.action === "block" && params.block_kind === "scientific_dead_end";
+    const exhausted = params.action === "propose_completion" && params.completion_outcome === "partial"
+      && params.stop_basis?.kind === "search_exhausted";
+    requireValue(deadEnd || exhausted || params.search_review === undefined,
+      "task_search_review_invalid", "Only scientific_dead_end and search_exhausted take search_review");
     const settingLimits = params.action === "set_execution_limits";
     const sources = params.action === "refine" || settingLimits ? await sourceRecords(params.source_submission_ids, ctx) : null;
     requireValue(basis && !terminal.has(basis.state), "task_not_active", "No nonterminal task exists");
@@ -235,7 +253,7 @@ export function createTaskMutations({
     const assessingItem = rejecting || params.action === "complete_execution_item";
     const planJobs = assessingItem || ["set_execution_plan", "select_execution_item"].includes(params.action)
       ? await ownedJobs(basis.user_task_id) : [];
-    const blockJobs = params.action === "block" && params.block_kind === "scientific_dead_end" && basis.execution_plan
+    const blockJobs = deadEnd && basis.execution_plan
       ? await ownedJobs(basis.user_task_id) : [];
     const executionPlan = params.action === "set_execution_plan"
       ? await resolveExecutionPlan(kernel, params.execution_plan, policy || basis.execution_policy, basis.execution_plan, planJobs, basis) : null;
@@ -267,7 +285,7 @@ export function createTaskMutations({
       requireValue(typeof params.reason === "string" && params.reason.trim(), "task_reason_required", "A blocker needs an explanation");
       requireValue(blockKinds.has(params.block_kind), "task_block_invalid", "A blocker needs a supported block_kind");
       requireValue(typeof params.resume_when === "string" && params.resume_when.trim(), "task_block_invalid", "A blocker needs a concrete resume_when condition");
-      const pendingBlockers = params.block_kind === "scientific_dead_end" ? pendingExecutionWork(basis, blockJobs) : [];
+      const pendingBlockers = deadEnd ? pendingExecutionWork(basis, blockJobs) : [];
       const pendingBlockerSummary = pendingBlockers
         .map(item => `${item.item_id} (${item.job_id || "unsubmitted"}: ${item.reason}; ${item.action})`).join("; ");
       requireValue(!pendingBlockers.length, "task_replan_required",
@@ -279,6 +297,7 @@ export function createTaskMutations({
         ? await verifyEvidence(params.evidence_refs, ctx, { userTaskId: basis?.user_task_id }) : [];
       requireValue(!requiresEvidence || blockEvidence.length > 0,
         "task_block_evidence_required", "A blocker needs verified Result, Artifact or owned Job evidence; plans and notes alone are insufficient");
+      if (deadEnd) checkSearchReview(params.search_review, params.evidence_refs);
     }
     let assessed = null;
     if (params.action === "propose_completion") {
@@ -295,7 +314,7 @@ export function createTaskMutations({
           requireValue(userSources.some(source => source.text.includes(stop.source_text || "\0")),
             "task_source_invalid", "Partial closure must quote the user's stopping instruction");
         } else {
-          if (stop.kind === "search_exhausted") {
+          if (exhausted) {
             const pendingBlockers = pendingExecutionWork(basis, jobs);
             const pendingBlockerSummary = pendingBlockers
               .map(item => `${item.item_id} (${item.job_id || "unsubmitted"}: ${item.reason}; ${item.action})`).join("; ");
@@ -303,6 +322,7 @@ export function createTaskMutations({
               `The execution plan still has pending work. Blocked items: ${pendingBlockerSummary}. Resolve the cited Job or advance the cited item before partial closure`);
           }
           await verifyEvidence(stop.evidence_refs, ctx, { completion: true, userTaskId: basis.user_task_id });
+          if (exhausted) checkSearchReview(params.search_review, stop.evidence_refs);
         }
       }
       requireValue(jobs.every(job => !job.execution_conflict),
@@ -492,7 +512,8 @@ export function createTaskMutations({
         task.state = "blocked";
         task.reason = params.reason;
         task.wait = null;
-        task.block_details = { kind: params.block_kind, resume_when: params.resume_when, evidence_refs: params.evidence_refs ?? [], ...failureDetails };
+        task.block_details = { kind: params.block_kind, resume_when: params.resume_when, evidence_refs: params.evidence_refs ?? [],
+          ...(deadEnd ? { search_review: copy(params.search_review) } : {}), ...failureDetails };
         task.execution_recovery = null;
         clearCompletion(task);
       } else if (params.action === "propose_completion") {
@@ -502,7 +523,8 @@ export function createTaskMutations({
         task.wait = null;
         task.completion = assessed;
         task.completion_outcome = params.completion_outcome;
-        task.completion_stop_basis = params.stop_basis || null;
+        task.completion_stop_basis = exhausted
+          ? { ...params.stop_basis, search_review: copy(params.search_review) } : params.stop_basis || null;
         task.completion_submission_id = live.run.inputs[0];
         task.completion_control_epoch = task.control_epoch;
         task.execution_recovery = null;

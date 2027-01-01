@@ -46,6 +46,18 @@ Task 使用 `coragent-user-task/7`，必须保存 `workflow_policy="research-evi
     "assessment_ref": "art_2",
     "evidence_refs": ["result_1", "art_1"]
   }],
+  "search_review": {
+    "attempts": [
+      {
+        "hypothesis": "仅有的可达分支连接两个端点",
+        "finding": "终点不同",
+        "evidence_ref": "art_3"
+      }
+    ],
+    "alternatives": "其余分支需要更改指定的边界条件",
+    "budget": "剩余两次计算",
+    "viable_routes": []
+  },
   "stop_basis": {
     "kind": "search_exhausted",
     "reason": "约定的有限搜索已耗尽，已留存尝试与剩余限制。",

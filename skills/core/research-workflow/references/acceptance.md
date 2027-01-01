@@ -46,6 +46,18 @@ Submit `task_update action=propose_completion` with the current `expected_revisi
     "assessment_ref": "art_2",
     "evidence_refs": ["result_1", "art_1"]
   }],
+  "search_review": {
+    "attempts": [
+      {
+        "hypothesis": "The sole accessible branch connects both endpoints",
+        "finding": "The terminal state differs",
+        "evidence_ref": "art_3"
+      }
+    ],
+    "alternatives": "Other branches require changing the specified boundary conditions",
+    "budget": "Two attempts remain",
+    "viable_routes": []
+  },
   "stop_basis": {
     "kind": "search_exhausted",
     "reason": "The agreed bounded search has exhausted its documented alternatives.",

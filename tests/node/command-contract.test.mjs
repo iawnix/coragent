@@ -5,6 +5,9 @@ import { createPublicToolContracts } from '../../apps/agent/tools/contracts.mjs'
 import Type, { Value } from '../../apps/agent/runtime/typebox.mjs';
 import { validateToolArguments } from '@earendil-works/pi-ai';
 
+const searchReview = { attempts: [{ hypothesis: "Lower cost route", finding: "Violates fixed bounds", evidence_ref: "result_1" }],
+    alternatives: "Other inputs require changing scope", budget: "Two attempts left", viable_routes: [] };
+
 test("retired compute bootstrap and implementation have no compatibility modules", () => {
   for (const name of ["capability-host-bootstrap.mjs", "pi-native-compute.mjs"]) {
     assert.equal(existsSync(new URL(`../../apps/app-server/${name}`, import.meta.url)), false);
@@ -100,7 +103,15 @@ test('task action contracts require their own payloads and reject ignored fields
   for (const block_kind of ['resource_unavailable','execution_failure','budget_exhausted','scientific_dead_end']) {
     const args = {...base,action:'block',block_kind,reason:'Verified obstacle',resume_when:'The prerequisite becomes available.'};
     assert.throws(()=>check('task_update',args));
-    check('task_update',{...args,evidence_refs:['result_1']});
+    const withEvidence = {...args,evidence_refs:['result_1']};
+    if (block_kind === 'scientific_dead_end') {
+      assert.throws(()=>check('task_update',withEvidence));
+      check('task_update',{...withEvidence,search_review:searchReview});
+      assert.throws(()=>check('task_update',{...withEvidence,search_review:{...searchReview,alternatives:' '}}));
+    } else {
+      check('task_update',withEvidence);
+      assert.throws(()=>check('task_update',{...withEvidence,search_review:searchReview}));
+    }
   }
   const blocker = {...base,action:'block',reason:'Missing user input',block_kind:'missing_user_input',resume_when:'The user supplies the input.'};
   for (const field of ['reason','resume_when']) {
@@ -150,7 +161,9 @@ test("partial closure contracts require the appropriate stopping evidence", () =
   for (const kind of ["user_requested", "budget_exhausted", "search_exhausted"]) {
     assert.equal(Value.Check(schema, { ...base, stop_basis: { kind, reason: "Stop reason" } }), false);
     const support = kind === "user_requested" ? { source_submission_ids: ["12"], source_text: "Stop and deliver partial findings" } : { evidence_refs: ["art_2"] };
-    assert.equal(Value.Check(schema, { ...base, stop_basis: { kind, reason: "Stop reason", ...support } }), true);
+    const args = { ...base, stop_basis: { kind, reason: "Stop reason", ...support } };
+    assert.equal(Value.Check(schema, args), kind !== "search_exhausted");
+    assert.equal(Value.Check(schema, { ...args, search_review: searchReview }), kind === "search_exhausted");
   }
 });
 

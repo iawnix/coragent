@@ -33,6 +33,8 @@ Do not declare `scientific_dead_end` after one failed hypothesis or while the pl
 collectible or ready work. Reserve it for an evidenced exhaustion of independent routes or an explicit
 search budget.
 
+Before declaring scientific exhaustion, supply the top-level `search_review` described in Task lifecycle. Distinguish independent hypotheses from retries. Replan when an authorized route remains feasible within budget.
+
 ## Wait, control and recover
 
 Read [Task lifecycle](references/task-lifecycle.md) when waiting for Jobs, facing a blocker, applying a user pause/resume/cancel, or recovering a failed run. It distinguishes task control from Job control and execution recovery. Respect the returned polling interval; when no independent work remains, record the wait and the required concrete `next_action` in the same `task_update`, then end the turn for Monitor. That action must describe how to inspect and use the awaited results, replacing the previous step.
