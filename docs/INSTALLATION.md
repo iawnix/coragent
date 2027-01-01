@@ -168,6 +168,19 @@ python3 /absolute/coragent/current/agent/packaging/coragent_packaging/installer/
 Replace `/absolute/coragent` with the software root. From a source checkout,
 use `packaging/coragent_packaging/installer/app_layout_doctor.py` relative to that checkout.
 
+## Preview cleanup after an update
+
+From a source checkout, review the installation cleanup plan before deleting anything.
+
+```sh
+PYTHONPATH=backend/src python3 -m research_agent.bootstrap.migration --install-root /absolute/coragent gc --keep-releases 2 --dry-run
+./install.sh plugin gc --install-root /absolute/coragent --dry-run
+```
+
+The first command counts the active release toward the limit and fills the remaining slots with the newest release directories by modification time. Each retained release protects its Pi runtime and Python kernel overlay. Multiple releases can share one overlay. Check `release_kernels` for the mapping. A non-null `kernel_gc_skipped` explains why all overlays were preserved, for example when a retained release lacks verifiable metadata. Release and Pi cleanup may still proceed.
+
+Plugin versions have their own [reference checks](EXTENSIONS.md). Review the two plans independently. Removing `--dry-run` applies only that command's cleanup.
+
 ## Cluster boundary
 
 TRI is independently deployed cluster infrastructure. CoRAgent submits, queries

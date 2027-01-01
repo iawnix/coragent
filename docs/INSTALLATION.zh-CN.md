@@ -151,6 +151,19 @@ python3 /absolute/coragent/current/agent/packaging/coragent_packaging/installer/
 将 `/absolute/coragent` 替换为软件根。从源码检出运行时，使用相对于检出根的
 `packaging/coragent_packaging/installer/app_layout_doctor.py`。
 
+## 升级后预览清理计划
+
+在源码检出目录中先预览清理计划。
+
+```sh
+PYTHONPATH=backend/src python3 -m research_agent.bootstrap.migration --install-root /absolute/coragent gc --keep-releases 2 --dry-run
+./install.sh plugin gc --install-root /absolute/coragent --dry-run
+```
+
+第一条命令把当前版本计入保留数量，其余名额按发布目录的修改时间从新到旧选取。每个保留版本都会保护相应的 Pi 运行时和 Python 环境，多个版本可以共享同一个环境。查看 `release_kernels` 核对对应关系。若 `kernel_gc_skipped` 非空，所有 Python 环境都会保留，字段中会说明原因，例如保留版本缺少可验证的元数据。发布目录和 Pi 运行时仍可能被清理。
+
+插件版本有独立的[引用检查](EXTENSIONS.zh-CN.md)。请分别核对两份计划。去掉某条命令的 `--dry-run` 只会执行该条命令的清理。
+
 ## TRI 与共享计算环境
 
 TRI 是独立集群基础设施。CoRAgent 的配置只描述如何连接与提交任务，不管理 TRI server/client、
