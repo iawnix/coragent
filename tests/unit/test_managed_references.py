@@ -350,7 +350,9 @@ def test_session_selection_applies_to_resolved_job_commands(tmp_path, monkeypatc
     path = prepared(tmp_path, command=command)
     ref = prepare_job(tmp_path, {"request_file": str(path)})["prepared_ref"]
     monkeypatch.setenv(plugin_sessions.ENVIRONMENT, "fixture")
-    monkeypatch.setattr(plugin_sessions, "read_binding", lambda _: {"plugins": [{"root": str(active)}]})
+    linked = tmp_path / "active-link"
+    linked.symlink_to(active, target_is_directory=True)
+    monkeypatch.setattr(plugin_sessions, "read_binding", lambda _: {"plugins": [{"root": str(linked)}]})
     for params in ({"command": command}, {"prepared_ref": ref},
                    {"request_file": str(path), "request_sha256": hashlib.sha256(path.read_bytes()).hexdigest()}):
         with pytest.raises(ValueError, match="inactive_plugin_resource"):

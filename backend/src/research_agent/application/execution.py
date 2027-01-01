@@ -112,7 +112,7 @@ def _check_session_command(command):
         return
     from research_agent.foundation.plugin_sessions import read_binding
 
-    roots = [Path(row["root"]) for row in read_binding(lock)["plugins"]]
+    roots = [Path(row["root"]).resolve() for row in read_binding(lock)["plugins"]]
     stores = {root.parent.parent for root in roots if root.parent.parent.name == ".versions"}
     for argument in command:
         if not isinstance(argument, str):

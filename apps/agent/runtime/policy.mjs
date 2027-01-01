@@ -25,7 +25,9 @@ export function createPackageSourceReadGuard({
   // Suggest only registered, unambiguous resources. Never rewrite tool arguments.
   function replacement(target, matches) {
     if (basename(target) === "SKILL.md" && matches.length === 1) return resolve(matches[0], "SKILL.md");
-    const suffix = target.match(/\/(references|scripts|_shared)\/.+$/);
+    const base = selected.find(path => isWithin(path, target))
+      ?? [...stores].find(path => isWithin(path, target)) ?? root;
+    const suffix = ("/" + relative(base, target)).match(/\/(references|scripts|_shared)\/.+$/);
     if (!suffix) return undefined;
     const candidates = [...publicFiles].filter(file => file.endsWith(suffix[0]));
     const local = candidates.filter(file => matches.some(base => isWithin(base, file)));
@@ -53,13 +55,14 @@ export function createPackageSourceReadGuard({
     // Catch literal history searches and script references, including quoted
     // paths and --dependency source=destination. This is not a shell sandbox.
     if (event.toolName === "bash" && typeof args.command === "string") {
+      const command = args.command.replace(/(^|[\s"'=:;|&(<>\x60])~(?=\/)/g, (_, boundary) => boundary + homedir());
       for (const store of stores) {
         let offset = 0;
-        while ((offset = args.command.indexOf(store, offset)) !== -1) {
+        while ((offset = command.indexOf(store, offset)) !== -1) {
           const start = offset;
           offset += store.length;
-          if (start && !/[\s"'=;|&(<>\x60]/.test(args.command[start - 1])) continue;
-          const tail = args.command.slice(offset).match(/^[^\s"'=;|&()<>\x60]*/)[0];
+          if (start && !/[\s"'=:;|&(<>\x60]/.test(command[start - 1])) continue;
+          const tail = command.slice(offset).match(/^[^\s"'=:;|&()<>\x60]*/)[0];
           if (tail && !tail.startsWith("/")) continue;
           const target = canonicalPath(store + tail);
           if (selected.some(base => isWithin(base, target))) continue;
