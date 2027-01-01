@@ -269,6 +269,7 @@ def test_attempt_diagnostics_declared_closure_runs_isolated_from_source_tree(tmp
         "atom_ids": ["A", "B"],
         "elements": ["C", "O"],
         "bond_changes": [{"atoms": ["A", "B"], "before": 0, "after": 1}],
+        "seed_audit": {"reactant_coordinates": [[0., 0., 0.], [2.4, 0., 0.]]},
         "initial_coordinates": [[0.0, 0.0, 0.0], [2.4, 0.0, 0.0]],
         "final_coordinates": [[0.0, 0.0, 0.0], [1.9, 0.0, 0.0]],
     }
@@ -286,6 +287,7 @@ def test_attempt_diagnostics_declared_closure_runs_isolated_from_source_tree(tmp
     )
     assert proc.returncode == 0, proc.stderr
     result = json.loads((out_dir / "result.json").read_text(encoding="utf-8"))
+    assert "seed_matches_reactant" in result["observation_tags"]
     assert result["bond_evolution"][0]["trend"] == "toward_product"
     assert "all_bond_changes_advancing_toward_product" in result["observation_tags"]
 
@@ -554,3 +556,57 @@ def test_audit_ts_seed_rejects_ambiguous_inputs(kwargs):
         audit_ts_seed(xyz, xyz, **kwargs)
     with pytest.raises(ValueError, match="atom count"):
         audit_ts_seed(xyz, xyz[:1], breaking=[(0, 1)])
+
+
+def _transfer():
+    return {
+        "schema_version": "chemical-attempt-diagnostics-input/1",
+        "atom_ids": ["donor", "proton", "acceptor"],
+        "elements": ["O", "H", "N"],
+        "bond_changes": [{"atoms": ["donor", "proton"], "before": 1, "after": 0},
+                         {"atoms": ["proton", "acceptor"], "before": 0, "after": 1}],
+        "initial_coordinates": [[0, 0, 0], [1.3, 0, 0], [2.65, 0, 0]],
+        "seed_audit": {"reactant_coordinates": [[0, 0, 0], [1, 0, 0], [2.65, 0, 0]]},
+    }
+
+
+def test_seed_audit_reads_solver_geometry_and_groups_rigid_repeats():
+    spec = _transfer()
+    request = spec["seed_audit"]
+    request["previous_seeds"] = {"old": [[1, 0, 0], [1, 1, 0], [1, 2.65, 0]]}
+    block = "renamed\n\n0 1\nO 0 0 0\nH 1 0 0\nN 2.65 0 0\n\n"
+    request["gaussian_input"] = "%chk=new.chk\n# opt=ts\n\n" + block
+    audit = diagnose(spec)["seed_audit"]
+    assert set(audit["review_flags"]) == {"seed_matches_reactant", "seed_repeats_previous",
+                                          "solver_seed_mismatch", "seed_pair_unchanged"}
+    assert audit["comparisons"]["old"]["max_displacement"] < 1e-8
+    request["gaussian_input"] = "# opt=(calcfc,\n QST3)\n\n" + block * 2 + block.replace("H 1 ", "H 1.3 ")
+    assert diagnose(spec)["seed_audit"]["review_flags"] == []
+    request["gaussian_input"] = ("# opt=ts\n \n" + block.replace("renamed", "QST2 comparison")).replace("\n", "\r\n")
+    assert "seed_matches_reactant" in diagnose(spec)["seed_audit"]["review_flags"]
+    request["gaussian_input"] = "# opt=qst2\n\n" + block * 2
+    with pytest.raises(ValueError, match="QST2"):
+        diagnose(spec)
+    request["gaussian_input"] = "# opt=ts\n\n" + block.replace("N 2.65", "O 2.65")
+    with pytest.raises(ValueError, match="element order"):
+        diagnose(spec)
+
+
+def test_seed_audit_flags_incomplete_or_reversed_transfer_and_clashes():
+    spec = _transfer()
+    spec["bond_changes"].reverse()
+    assert diagnose(spec)["seed_audit"]["review_flags"] == []
+    for row in spec["bond_changes"]:
+        row["before"], row["after"] = row["after"], row["before"]
+    assert {"seed_pair_reversed", "review_hydrogen_ownership"} <= set(diagnose(spec)["observation_tags"])
+    spec["bond_changes"].pop()
+    spec["initial_coordinates"][1][0] = 0.05
+    assert {"unsafe_seed_geometry", "review_hydrogen_ownership"} <= set(diagnose(spec)["observation_tags"])
+
+
+@pytest.mark.parametrize("invalid", [{"spectators": None}, {"spectators": [1]}, {"previous_seeds": {" ": []}}])
+def test_seed_audit_rejects_malformed_comparisons(invalid):
+    spec = _transfer()
+    spec["seed_audit"].update(invalid)
+    with pytest.raises(ValueError, match="spectators|previous_seeds"):
+        diagnose(spec)

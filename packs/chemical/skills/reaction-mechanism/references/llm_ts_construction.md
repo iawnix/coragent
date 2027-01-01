@@ -6,6 +6,21 @@ Use this guide when constructing transition-state candidates from chemical reaso
 
 Before submission, read back the final solver coordinates after all edits. Check the map and element order. Use `audit_ts_seed(reference, seed, forming=..., breaking=..., spectators=...)` from `ts_geometry_primitives.py` with mapped reactant and candidate arrays in Å and zero-based pairs. Include both sides of transfers and nearby unchanged bonds. Record the distances and signed changes. Review reversed or unchanged edits and spectator drift against the specific hypothesis, revising the geometry or explaining exceptions such as asynchronous motion. The tolerances are adjustable. Check clashes and absolute target distances separately. Repeating the same geometry with different optimizer settings tests numerical recovery only. Compare the trajectory to the predictions before choosing a new seed or revising the map.
 
+### Check the serialized seed
+
+Use `chemical.attempt-diagnostics@1` on the structure backend before direct refinement. Set `initial_coordinates` to the intended seed and add the following field to the diagnostic input described below. Generate it from the final file in a preparation script. All arrays use the declared atom order and Å.
+
+```python
+spec["seed_audit"] = {
+    "reactant_coordinates": mapped_reactant,
+    "gaussian_input": Path("ts.gjf").read_text(),
+    "previous_seeds": {"first": earlier_seed},
+    "spectators": unchanged_pairs,
+}
+```
+
+Use zero-based indices for spectator pairs. For a first attempt omit `previous_seeds`. The optional input text supports one explicit Gaussian Cartesian seed or the third QST3 block in default units. For other engines read back the seed as `initial_coordinates`. Review `seed_audit.review_flags`, distances and geometry safety. A mismatch requires checking the actual solver file. Rigid alignment compares the maximum atom displacement to `equivalence_tol` (default 0.0001 Å). An equivalent seed tests at most a numerical change. Review incomplete or reversed hydrogen transfers against the mapping. A clear audit cannot establish atom identity, a saddle or connectivity.
+
 ## Contents
 
 - [Mechanistic framing before coordinates](#mechanistic-framing-before-coordinates)

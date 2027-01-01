@@ -336,3 +336,10 @@ def test_raw_gaussian_preserves_native_exit_and_unparsed_output(tmp_path, code):
     assert report['execution_status'] == ('failed' if code else 'succeeded')
     assert report['parsing']['status'] == 'not_run'
     assert (out / 'gaussian.out').read_text() == 'unrecognized output\n'
+
+
+def test_unsafe_ts_seed_recommends_reconstruction(tmp_path):
+    path = gjf(tmp_path / "clash.gjf")
+    path.write_text(path.read_text().replace("H 0 0 1", "H 0 0 0.1"))
+    with pytest.raises(ValueError, match="catastrophic_overlap.*llm_ts_construction"):
+        helper.inspect_input(path, "M062X", "6-31G**", 0, 1, 12, 4000)

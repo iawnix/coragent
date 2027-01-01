@@ -6,6 +6,21 @@
 
 提交前回读全部编辑完成后的求解器坐标，核对映射和元素顺序。用 `ts_geometry_primitives.py` 的 `audit_ts_seed(reference, seed, forming=..., breaking=..., spectators=...)` 检查按映射排列的反应物和候选坐标（Å，原子对从 0 编号）。纳入转移两端及邻近的旁观键，记录距离和带符号的变化量。复核反向变化、未变化和旁观键畸变，修正几何或说明异步运动等例外。容差可调，另查碰撞和绝对目标距离。同一几何仅改变优化参数属于数值恢复。根据轨迹与预期的偏差选择新候选或调整映射。
 
+### 核对写入求解器的初猜
+
+直接精修前用 structure 后端的 `chemical.attempt-diagnostics@1`。将 `initial_coordinates` 设为预期初猜，用准备脚本读取最终文件，在下述诊断输入中增加以下字段。坐标均按声明的原子顺序排列，单位为 Å。
+
+```python
+spec["seed_audit"] = {
+    "reactant_coordinates": mapped_reactant,
+    "gaussian_input": Path("ts.gjf").read_text(),
+    "previous_seeds": {"first": earlier_seed},
+    "spectators": unchanged_pairs,
+}
+```
+
+旁观键原子对用零基索引。首次尝试可省略 `previous_seeds`。可选输入文本支持默认单位的单个 Gaussian 笛卡尔初猜或 QST3 的第三块。其他引擎直接将回读坐标写入 `initial_coordinates`。检查 `seed_audit.review_flags`、距离和几何安全性。发现不一致时核对实际求解器文件。刚体对齐后用最大原子位移与 `equivalence_tol`（默认 0.0001 Å）比较。等价几何至多用于数值重试。转移氢声明不完整或方向相反时复核映射。通过检查仍需验证原子身份、鞍点和连通性。
+
 ## 内容
 
 - [先重构机理，再动坐标](#先重构机理再动坐标)

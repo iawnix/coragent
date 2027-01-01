@@ -13,6 +13,8 @@ description: 准备和执行 Gaussian 的 XYZ 或显式输入 Job，解析原生
 
 Gaussian 用于优化、单点、QST/TS、频率、IRC、松弛扫描、电子态跟踪或最终日志证据时使用。本 Skill 负责 route、文件暂存、原生执行和解析；科学问题与验收标准由操作 Skill 决定。
 
+准备 TS 输入时遵循[候选生成](../reaction-mechanism/references/candidate_generation.zh-CN.md)，提交前回读最终坐标。未改变的极小点不算独立初猜。`NoEigenTest` 跳过曲率检查，无法补出缺失的反应坐标。初猜被拒、Hessian 负特征值数不符、零虚频或模式偏离目标时，重试前查[恢复手册](../reaction-mechanism/references/recovery_playbook.zh-CN.md)。启动 IRC 前核对振动位移与预期成断键。
+
 ## 已注册适配器
 
 `chemical.gaussian@1`：XYZ 快捷方式，支持 `sp/opt/opt-sp/opt-freq`、虚频自动消除闭环 `opt-freq-refine` 与单 Job `ts-irc-verify`（`Opt=(TS,CalcFC) Freq` → 双向 IRC → 双侧端点 `Opt Freq` → 统一能垒，支持可选 `--solvent` SMD 溶剂）；`chemical.gaussian-input@1`：完整 `.gjf/.com`，可做 QST、TS、频率、IRC、扫描和 Link1；`chemical.electronic-gaussian@1`：给定态的 `sp/opt`；`chemical.state-tracking@1`：电子态特征跟踪；`chemical.gaussian-evidence@1`：供 validation 使用的日志证据。路径梯度/NEB 位于 `reaction-mechanism`，鞍点/IRC 检查位于 `validation-energetics`。
