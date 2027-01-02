@@ -16,7 +16,7 @@ from analysis_material import numeric_array
 from ensemble_material import canonical, xyz_text
 from gradient_contract import evaluate_evidence
 from material import object_fields
-from path_contract import candidate_material, endpoints, geometry, integer, positive
+from path_contract import candidate_material, check_candidate_template, endpoints, geometry, integer, positive
 from path_process import write_json
 
 
@@ -94,6 +94,7 @@ def neb(spec, output, calculator_factory):
     if any(np.linalg.norm(a-b) < 1e-10 for a, b in zip(xyzs, xyzs[1:])):
         raise ValueError('duplicate adjacent NEB images')
     if not isinstance(spec.get('settings'), dict): raise ValueError('calculator settings required')
+    check_candidate_template(m)
     backend = calculator_factory(m, spec['settings'])
     out = Path(output)
     out.mkdir(parents=True, exist_ok=False)
@@ -171,14 +172,29 @@ def neb(spec, output, calculator_factory):
             optimizer.nsteps += 1
     except (ValueError, RuntimeError, OSError, ArithmeticError, subprocess.TimeoutExpired) as exc:
         result.update(status='failed', error={'type': type(exc).__name__, 'reason': str(exc)})
+    except Exception as exc:
+        result.update(status='failed', evaluation_count=ledger['attempted'],
+                      error={'type': type(exc).__name__, 'reason': str(exc)})
+        write_json(out/'result.json', result)
+        raise
+    result['evaluation_count'] = ledger['attempted']
+    try:
+        _write_candidate(result, m, out)
+    except Exception as exc:
+        result['status'] = 'failed'
+        result['candidate_error'] = {'type': type(exc).__name__, 'reason': str(exc)}
+        raise
+    finally:
+        write_json(out/'result.json', result)
+    return result
+
+
+def _write_candidate(result, m, out):
     if result['energies_hartree'] is not None:
         high = int(np.argmax(result['energies_hartree'][1:-1]))+1
         xyz = np.array(result['images'][high])
-        candidate = candidate_material(m, xyz, {'operation': 'ase_neb_image', 'source_sha256': canonical(spec), 'image_index': high})
+        candidate = candidate_material(m, xyz, {'operation': 'ase_neb_image', 'source_sha256': result['source_sha256'], 'image_index': high})
         write_json(out/'candidate.material.json', candidate)
         (out/'candidate.xyz').write_text(xyz_text(m['atoms'],xyz))
         (out/'path.xyz').write_text(''.join(xyz_text(m['atoms'],xyz,f'Last fully evaluated ASE NEB image {i}') for i,xyz in enumerate(result['images'])))
         result['candidate'] = {'image_index': high, 'kind': 'highest_evaluated_internal_image', 'validated_ts': False}
-    result['evaluation_count'] = ledger['attempted']
-    write_json(out/'result.json', result)
-    return result

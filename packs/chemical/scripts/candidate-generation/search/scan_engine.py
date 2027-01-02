@@ -11,7 +11,7 @@ import numpy as np
 from conformers import internal_value
 from ensemble_material import canonical, checked, xyz_text
 from material import object_fields
-from path_contract import candidate_material, integer, material, positive, settings
+from path_contract import candidate_material, check_candidate_template, integer, material, positive, settings
 from path_process import write_json
 
 
@@ -417,6 +417,7 @@ def scan(spec, output, backend, optimizer_factory, *, max_points=256):
             elif old['status'] == 'failed' and not spec.get('retry_failed', False): rows[i] = copy.deepcopy(old)
     out = Path(output)
     if out.exists(): raise ValueError('new output directory required')
+    check_candidate_template(m)
     optimizer = optimizer_factory(m, s)
     out.mkdir(parents=True)
     result = {'schema_version':'chemical-scan-result/1', 'plan_sha256':plan_sha, 'backend':backend, 'settings':s,
@@ -429,25 +430,46 @@ def scan(spec, output, backend, optimizer_factory, *, max_points=256):
         for r in rows: r['record_sha256'] = seal(r)
         write_json(out/'result.json', result)
     save(); executed = 0
-    for row in rows:
-        if row['status'] != 'pending' or executed >= max_points: continue
-        seed_xyz, seed_source = _seed_for_point(row['index'], rows, axes, shape, layouts, m['coordinates'], seed_policy)
-        row['status'] = 'running'; row['seed_source'] = seed_source; save(); executed += 1
-        directory = out / f'points/{row["index"]:04d}'
-        try:
-            coords, energy, evidence = optimizer.optimize(seed_xyz, axes, row['targets'], directory)
-            actual, deviation, satisfied = measure(axes, coords, row['targets'])
-            derived = candidate_material(m, coords, {'operation':'relaxed_scan', 'plan_sha256':plan_sha, 'point_index':row['index'], 'targets':row['targets'], 'seed_source':seed_source})
-            row.update(actual=actual, deviations=deviation, material=derived, energy_hartree=energy, evidence=evidence)
-            if type(energy) not in (int,float) or not math.isfinite(energy): raise ValueError('physical electronic energy missing')
-            if not satisfied: raise ValueError('optimized coordinates outside declared target tolerances')
-            row['status'] = 'succeeded'
-        except (ValueError, RuntimeError, OSError, subprocess.TimeoutExpired) as exc:
-            row.update(status='failed', error={'type':type(exc).__name__, 'reason':str(exc)})
-            if isinstance(exc, InterruptedError): break
-        finally:
-            row['primary_sha256'] = {str(p.relative_to(out)):'sha256:'+hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(directory.rglob('*')) if p.is_file()}
-            save()
+    try:
+        for row in rows:
+            if row['status'] != 'pending' or executed >= max_points: continue
+            seed_xyz, seed_source = _seed_for_point(row['index'], rows, axes, shape, layouts, m['coordinates'], seed_policy)
+            row['status'] = 'running'; row['seed_source'] = seed_source; save(); executed += 1
+            directory = out / f'points/{row["index"]:04d}'
+            try:
+                coords, energy, evidence = optimizer.optimize(seed_xyz, axes, row['targets'], directory)
+                actual, deviation, satisfied = measure(axes, coords, row['targets'])
+                if type(energy) not in (int,float) or not math.isfinite(energy): raise ValueError('physical electronic energy missing')
+                row.update(actual=actual, deviations=deviation, energy_hartree=energy, evidence=evidence)
+                derived = candidate_material(m, coords, {'operation':'relaxed_scan', 'plan_sha256':plan_sha, 'point_index':row['index'], 'targets':row['targets'], 'seed_source':seed_source})
+                row['material'] = derived
+                if not satisfied: raise ValueError('optimized coordinates outside declared target tolerances')
+                row['status'] = 'succeeded'
+            except (ValueError, RuntimeError, OSError, subprocess.TimeoutExpired) as exc:
+                row.update(status='failed', error={'type':type(exc).__name__, 'reason':str(exc)})
+                if isinstance(exc, InterruptedError):
+                    result['stop_reason'] = 'interrupted'
+                    break
+            finally:
+                row['primary_sha256'] = {str(p.relative_to(out)):'sha256:'+hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(directory.rglob('*')) if p.is_file()}
+                save()
+        _finish_scan(result, out, rows, axes, shape, layouts, varying_axes)
+        if result['status'] == 'partial':
+            result.setdefault('stop_reason', 'max_points')
+    except Exception as exc:
+        error = {'type': type(exc).__name__, 'reason': str(exc)}
+        for row in rows:
+            if row['status'] == 'running':
+                row.update(status='failed', error=error)
+        result.update(status='failed', error=error, stop_reason='unexpected_error')
+        raise
+    finally:
+        result['executed_points'] = executed
+        save()
+    return result
+
+
+def _finish_scan(result, out, rows, axes, shape, layouts, varying_axes):
     result['status'] = 'completed' if all(r['status']=='succeeded' for r in rows) else 'partial' if any(r['status']=='pending' for r in rows) else 'failed'
     passed = [r for r in rows if r['status']=='succeeded']
     if passed:
@@ -490,5 +512,3 @@ def scan(spec, output, backend, optimizer_factory, *, max_points=256):
             result['candidate']['warning'] = warning
         if any((layouts[i]['arc_info'] or {}).get('ambiguous') for i in varying_axes):
             result['candidate']['review_warnings'] = ['inferred_dihedral_arc_cut_ambiguous_declare_arc_explicitly']
-    result['executed_points'] = executed; save()
-    return result

@@ -12,7 +12,7 @@ SKILLS = Path(__file__).resolve().parents[2]
 for part in ("_shared", "scripts/material-preparation/materials", "scripts/crest", "scripts/candidate-generation/path"):
     sys.path.insert(0, str(SKILLS / part))
 
-from analysis_material import read_json
+from analysis_material import numeric_array, read_json
 from ensemble_material import canonical, checked, xyz_text
 from geometry_safety import COVALENT_RADII, assess
 from material import digest, object_fields
@@ -22,7 +22,7 @@ from path_contract import candidate_material
 def _unit(vector, name):
     value = np.asarray(vector, dtype=float)
     norm = np.linalg.norm(value)
-    if norm < 1e-10:
+    if not np.isfinite(norm) or norm < 1e-10:
         raise ValueError(f"{name} is degenerate")
     return value / norm
 
@@ -141,7 +141,18 @@ def _validate(spec):
     if any(owners[a] == owners[b] for row in forming for a, b in [row["indices"]]):
         raise ValueError("forming bond must connect separate reference fragments")
     sampling = spec.get("sampling", {})
-    object_fields(sampling, ("count", "seed", "direction_count", "cone_degrees", "distances", "twists", "pair_tolerance", "clash_scale"), "sampling")
+    object_fields(sampling, ("count", "seed", "direction", "directions", "direction_count", "cone_degrees",
+                             "distances", "twists", "pair_tolerance", "clash_scale"), "sampling")
+    directions = None
+    if "direction" in sampling or "directions" in sampling:
+        if "direction" in sampling:
+            if len(forming) != 1 or "directions" in sampling:
+                raise ValueError("use only sampling.directions for multiple forming pairs")
+            vectors = [sampling["direction"]]
+        else:
+            vectors = sampling["directions"]
+        vectors = numeric_array(vectors, (len(forming), 3), "sampling directions")
+        directions = [_unit(v, "sampling direction").tolist() for v in vectors]
     count = sampling.get("count", 32)
     if type(count) is not int or not 1 <= count <= 256:
         raise ValueError("count must be 1..256")
@@ -182,6 +193,8 @@ def _validate(spec):
               "distances": [[float(value) for value in row] for row in distance_rows],
               "twists": [float(value) for value in twists], "pair_tolerance": float(pair_tolerance),
               "clash_scale": float(clash_scale)}
+    if directions is not None:
+        parsed["directions"] = directions
     return source, fragments, owners, edges, changes, forming, parsed
 
 
@@ -235,16 +248,21 @@ def generate(spec):
     coords, mol, ids = source["coordinates"], source["mol"], source["ids"]
     rng = np.random.default_rng(sampling["seed"])
     directions = []
-    for row in forming:
+    for index, row in enumerate(forming):
         a, b = row["indices"]
         fixed, mobile = (a, b) if len(fragments[owners[a]]) >= len(fragments[owners[b]]) else (b, a)
-        try:
-            base = _outward(fixed, coords, mol, fragments[owners[fixed]])
-        except ValueError:
-            base = _unit(coords[list(fragments[owners[mobile]])].mean(axis=0) - coords[fixed], "fragment approach")
+        if "directions" in sampling:
+            base = sampling["directions"][index]
+        else:
+            try:
+                base = _outward(fixed, coords, mol, fragments[owners[fixed]])
+            except ValueError:
+                base = _unit(coords[list(fragments[owners[mobile]])].mean(axis=0) - coords[fixed], "fragment approach")
         directions.append(_directions(base, sampling["cone_degrees"], sampling["direction_count"], rng))
     choices = itertools.product(*directions, *sampling["distances"], sampling["twists"])
     candidates, rejected = [], []
+    accepted_xyz = {}
+    duplicates = 0
     reaction_pairs = [row["indices"] for row in forming]
     for attempt, selected in enumerate(choices, 1):
         if attempt > sampling["count"]:
@@ -273,10 +291,18 @@ def generate(spec):
                 report["reasons"] = [row["kind"] for row in safety["hard_failures"]]
             else:
                 report["reasons"] = []
+                # Same atom order and fixed reference frame. Keep distinct faces and
+                # atom trajectories even if their interatomic distances coincide.
+                duplicate = next((key for key, prior in accepted_xyz.items()
+                                  if np.max(np.abs(xyz - prior)) <= 1e-8), None)
+                if duplicate is not None:
+                    report.update(reasons=["duplicate_geometry"], duplicate_of=duplicate)
+                    duplicates += 1
             if not report["reasons"]:
                 record["material"] = candidate_material(source, xyz, {"operation": "reactive_pose", "input_sha256": canonical(spec),
                                                                       "transforms": transforms, "reaction_pairs": record["reaction_pairs"]})
                 candidates.append(record)
+                accepted_xyz[record["id"]] = xyz
             else:
                 rejected.append(record)
         except (ValueError, np.linalg.LinAlgError) as exc:
@@ -287,7 +313,8 @@ def generate(spec):
               "material_sha256": source["sha256"], "reaction_pairs": [[ids[a], ids[b]] for a, b in reaction_pairs],
               "sampling": sampling, "candidates": candidates, "rejected": rejected,
               "summary": {"attempted": len(candidates) + len(rejected), "accepted": len(candidates),
-                          "rejected": len(rejected), "enumeration_complete": total_combinations <= sampling["count"]},
+                          "rejected": len(rejected), "duplicates": duplicates,
+                          "enumeration_complete": total_combinations <= sampling["count"]},
               "scope": "Reaction-center-aware rigid fragment poses from explicit mapped bond changes; no conformer energy ranking, mechanism inference or TS validation.",
               "limitations": ["Input coordinates must come from chemical.seed, CREST or supplied geometry; this executor does not embed SMILES.",
                              "Local outward directions are geometry-derived hypotheses, not orbital evidence.",

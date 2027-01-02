@@ -46,6 +46,10 @@ rejected. Defaults are bounded and deterministic under `seed`; `distances` can
 override the generated covalent-radius-based distances per forming pair, and
 `twists` defaults to `[0, 120, -120]` degrees.
 
+For one forming pair, pass the chosen site hypothesis vector as `sampling.direction`. For several pairs, use `sampling.directions` with one vector per forming pair in declaration order. Each finite nonzero vector points from the fixed atom toward the mobile atom in the original material frame. The normalized vector centers the cone. Without vectors, local geometry supplies the direction.
+
+`count` bounds attempts. Accepted candidates with identical ordered coordinates within 1e-8 Å per component appear only once. Repeats count toward `summary.rejected` and `summary.duplicates` and retain `diagnostics.duplicate_of`. No symmetry or rotation matching is implied.
+
 Every result records local directions, rigid transforms, reaction-pair distances
 and the geometry-preflight report. The executor never embeds SMILES, ranks
 electronic energies or claims that an accepted pose is a TS. Use `chemical.seed`

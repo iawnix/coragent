@@ -40,6 +40,10 @@
 拟合残差超过 `pair_tolerance` 的候选会被拒绝。`seed` 使有界采样可复现；`distances`
 可按成键对覆盖基于共价半径生成的默认距离，`twists` 默认是 `[0, 120, -120]` 度。
 
+一个成键对可将选定假设的方向向量传入 `sampling.direction`。多个成键对用 `sampling.directions`，按声明的成键对顺序逐对提供向量。向量在原材料坐标系内从固定原子指向移动原子，必须有限且非零。归一化后作为采样锥的中心轴。省略时使用局部几何推定方向。
+
+`count` 限制尝试次数。在同一坐标系、同一原子顺序下，各坐标分量差值均不超过 1e-8 Å 的合格取向只保留一次。重复项计入 `summary.rejected` 和 `summary.duplicates`，并保留 `diagnostics.duplicate_of`。此处不做对称性或旋转匹配。
+
 结果会记录局部方向、刚性变换、反应对距离和几何安全报告。执行器不嵌入 SMILES、不排序
 电子能量，也不声称取向是 TS。先使用 `chemical.seed` 或 CREST，再审查取向集合，随后分别
 运行受限预优化、QST、扫描或 NEB。

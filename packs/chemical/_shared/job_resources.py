@@ -98,6 +98,8 @@ def _declared(descriptor, arguments, inputs):
 
 
 def defaults(descriptor):
+    if descriptor['id'] == 'chemical.qst-prepare':
+        return {}  # Writes solver input, does not run Gaussian.
     result = {'cpus': 1}
     if descriptor['backend'] in ('gaussian', 'path_gaussian', 'pyscf'):
         result['memory_mb'] = job_memory(4000 if descriptor['backend'] == 'pyscf' else 2000)
@@ -135,6 +137,15 @@ def _inspect_gaussian(descriptor, arguments, source):
 
 
 def prepare(descriptor, arguments, inputs, resources):
+    path_check = None
+    if descriptor['id'] in ('chemical.qst-prepare', 'chemical.scan-xtb', 'chemical.scan-gaussian',
+                            'chemical.neb-xtb', 'chemical.neb-gaussian'):
+        operation = descriptor['id'].split('.')[1].split('-')[0]
+        checker = _load(Path(__file__).with_name('path_preflight.py'))
+        path_check = checker.inspect_path(json.loads(Path(inputs['input']).read_text()), operation)
+        if operation == 'qst':
+            return arguments, {'status': 'checked', 'scope': 'QST input preparation only',
+                               'input_validation': path_check}
     cpus, memory = _declared(descriptor, arguments, inputs)
     total_cpus = resources.get('cpus')
     if total_cpus is None:
@@ -158,6 +169,8 @@ def prepare(descriptor, arguments, inputs, resources):
               'threads': total_cpus, 'concurrent_processes': 1,
               **({'program_memory_mb': memory, 'overhead_budget_mb': resources['memory_mb'] - memory,
                   'memory_policy': 'program_memory_within_job_allocation'} if has_memory else {})}
+    if path_check is not None:
+        report['input_validation'] = path_check
     if descriptor['id'] in ('chemical.gaussian-input', 'chemical.gaussian-raw'):
         report['input_validation'] = _inspect_gaussian(descriptor, arguments, inputs['input'])
         if report['input_validation']['references']:

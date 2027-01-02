@@ -52,11 +52,23 @@ async function reviewResults(kernel, rejection, refs) {
   return fresh;
 }
 
+function unsettledJobMessage(job) {
+  if (!job || job.execution_conflict || job.state === "unknown")
+    return "Check task_read and reconcile the missing, unknown or conflicting Job before retrying or assessing it.";
+  if (["failed", "timed_out", "cancelled"].includes(job.state))
+    return `Job ${job.job_id} is ${job.state}. Collect available diagnostics and inspect the failure. `
+      + "Both complete_execution_item and reject_execution_item require a successful Job. "
+      + "For an authorized retry keep the item and work_id, use a new request_id for changed inputs or repeat for identical work.";
+  if (job.state === "succeeded")
+    return `Job ${job.job_id} succeeded. Finish job_collect before assessment. Retry collection only if transfer failed.`;
+  return `Job ${job.job_id} is ${job.state}. Wait for terminal status and collect outputs before assessment.`;
+}
+
 export async function verifyExecutionAcceptance({ kernel, task, item, job, params, verifyEvidence, ctx }) {
   workflowPolicy(task);
   const acceptance = executionAcceptance(item.acceptance);
   requirePolicy(job?.state === "succeeded" && job.collection_state === "complete" && !job.execution_conflict,
-    "execution_item_unsettled", "Collect a successfully completed Job before validating the item");
+    "execution_item_unsettled", unsettledJobMessage(job));
   requirePolicy(Array.isArray(params.artifact_ids) && params.artifact_ids.length > 0
     && params.artifact_ids.every(id => job.artifact_refs.includes(id)),
   "execution_item_artifacts_invalid", "Handoff artifacts must come from the item's collected Job");
@@ -84,8 +96,10 @@ export async function verifyExecutionAcceptance({ kernel, task, item, job, param
         && !(Date.parse(result.created_at) > Date.parse(item.rejection.at))) continue;
       for (const artifact of [...result.inputs, ...result.evidence_refs]) cited.add(artifact);
     }
-    requirePolicy(params.artifact_ids.every(id => cited.has(id)), "execution_item_validation_unrelated",
-      "Validation Results published after any prior rejection must cite every handoff Artifact as input or evidence");
+    const missing = params.artifact_ids.filter(id => !cited.has(id));
+    requirePolicy(!missing.length, "execution_item_validation_unrelated",
+      "Validation Results published after any prior rejection must cite every handoff Artifact as input or evidence. "
+      + `Missing from Result inputs or evidence_refs: ${missing.join(", ")}`);
   } else {
     requirePolicy(params.artifact_ids.every(id => params.evidence_refs.includes(id)),
       "execution_item_validation_unrelated", "Artifact integrity acceptance must cite every handoff Artifact");

@@ -13,7 +13,7 @@ chemical.reactive-sites@1
 input=input.json
 ```
 
-The input has this shape:
+Replace each material placeholder with the complete collected `chemical.material@1` object, including `atom_order`, `arrangement` and `fragments`. Use the actual local atom IDs. The example assumes C, F and Cl are those IDs.
 
 ```json
 {
@@ -33,11 +33,20 @@ reaction is stereochemically ambiguous.
 
 ## Generate poses
 
-Use `chemical.reactive-pose@1` for each selected site or for a bounded combined
-sample. Copy the explicit pair and distance hint into `bond_changes` and
-`sampling`; preserve the returned transform and rejection diagnostics. Add
-conformer IDs to the provenance when the same pose search is run for multiple
-conformers.
+For this single forming bond, select a returned `site` and reuse the exact `material` that produced it. Check its digest against `material_sha256`. Build the `chemical.reactive-pose@1` input in the same coordinate frame. A single atom needs only one twist.
+
+```python
+h = site["hypotheses"][0]
+pose = {
+    "schema_version": "chemical-reactive-pose/1",
+    "material": material,
+    "bond_changes": [{"atoms": site["reaction_center"]["forming_pair"], "before": 0, "after": 1}],
+    "sampling": {"direction": h["direction"], "cone_degrees": h["cone_degrees"],
+                 "distances": [[h["distance_angstrom"]]], "twists": [0]}
+}
+```
+
+Inspect both accepted and rejected poses. For the scan below, use the selected `candidates[i].material` and retain the source artifacts. A clashing opposite face may be rejected.
 
 ## Constrained preoptimization
 
@@ -69,10 +78,9 @@ to QST or NEB.
 ## Continue to a path search
 
 Use QST when mapped product and guess correspondence are explicit. Use a
-relaxed scan when one or two coordinates are the main uncertainty. Use NEB/GSM
+relaxed scan when one or two coordinates are the main uncertainty. Use ASE NEB
 only after endpoints are compatible and the initial images preserve the intended
-reaction-center changes. Read the candidate-generation path reference for the
-selected recipe's exact contract.
+reaction-center changes. See [path search](path_search.md) for the exact contract.
 
 ## Generic Job invocation
 

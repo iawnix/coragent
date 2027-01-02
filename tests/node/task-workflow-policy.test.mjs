@@ -117,3 +117,30 @@ test("stored rejections without a journal position require a provably later publ
     else await assert.rejects(verifyExecutionAcceptance(input), { code: "execution_item_validation_unrelated" });
   }
 });
+
+test("unsettled Job diagnostics distinguish retry, collection, reconciliation and waiting", async () => {
+  for (const [change, hint] of [
+    [{ state: "failed" }, /diagnostics.*work_id.*request_id/],
+    [{ state: "timed_out" }, /timed_out.*diagnostics/],
+    [{ state: "cancelled" }, /cancelled.*diagnostics/],
+    [{ state: "unknown" }, /reconcile/],
+    [{ state: "running" }, /Wait for terminal/],
+    [{ collection_state: "pending" }, /job_collect/],
+    [{ execution_conflict: true }, /reconcile/],
+  ]) {
+    const { input } = fixture();
+    Object.assign(input.job, change);
+    for (const action of ["complete_execution_item", "reject_execution_item"]) {
+      input.params.action = action;
+      await assert.rejects(verifyExecutionAcceptance(input), { code: "execution_item_unsettled", message: hint });
+    }
+  }
+});
+
+test("scientific assessment errors identify only missing handoff artifacts", async () => {
+  const { input } = fixture();
+  input.item.acceptance = newExecutionAcceptance(input.task);
+  input.params.evidence_refs = ["result_1"];
+  input.kernel.execute_command = async () => ({ text: JSON.stringify({ inputs: ["art_1"], evidence_refs: [] }), next_offset: null });
+  await assert.rejects(verifyExecutionAcceptance(input), { code: "execution_item_validation_unrelated", message: /evidence_refs: art_2$/ });
+});

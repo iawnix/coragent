@@ -10,7 +10,7 @@ next tool.
 | How can separate fragments face one another? | `chemical.reactive-pose@1` | Deterministic pose ensemble with distance, cone, twist and safety diagnostics | No energy ranking, conformer search or TS validation |
 | Which internal conformers should be tried? | `chemical.seed@1`, CREST | Seed geometries or a conformer ensemble | Does not decide the reaction center |
 | Can a pose relax while retaining the proposed reaction coordinate? | `chemical.scan-xtb@1` | Restrained optimized geometries, actual coordinates and unrestrained physical energies | A one-point constrained relaxation is not a saddle search |
-| Can a path connect compatible endpoints? | QST, relaxed scans, GSM/NEB tools | Path images and calculator evidence | Endpoints and atom correspondence must already be prepared |
+| Can a path connect compatible endpoints? | QST, relaxed scans, ASE NEB tools | Path images and calculator evidence | Endpoints and atom correspondence must already be prepared |
 | Is a candidate a TS? | Frequency and IRC validation | Imaginary-mode and downhill-path evidence | A geometry score, scan maximum or NEB image is not TS proof |
 
 ## Recommended selection
