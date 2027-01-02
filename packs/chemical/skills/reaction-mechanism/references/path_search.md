@@ -79,21 +79,28 @@ optional `seed_policy` (`"sequential"` default, or `"independent"`):
 ```
 
 An angle uses 3 IDs, degree and values strictly between 0 and 180. A dihedral uses
-4 IDs and values between -180 and 180; tolerance comparisons wrap periodically.
+4 IDs, values between -180 and 180 (periodic duplicates such as `-180` and `180`
+are rejected), and optional boolean `periodic` (`false` default for an open arc
+unwrapped across ±180°, or `true` for a closed full-360° scan with at least 3
+points and no gap ≥ 180°); tolerance comparisons wrap periodically.
 Axes require distinct existing IDs, explicit finite values and positive tolerances;
-the Cartesian product has at most 256 points. Second axis varies fastest. Under the default `"sequential"` `seed_policy`, each pending point starts from
+the Cartesian product has at most 256 points. Second axis varies fastest. Under the
+default `"sequential"` `seed_policy`, each pending point starts from
 its nearest succeeded physical-grid neighbor across all currently available
 succeeded points (including succeeded later neighbors during `retry_failed`,
 falling back to the original geometry if none succeeded) and records
 `seed_source` on the point row to maintain conformational continuity across the
 barrier. Set `"seed_policy": "independent"` only when you explicitly want every
-point restarted from the original geometry. The effective `seed_policy` is bound
-into `plan_sha256` (omitting it is equivalent to `"sequential"`), and continuing
-a legacy `each_point_uses_original_geometry` result requires explicit
-`"seed_policy": "independent"` so policies are never silently mixed.
-Physical-coordinate adjacency (including periodic wrapping across ±180° for
-dihedrals) determines both neighbor seeding and interior-peak vs. boundary
-classification regardless of target execution order.
+point restarted from the original geometry. Both the effective `seed_policy` and
+dihedral `periodic` flag are bound into `plan_sha256` (omitting them matches
+`"sequential"` / `false`), continuation verifies per-point material provenance
+(`derivation.plan_sha256`, `template_sha256`, `point_index`, `targets`, and
+actual geometry), and continuing a legacy `each_point_uses_original_geometry`
+result requires explicit `"seed_policy": "independent"` (preserving its verified
+legacy lineage across chained continuations). Physical-coordinate adjacency
+determines neighbor seeding and interior-peak vs. boundary classification along
+varying axes (ignoring single-valued auxiliary constraints) regardless of target
+execution order.
 
 xTB settings require method (`gfn1`/`gfn2`), threads, timeout_seconds, solvent_model
 (`gas`/`ALPB`) and solvent (null/name). Optional opt_level is normal/tight/verytight,
@@ -119,13 +126,16 @@ receipt is not replayable: reconcile Job status and collected evidence first.
 Hard kills may leave only a running receipt; do not manufacture terminal success.
 
 `candidate.xyz` and `candidate.material.json` prefer the highest strict interior
-peak (`kind: "highest_interior_peak"`, `is_interior_peak: true`) when one exists,
-preventing a repulsive boundary wall from overriding an interior barrier. When no
-strict interior peak is found, the highest successful sampled point is exported
-with `is_interior_peak: false` and a `warning` flag (`is_boundary: true` on a
-grid edge). Always inspect `candidate.is_interior_peak` and the energy profile
-before promoting a scan point to direct TS optimization; a scan peak is not a
-converged saddle or reaction barrier.
+peak (`kind: "highest_interior_peak"`, `is_interior_peak: true`) when one exists
+along the varying scan axes—verified against both neighbor energies and strict
+**actual-coordinate** bracketing so tolerance-overlapping inversions or
+repulsive boundary walls cannot masquerade as interior peaks. When no strict
+interior peak is found (including single-point scans or inverted actual
+coordinates), the highest successful sampled point is exported with
+`is_interior_peak: false` and an explicit `warning` (`is_boundary: true` on a
+target or actual boundary). Always inspect `candidate.is_interior_peak` and the
+energy profile before promoting a scan point to direct TS optimization; a scan
+peak is not a converged saddle or reaction barrier.
 
 ## Gradient calculator and NEB
 

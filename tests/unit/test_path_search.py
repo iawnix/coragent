@@ -588,7 +588,14 @@ def test_scan_default_and_explicit_seed_policy_equivalence_and_legacy_continuati
     legacy = copy.deepcopy(indep_first)
     legacy['seed_policy'] = 'each_point_uses_original_geometry'
     legacy_plan = {k: v for k, v in s_default.items() if k not in ('previous', 'retry_failed')}
-    legacy['plan_sha256'] = canonical({'backend': 'xtb', 'plan': legacy_plan})
+    legacy_sha = canonical({'backend': 'xtb', 'plan': legacy_plan})
+    legacy['plan_sha256'] = legacy_sha
+    for row in legacy['points']:
+        if row['status'] == 'succeeded':
+            row['material']['derivation']['plan_sha256'] = legacy_sha
+            row['material']['derivation'].pop('seed_source', None)
+            row.pop('seed_source', None)
+            row['record_sha256'] = canonical({k: v for k, v in row.items() if k != 'record_sha256'})
 
     # Omitting seed_policy (resolves to sequential) must reject legacy independent result.
     with pytest.raises(ValueError, match='seed_policy'):
@@ -704,13 +711,56 @@ def test_scan_physical_coordinate_adjacency_handles_unordered_descending_2d_and_
     s_full = {
         'schema_version': 'chemical-scan-input/1', 'material': dihedral_mat, 'settings': settings('xtb'),
         'axes': [{'kind': 'dihedral', 'atoms': ['atom_1', 'atom_2', 'atom_3', 'atom_4'],
-                  'values': [-180.0, -120.0, -60.0, 0.0, 60.0, 120.0], 'unit': 'degree', 'tolerance': 1.0}],
+                  'values': [-180.0, -120.0, -60.0, 0.0, 60.0, 120.0], 'unit': 'degree', 'tolerance': 1.0,
+                  'periodic': True}],
     }
     res_full = scan(s_full, tmp_path / 'dihedral_full', 'xtb', lambda m, s: DihedralOptimizer(m, s, full_energies))
     assert res_full['candidate']['point_index'] == 0
     assert res_full['candidate']['kind'] == 'highest_interior_peak'
     assert res_full['candidate']['is_interior_peak'] is True
     assert res_full['candidate']['is_boundary'] is False
+
+    # Non-uniform open dihedral arcs must NOT auto-close (direct run and continuation).
+    for label, values in (
+        ('open_80', [-120.0, -60.0, 0.0, 80.0, 120.0]),
+        ('open_81', [-120.0, -60.0, 0.0, 81.0, 120.0]),
+    ):
+        emap = {
+            v: 2.0 * math.sin(math.radians(v)) - math.sin(2.0 * math.radians(v)) + 0.2 * math.sin(3.0 * math.radians(v))
+            for v in values
+        }
+        s_open = {
+            'schema_version': 'chemical-scan-input/1', 'material': dihedral_mat, 'settings': settings('xtb'),
+            'axes': [{'kind': 'dihedral', 'atoms': ['atom_1', 'atom_2', 'atom_3', 'atom_4'],
+                      'values': values, 'unit': 'degree', 'tolerance': 1.0}],
+        }
+        direct = scan(s_open, tmp_path / f'{label}_direct', 'xtb', lambda m, s, em=emap: DihedralOptimizer(m, s, em))
+        assert direct['candidate']['point_index'] == 4
+        assert direct['candidate']['is_interior_peak'] is False
+        assert direct['candidate']['is_boundary'] is True
+        assert direct['candidate']['warning'] == 'highest_point_is_on_scan_boundary_not_interior_peak'
+
+        part = scan(s_open, tmp_path / f'{label}_part', 'xtb', lambda m, s, em=emap: DihedralOptimizer(m, s, em), max_points=3)
+        s_open_explicit = copy.deepcopy(s_open)
+        s_open_explicit['axes'][0]['periodic'] = False
+        cont = scan({**s_open_explicit, 'previous': part}, tmp_path / f'{label}_cont', 'xtb', lambda m, s, em=emap: DihedralOptimizer(m, s, em))
+        assert cont['plan_sha256'] == part['plan_sha256']
+        assert cont['candidate']['point_index'] == 4
+        assert cont['candidate']['is_interior_peak'] is False
+        assert cont['candidate']['is_boundary'] is True
+        assert cont['candidate']['warning'] == 'highest_point_is_on_scan_boundary_not_interior_peak'
+
+        # Changing periodic from False to True on continuation must be rejected.
+        s_periodic_flip = copy.deepcopy(s_open)
+        s_periodic_flip['axes'][0]['periodic'] = True
+        with pytest.raises(ValueError):
+            scan({**s_periodic_flip, 'previous': part}, tmp_path / f'{label}_flip', 'xtb', lambda m, s, em=emap: DihedralOptimizer(m, s, em))
+
+    # Reject periodic=True when an unsampled gap >= 180 degrees exists.
+    s_bad_periodic = copy.deepcopy(s_arc)
+    s_bad_periodic['axes'][0]['periodic'] = True
+    with pytest.raises(ValueError, match='periodic'):
+        scan(s_bad_periodic, tmp_path / 'dihedral_bad_periodic', 'xtb', lambda m, s: DihedralOptimizer(m, s, arc_energies))
 
     # Reject duplicate wrapped periodic dihedrals (-180 and +180).
     s_dup = copy.deepcopy(s_arc)
@@ -767,3 +817,121 @@ def test_scan_retry_failed_point_zero_reuses_succeeded_later_neighbor(tmp_path):
     assert resumed['points'][0]['seed_source'] == {'kind': 'previous_point', 'point_index': 1}
     assert resumed['points'][1]['reused_from_sha256'] == canonical(first)
     assert resumed['points'][2]['reused_from_sha256'] == canonical(first)
+
+
+def test_scan_rejects_actual_coordinate_order_inversion_as_interior_peak(tmp_path):
+    actual_by_target = {1.00: 1.00, 1.05: 1.08, 1.10: 1.07}
+
+    class InvertedActualOptimizer:
+        def __init__(self, m, s):
+            self.m = m
+
+        def optimize(self, xyz, axes, targets, directory):
+            directory.mkdir(parents=True)
+            (directory / 'evidence.txt').write_text('inverted')
+            dist = actual_by_target[targets[0]]
+            out = xyz.copy()
+            out[1, 0] = dist
+            return out, float(dist * dist), {'converged': True}
+
+    s = scan_input()
+    s['axes'][0]['values'] = [1.00, 1.05, 1.10]
+    s['axes'][0]['tolerance'] = 0.04
+
+    direct = scan(s, tmp_path / 'direct', 'xtb', InvertedActualOptimizer)
+    assert direct['status'] == 'completed'
+    assert direct['candidate']['point_index'] == 1
+    assert direct['candidate']['kind'] == 'highest_successful_sampled_point'
+    assert direct['candidate']['is_interior_peak'] is False
+    assert direct['candidate']['is_boundary'] is True
+    assert direct['candidate']['warning'] == 'highest_point_is_on_scan_boundary_not_interior_peak'
+
+    part = scan(s, tmp_path / 'part', 'xtb', InvertedActualOptimizer, max_points=2)
+    cont = scan({**s, 'previous': part}, tmp_path / 'cont', 'xtb', InvertedActualOptimizer)
+    assert cont['status'] == 'completed'
+    assert cont['candidate']['point_index'] == 1
+    assert cont['candidate']['is_interior_peak'] is False
+    assert cont['candidate']['is_boundary'] is True
+    assert cont['candidate']['warning'] == 'highest_point_is_on_scan_boundary_not_interior_peak'
+
+
+def test_scan_rejects_cross_plan_point_splice_and_allows_chained_legacy_continuation(tmp_path):
+    # Plan A: gfn2 + sequential; Plan B: gfn1 + independent on identical material & grid.
+    s_a = scan_input()
+    s_b = copy.deepcopy(s_a)
+    s_b['settings']['method'] = 'gfn1'
+    s_b['seed_policy'] = 'independent'
+
+    run_a = scan(s_a, tmp_path / 'run_a', 'xtb', Optimizer, max_points=2)
+    run_b = scan(s_b, tmp_path / 'run_b', 'xtb', Optimizer, max_points=2)
+
+    spliced = copy.deepcopy(run_a)
+    spliced['points'][1] = copy.deepcopy(run_b['points'][1])
+
+    factory_called = False
+
+    def guarded_factory(m, s):
+        nonlocal factory_called
+        factory_called = True
+        return Optimizer(m, s)
+
+    with pytest.raises(ValueError, match='provenance'):
+        scan({**s_a, 'previous': spliced}, tmp_path / 'spliced', 'xtb', guarded_factory)
+    assert factory_called is False
+
+    # Genuine legacy result continued TWICE in a row with seed_policy='independent' must succeed.
+    s_legacy = scan_input()
+    s_legacy['axes'][0]['values'] = [1.0, 1.5, 2.0]
+    raw_first = scan({**s_legacy, 'seed_policy': 'independent'}, tmp_path / 'leg0', 'xtb', Optimizer, max_points=1)
+    legacy_plan = {k: v for k, v in s_legacy.items() if k not in ('previous', 'retry_failed')}
+    legacy_sha = canonical({'backend': 'xtb', 'plan': legacy_plan})
+    legacy_run0 = copy.deepcopy(raw_first)
+    legacy_run0['seed_policy'] = 'each_point_uses_original_geometry'
+    legacy_run0['plan_sha256'] = legacy_sha
+    legacy_run0['points'][0]['material']['derivation']['plan_sha256'] = legacy_sha
+    legacy_run0['points'][0]['record_sha256'] = canonical({k: v for k, v in legacy_run0['points'][0].items() if k != 'record_sha256'})
+
+    cont1 = scan({**s_legacy, 'seed_policy': 'independent', 'previous': legacy_run0}, tmp_path / 'leg1', 'xtb', Optimizer, max_points=1)
+    assert cont1['status'] == 'partial' and cont1['executed_points'] == 1
+    assert cont1['legacy_plan_sha256'] == legacy_sha
+
+    cont2 = scan({**s_legacy, 'seed_policy': 'independent', 'previous': cont1}, tmp_path / 'leg2', 'xtb', Optimizer)
+    assert cont2['status'] == 'completed' and cont2['executed_points'] == 1
+    assert cont2['points'][0]['reused_from_sha256'] == canonical(cont1)
+    assert cont2['points'][1]['reused_from_sha256'] == canonical(cont1)
+
+
+def test_scan_ignores_singleton_auxiliary_axis_for_interior_peak_detection(tmp_path):
+    energies = {1.0: 0.0, 1.5: 0.12, 2.0: 0.02, 2.5: 0.80}
+
+    class AuxConstraintOptimizer:
+        def __init__(self, m, s):
+            self.m = m
+
+        def optimize(self, xyz, axes, targets, directory):
+            directory.mkdir(parents=True)
+            (directory / 'evidence.txt').write_text('aux')
+            out = xyz.copy()
+            out[1, 0] = targets[0]
+            out[2, 1] = targets[1]
+            return out, energies[targets[0]], {'converged': True}
+
+    s = scan_input(two=True)
+    s['axes'][0]['values'] = [1.0, 1.5, 2.0, 2.5]
+    s['axes'][1]['values'] = [1.2]
+    res = scan(s, tmp_path / 'aux_1d', 'xtb', AuxConstraintOptimizer)
+    assert res['candidate']['point_index'] == 1
+    assert res['candidate']['kind'] == 'highest_interior_peak'
+    assert res['candidate']['is_interior_peak'] is True
+    assert res['candidate']['is_boundary'] is False
+
+    # All-singleton 1-point scan must never report a strict interior peak.
+    s_single = scan_input(two=True)
+    s_single['axes'][0]['values'] = [1.5]
+    s_single['axes'][1]['values'] = [1.2]
+    res_single = scan(s_single, tmp_path / 'all_single', 'xtb', AuxConstraintOptimizer)
+    assert res_single['candidate']['point_index'] == 0
+    assert res_single['candidate']['kind'] == 'highest_successful_sampled_point'
+    assert res_single['candidate']['is_interior_peak'] is False
+    assert res_single['candidate']['is_boundary'] is True
+    assert res_single['candidate']['warning'] == 'single_point_scan_has_no_interior_peak'

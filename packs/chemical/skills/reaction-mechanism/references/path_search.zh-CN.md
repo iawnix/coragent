@@ -71,14 +71,17 @@ Gen/GenECP/ChkBasis 仍需通用显式输入。
 ```
 
 angle 使用 3 个 ID、degree，值严格位于 0–180；dihedral 使用 4 个 ID，值位于
--180–180，误差按周期比较。每轴须有不同的已存在原子 ID、显式有限数值和正容差。
+-180–180（拒绝 `-180` 与 `180` 等周期重复值），支持可选布尔字段 `periodic`（默认
+`false` 表示跨 ±180° 展开的开弧；设为 `true` 表示闭合全周 360° 扫描，要求至少 3 点且
+最大角间隙小于 180°），误差按周期比较。每轴须有不同的已存在原子 ID、显式有限数值和正容差。
 笛卡尔积最多 256 点，第二轴变化最快。默认 `"sequential"` 策略下，每个待算点从全部当前已成功点中按物理网格距离选择最近的
 邻点接力起步（`retry_failed` 重试时也会复用已成功的后续邻点；无成功点时回退原始几何），
 并在点记录中写入 `seed_source`，以维持跨势垒构象连续性；仅在明确希望每点独立从原始
-几何启动时才设为 `"independent"`。生效的 `seed_policy` 会纳入 `plan_sha256`（省略与显式
-写 `"sequential"` 等价），续跑旧版 `each_point_uses_original_geometry` 结果须显式指定
-`"seed_policy": "independent"`，避免静默混用策略。邻点接力与内点峰/边界判定均按物理
-坐标邻接关系（含二面角跨 ±180° 周期展开）计算，不受目标执行顺序干扰。
+几何启动时才设为 `"independent"`。生效的 `seed_policy` 与二面角 `periodic` 均纳入
+`plan_sha256`（省略分别等价于 `"sequential"` 与 `false`）；续跑会逐点核对成功材料的
+来源（`derivation.plan_sha256`、`template_sha256`、`point_index`、`targets` 与实际坐标），
+续跑旧版 `each_point_uses_original_geometry` 结果须显式指定 `"seed_policy": "independent"`
+（并在连续续跑中保留其旧版来源链）。邻点接力与内点峰/边界判定仅沿有变化的轴（忽略单值辅助约束）按物理坐标邻接计算，不受目标执行顺序干扰。
 
 xTB settings 必须包含 method（gfn1/gfn2）、threads、timeout_seconds、solvent_model
 （gas/ALPB）和 solvent（null/名字）。可选 opt_level 为 normal/tight/verytight，默认 tight；
@@ -96,11 +99,12 @@ xTB 使用附加约束势，并非精确冻结。优化后在同一几何上额�
 复用点的原始文件摘要路径指向上一结果的收集 Artifact。running/unknown 回执不可重放，
 先核对 Job 状态与收集证据；硬终止可能只留下 running 回执，不能编造完成状态。
 
-存在严格内点极大值时，`candidate.xyz` 和 `candidate.material.json` 优先导出最高内点峰
-（`kind: "highest_interior_peak"`、`is_interior_peak: true`），避免边界排斥墙掩盖内部能垒；
-无严格内点峰时退回最高成功采样点并附带 `is_interior_peak: false` 与 `warning`（位于网格边界时
-`is_boundary: true`）。晋升直接 TS 优化前应核对 `candidate.is_interior_peak` 与能量曲线，
-扫描峰不等于收敛鞍点或反应能垒。
+沿变化轴存在严格内点极大值（同时满足邻点能量更高且**实际坐标**被两侧有效邻点严格夹住）时，
+`candidate.xyz` 和 `candidate.material.json` 优先导出最高内点峰（`kind: "highest_interior_peak"`、
+`is_interior_peak: true`），避免容差重叠导致的实际顺序反转或边界排斥墙误报为内点峰；
+无严格内点峰时（含全单值扫描或实际坐标未夹住）退回最高成功采样点并附带 `is_interior_peak: false`
+与明确 `warning`（位于目标或实际边界时 `is_boundary: true`）。晋升直接 TS 优化前应核对
+`candidate.is_interior_peak` 与能量曲线，扫描峰不等于收敛鞍点或反应能垒。
 
 ## 梯度 calculator 与 NEB
 
