@@ -343,19 +343,72 @@ def test_conflicting_scientific_flags_fail_before_probe(tmp_path, monkeypatch, a
                 ['--task', 'sp', *arguments], submission=submission)
 
 
+def path_request(operation):
+    ids = ['H1', 'H2']
+    def material(distance):
+        return {'schema_version': 'chemical-material/1', 'charge': 0, 'multiplicity': 1,
+                'electronic_state': {'kind': 'ground'}, 'geometry': {'unit': 'angstrom'},
+                'arrangement': 'unspecified', 'fragments': {'groups': None, 'source': 'unknown'},
+                'atom_order': {'schema_version': 'chemical-material-order/1', 'index_base': 0,
+                               'input_atom_ids': ids, 'output_atom_ids': ids,
+                               'new_to_old': [0, 1], 'old_to_new': [0, 1]},
+                'atoms': [{'atom_id': atom, 'input_index': i, 'element': 'H',
+                           'coordinates': [i * distance, 0., 0.]} for i, atom in enumerate(ids)]}
+
+    settings = {'threads': 12, 'method': 'gfn2', 'solvent': None, 'solvent_model': 'gas', 'timeout_seconds': 60}
+    if 'gaussian' in operation or operation == 'qst-prepare':
+        settings.update(memory_mb=8000, method='HF', basis='STO-3G')
+    if operation.startswith('scan-'):
+        return {'schema_version': 'chemical-scan-input/1', 'material': material(1.), 'settings': settings,
+                'axes': [{'kind': 'distance', 'atoms': ids.copy(), 'unit': 'angstrom',
+                          'values': [1., 1.5], 'tolerance': .01}]}
+    if operation.startswith('neb-') or operation == 'qst-prepare':
+        spec = {'reactant': material(1.), 'product': material(2.), 'mapping': [[a, a] for a in ids],
+                'settings': settings}
+        if operation == 'qst-prepare':
+            return {**spec, 'schema_version': 'chemical-qst-input/1'}
+        return {**spec, 'schema_version': 'chemical-neb-input/2', 'image_count': 9}
+    return {'settings': settings, 'image_count': 9}
+
+
 @pytest.mark.usefixtures("execution_target_fixture")
 @pytest.mark.parametrize('operation,version', [('scan-xtb', '1'), ('neb-gaussian', '2'), ('electronic-gaussian', '1'), ('mecp-gaussian', '1')])
 def test_serial_path_resources_use_per_process_settings_not_image_count(tmp_path, mock_environment_probe, operation, version):
     config = configured(tmp_path)
     source = tmp_path / 'input.json'
-    source.write_text(json.dumps({'settings': {'threads': 12, **({'memory_mb': 8000} if 'gaussian' in operation else {})},
-                                 'image_count': 9}))
+    source.write_text(json.dumps(path_request(operation)))
     prepared = prepare(config, {'platform': 'local', 'scheduler_entry': 'main'}, 'chemical.' + operation, version, {'input': source})
     assert prepared['metadata']['resources']['cpus'] == 12
     assert prepared['metadata']['program_resources']['concurrent_processes'] == 1
+    if operation.startswith(('scan-', 'neb-')):
+        assert prepared['metadata']['program_resources']['input_validation']['atom_count'] == 2
     check_binding(prepared, probe=False)
     with pytest.raises(ValueError, match='job_resource_conflict'):
         prepare(config, {'platform': 'local', 'scheduler_entry': 'main'}, 'chemical.' + operation, version, {'input': source}, submission={'resources': {'cpus': 4}})
+
+
+@pytest.mark.usefixtures("execution_target_fixture")
+@pytest.mark.parametrize('operation,version,field', [
+    ('scan-xtb', '1', 'arrangement'), ('scan-gaussian', '1', 'axes'),
+    ('neb-xtb', '2', 'fragments'), ('neb-gaussian', '2', 'mapping'),
+    ('qst-prepare', '1', 'mapping'), ('qst-prepare', '1', 'guess_mapping'),
+])
+def test_path_preflight_rejects_invalid_handoffs_before_probe(tmp_path, monkeypatch, operation, version, field):
+    config = configured(tmp_path)
+    monkeypatch.setattr('research_agent.application.executors.probe_binding', lambda *a: pytest.fail('unexpected probe'))
+    spec = path_request(operation)
+    if field == 'guess_mapping':
+        spec['guess'] = spec['reactant']
+    elif field == 'mapping':
+        spec['mapping'][1] = spec['mapping'][0]
+    elif field == 'axes':
+        spec['axes'][0]['atoms'][1] = 'unknown'
+    else:
+        del spec['material' if 'material' in spec else 'reactant'][field]
+    source = tmp_path / 'input.json'
+    source.write_text(json.dumps(spec))
+    with pytest.raises(ValueError, match=field):
+        prepare(config, {'platform': 'local', 'scheduler_entry': 'main'}, 'chemical.' + operation, version, {'input': source})
 
 
 @pytest.mark.usefixtures("execution_target_fixture")

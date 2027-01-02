@@ -12,7 +12,7 @@ chemical.reactive-sites@1
 input=input.json
 ```
 
-输入形状如下：
+将下列示例中的材料占位对象替换为收集到的完整 `chemical.material@1` 输出，保留 `atom_order`、`arrangement` 和 `fragments`。示例假定局部原子 ID 为 C、F、Cl，实际使用时读取材料中的 ID。
 
 ```json
 {
@@ -31,8 +31,20 @@ input=input.json
 
 ## 生成反应取向
 
-对选定的位点使用 `chemical.reactive-pose@1`。把显式原子对和距离提示复制到 `bond_changes` 和
-`sampling`，保留返回的变换和拒绝诊断。如果对多个构象重复搜索，在来源信息中记录构象 ID。
+本例只有一个成键对。选取返回的 `site`，复用生成它的原始 `material` 并核对 `material_sha256`。在同一坐标系构造 `chemical.reactive-pose@1` 输入。单原子移动片段只需一个扭转角。
+
+```python
+h = site["hypotheses"][0]
+pose = {
+    "schema_version": "chemical-reactive-pose/1",
+    "material": material,
+    "bond_changes": [{"atoms": site["reaction_center"]["forming_pair"], "before": 0, "after": 1}],
+    "sampling": {"direction": h["direction"], "cone_degrees": h["cone_degrees"],
+                 "distances": [[h["distance_angstrom"]]], "twists": [0]}
+}
+```
+
+检查接受和拒绝的取向，反面进攻可能因碰撞被拒绝。下方扫描的材料使用选中取向的 `candidates[i].material`，保留来源 Artifact。
 
 ## 约束预优化
 
@@ -62,7 +74,7 @@ input=input.json
 ## 继续路径搜索
 
 已有产物映射和 guess 对应关系时使用 QST；主要不确定性集中在一两个坐标时使用受限扫描；只有
-端点相容且初始图像保留预期反应中心变化时才使用 NEB/GSM。具体合同查候选生成 Skill 的路径参考。
+端点相容且初始图像保留预期反应中心变化时才使用 ASE NEB。具体参数见[路径搜索](path_search.zh-CN.md)。
 
 ## 通用 Job 调用
 

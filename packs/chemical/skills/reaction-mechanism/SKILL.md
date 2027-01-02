@@ -15,7 +15,7 @@ Use this Skill to plan and drive end-to-end reaction mechanism studies: modeling
 
 For TS discovery, start with [structure preparation](../structure-prep/SKILL.md) and [candidate generation](references/candidate_generation.md). Check [atom mapping](../structure-prep/references/reaction_mapping.md) when correspondence is uncertain. Verify hydrogen ownership and the reaction center before using QST or a direct seed. Use the configured structure environment for numerical construction if local Python lacks scientific packages.
 
-Before making an atom-count, endpoint-balance, atom-mapping or invalid-input claim, run `chemical.endpoint-balance@1` as specified in [Reaction task interface](references/reaction_task_interface.md) and retain its report as evidence.
+With both XYZ endpoints available, before making an atom-count, endpoint-balance, atom-mapping or invalid-input claim, run `chemical.endpoint-balance@1` as specified in [Reaction task interface](references/reaction_task_interface.md) and retain its report as evidence. For reactant-only exploration, leave the product and balance unresolved. Never invent product coordinates to run this check.
 
 For Link 101, unsafe interpolation, a minimum, or an off-target mode, consult the [recovery playbook](references/recovery_playbook.md) and [search recovery](../validation-energetics/references/search_recovery.md). Preserve the diagnosis. Rebuild a physically distinct candidate or justify a numerical retry. Never substitute an unchanged endpoint to fill a pending item.
 
@@ -35,7 +35,7 @@ Recovery routing is an evidence-directed scientific decision owned by the Agent,
 - **Reactive geometry & path preparation**:
   - [Reactive geometry](references/reactive_geometry.md) — assemble bimolecular/intramolecular reactive complexes and constrained contacts.
   - [Molecular preparation](references/molecular_preparation.md) — prepare aligned endpoint structures for reaction coordinate setup.
-  - [Path preparation](references/path_preparation.md) — build geodesic/linear initial paths and verify endpoint alignment.
+  - [Path preparation](references/path_preparation.md) — prepare mapped QST2 inputs and verify endpoint alignment.
 - **Candidate generation, scans, NEB & surface crossing**:
   - [Candidate generation](references/candidate_generation.md) — generate TS and intermediate guesses from scans, interpolation, or heuristics.
   - [Path search](references/path_search.md) — run and inspect minimum-energy path searches.

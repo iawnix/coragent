@@ -20,14 +20,25 @@ def xyz_text(atoms, coordinates, comment='Derived candidate, not an optimized mi
 
 def derive_material(template, coordinates, source):
     value = template['value']; graph = value.get('graph')
+    if 'arrangement' not in value:
+        raise ValueError('missing arrangement: preserve the complete chemical.material@1 output')
+    if not isinstance(value.get('fragments'), dict) or 'groups' not in value['fragments']:
+        raise ValueError('missing fragments.groups: preserve the complete chemical.material@1 output')
     spec = {'schema_version': 'chemical-material-input/1', 'format': 'xyz',
             'text': xyz_text(template['atoms'], coordinates), 'coordinate_unit': 'angstrom',
             'atom_ids': template['ids'], 'charge': value.get('charge'), 'multiplicity': value.get('multiplicity'),
             'electronic_state': {k: v for k, v in value['electronic_state'].items() if k in {'kind', 'label', 'method', 'root', 'note'}},
             'arrangement': value['arrangement']}
     groups = value['fragments']['groups']
-    if groups is not None: spec['fragments'] = [[template['ids'].index(i) for i in group] for group in groups]
+    if groups is not None:
+        if not isinstance(groups, list) or any(not isinstance(group, list) for group in groups):
+            raise ValueError('fragments.groups must contain lists of local atom IDs or be null')
+        if any(i not in template['ids'] for group in groups for i in group):
+            raise ValueError('fragments.groups contains an unknown local atom ID')
+        spec['fragments'] = [[template['ids'].index(i) for i in group] for group in groups]
     if graph:
+        if not all(k in graph for k in ('smiles', 'source', 'note', 'graph_to_input')):
+            raise ValueError('incomplete material graph: preserve SMILES, source, note and graph_to_input')
         spec['graph'] = {k: graph[k] for k in ('smiles', 'source', 'note')}
         spec['graph_to_input'] = [value['atom_order']['old_to_new'][i] for i in graph['graph_to_input']]
     derived, _ = build_material(spec, canonical(source))

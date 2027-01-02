@@ -43,6 +43,14 @@ NEB 统一使用 [ASE](ase_neb_executor.zh-CN.md)，输入和执行器为版本 
 和明确 ground 态。显式同位素质量、激发态/跨态需其它经核实输入。
 保留来源材料，不预先偷偷优化、不独立对齐片段，也不从名称猜测坐标。
 
+### 路径作业的准备与恢复
+
+嵌入已收集的完整材料 JSON，保留局部 ID、`atom_order`、`arrangement` 和 `fragments.groups`。材料缺项时，用原始来源重新运行 `chemical.material@1`。准备请求时检查材料结构、映射或扫描轴 ID。科学执行器在调用求解器前检查几何、状态相容性和候选材料构造。
+
+- Job 执行失败、超时或取消时，先收集可用诊断。此时不能用 `complete_execution_item` 或 `reject_execution_item`。重试沿用原计划项和 work ID，修改输入后用新请求 ID。只有获准原样重跑时才用 `repeat`。
+- 扫描可能因点数预算耗尽而返回 `status=partial`、`stop_reason=max_points` 和非零退出码。另行检查是否为 `stop_reason=interrupted`。逐点检查，将已收集的终态结果作为 `previous` 继续待算点。有依据重试失败点时才启用 `retry_failed`。NEB 应检查 `error`、`candidate_error`、最后完整评估的路径与求值记录。
+- Job 执行成功且收集完整、验收模式为 `scientific_result` 时，在 Result 的输入或证据中引用全部交接 Artifact。科学判据未通过时才使用 `reject_execution_item`。
+
 ## QST2 与 QST3
 
 `chemical-qst-input/1` 包含 `reactant`、`product`、`mapping`、`settings`。

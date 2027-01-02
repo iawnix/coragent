@@ -8,7 +8,7 @@ Before submission, read back the final solver coordinates after all edits. Check
 
 ### Check the serialized seed
 
-Use `chemical.attempt-diagnostics@1` on the structure backend before direct refinement. Set `initial_coordinates` to the intended seed and add the following field to the diagnostic input described below. Generate it from the final file in a preparation script. All arrays use the declared atom order and Å.
+Before direct refinement with declared bond changes and available coordinates, run `chemical.attempt-diagnostics@1` on the structure backend. Set `initial_coordinates` to the intended seed and add the following field to the diagnostic input described below. Generate it from the final file in a preparation script. All arrays use the declared atom order and Å.
 
 ```python
 spec["seed_audit"] = {
@@ -70,7 +70,9 @@ Eliminate or revise candidates that fail this critique before submitting expensi
 
 When a TS optimization, QST, scan, or NEB attempt fails, collapses, or yields an unwanted imaginary mode, **diagnose the physical trajectory first** instead of blindly retrying or mechanically switching routes.
 
-Run `chemical.attempt-diagnostics@1` with a `chemical-attempt-diagnostics-input/1` JSON containing:
+For submission, environment or input errors, inspect the original diagnostic first. For conformational or torsional motion without bond changes, inspect the actual coordinate trace. Skip this executor if no bond changes or no geometry frames exist. Never invent a bond change.
+
+When both are available, run `chemical.attempt-diagnostics@1` with a `chemical-attempt-diagnostics-input/1` JSON containing:
 
 - `atom_ids`, `elements`, and `bond_changes` (`atoms`, `before`, `after`);
 - `initial_coordinates`, `final_coordinates`, and/or `trajectory_coordinates` (optimization/scan/NEB frames in Å);

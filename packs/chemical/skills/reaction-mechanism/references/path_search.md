@@ -48,6 +48,14 @@ Explicit isotope masses and excited/crossing surfaces need other verified inputs
 All operations preserve source materials; geometries are never implicitly optimized
 before preparation, aligned as independent fragments or inferred from names.
 
+### Preparing and recovering path Jobs
+
+Embed the complete collected material JSON. Keep local IDs, `atom_order`, `arrangement` and `fragments.groups` intact. Use `chemical.material@1` to rebuild incomplete materials from their source. Request preparation checks material structure, mapped atom IDs or scan axis IDs. The scientific runner checks geometry, state compatibility and candidate construction before using the solver.
+
+- If a Job failed, timed out or was cancelled, collect available diagnostics. Neither `complete_execution_item` nor `reject_execution_item` accepts that Job. For a retry keep the item and work ID. Use a fresh request ID for changed input. Use `repeat` only for an authorized identical rerun.
+- A scan can stop at the point budget with `status=partial`, `stop_reason=max_points` and a nonzero exit. Check for `stop_reason=interrupted` separately. Inspect each point. Use the collected terminal result as `previous` to continue pending points, and enable `retry_failed` only for justified retries. For NEB inspect `error`, `candidate_error`, the last evaluated path and the evaluation ledger.
+- For a successful, fully collected Job with `scientific_result` acceptance, publish a Result citing each handoff Artifact in its inputs or evidence. Use `reject_execution_item` for a negative scientific assessment.
+
 ## QST2 and QST3
 
 `chemical-qst-input/1` contains `reactant`, `product`, `mapping` and `settings`.

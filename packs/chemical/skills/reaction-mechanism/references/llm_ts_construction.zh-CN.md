@@ -8,7 +8,7 @@
 
 ### 核对写入求解器的初猜
 
-直接精修前用 structure 后端的 `chemical.attempt-diagnostics@1`。将 `initial_coordinates` 设为预期初猜，用准备脚本读取最终文件，在下述诊断输入中增加以下字段。坐标均按声明的原子顺序排列，单位为 Å。
+直接精修前，若有明确的键级变化与坐标证据，使用 structure 后端的 `chemical.attempt-diagnostics@1`。将 `initial_coordinates` 设为预期初猜，用准备脚本读取最终文件，在下述诊断输入中增加以下字段。坐标均按声明的原子顺序排列，单位为 Å。
 
 ```python
 spec["seed_audit"] = {
@@ -70,7 +70,9 @@ spec["seed_audit"] = {
 
 当 TS 优化、QST、扫描或 NEB 失败、坍缩或出现无关虚频时，**先读懂物理轨迹再改构**，不要盲目重投或机械切换路线。
 
-准备 `chemical-attempt-diagnostics-input/1` JSON 并运行 `chemical.attempt-diagnostics@1`，输入包括：
+提交、环境或输入故障先查原始诊断。没有键变化的构象或扭转问题应检查实际坐标轨迹。缺少键变化或几何帧时跳过本工具，不得编造键变化。
+
+两者齐备时，准备 `chemical-attempt-diagnostics-input/1` JSON 并运行 `chemical.attempt-diagnostics@1`，输入包括：
 
 - `atom_ids`、`elements` 与声明的 `bond_changes`（`atoms`、`before`、`after`）；
 - `initial_coordinates`、`final_coordinates` 和/或 `trajectory_coordinates`（优化/扫描/NEB 帧，单位 Å）；

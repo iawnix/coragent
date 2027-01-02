@@ -181,9 +181,11 @@ class Optimizer:
 def test_2d_scan_and_terminal_continuation_do_not_repeat_successes(tmp_path):
     s=scan_input(True);first=scan(s,tmp_path/'first','xtb',Optimizer,max_points=2)
     assert first['status']=='partial' and first['executed_points']==2 and len(first['points'])==6
+    assert first['stop_reason'] == 'max_points'
     assert first['points'][1]['targets']==[1.,2.]
     resumed=scan({**s,'previous':first},tmp_path/'resumed','xtb',Optimizer)
     assert resumed['status']=='completed' and resumed['executed_points']==4
+    assert 'stop_reason' not in resumed
     assert all(p['status']=='succeeded' for p in resumed['points'])
     assert resumed['candidate']['point_index']==5
     assert resumed['points'][0]['reused_from_sha256']==canonical(first)
@@ -1088,3 +1090,89 @@ def test_scan_open_arc_dihedral_reports_actual_boundary_including_across_180(tmp
     assert cont_cross['candidate']['is_interior_peak'] is False
     assert cont_cross['candidate']['is_boundary'] is True
     assert cont_cross['candidate']['warning'] == 'highest_point_is_on_scan_boundary_not_interior_peak'
+
+
+@pytest.mark.parametrize('operation', ['scan', 'neb'])
+@pytest.mark.parametrize('field', ['arrangement', 'fragments', 'fragments.groups'])
+def test_missing_candidate_metadata_fails_before_native_work(tmp_path, operation, field):
+    spec = scan_input() if operation == 'scan' else neb_input()
+    template = spec['material' if operation == 'scan' else 'reactant']
+    if field == 'fragments.groups':
+        template['fragments']['groups'] = [['unknown']]
+    else:
+        del template[field]
+
+    def unexpected(*args):
+        pytest.fail('calculator constructed before template preflight')
+
+    with pytest.raises(ValueError, match=field):
+        if operation == 'scan':
+            scan(spec, tmp_path / 'path', 'xtb', unexpected)
+        else:
+            neb(spec, tmp_path / 'path', unexpected)
+    assert not (tmp_path / 'path').exists()
+
+
+def test_scan_unexpected_candidate_failure_preserves_points_and_retry_state(tmp_path, monkeypatch):
+    import scan_engine
+    original = scan_engine.candidate_material
+
+    def fail_second(template, xyz, provenance):
+        if provenance['point_index'] == 1:
+            raise KeyError('synthetic writer failure')
+        return original(template, xyz, provenance)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(scan_engine, 'candidate_material', fail_second)
+        with pytest.raises(KeyError, match='synthetic writer failure'):
+            scan(scan_input(), tmp_path / 'scan', 'xtb', Optimizer)
+    result = json.loads((tmp_path / 'scan/result.json').read_text())
+    assert result['status'] == 'failed' and result['executed_points'] == 2
+    assert [r['status'] for r in result['points']] == ['succeeded', 'failed', 'pending']
+    failed = result['points'][1]
+    assert failed['error']['type'] == 'KeyError'
+    assert failed['primary_sha256'] and failed['energy_hartree'] == 2.25
+    resumed = scan({**scan_input(), 'previous': result, 'retry_failed': True},
+                   tmp_path / 'resume', 'xtb', Optimizer)
+    assert resumed['status'] == 'completed' and resumed['executed_points'] == 2
+
+
+def test_neb_candidate_failure_preserves_evaluated_path_and_original_error(tmp_path, monkeypatch):
+    import ase_neb
+
+    def broken(*args):
+        raise KeyError('synthetic writer failure')
+
+    monkeypatch.setattr(ase_neb, 'candidate_material', broken)
+    spec = {**neb_input(), 'max_evaluations': 3}
+    with pytest.raises(KeyError, match='synthetic writer failure'):
+        neb(spec, tmp_path / 'path', Analytic)
+    result = json.loads((tmp_path / 'path/result.json').read_text())
+    assert result['status'] == 'failed' and result['candidate'] is None
+    assert result['candidate_error']['type'] == 'KeyError'
+    assert 'budget exhausted' in result['error']['reason']
+    assert result['images'] == spec['images'] and len(result['energies_hartree']) == 3
+    assert result['evaluation_count'] == 3
+
+
+def test_neb_unexpected_calculator_exception_marks_path_and_ledger_failed(tmp_path):
+    class Broken(Analytic):
+        def evaluate(self, xyz, directory):
+            raise KeyError('synthetic calculator failure')
+
+    with pytest.raises(KeyError, match='synthetic calculator failure'):
+        neb(neb_input(), tmp_path / 'path', Broken)
+    result = json.loads((tmp_path / 'path/result.json').read_text())
+    ledger = json.loads((tmp_path / 'path/evaluations.json').read_text())
+    assert result['status'] == ledger['evaluations'][0]['status'] == 'failed'
+    assert result['error']['type'] == 'KeyError' and result['evaluation_count'] == 1
+
+
+def test_scan_interruption_is_distinct_from_budget_exhaustion(tmp_path):
+    class Interrupted(Optimizer):
+        def optimize(self, *args):
+            raise InterruptedError('test interruption')
+
+    result = scan(scan_input(), tmp_path / 'path', 'xtb', Interrupted, max_points=1)
+    assert result['status'] == 'partial' and result['stop_reason'] == 'interrupted'
+    assert result['points'][0]['status'] == 'failed'

@@ -135,6 +135,11 @@ def qst(spec):
                   'scope': 'Explicitly mapped inputs only; no endpoint optimization, mechanism or elementary-step certification'}, r
 
 
+def check_candidate_template(template):
+    """Exercise the actual material writer before starting any native evaluations."""
+    derive_material(template, template['coordinates'], {'operation': 'path_preflight'})
+
+
 def candidate_material(template, coords, provenance):
     """A path image retains lineage without asserting reactant connectivity."""
     value = derive_material(template, coords, provenance)

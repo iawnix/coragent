@@ -15,7 +15,7 @@ description: 开展化学反应机理研究：构建反应复合物、生成 TS 
 
 搜索 TS 时先读[结构准备](../structure-prep/SKILL.zh-CN.md)和[候选生成](references/candidate_generation.zh-CN.md)。原子对应关系不确定时查[反应映射](../structure-prep/references/reaction_mapping.zh-CN.md)。使用 QST 或直接初猜前核对氢归属和反应中心。本地 Python 缺少科学计算包时，用已配置的 structure 环境构造几何。
 
-在提出原子计数、端点守恒、原子映射或输入无效结论前，必须按[反应任务接口](references/reaction_task_interface.zh-CN.md)运行 `chemical.endpoint-balance@1`，并保留其报告作为证据。
+两侧 XYZ 齐备时，在提出原子计数、端点守恒、原子映射或输入无效结论前，必须按[反应任务接口](references/reaction_task_interface.zh-CN.md)运行 `chemical.endpoint-balance@1`，并保留其报告作为证据。仅有反应物时可以探索候选，产物与守恒状态标为未确定，不得为通过检查编造产物坐标。
 
 遇到 Link 101、插值碰撞、极小点或偏离目标的虚频时，查[恢复手册](references/recovery_playbook.zh-CN.md)和[搜索恢复](../validation-energetics/references/search_recovery.zh-CN.md)。保留诊断，构造几何上不同的候选或说明数值重试的依据。禁止为完成待办而用未改变的端点替代初猜。
 
@@ -35,7 +35,7 @@ description: 开展化学反应机理研究：构建反应复合物、生成 TS 
 - **反应几何与路径准备**：
   - [反应几何](references/reactive_geometry.zh-CN.md) — 组装双分子/分子内反应复合物与受限接触。
   - [分子准备](references/molecular_preparation.zh-CN.md) — 准备对齐的端点结构以构建反应坐标。
-  - [路径准备](references/path_preparation.zh-CN.md) — 构建测地/线性初猜路径并检查端点对齐。
+  - [路径准备](references/path_preparation.zh-CN.md) — 准备带原子映射的 QST2 输入并检查端点对齐。
 - **候选生成、扫描、NEB 与势能面交叉**：
   - [候选生成](references/candidate_generation.zh-CN.md) — 通过扫描、插值或启发式方法生成 TS 与中间体初猜。
   - [路径搜索](references/path_search.zh-CN.md) — 运行与检查最小能量路径搜索。

@@ -38,9 +38,11 @@ observed and limitations. A generated geometry is a candidate fact. A successful
 calculation is execution evidence. A scientific verdict is emitted only by the
 operation's documented evidence checks.
 
-## Endpoint preflight is mandatory
+## Endpoint preflight for paired endpoints
 
-Before proposing atom mapping, a TS seed, or an input-invalid stopping reason,
+For reactant-only exploration, sample conformers, poses or scans using declared hypotheses. Leave product correspondence and balance unresolved. Do not fabricate a product or use QST or NEB without compatible endpoints.
+
+Once both sides have XYZ data, before proposing an endpoint map, a TS seed or an input-invalid stopping reason,
 run `chemical.endpoint-balance@1` on the exact endpoint text that will be used
 for the calculation. The executor returns an immutable
 `chemical-endpoint-balance/1` report with per-file hashes and aggregate element
