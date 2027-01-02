@@ -14,6 +14,7 @@ import re
 import copy
 import time
 import stat
+import threading
 
 _CONFIG_ENV_VAR_PATTERN = re.compile(r'^[A-Za-z_][A-Za-z0-9_]{0,63}$')
 _FORBIDDEN_CONFIG_ENV_EXACT = frozenset({
@@ -38,6 +39,7 @@ def _is_restricted_config_env(name: str) -> bool:
 
 # Cache only selected immutable installation revisions, never development trees.
 _VERIFIED = {}
+_VERIFIED_LOCK = threading.Lock()
 _MAX_VERIFIED_ENTRIES = 128
 _MAX_SERVE_LINE_BYTES = 16 * 1024 * 1024
 
@@ -98,24 +100,28 @@ def verify_plugin(root):
     immutable = root.parent.parent.name == '.versions' and re.fullmatch(r'[a-f0-9]{64}', root.name)
     if not immutable:
         return _verify_plugin(root)
-    fingerprint, max_stat_ns = _tree_fingerprint(root)
-    ttl = _verify_ttl_seconds()
-    key = str(root)
-    previous = _VERIFIED.get(key)
-    if (previous and previous[0] == fingerprint
-            and time.monotonic() - previous[1] < ttl
-            and max_stat_ns <= previous[2]):
-        return copy.deepcopy(previous[3])
-    _VERIFIED.pop(key, None)
-    verified = _verify_plugin(root)
-    post_fingerprint, post_max_stat_ns = _tree_fingerprint(root)
-    if (verified['id'] != root.parent.name or verified['digest'] != 'sha256:' + root.name
-            or post_fingerprint != fingerprint):
-        raise ValueError('immutable plugin revision changed during verification')
-    if len(_VERIFIED) >= _MAX_VERIFIED_ENTRIES:
-        _VERIFIED.pop(next(iter(_VERIFIED)))
-    _VERIFIED[key] = (fingerprint, time.monotonic(), time.time_ns(), copy.deepcopy(verified))
-    return verified
+    # workspace_files can resolve plugins concurrently through bridge_worker.
+    # Keep cache lookup, invalidation, eviction and insertion atomic so an
+    # eviction cannot race another request's mutation of the dictionary.
+    with _VERIFIED_LOCK:
+        fingerprint, max_stat_ns = _tree_fingerprint(root)
+        ttl = _verify_ttl_seconds()
+        key = str(root)
+        previous = _VERIFIED.get(key)
+        if (previous and previous[0] == fingerprint
+                and time.monotonic() - previous[1] < ttl
+                and max_stat_ns <= previous[2]):
+            return copy.deepcopy(previous[3])
+        _VERIFIED.pop(key, None)
+        verified = _verify_plugin(root)
+        post_fingerprint, post_max_stat_ns = _tree_fingerprint(root)
+        if (verified['id'] != root.parent.name or verified['digest'] != 'sha256:' + root.name
+                or post_fingerprint != fingerprint):
+            raise ValueError('immutable plugin revision changed during verification')
+        if len(_VERIFIED) >= _MAX_VERIFIED_ENTRIES:
+            _VERIFIED.pop(next(iter(_VERIFIED)), None)
+        _VERIFIED[key] = (fingerprint, time.monotonic(), time.time_ns(), copy.deepcopy(verified))
+        return verified
 
 
 def describe(plugin):

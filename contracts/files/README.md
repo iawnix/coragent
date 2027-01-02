@@ -8,7 +8,13 @@ All methods require `workspace_id`. `path` is a slash-separated relative path;
 only listing may use the empty root. Allowed roots are inputs, artifacts, runs,
 reports and outputs. Hidden paths, links, hard-linked files, special files and
 non-material extensions are excluded by the server, not just by the UI.
-The extension allowlist lives in `application/workspace_files.py`.
+All four methods apply the same case-insensitive suffix policy. The Host always
+allows the generic formats in `application/workspace_files.py`. Each additional
+suffix must appear both in an enabled, integrity-checked plugin's
+`material_extensions` and in that plugin ID's release approval list in
+`application/material_extensions.json`. The Host uses its current selection,
+independent of session pins. A file version or pinned copy grants no exemption.
+The [plugin guide](../../docs/EXTENSIONS.md) describes upgrades and approval.
 
 * `files/list`: `path`, optional `limit` (1–100), opaque `cursor`. Returns
   `{schema_version: "coragent-files/1", items: File[], next_cursor}`.
@@ -29,7 +35,7 @@ with atomic replacement and read-only permissions. It returns `path`,
 version/content addresses the same snapshot; it does not duplicate a job or
 submit a model request. Source changes require opening the file again.
 
-The phone stores a JSON file reference (and optional atom selection) in the
+The phone stores a JSON file reference (and optional selection details) in the
 existing text draft, displayed as a removable file chip with inspectable details.
 The wire form appends `[CoRHub file]` followed by a JSON code block. Only an explicit send submits it through the
 existing durable `input/send`/outbox path. File bytes are never put into chat.

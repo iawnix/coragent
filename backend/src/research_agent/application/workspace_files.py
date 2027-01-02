@@ -8,14 +8,20 @@ from __future__ import annotations
 import base64
 from contextlib import contextmanager
 import hashlib
+from importlib.resources import files
 import json
 import os
 from pathlib import PurePosixPath
 import stat
 import secrets
 
+from research_agent.foundation.plugins import discover_plugins
+
 ROOTS = frozenset({"inputs", "artifacts", "runs", "reports", "outputs"})
-EXTENSIONS = frozenset({".xyz", ".mol", ".sdf", ".mol2", ".pdb", ".cif", ".mmcif", ".csv", ".tsv", ".txt", ".md", ".log", ".out", ".err", ".inp", ".gjf", ".com", ".cube", ".cub", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".pdf"})
+CORE_EXTENSIONS = frozenset({".csv", ".tsv", ".txt", ".md", ".log", ".out", ".err",
+                             ".png", ".jpg", ".jpeg", ".gif", ".webp", ".pdf"})
+# Generated at release time. An installed plugin alone cannot expand host authority.
+_APPROVED = json.loads(files(__package__).joinpath("material_extensions.json").read_text())
 CHUNK = 65536
 MAX_PREVIEW = 8 * 1024 * 1024
 
@@ -37,9 +43,24 @@ def parts(path):
         fail("file_access_denied", "File is outside the material roots")
     return items
 
+def material_extensions() -> set[str]:
+    # Files belong to the Host, independent of any session's pinned plugins.
+    extensions = set(CORE_EXTENSIONS)
+    for plugin in discover_plugins(strict=False, use_session=False, cache_immutable=True):
+        approved = _APPROVED.get(plugin["id"], ())
+        extensions.update(ext for ext in plugin["material_extensions"] if ext in approved)
+    return extensions
+
+
 @contextmanager
 def opened(root, path, *, directory=False):
     components = parts(path)
+    if not directory:
+        suffix = PurePosixPath(path).suffix.lower()
+        if not components or not suffix:
+            fail("file_access_denied", "Unsupported material file")
+        if suffix not in CORE_EXTENSIONS and suffix not in material_extensions():
+            fail("file_access_denied", "Unsupported material file")
     handles = []
     try:
         fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -55,7 +76,7 @@ def opened(root, path, *, directory=False):
         if directory:
             if not stat.S_ISDIR(info.st_mode):
                 fail("file_access_denied", "Not a directory")
-        elif not components or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or PurePosixPath(path).suffix.lower() not in EXTENSIONS:
+        elif not components or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
             fail("file_access_denied", "Unsupported material file")
         yield fd, info
     except OSError as error:
@@ -100,6 +121,7 @@ def dispatch(root, request):
                 except Exception as error:
                     raise FileAccessError("file_changed", "Directory changed; reload it") from error
             result = []
+            extensions = material_extensions() if path else CORE_EXTENSIONS
             ordered = sorted(names)
             index = start
             while index < len(ordered) and len(result) < limit:
@@ -108,7 +130,7 @@ def dispatch(root, request):
                 target = f"{path}/{name}" if path else name
                 try:
                     item = os.stat(name, dir_fd=fd, follow_symlinks=False)
-                    if stat.S_ISDIR(item.st_mode) or (stat.S_ISREG(item.st_mode) and item.st_nlink == 1 and PurePosixPath(name).suffix.lower() in EXTENSIONS):
+                    if stat.S_ISDIR(item.st_mode) or (stat.S_ISREG(item.st_mode) and item.st_nlink == 1 and PurePosixPath(name).suffix.lower() in extensions):
                         result.append(entry(target, item))
                 except OSError:
                     continue

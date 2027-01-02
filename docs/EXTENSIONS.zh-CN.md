@@ -52,6 +52,16 @@ Python 负责唯一的清单、资源与依赖解析，Node 消费 `coragent-cap
 `resources.json` 对全部包文件记录 SHA-256（不含清单自身），拒绝符号链接、越界和篡改。
 Skill 名称为 `<插件>/<Skill>`；工具名含命名空间和摘要，长度不超过 64。
 
+## 手机端文件格式
+
+插件可用 `extensions.org.coragent.material_extensions` 声明工作区文件后缀，最多 64 个且不可重复。
+每项由英文句点和 1 至 16 个小写英文字母或数字组成。Host 仅允许当前发行版为该插件 ID 核准的后缀。
+维护者审查 `packs/` 中的声明并用 `python3 tools/update_resources.py` 重新生成允许清单。
+安装第三方插件不能扩大此范围。详见[文件访问契约](../contracts/files/README.md)。
+
+请先升级 Core，再安装含此字段的插件。旧插件仍可加载，手机端访问其专用格式需要更新插件。
+停用插件后，下一次文件请求即失去相应权限。
+
 ## 配置与调用
 
 配置为 `[plugins.<插件>.<段>]`，通过插件验证器投影到私有

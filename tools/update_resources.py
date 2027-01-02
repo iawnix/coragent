@@ -5,9 +5,21 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+_MATERIAL_EXTENSION = re.compile(r"\.[a-z0-9]{1,16}\Z")
+
+
+def validate_material_extensions(value, plugin_id):
+    if value is None:
+        return []
+    if (not isinstance(value, list) or len(value) > 64
+            or any(not isinstance(item, str) or not _MATERIAL_EXTENSION.fullmatch(item) for item in value)
+            or len(value) != len(set(value))):
+        raise ValueError(f"plugin {plugin_id} has invalid material_extensions")
+    return list(value)
 
 
 def digest(path: Path) -> str:
@@ -57,11 +69,18 @@ def generated(root: Path) -> dict[Path, str]:
             files[path.relative_to(root).as_posix()] = "sha256:" + hashlib.sha256(content).hexdigest()
     output[root / "packaging/coragent_packaging/manifests/resources.json"] = json.dumps({"schema_version": "coragent-resources/1", "files": files}, indent=2) + "\n"
 
+    # Only reviewed, bundled declarations set the release ceiling for phone reads.
+    material_extensions = {}
     for packs_root in (root / "packs", root / "examples/plugins"):
         if not packs_root.is_dir():
             continue
         for pack_dir in sorted(p for p in packs_root.iterdir() if p.is_dir() and (p / "plugin.json").is_file()):
-            manifest = json.loads((pack_dir / "plugin.json").read_text())["extensions"]["org.coragent"]
+            plugin = json.loads((pack_dir / "plugin.json").read_text())
+            manifest = plugin["extensions"]["org.coragent"]
+            if packs_root == root / "packs":
+                declared = validate_material_extensions(manifest.get("material_extensions"), plugin["name"])
+                if declared:
+                    material_extensions[plugin["name"]] = sorted(declared)
             _update_declarations(
                 pack_dir,
                 manifest.get("environments", []),
@@ -81,6 +100,8 @@ def generated(root: Path) -> dict[Path, str]:
                 content = output[path].encode() if path in output else path.read_bytes()
                 pack_files[rel] = "sha256:" + hashlib.sha256(content).hexdigest()
             output[pack_dir / resources_rel] = json.dumps({"schema_version": "coragent-resources/1", "files": pack_files}, indent=2) + "\n"
+    output[root / "backend/src/research_agent/application/material_extensions.json"] = json.dumps(
+        material_extensions, indent=2, sort_keys=True) + "\n"
     return output
 
 

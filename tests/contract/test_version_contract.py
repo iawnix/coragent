@@ -5,6 +5,7 @@ import shutil
 import pytest
 
 from tools import version
+from tools.bundled_plugins import bundled_plugins
 
 
 def test_rc_release_maps_to_python_and_preserves_dependency_locks(tmp_path):
@@ -12,10 +13,20 @@ def test_rc_release_maps_to_python_and_preserves_dependency_locks(tmp_path):
         target = tmp_path / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(version.ROOT / relative, target)
+    # A source checkout can contain no bundled plugins or a new catalog layout.
+    assert not list(version.bundled_plugins(tmp_path))
+    plugin = tmp_path / "packs/demo"
+    plugin.mkdir(parents=True)
+    (plugin / "plugin.json").write_text(json.dumps({
+        "name": "demo", "extensions": {"org.coragent": {"execution": ["jobs.json"]}}
+    }))
+    (plugin / "jobs.json").write_text("{}")
     lock_before = json.loads((tmp_path / "package-lock.json").read_text())
     for path, content in version.generated(tmp_path, "0.19.0-rc.2").items():
         path.write_text(content)
     version.check(tmp_path)
+    for path in (plugin / "plugin.json", plugin / "jobs.json"):
+        assert json.loads(path.read_text())["version"] == "0.19.0-rc.2"
     assert '__version__ = "0.19.0rc2"' in (tmp_path / "backend/src/research_agent/_version.py").read_text()
     lock_after = json.loads((tmp_path / "package-lock.json").read_text())
     assert {key: value for key, value in lock_after["packages"].items() if key} == {
@@ -33,3 +44,30 @@ def test_rc_release_maps_to_python_and_preserves_dependency_locks(tmp_path):
 def test_unsupported_release_versions_are_rejected(value):
     with pytest.raises(ValueError):
         version.python_version(value)
+
+
+def test_bundled_plugins_resolves_a_symlinked_source_ancestor(tmp_path):
+    actual = tmp_path / 'actual'
+    (actual / 'packs' / 'demo').mkdir(parents=True)
+    (actual / 'packs' / 'demo' / 'plugin.json').write_text(json.dumps({
+        'name': 'demo', 'extensions': {'org.coragent': {'execution': ['jobs.json']}}
+    }))
+    (actual / 'packs' / 'demo' / 'jobs.json').write_text('{}')
+    alias = tmp_path / 'alias'
+    alias.symlink_to(actual, target_is_directory=True)
+    manifests = list(bundled_plugins(alias))
+    assert len(manifests) == 1
+    assert manifests[0][0].resolve() == actual / 'packs' / 'demo' / 'plugin.json'
+
+
+def test_bundled_plugins_rejects_an_internal_symlink(tmp_path):
+    (tmp_path / 'packs').mkdir()
+    target = tmp_path / 'plugin'
+    target.mkdir()
+    (target / 'plugin.json').write_text(json.dumps({
+        'name': 'demo', 'extensions': {'org.coragent': {'execution': ['jobs.json']}}
+    }))
+    (target / 'jobs.json').write_text('{}')
+    (tmp_path / 'packs' / 'demo').symlink_to(target, target_is_directory=True)
+    with pytest.raises(ValueError, match='symlinked plugin manifest'):
+        list(bundled_plugins(tmp_path))

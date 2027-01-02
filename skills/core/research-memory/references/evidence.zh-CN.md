@@ -20,7 +20,7 @@
 根据用户请求解析出候选输入时，可在 evidence_refs 中引用对应 Artifact 和原始用户消息。不要把用户消息放进 inputs。例如（将所有示例 ID 替换为实际返回的引用）：
 
 ```json
-{"node_id":"node_...","conclusion":"已解析出候选输入，底层机理仍未确定。","evidence_refs":["art_...","user_..."]}
+{"node_id":"node_...","conclusion":"各数据集呈现一致趋势，原因尚未确定。","evidence_refs":["art_...","user_..."]}
 ```
 
 ## 修订与复核

@@ -97,8 +97,8 @@ Options:
   --help-all          Include SSH options and service details.
 
 Examples:
-  coragent --workspace reaction-a
-  coragent --workspace reaction-a -c
+  coragent --workspace project-a
+  coragent --workspace project-a -c
 
 For job settle-orphan, use --workspace-id <id> through the Host or
 --workspace-root <path> for local recovery (--workspace is its legacy alias).

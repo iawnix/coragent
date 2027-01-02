@@ -5,15 +5,16 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from tools.bundled_plugins import bundled_plugins
+
 VERSION = re.compile(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-rc\.(0|[1-9]\d*))?")
 MANIFESTS = ("package.json", "packages/link/package.json", "apps/relay/package.json",
-             "apps/web/package.json",
-             "packs/batch-schedulers/plugin.json", "packs/chemical/plugin.json",
-             "packs/email/plugin.json", "packs/qrun/plugin.json",
-             "packs/chemical/execution.json")
+             "apps/web/package.json")
 LOCKS = ("package-lock.json", "apps/relay/package-lock.json")
 
 
@@ -26,8 +27,10 @@ def python_version(version: str) -> str:
 def generated(root: Path, version: str) -> dict[Path, str]:
     normalized = python_version(version)
     output = {}
-    for relative in MANIFESTS:
-        path = root / relative
+    paths = [root / relative for relative in MANIFESTS]
+    for manifest, catalogs in bundled_plugins(root):
+        paths.extend([manifest, *catalogs])
+    for path in paths:
         value = json.loads(path.read_text())
         value["version"] = version
         output[path] = json.dumps(value, indent=2, ensure_ascii=False) + "\n"

@@ -407,7 +407,7 @@ def show_install_plan(args: argparse.Namespace, installation: dict[str, str | No
     field("Pi App Server", "install pinned runtime and verify", tone="success")
     field(
         "Local backend policy",
-        "automatic structure environment on a fresh install; native tools use supplied paths",
+        "prepare only explicitly selected profiles and use supplied paths for native tools",
         tone="muted",
     )
     field("Job platform config", args.job_config or "preserve existing bindings or leave calculation unconfigured", tone="muted")

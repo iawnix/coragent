@@ -68,6 +68,7 @@
     "contracts/commands/jobs.json",
     "contracts/commands/artifacts.json",
     "backend/src/research_agent/application/execution_schema.json",
+    "backend/src/research_agent/application/material_extensions.json",
     "packaging/coragent_packaging/manifests/package_inventory.py",
     "environment.lock.txt",
     "apps/cli/_bootstrap.py",

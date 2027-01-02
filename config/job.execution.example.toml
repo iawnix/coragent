@@ -35,8 +35,8 @@
 
 ["execution"."platforms"."batch"."bindings"]
 
-["execution"."platforms"."batch"."bindings"."xtb"]
-"command" = "/opt/xtb/bin/xtb"
+["execution"."platforms"."batch"."bindings"."solver"]
+"command" = "/opt/solver/bin/solver"
 
 ["execution"."platforms"."batch"."storage"]
 "work_root" = "/shared/coragent/jobs"

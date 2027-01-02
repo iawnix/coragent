@@ -1,0 +1,16 @@
+{
+  "chemical": [
+    ".cif",
+    ".com",
+    ".cub",
+    ".cube",
+    ".gjf",
+    ".inp",
+    ".mmcif",
+    ".mol",
+    ".mol2",
+    ".pdb",
+    ".sdf",
+    ".xyz"
+  ]
+}

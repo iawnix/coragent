@@ -16,48 +16,13 @@
 
 ["execution"."platforms"."local"."bindings"]
 
-["execution"."platforms"."local"."bindings"."structure"]
+# Replace these example backend IDs with IDs declared by your plugin.
+["execution"."platforms"."local"."bindings"."analysis"]
+# Inherit the platform Python environment.
 
-["execution"."platforms"."local"."bindings"."structure"."python"]
-"manager" = "conda"
-"conda_executable" = "/opt/conda/bin/conda"
-"prefix" = "/opt/coragent/envs/structure-20261009"
-"lock_ref" = "/opt/coragent/locks/structure.lock"
-
-["execution"."platforms"."local"."bindings"."validation"]
-
-["execution"."platforms"."local"."bindings"."validation"."python"]
-"manager" = "conda"
-"conda_executable" = "/opt/conda/bin/conda"
-"prefix" = "/opt/coragent/envs/structure-20261009"
-"lock_ref" = "/opt/coragent/locks/structure.lock"
-
-["execution"."platforms"."local"."bindings"."gaussian"]
-"command" = "/opt/gaussian/g16/g16"
-"activation_script" = "/opt/gaussian/activate.sh"
-
-["execution"."platforms"."local"."bindings"."gaussian"."environment"]
-"GAUSS_SCRDIR" = "{scratch}"
-
-["execution"."platforms"."local"."bindings"."xtb"]
-"command" = "/opt/xtb/bin/xtb"
-"activation_script" = "/opt/xtb/activate.sh"
-
-["execution"."platforms"."local"."bindings"."pyscf"]
-
-["execution"."platforms"."local"."bindings"."pyscf"."python"]
-"manager" = "conda"
-"conda_executable" = "/opt/conda/bin/conda"
-"prefix" = "/opt/coragent/envs/cf22d-20261009"
-"lock_ref" = "/opt/coragent/locks/cf22d.lock"
-
-["execution"."platforms"."local"."bindings"."render"]
-
-["execution"."platforms"."local"."bindings"."render"."python"]
-"manager" = "conda"
-"conda_executable" = "/opt/conda/bin/conda"
-"prefix" = "/opt/coragent/envs/render-20261009"
-"lock_ref" = "/opt/coragent/locks/render.lock"
+["execution"."platforms"."local"."bindings"."solver"]
+"command" = "/opt/solver/bin/solver"
+"activation_script" = "/opt/solver/activate.sh"
 
 ["execution"."platforms"."local"."storage"]
 "work_root" = "/opt/coragent/jobs"

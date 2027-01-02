@@ -1,7 +1,7 @@
 """Discovery and integrity verification for optional CoRAgent Plugins.
 
-Core CoRAgent runs with zero Plugins installed. Optional packs (such as
-``chemical``) are self-contained directories declaring ``plugin.json``
+Core CoRAgent runs with zero Plugins installed. Optional packs are
+self-contained directories declaring ``plugin.json``
 using Agent Plugins 1.0 and a SHA-256 resource manifest
 (``resources.json``). Both Python and Node apply the same discovery order and
 integrity rules.
@@ -268,6 +268,9 @@ def verify_plugin(pack_root: str | Path, *, verify_resources: bool = True) -> di
     skills = _string_list(manifest, "skills") if 'skills' in manifest else (['skills'] if (root / 'skills').is_dir() else [])
     execution = _string_list(manifest, "execution")
     environments = _string_list(manifest, "environments")
+    material_extensions = _string_list(manifest, "material_extensions")
+    if len(material_extensions) > 64 or any(not re.fullmatch(r"\.[a-z0-9]{1,16}", ext) for ext in material_extensions):
+        raise ValueError(f"plugin {plugin_id} has invalid material_extensions")
     skill_paths = []
     for item in skills:
         target = _owned_relative(root, item, allow_dot=True)
@@ -417,6 +420,7 @@ def verify_plugin(pack_root: str | Path, *, verify_resources: bool = True) -> di
         "skills": skill_paths,
         "execution": execution_paths,
         "environments": environment_paths,
+        "material_extensions": material_extensions,
         "config_sections": config_sections,
         "tools": tools,
         **declarations, "durable": durable, "requires": requires, "optional_requires": optional_requires, "mcp": mcp,
@@ -490,7 +494,7 @@ def discover_plugin_roots(*, package_root=None, install_root=None, plugin_dirs=N
 
 
 def discover_plugins(*, package_root=None, install_root=None, plugin_dirs=None,
-                     verify_resources=True, strict=True, diagnostics=None, use_session=True):
+                     verify_resources=True, strict=True, diagnostics=None, use_session=True, cache_immutable=False):
     if use_session and plugin_dirs is None and install_root is None and os.environ.get('CORAGENT_SESSION_PLUGIN_LOCK'):
         from research_agent.foundation.plugin_sessions import restore_plugins
         plugins, binding = restore_plugins(os.environ['CORAGENT_SESSION_PLUGIN_LOCK'])
@@ -502,7 +506,12 @@ def discover_plugins(*, package_root=None, install_root=None, plugin_dirs=None,
     for root in discover_plugin_roots(package_root=package_root, install_root=install_root,
                                      plugin_dirs=plugin_dirs, strict=strict, diagnostics=diagnostics):
         try:
-            plugin = verify_plugin(root, verify_resources=verify_resources)
+            if cache_immutable and verify_resources:
+                # Recheck selection and tree metadata on every call, reuse unchanged revision hashes.
+                from research_agent.foundation.plugin_snapshot import verify_plugin as verify_revision
+                plugin = verify_revision(root)
+            else:
+                plugin = verify_plugin(root, verify_resources=verify_resources)
             identity = plugin['id']
             if root.parent.parent.name == '.versions':
                 if root.parent.name != identity or (plugin['digest'] is not None and root.name != plugin['digest'].removeprefix('sha256:')):

@@ -39,7 +39,7 @@ negative evidence, revise the Node plan and append an independent execution item
 still authorizes research. Use `task_update` with `set_execution_plan` to append the new item. The
 runtime retains submitted and completed items when a plan revision omits them. Do not use
 `scientific_dead_end` while the execution plan still has running, collectible or ready work, and do
-not use it after a single failed hypothesis when another mechanism, mapping or search family remains
+not use it after a single failed hypothesis when another hypothesis, method or search strategy remains
 available. Use that blocker only after the independent search space or an explicit execution budget is
 actually exhausted and cite the evidence for that exhaustion.
 

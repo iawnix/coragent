@@ -31,7 +31,7 @@ def normalize_manifest(value):
     if not isinstance(extensions, dict) or any(not isinstance(x, dict) for x in extensions.values()):
         raise ValueError('invalid plugin extensions')
     host = extensions.get(NAMESPACE, {})
-    if set(host) - {'api', 'display_name', 'skills', 'execution', 'environments', 'config_sections',
+    if set(host) - {'api', 'display_name', 'skills', 'execution', 'environments', 'config_sections', 'material_extensions',
                     'tools', 'commands', 'providers', 'adapters', 'durable', 'requires', 'optional_requires', 'resources', 'mcp_policy', 'mcp_config'}:
         raise ValueError('unsupported CoRAgent capability declaration')
     if type(host.get('api', 1)) is not int or host.get('api', 1) != 1:

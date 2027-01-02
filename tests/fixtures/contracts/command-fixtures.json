@@ -12,7 +12,7 @@
     {
       "command": "research_create",
       "params": {
-        "goal": "Determine the reaction pathway"
+        "goal": "Compare the competing hypotheses"
       }
     },
     {
