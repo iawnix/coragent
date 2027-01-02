@@ -99,6 +99,16 @@ def test_qst_requires_complete_structure_sections(tmp_path):
         helper.inspect_input(path, 'M062X', '6-31G**', 0, 1, 12, 4000)
 
 
+def test_qst_rejects_interpolation_collision_before_submission(tmp_path):
+    path = tmp_path / 'qst_collision.gjf'
+    body = ('reactant\n\n0 1\nC 0.0 0.0 0.0\nC 2.0 0.0 0.0\nC 4.0 0.0 0.0\n\n'
+            'product\n\n0 1\nC 0.0 0.0 0.0\nC 4.0 0.0 0.0\nC 2.0 0.0 0.0\n\n')
+    path.write_text('%nprocshared=12\n%mem=4000MB\n%chk=ts.chk\n'
+                    '#p M062X/6-31G** Opt=QST2\n\n' + body)
+    with pytest.raises(ValueError, match='QST path geometry safety failed'):
+        helper.inspect_input(path, 'M062X', '6-31G**', 0, 1, 12, 4000)
+
+
 @pytest.mark.parametrize('count', [2, 3])
 def test_qst_serialization_roundtrip_preserves_mapped_coordinates_and_state(tmp_path, count):
     from gaussian_input import serialize_structures, verify_structures

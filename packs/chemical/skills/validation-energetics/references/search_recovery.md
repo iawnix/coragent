@@ -42,11 +42,20 @@ The input is `chemical-search-recovery-input/1`:
   "policy": {
     "allowed_routes": ["qst2", "scan-xtb", "neb-xtb", "direct-ts"],
     "attempted_routes": ["qst2"],
+    "route_preferences": ["scan-xtb", "neb-xtb"],
     "max_jobs": 6,
     "jobs_used": 1
   }
 }
 ```
+
+`route_preferences` carries the strategy selected from the reaction-mechanism
+skill or the reviewed research plan when recovering from a `qst2` or `qst3`
+failure. The recovery executor considers each preference in order only after
+checking its route prerequisites. A scan preference still requires a passed
+geometry preflight and declared reaction coordinates. An NEB preference
+still requires verified endpoint minima and endpoint compatibility. Omitting the
+field preserves the conservative default transitions.
 
 The diagnostic `primary` is the first item in `events`; it is supplied by the
 Gaussian/xTB parser or a reviewed path result, rather than inferred from a

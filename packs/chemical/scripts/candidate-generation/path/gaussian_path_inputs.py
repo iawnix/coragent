@@ -43,11 +43,11 @@ def write_qst2(folder, spec, reactant, product, rxyz, pxyz, atom_order, branch):
                            'atoms': [(a.GetSymbol(), *row) for a, row in zip(mol.GetAtoms(), xyz)]})
         geometry_reports.append(assess([a.GetSymbol() for a in mol.GetAtoms()], xyz,
                                       bonded_pairs=[(b.GetBeginAtomIdx(), b.GetEndAtomIdx()) for b in mol.GetBonds()]))
-    # Check all blocks before writing the candidate's files.
-    inspect_qst_structures(serialize_structures(structures), 'Opt=QST2')
     write_json(folder/'geometry_preflight.json', {'reactant': geometry_reports[0], 'product': geometry_reports[1]})
     for report in geometry_reports:
         require_safe(report)
+    # Check all blocks after endpoint reports have been persisted and validated.
+    inspect_qst_structures(serialize_structures(structures), 'Opt=QST2')
     rtext, ptext = render(reactant, rxyz), render(product, pxyz)
     (folder/'reactants.xyz').write_text(f'{len(rxyz)}\n{branch} reactant seed\n{rtext}\n')
     (folder/'product.xyz').write_text(f'{len(pxyz)}\n{branch} product seed\n{ptext}\n')

@@ -49,11 +49,13 @@ def supplied_substitution():
                 {'atoms': [2, 3], 'before': 1, 'after': 0}]}}
     mol, order = ordered_molecule(molecules(spec['mapped_smiles'])[0])
     xyz = [[-4., 0., 0.], [0., 0., 0.], [1.9, 0., 0.],
-           [-.3, 1., 0.], [-.3, -.5, .86], [-.3, -.5, -.86]]
+           [0., 1., 0.], [0., -.5, .86], [0., -.5, -.86]]
     rows = [{'atom': key, 'element': atom.GetSymbol(), 'xyz': pos}
             for key, atom, pos in zip(order, mol.GetAtoms(), xyz)]
     products = copy.deepcopy(rows)
-    products[0]['xyz'], products[2]['xyz'] = [1.8, 0., 0.], [-4., 0., 0.]
+    # Keep the synthetic counterions on separate spatial tracks so their
+    # mapped exchange does not create an intentional Cartesian collision.
+    products[0]['xyz'], products[2]['xyz'] = [1.8, 5., 0.], [-4., -5., 0.]
     spec['endpoints'] = {'reactants': list(reversed(rows)), 'product': products}
     return spec
 

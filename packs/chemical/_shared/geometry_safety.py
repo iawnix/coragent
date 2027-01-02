@@ -340,3 +340,166 @@ def assess_gaussian_input(text, *, profile='general'):
         assessments.append(assess([row[0] for row in rows], [row[1:] for row in rows], profile=profile))
     return assessments
 
+
+def assess_qst_interpolations(structures, *, samples=9, profile='path_image'):
+    """Check linear interpolation images between QST structures.
+
+    Gaussian's QST2/QST3 machinery builds an internal-coordinate path from
+    the supplied endpoint structures.  Each endpoint can be individually
+    valid while the interpolation folds atoms onto one another.  Sampling the
+    path catches those catastrophic images before Gaussian Link 101 sees the
+    input.  The check is deliberately limited to hard geometry failures.  A
+    reaction bond may be far from equilibrium and remains a warning-free
+    candidate unless atoms actually collapse or form an implausibly short
+    nonreaction contact.
+    """
+    if type(samples) is not int or not 1 <= samples <= 99:
+        raise ValueError('QST interpolation samples must be an integer from 1 to 99')
+    if not isinstance(structures, (list, tuple)) or len(structures) < 2:
+        return {'status': 'not_assessed', 'segments': [], 'hard_failures': [],
+                'samples_per_segment': samples,
+                'scope': 'QST interpolation geometry only'}
+
+    normalized = []
+    for index, structure in enumerate(structures):
+        atoms = structure.get('atoms') if isinstance(structure, dict) else None
+        if not isinstance(atoms, (list, tuple)):
+            raise ValueError(f'QST structure {index + 1} has no atom rows')
+        if not atoms:
+            raise ValueError(f'QST structure {index + 1} has no atom rows')
+        elements = []
+        coordinates = []
+        for atom_index, row in enumerate(atoms):
+            if isinstance(row, (str, bytes)) or not isinstance(row, (list, tuple)) or len(row) != 4:
+                raise ValueError(f'QST structure {index + 1} atom {atom_index + 1} has invalid atom row')
+            symbol = _symbol(row[0])
+            if symbol is None:
+                raise ValueError(f'QST structure {index + 1} atom {atom_index + 1} has an invalid element')
+            try:
+                coordinates_row = [float(value) for value in row[1:]]
+            except (TypeError, ValueError) as error:
+                raise ValueError(f'QST structure {index + 1} atom {atom_index + 1} has invalid coordinates') from error
+            if not all(math.isfinite(value) for value in coordinates_row):
+                raise ValueError(f'QST structure {index + 1} atom {atom_index + 1} has invalid coordinates')
+            elements.append(symbol)
+            coordinates.append(coordinates_row)
+        normalized.append((elements, coordinates))
+
+    hard_failures = []
+    segments = []
+    if len(normalized) == 3:
+        segment_indexes = ((0, 2), (2, 1))
+    else:
+        segment_indexes = tuple((start, end)
+                                for start in range(len(normalized) - 1)
+                                for end in range(start + 1, len(normalized)))
+    for start, end in segment_indexes:
+        left_elements, left = normalized[start]
+        right_elements, right = normalized[end]
+        if left_elements != right_elements or len(left) != len(right):
+            raise ValueError('QST interpolation structures must have identical atom order')
+        segment = {'start_structure': start + 1, 'end_structure': end + 1,
+                   'samples': samples, 'failed_images': []}
+        aligned_right = _align_coordinates(left, right)
+        # A reaction can legitimately move a large fragment far enough that a
+        # global Kabsch fit flips the frame and folds an unchanged local bond.
+        # Keep the rigid fit when it is safe, with the raw frame as a guarded
+        # fallback when it produces more absolute collapses.
+        aligned_clearance = _interpolation_minimum_distance(left, aligned_right, samples)
+        raw_clearance = _interpolation_minimum_distance(left, right, samples)
+        if aligned_clearance + 1e-9 < raw_clearance:
+            aligned_right = right
+        for step in range(1, samples + 1):
+            fraction = step / (samples + 1)
+            image = [[a + fraction * (b - a) for a, b in zip(row, other)]
+                     for row, other in zip(left, aligned_right)]
+            raw_report = assess(left_elements, image, profile=profile)
+            collapse_failures = [failure for failure in raw_report['hard_failures']
+                                 if failure.get('kind') == 'catastrophic_overlap']
+            report = dict(raw_report, hard_failures=collapse_failures,
+                          verdict='unsafe' if collapse_failures else 'safe')
+            if collapse_failures:
+                failure = {'fraction': fraction, 'assessment': report}
+                segment['failed_images'].append(failure)
+                hard_failures.append({'start_structure': start + 1,
+                                      'end_structure': end + 1,
+                                      'fraction': fraction,
+                                      'assessment': report})
+        segments.append(segment)
+    return {'status': 'failed' if hard_failures else 'passed',
+            'segments': segments, 'hard_failures': hard_failures,
+            'samples_per_segment': samples,
+            'scope': 'Catastrophic geometry on sampled linear QST images; not TS validation'}
+
+
+def _align_coordinates(reference, mobile):
+    """Return ``mobile`` rigidly aligned onto ``reference`` with Horn's method."""
+    count = len(reference)
+    if count == 0:
+        return []
+    reference_centroid = [sum(row[index] for row in reference) / count for index in range(3)]
+    mobile_centroid = [sum(row[index] for row in mobile) / count for index in range(3)]
+    centered_reference = [[row[index] - reference_centroid[index] for index in range(3)]
+                          for row in reference]
+    centered_mobile = [[row[index] - mobile_centroid[index] for index in range(3)]
+                       for row in mobile]
+    covariance = [[sum(mobile_row[i] * reference_row[j]
+                       for mobile_row, reference_row in zip(centered_mobile, centered_reference))
+                   for j in range(3)] for i in range(3)]
+    sxx, sxy, sxz = covariance[0]
+    syx, syy, syz = covariance[1]
+    szx, szy, szz = covariance[2]
+    matrix = [
+        [sxx + syy + szz, syz - szy, szx - sxz, sxy - syx],
+        [syz - szy, sxx - syy - szz, sxy + syx, szx + sxz],
+        [szx - sxz, sxy + syx, -sxx + syy - szz, syz + szy],
+        [sxy - syx, szx + sxz, syz + szy, -sxx - syy + szz],
+    ]
+    quaternion = _largest_symmetric_eigenvector(matrix)
+    w, x, y, z = quaternion
+    rotation = [
+        [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+        [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+        [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
+    ]
+    return [[sum(rotation[i][j] * (row[j] - mobile_centroid[j]) for j in range(3))
+             + reference_centroid[i] for i in range(3)] for row in mobile]
+
+
+def _interpolation_minimum_distance(left, right, samples):
+    minimum = float('inf')
+    for step in range(1, samples + 1):
+        fraction = step / (samples + 1)
+        image = [[a + fraction * (b - a) for a, b in zip(row, other)]
+                 for row, other in zip(left, right)]
+        for i in range(len(image)):
+            for j in range(i):
+                minimum = min(minimum, math.dist(image[i], image[j]))
+    return minimum
+
+
+def _largest_symmetric_eigenvector(matrix):
+    candidates = []
+    shift = max(sum(abs(value) for value in row) for row in matrix) + 1.
+    for initial in ((1., 1., 1., 1.), (1., 0., 0., 0.), (0., 1., 0., 0.),
+                    (0., 0., 1., 0.), (0., 0., 0., 1.)):
+        vector = list(initial)
+        norm = math.sqrt(sum(value * value for value in vector))
+        vector = [value / norm for value in vector]
+        for _ in range(80):
+            updated = [sum((matrix[row][column] + (shift if row == column else 0.)) * vector[column]
+                           for column in range(4))
+                       for row in range(4)]
+            norm = math.sqrt(sum(value * value for value in updated))
+            if norm < 1e-15:
+                break
+            updated = [value / norm for value in updated]
+            if sum((a - b) ** 2 for a, b in zip(updated, vector)) < 1e-24:
+                vector = updated
+                break
+            vector = updated
+        eigenvalue = sum(vector[row] * sum(matrix[row][column] * vector[column]
+                                          for column in range(4)) for row in range(4))
+        candidates.append((eigenvalue, vector))
+    return max(candidates, key=lambda item: item[0])[1]
+
