@@ -457,3 +457,118 @@ def test_path_candidates_do_not_assert_reactant_connectivity():
     assert candidate['derivation']['source_atom_maps']=={'atom_1':7,'atom_2':9}
     assert candidate['derivation']['reference_graph']['smiles']=='[H:7][H:9]'
     assert candidate['fragments']['groups'] is None and m['mol'] is not None
+
+
+def test_scan_sequential_seeding_propagates_across_points_and_continuation(tmp_path):
+    seen_seeds = []
+
+    class TrackingOptimizer:
+        def __init__(self, m, s):
+            self.m = m
+
+        def optimize(self, xyz, axes, targets, directory):
+            directory.mkdir(parents=True)
+            (directory / 'evidence.txt').write_text('tracked')
+            seen_seeds.append(xyz.copy())
+            out = xyz.copy()
+            out[1, 0] = targets[0]
+            out[2, 1] = 1.0 + targets[0] * 0.25
+            return out, -float((targets[0] - 1.5) ** 2), {'converged': True}
+
+    s = scan_input()
+    s['material'] = molecule(n=3)
+    first = scan(s, tmp_path / 'first', 'xtb', TrackingOptimizer, max_points=2)
+    assert first['seed_policy'] == 'sequential'
+    assert first['points'][0]['status'] == 'succeeded'
+    assert first['points'][0]['seed_source'] == {'kind': 'original_material'}
+    assert first['points'][1]['seed_source'] == {'kind': 'previous_point', 'point_index': 0}
+    assert seen_seeds[1][2, 1] == pytest.approx(1.25)
+
+    resumed = scan({**s, 'previous': first}, tmp_path / 'resumed', 'xtb', TrackingOptimizer)
+    assert resumed['points'][2]['seed_source'] == {'kind': 'previous_point', 'point_index': 1}
+    assert seen_seeds[2][2, 1] == pytest.approx(1.375)
+    assert resumed['candidate']['point_index'] == 1
+    assert resumed['candidate']['kind'] == 'highest_interior_peak'
+    assert resumed['candidate']['is_interior_peak'] is True
+    assert resumed['candidate']['is_boundary'] is False
+    assert resumed['candidate']['interior_peak_indices'] == [1]
+    assert 'warning' not in resumed['candidate']
+
+
+def test_scan_prefers_interior_peak_over_higher_boundary_wall_and_warns_when_monotonic(tmp_path):
+    energies = {1.0: 0.0, 1.5: 0.12, 2.0: 0.02, 2.5: 0.80}
+
+    class BarrierWithWall:
+        def __init__(self, m, s):
+            self.m = m
+
+        def optimize(self, xyz, axes, targets, directory):
+            directory.mkdir(parents=True)
+            (directory / 'evidence.txt').write_text('barrier')
+            out = xyz.copy()
+            out[1, 0] = targets[0]
+            return out, energies[targets[0]], {'converged': True}
+
+    s = scan_input()
+    s['axes'][0]['values'] = [1.0, 1.5, 2.0, 2.5]
+    result = scan(s, tmp_path / 'barrier', 'xtb', BarrierWithWall)
+    assert result['candidate']['point_index'] == 1
+    assert result['candidate']['kind'] == 'highest_interior_peak'
+    assert result['candidate']['is_interior_peak'] is True
+    assert result['candidate']['interior_peak_indices'] == [1]
+
+    mono = scan(scan_input(), tmp_path / 'mono', 'xtb', Optimizer)
+    assert mono['candidate']['point_index'] == 2
+    assert mono['candidate']['kind'] == 'highest_successful_sampled_point'
+    assert mono['candidate']['is_interior_peak'] is False
+    assert mono['candidate']['is_boundary'] is True
+    assert mono['candidate']['warning'] == 'highest_point_is_on_scan_boundary_not_interior_peak'
+
+
+def test_scan_independent_seed_policy_and_sequential_failure_fallback(tmp_path):
+    seen_seeds = []
+
+    class TrackingWithFailure:
+        def __init__(self, m, s):
+            self.m = m
+
+        def optimize(self, xyz, axes, targets, directory):
+            directory.mkdir(parents=True)
+            (directory / 'evidence.txt').write_text('tracked')
+            seen_seeds.append(xyz.copy())
+            if targets[0] == 1.5:
+                raise RuntimeError('synthetic point failure')
+            out = xyz.copy()
+            out[1, 0] = targets[0]
+            out[2, 1] = 1.5
+            return out, float(targets[0]), {'converged': True}
+
+    s = scan_input()
+    s['material'] = molecule(n=3)
+    s['seed_policy'] = 'independent'
+    indep = scan(s, tmp_path / 'indep', 'xtb', TrackingWithFailure)
+    assert indep['seed_policy'] == 'independent'
+    assert all(row['seed_source'] == {'kind': 'original_material'} for row in indep['points'])
+    assert seen_seeds[2][2, 1] == pytest.approx(1.0)
+
+    seen_seeds.clear()
+    s_seq = scan_input()
+    s_seq['material'] = molecule(n=3)
+    seq = scan(s_seq, tmp_path / 'seq', 'xtb', TrackingWithFailure)
+    assert seq['points'][0]['status'] == 'succeeded'
+    assert seq['points'][1]['status'] == 'failed'
+    assert seq['points'][2]['seed_source'] == {'kind': 'previous_point', 'point_index': 0}
+    assert seen_seeds[2][2, 1] == pytest.approx(1.5)
+
+    with pytest.raises(ValueError, match='seed_policy'):
+        scan({**scan_input(), 'seed_policy': 'invalid'}, tmp_path / 'bad', 'xtb', Optimizer)
+
+
+def test_qst_supports_optional_scf_policy():
+    s = qst_input(False)
+    s['settings']['scf'] = 'XQC'
+    text, _, _ = qst(s)
+    assert 'SCF=XQC' in text
+    s['settings']['scf'] = 'Loose'
+    with pytest.raises(ValueError, match='scf'):
+        qst(s)

@@ -9,14 +9,16 @@ Direct refinement requires evidence for a reactive seed, such as a path maximum,
 
 ## Root Choice
 
-Choose among chemically informed construction, xTB NEB / semi-empirical scans,
-QST2/QST3, direct TS optimization, constrained scans, conformer search, fragment
-approach sampling, or another justified method. Select their order from the
-current hypothesis and evidence. When the target level is hybrid or range-separated
-DFT, prefer fast **xTB** path search (`path_xtb` NEB or xTB scan/opt) or direct
-geometric construction to generate initial TS seeds rather than running multi-step
-relaxed `Opt=(ModRedundant,CalcFC)` scans directly at DFT, then refine the top
-candidate directly at the target DFT level with standard convergence (`Opt=(TS,CalcFC,NoEigenTest)`).
+Choose candidate generation by **reaction topology and available evidence**, not a fixed linear fallback chain. When the target level is hybrid or range-separated DFT, prefer fast **xTB** screening or Code-as-Geometry construction to generate seeds in seconds, then refine directly at the target DFT level (`Opt=(TS,CalcFC,NoEigenTest)`):
+
+| Reaction regime | Preferred primary branch | Notes |
+| --- | --- | --- |
+| Known compatible R & P, multi-coordinate or coupled rearrangements | `chemical.neb-xtb@2` (IDPP + CI-NEB) | xTB-optimized compatible endpoints suffice for xTB NEB; do not require upfront DFT `Opt Freq` during screening |
+| 1–2 dominant internal coordinates (bond formation/cleavage, proton transfer, rotation) | `chemical.scan-xtb@1` (default `sequential` seeding) | Promote only after checking `candidate.is_interior_peak` vs. a boundary wall |
+| Clashing interpolation, stereoelectronic control, bimolecular docking, or coupled active centers | Code-as-Geometry Python script (`_shared/ts_geometry_primitives.py`) + `chemical.geometry-safety@1` + `seed_audit` | Preferred over verbose declarative `reactive-geometry` / `path-candidates` wrappers for flexible construction |
+| Flexible/crowded complexes or R-only exploration | CREST / conformer & complex sampling + mechanistic hypothesis enumeration | QST/NEB cannot run without compatible product endpoints |
+| Clean compatible endpoints (plus checked TS guess for QST3) | `chemical.qst-prepare@1` | Optional path; set `scf: "XQC"` when needed; pivot away promptly if Link 101 fails |
+| Spin or electronic-state change | `chemical.mecp-gaussian@1` / crossing workflow | Classical single-surface TS certification does not apply |
 
 Before QST2/QST3, verify atom count/order or an explicit map, charge/spin,
 endpoint preparation/optimization status and conformational compatibility. Assess

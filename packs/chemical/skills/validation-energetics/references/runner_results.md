@@ -15,8 +15,7 @@ retain that scope. Only compare digests for the same representation. Gaussian
 execution records the submitted input as `input_sha256`. Standalone log analysis
 records the log as `source_sha256`. Neither supplies scientific acceptance.
 Reports normalize bare digests from historical runner files through
-`science-result/2` on read. Search recovery also normalizes historical attempt
-digests before emitting `parent_input_sha256`. Source files stay unchanged.
+`science-result/2` on read. Source files stay unchanged.
 
 Coordinates are angstrom and electronic energies are hartree. Other quantities
 carry units in their field names. Public runner arguments use integer charge

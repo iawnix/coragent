@@ -49,12 +49,82 @@ def seal(row):
     return canonical({k:v for k,v in row.items() if k != 'record_sha256'})
 
 
+def _grid_shape(axes):
+    return tuple(len(a['values']) for a in axes)
+
+
+def _grid_coord(index, shape):
+    if len(shape) == 1:
+        return (index,)
+    return divmod(index, shape[1])
+
+
+def _grid_index(coord, shape):
+    if len(shape) == 1:
+        return coord[0]
+    return coord[0] * shape[1] + coord[1]
+
+
+def _seed_for_point(index, rows, shape, original_xyz, policy):
+    if policy == 'independent':
+        return original_xyz.copy(), {'kind': 'original_material'}
+    coord = _grid_coord(index, shape)
+    candidates = []
+    if len(shape) == 1:
+        if coord[0] > 0:
+            candidates.append(coord[0] - 1)
+    else:
+        r, c = coord
+        if c > 0:
+            candidates.append(_grid_index((r, c - 1), shape))
+        if r > 0:
+            candidates.append(_grid_index((r - 1, c), shape))
+    for prev_index in candidates:
+        prev = rows[prev_index]
+        if prev.get('status') == 'succeeded' and prev.get('material'):
+            return checked(prev['material'])['coordinates'].copy(), {'kind': 'previous_point', 'point_index': prev_index}
+    succeeded = [r for r in rows[:index] if r.get('status') == 'succeeded' and r.get('material')]
+    if succeeded:
+        best_prev = min(
+            succeeded,
+            key=lambda r: (
+                sum(abs(a - b) for a, b in zip(_grid_coord(r['index'], shape), coord)),
+                -r['index'],
+            ),
+        )
+        return checked(best_prev['material'])['coordinates'].copy(), {'kind': 'previous_point', 'point_index': best_prev['index']}
+    return original_xyz.copy(), {'kind': 'original_material'}
+
+
+def _interior_peaks(rows, shape):
+    peaks = []
+    for row in rows:
+        if row.get('status') != 'succeeded':
+            continue
+        coord = _grid_coord(row['index'], shape)
+        if any(c == 0 or c == dim - 1 for c, dim in zip(coord, shape)):
+            continue
+        neighbors = []
+        for axis_idx in range(len(shape)):
+            for step in (-1, 1):
+                nc = list(coord)
+                nc[axis_idx] += step
+                neighbors.append(rows[_grid_index(tuple(nc), shape)])
+        if all(n.get('status') == 'succeeded' and row['energy_hartree'] > n['energy_hartree'] for n in neighbors):
+            peaks.append(row)
+    return peaks
+
+
 def scan(spec, output, backend, optimizer_factory, *, max_points=256):
-    object_fields(spec, ('schema_version', 'material', 'settings', 'axes', 'previous', 'retry_failed'), 'scan input')
+    object_fields(spec, ('schema_version', 'material', 'settings', 'axes', 'seed_policy', 'previous', 'retry_failed'), 'scan input')
     if spec.get('schema_version') != 'chemical-scan-input/1': raise ValueError('chemical-scan-input/1 required')
     integer(max_points, 1, 256, 'max_points')
     if type(spec.get('retry_failed', False)) is not bool: raise ValueError('retry_failed must be boolean')
+    seed_policy = spec.get('seed_policy', 'sequential')
+    if seed_policy not in ('sequential', 'independent'):
+        raise ValueError('seed_policy must be sequential or independent')
     m = material(spec['material']); s = settings(spec['settings'], backend); axes = axes_for(spec['axes'], m)
+    shape = _grid_shape(axes)
     plan = {k:v for k,v in spec.items() if k not in ('previous','retry_failed')}
     plan_sha = canonical({'backend': backend, 'plan': plan})
     targets = list(itertools.product(*(a['values'] for a in axes)))
@@ -78,7 +148,7 @@ def scan(spec, output, backend, optimizer_factory, *, max_points=256):
     optimizer = optimizer_factory(m, s)
     out.mkdir(parents=True)
     result = {'schema_version':'chemical-scan-result/1', 'plan_sha256':plan_sha, 'backend':backend, 'settings':s,
-              'axes':axes, 'points':rows, 'status':'running', 'seed_policy':'each_point_uses_original_geometry',
+              'axes':axes, 'points':rows, 'status':'running', 'seed_policy':seed_policy,
               'source_material_sha256':m['sha256'], 'previous_sha256':canonical(previous) if previous else None,
               'scope':'Constrained candidate geometries and physical electronic energies; not saddle evidence or a free-energy surface'}
     def save():
@@ -87,12 +157,13 @@ def scan(spec, output, backend, optimizer_factory, *, max_points=256):
     save(); executed = 0
     for row in rows:
         if row['status'] != 'pending' or executed >= max_points: continue
-        row['status'] = 'running'; save(); executed += 1
+        seed_xyz, seed_source = _seed_for_point(row['index'], rows, shape, m['coordinates'], seed_policy)
+        row['status'] = 'running'; row['seed_source'] = seed_source; save(); executed += 1
         directory = out / f'points/{row["index"]:04d}'
         try:
-            coords, energy, evidence = optimizer.optimize(m['coordinates'].copy(), axes, row['targets'], directory)
+            coords, energy, evidence = optimizer.optimize(seed_xyz, axes, row['targets'], directory)
             actual, deviation, satisfied = measure(axes, coords, row['targets'])
-            derived = candidate_material(m, coords, {'operation':'relaxed_scan', 'plan_sha256':plan_sha, 'point_index':row['index'], 'targets':row['targets']})
+            derived = candidate_material(m, coords, {'operation':'relaxed_scan', 'plan_sha256':plan_sha, 'point_index':row['index'], 'targets':row['targets'], 'seed_source':seed_source})
             row.update(actual=actual, deviations=deviation, material=derived, energy_hartree=energy, evidence=evidence)
             if type(energy) not in (int,float) or not math.isfinite(energy): raise ValueError('physical electronic energy missing')
             if not satisfied: raise ValueError('optimized coordinates outside declared target tolerances')
@@ -106,9 +177,32 @@ def scan(spec, output, backend, optimizer_factory, *, max_points=256):
     result['status'] = 'completed' if all(r['status']=='succeeded' for r in rows) else 'partial' if any(r['status']=='pending' for r in rows) else 'failed'
     passed = [r for r in rows if r['status']=='succeeded']
     if passed:
-        best = max(passed, key=lambda r:r['energy_hartree']); candidate = checked(best['material'])
+        peaks = _interior_peaks(rows, shape)
+        if peaks:
+            best = max(peaks, key=lambda r: r['energy_hartree'])
+            kind = 'highest_interior_peak'
+            is_peak = True
+            is_boundary = False
+            warning = None
+        else:
+            best = max(passed, key=lambda r: r['energy_hartree'])
+            coord = _grid_coord(best['index'], shape)
+            is_boundary = any(c == 0 or c == dim - 1 for c, dim in zip(coord, shape))
+            kind = 'highest_successful_sampled_point'
+            is_peak = False
+            warning = 'highest_point_is_on_scan_boundary_not_interior_peak' if is_boundary else 'no_strict_interior_peak_detected'
+        candidate = checked(best['material'])
         (out/'candidate.xyz').write_text(xyz_text(candidate['atoms'],candidate['coordinates']))
         write_json(out/'candidate.material.json', candidate['value'])
-        result['candidate'] = {'point_index':best['index'], 'kind':'highest_successful_sampled_point', 'validated_ts':False}
+        result['candidate'] = {
+            'point_index': best['index'],
+            'kind': kind,
+            'is_interior_peak': is_peak,
+            'is_boundary': is_boundary,
+            'interior_peak_indices': [r['index'] for r in peaks],
+            'validated_ts': False,
+        }
+        if warning is not None:
+            result['candidate']['warning'] = warning
     result['executed_points'] = executed; save()
     return result

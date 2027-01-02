@@ -8,10 +8,18 @@
 
 ## Root 选择
 
-在化学启发构造、xTB NEB / 半经验扫描、QST2/QST3、直接 TS 优化、受限扫描、构象搜索、片段接近
-采样或其他有依据的方法之间选择。根据当前假设与证据决定使用顺序。当最终目标为杂化或范围分离 DFT 时，
-优先用高速 **xTB** 路径搜索（`path_xtb` NEB 或 xTB 扫描/优化）或几何构造生成 TS 初猜，避免直接用高成本
-DFT 跑多步 `Opt=(ModRedundant,CalcFC)` 柔性扫描，再将候选直接转入目标 DFT 层级按标准收敛（`Opt=(TS,CalcFC,NoEigenTest)`）精修。
+按**反应拓扑与已有证据**选择候选生成分支，而不是按固定顺序机械降级。最终目标为杂化或
+范围分离 DFT 时，优先用高速 **xTB** 预筛或 Code-as-Geometry 构造在数秒内获得高质量初猜，
+再直接转入目标 DFT 层级按标准收敛（`Opt=(TS,CalcFC,NoEigenTest)`）精修：
+
+| 反应场景 | 优先分支 | 要点 |
+| --- | --- | --- |
+| 已知相容 R/P、多坐标耦合重排 | `chemical.neb-xtb@2`（IDPP + CI-NEB） | xTB 级 NEB 只需 xTB 优化后的相容端点，探索期不必先跑昂贵的 DFT `Opt Freq` |
+| 1–2 个主导内坐标（成断键、质子转移、扭转） | `chemical.scan-xtb@1`（默认 `sequential` 接力） | 晋升前先检查 `candidate.is_interior_peak`，区分内点峰与边界排斥墙 |
+| 插值碰撞、立体电子控制、双分子对接或耦合反应中心 | Code-as-Geometry 脚本（`_shared/ts_geometry_primitives.py`）+ `chemical.geometry-safety@1` + `seed_audit` | 相比繁琐的声明式 `reactive-geometry` / `path-candidates` 包装器更适合灵活构造 |
+| 柔性/拥挤复合物或仅给定反应物（R-only）探索 | CREST / 构象与复合物采样 + 机理假设枚举 | 缺少相容产物端点时不能直接使用 QST/NEB |
+| 干净相容端点（QST3 另需经检查的初猜） | `chemical.qst-prepare@1` | 可选路径；需要时可设 `scf: "XQC"`；遇 Link 101 失败及时转向 |
+| 涉及自旋或电子态跃迁 | `chemical.mecp-gaussian@1` / 交叉点流程 | 经典单势能面 TS 认证不适用 |
 
 QST2/QST3 前，核验原子数量/顺序或显式 mapping、电荷/自旋、端点准备/优化状态、构象
 兼容性，并评估是否适合作为同一个基元步骤的假设；给定 R/P 可能跨越多步。

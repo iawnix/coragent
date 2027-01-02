@@ -52,17 +52,19 @@ NEB 统一使用 [ASE](ase_neb_executor.zh-CN.md)，输入和执行器为版本 
 `guess_mapping`（反应物 ID 到猜测结构 ID）；中间猜测不要求有已认证的极小点图。
 
 Gaussian settings 必须提供 method、basis、threads、memory_mb、timeout_seconds、
-solvent、solvent_model（gas+null，或 SMD+溶剂名）。可选 max_cycles 默认 200，范围
-1–2000。不注入额外 route/基组文本；Gen/GenECP/ChkBasis 仍需通用显式输入。
+solvent、solvent_model（gas+null，或 SMD+溶剂名）。可选 `max_cycles` 默认 200（1–2000），
+可选 `scf` 默认 `Tight`（支持 `Tight`、`XQC` 或 `YQC`）。不注入额外 route/基组文本；
+Gen/GenECP/ChkBasis 仍需通用显式输入。
 例如 `{"method":"HF","basis":"STO-3G","threads":1,"memory_mb":512,"timeout_seconds":600,"solvent_model":"gas","solvent":null}`。
 
-输出 Opt=(QST2 或 QST3,CalcFC,MaxCycles=...) Freq、SCF=Tight、Int=UltraFine、NoSymm。
+输出 Opt=(QST2 或 QST3,CalcFC,MaxCycles=...) Freq、SCF=Tight（或指定的 `scf`）、Int=UltraFine、NoSymm。
 将 ts.gjf 独立交给 chemical.gaussian-input，保持相同方法/基组/态/资源。
 准备成功不证明端点为极小点或属于同一基元步骤；跨多步端点可能需要反应网络。
 
 ## 一维与二维弛豫网格
 
-`chemical-scan-input/1` 包含 `material`、`settings` 和一或两个 `axes`：
+`chemical-scan-input/1` 包含 `material`、`settings`、一或两个 `axes` 以及可选的
+`seed_policy`（默认 `"sequential"`，或 `"independent"`）：
 
 ```json
 {"kind":"distance","atoms":["atom_1","atom_2"],"values":[1.5,1.8,2.1],"unit":"angstrom","tolerance":0.03}
@@ -70,8 +72,9 @@ solvent、solvent_model（gas+null，或 SMD+溶剂名）。可选 max_cycles �
 
 angle 使用 3 个 ID、degree，值严格位于 0–180；dihedral 使用 4 个 ID，值位于
 -180–180，误差按周期比较。每轴须有不同的已存在原子 ID、显式有限数值和正容差。
-笛卡尔积最多 256 点，第二轴变化最快。每点都从**原始几何**独立开始，不沿用前一点
-优化结果；避免失败邻点形成隐藏依赖，但不代表追踪同一个构象分支，约束可能导向不同势阱。
+笛卡尔积最多 256 点，第二轴变化最快。默认 `"sequential"` 策略下，每个点从最近的已成功
+网格邻点接力起步（若此前无成功邻点则回退到原始几何），并在点记录中写入 `seed_source`，
+以维持跨势垒构象连续性；仅在明确希望每点独立从原始几何启动时才设为 `"independent"`。
 
 xTB settings 必须包含 method（gfn1/gfn2）、threads、timeout_seconds、solvent_model
 （gas/ALPB）和 solvent（null/名字）。可选 opt_level 为 normal/tight/verytight，默认 tight；
@@ -89,8 +92,11 @@ xTB 使用附加约束势，并非精确冻结。优化后在同一几何上额�
 复用点的原始文件摘要路径指向上一结果的收集 Artifact。running/unknown 回执不可重放，
 先核对 Job 状态与收集证据；硬终止可能只留下 running 回执，不能编造完成状态。
 
-candidate.xyz 和 candidate.material.json 是成功采样点中的最高能结构，不保证位于网格
-内部、不保证为鞍点，也不能直接当作反应能垒。
+存在严格内点极大值时，`candidate.xyz` 和 `candidate.material.json` 优先导出最高内点峰
+（`kind: "highest_interior_peak"`、`is_interior_peak: true`），避免边界排斥墙掩盖内部能垒；
+无严格内点峰时退回最高成功采样点并附带 `is_interior_peak: false` 与 `warning`（位于网格边界时
+`is_boundary: true`）。晋升直接 TS 优化前应核对 `candidate.is_interior_peak` 与能量曲线，
+扫描峰不等于收敛鞍点或反应能垒。
 
 ## 梯度 calculator 与 NEB
 

@@ -55,7 +55,7 @@ def geometry(xyz, *, elements=None, bonded_pairs=None, reaction_pairs=(), profil
 def settings(value, backend):
     value = runtime_settings(value, memory=backend == 'gaussian')
     common = ('method', 'threads', 'timeout_seconds', 'solvent', 'solvent_model')
-    allowed = (*common, 'basis', 'memory_mb', 'max_cycles') if backend == 'gaussian' else (*common, 'opt_level', 'force_constant')
+    allowed = (*common, 'basis', 'memory_mb', 'max_cycles', 'scf') if backend == 'gaussian' else (*common, 'opt_level', 'force_constant')
     object_fields(value, allowed, 'solver settings')
     if not set(common) <= value.keys(): raise ValueError('explicit method, resources and solvent settings required')
     integer(value['threads'], 1, 256, 'threads'); positive(value['timeout_seconds'], 'timeout_seconds')
@@ -74,6 +74,8 @@ def settings(value, backend):
         if value['basis'].lower() in ('gen', 'genecp', 'chkbasis'): raise ValueError('external basis sections are outside this preparer')
         integer(value.get('memory_mb'), 1, 1048576, 'memory_mb')
         integer(value.get('max_cycles', 200), 1, 2000, 'max_cycles')
+        if 'scf' in value and value['scf'] not in ('Tight', 'XQC', 'YQC'):
+            raise ValueError('unsupported scf policy; use Tight, XQC, or YQC')
     else: raise ValueError('unknown backend')
     return dict(value)
 
@@ -100,7 +102,8 @@ def endpoints(spec):
 
 def gaussian_header(s, route):
     solvent = '' if s['solvent_model'] == 'gas' else f' SCRF=(SMD,Solvent={s["solvent"]})'
-    return f'%chk=path.chk\n%nprocshared={s["threads"]}\n%mem={s["memory_mb"]}MB\n#p {s["method"]}/{s["basis"]} {route} SCF=Tight Int=UltraFine NoSymm{solvent}\n\n'
+    scf = s.get('scf', 'Tight')
+    return f'%chk=path.chk\n%nprocshared={s["threads"]}\n%mem={s["memory_mb"]}MB\n#p {s["method"]}/{s["basis"]} {route} SCF={scf} Int=UltraFine NoSymm{solvent}\n\n'
 
 
 def gaussian_geometry(m, xyz, title):

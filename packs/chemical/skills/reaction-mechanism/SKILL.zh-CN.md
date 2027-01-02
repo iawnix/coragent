@@ -21,10 +21,7 @@ description: 开展化学反应机理研究：构建反应复合物、生成 TS 
 
 插值失败或优化反复停滞时，提出下一个初猜前先读 [LLM TS 构造](references/llm_ts_construction.zh-CN.md)，结合轨迹复核原子映射和机理。停止前检查[恢复与停止条件](references/reaction_investigation.zh-CN.md)。
 
-调用 `chemical.search-recovery@1` 时，将本 Skill 或已审查研究计划选出的路线写入
-`policy.route_preferences`。有明确反应坐标且几何预检通过时优先 `scan-xtb`，有多坐标路径且
-端点极小点已核实时优先 `neb-xtb`，已有通过检查的 TS 初猜时使用 `qst3`。恢复器会在采用
-偏好前检查这些前置条件。
+搜索恢复的路线决策属于 Agent 的科学判断，不由硬编码状态机代劳。读取原始求解器诊断并运行 `chemical.attempt-diagnostics@1`（直接初猜同时做 `seed_audit`），再依据证据在四类动作中选择：修复输入/执行故障、同路线数值或几何修订、按反应拓扑切换候选生成分支，或修订基元步骤假设；在所属 Node 中写明改变的变量与证伪预期。
 
 ## 参考文档路由
 

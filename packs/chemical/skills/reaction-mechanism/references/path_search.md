@@ -59,18 +59,20 @@ IDs to guess IDs. An intermediate TS guess need not have a certified minimum gra
 
 Gaussian settings require method, basis, threads, memory_mb, timeout_seconds,
 solvent and solvent_model (`gas` with null solvent, or `SMD` with a solvent name).
-Optional max_cycles defaults to 200 (1–2000). No extra route/basis text is injected;
+Optional `max_cycles` defaults to 200 (1–2000), and optional `scf` defaults to
+`Tight` (`Tight`, `XQC`, or `YQC`). No extra route/basis text is injected;
 Gen/GenECP/ChkBasis need explicit inputs through the existing generic path.
 Example settings: `{"method":"HF","basis":"STO-3G","threads":1,"memory_mb":512,"timeout_seconds":600,"solvent_model":"gas","solvent":null}`.
 
-The preparer emits Opt=(QST2 or QST3,CalcFC,MaxCycles=...) Freq, SCF=Tight,
+The preparer emits Opt=(QST2 or QST3,CalcFC,MaxCycles=...) Freq, SCF=Tight (or declared `scf`),
 Int=UltraFine and NoSymm. Execute ts.gjf separately with chemical.gaussian-input,
 passing the same method/basis/state/resources. Preparation proves neither endpoint
 minima nor an elementary step; endpoints spanning several steps may need a network.
 
 ## One- and two-dimensional relaxed grids
 
-`chemical-scan-input/1` contains `material`, `settings`, and one or two `axes`:
+`chemical-scan-input/1` contains `material`, `settings`, one or two `axes`, and
+optional `seed_policy` (`"sequential"` default, or `"independent"`):
 
 ```json
 {"kind":"distance","atoms":["atom_1","atom_2"],"values":[1.5,1.8,2.1],"unit":"angstrom","tolerance":0.03}
@@ -79,10 +81,12 @@ minima nor an elementary step; endpoints spanning several steps may need a netwo
 An angle uses 3 IDs, degree and values strictly between 0 and 180. A dihedral uses
 4 IDs and values between -180 and 180; tolerance comparisons wrap periodically.
 Axes require distinct existing IDs, explicit finite values and positive tolerances;
-the Cartesian product has at most 256 points. Second axis varies fastest. Each
-point starts from the **original geometry** independently, not a previous optimized
-point; this avoids hidden dependence on a failed neighbor but does not trace a
-unique conformational branch. Target constraints may lead to different basins.
+the Cartesian product has at most 256 points. Second axis varies fastest. Under
+the default `"sequential"` `seed_policy`, each point starts from its nearest
+previously succeeded grid neighbor (falling back to the original geometry if no
+prior neighbor succeeded) and records `seed_source` on the point row to maintain
+conformational continuity across the barrier. Set `"seed_policy": "independent"`
+only when you explicitly want every point restarted from the original geometry.
 
 xTB settings require method (`gfn1`/`gfn2`), threads, timeout_seconds, solvent_model
 (`gas`/`ALPB`) and solvent (null/name). Optional opt_level is normal/tight/verytight,
@@ -107,8 +111,14 @@ hash paths refer to that previous result's collected artifacts. A running/unknow
 receipt is not replayable: reconcile Job status and collected evidence first.
 Hard kills may leave only a running receipt; do not manufacture terminal success.
 
-`candidate.xyz` and candidate.material.json identify the highest successful sampled
-point. This is not necessarily an interior peak, converged saddle or reaction barrier.
+`candidate.xyz` and `candidate.material.json` prefer the highest strict interior
+peak (`kind: "highest_interior_peak"`, `is_interior_peak: true`) when one exists,
+preventing a repulsive boundary wall from overriding an interior barrier. When no
+strict interior peak is found, the highest successful sampled point is exported
+with `is_interior_peak: false` and a `warning` flag (`is_boundary: true` on a
+grid edge). Always inspect `candidate.is_interior_peak` and the energy profile
+before promoting a scan point to direct TS optimization; a scan peak is not a
+converged saddle or reaction barrier.
 
 ## Gradient calculator and NEB
 

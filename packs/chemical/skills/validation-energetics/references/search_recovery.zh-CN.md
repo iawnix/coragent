@@ -4,58 +4,40 @@
 
 依据收集的原始证据区分执行故障、数值失败与化学问题。保留原请求、日志和 checkpoint，
 修改假设/参数后创建新的不可变 Job；对 running/unknown 先核对状态，避免重复派发。
-独立假设可在预算内并行，不设置固定失败次数、强制阶段顺序或反应专用状态机。
+独立假设可在预算内并行，不设置固定失败次数、强制阶段顺序或硬编码路线状态机。
 观察与下一步决策记录在当前研究 Node。
 
-`chemical.search-recovery@1` 将这类诊断转换成一条明确的下一路线决策。它接收规范化的
-Attempt 记录和已核实的上下文，返回 `auto_continue`、`needs_review`、`no_action` 或
-`exhausted`。自动决策必须写明父 Attempt、改变的变量和前置条件；控制面依据决策创建新
-Job，恢复执行器不修改或重放旧 Job。
+## 基于证据的恢复决策
 
-输入版本为 `chemical-search-recovery-input/1`：
+恢复路线选择属于 Agent 的科学推理，应建立在确定性诊断证据之上
+（`chemical.attempt-diagnostics@1`、`chemical.geometry-safety@1`、
+`chemical.endpoint-balance@1` 以及 Gaussian/xTB 解析器的原始诊断），而不由硬编码的路线
+转移表代劳。优先读取解析器或已审查路径结果中最早的实质诊断，不要仅凭非零退出码或末尾
+崩溃信息推断根因。
 
-```json
-{
-  "schema_version": "chemical-search-recovery-input/1",
-  "attempt": {
-    "id": "attempt-07",
-    "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-    "evidence_refs": ["artifact:diagnosis-07"],
-    "route": "qst2",
-    "status": "failed",
-    "diagnosis": {"primary": "optimization_limit", "events": ["optimization_limit"]}
-  },
-  "context": {
-    "mapping": "verified",
-    "endpoint_compatibility": "verified",
-    "geometry_preflight": "passed",
-    "endpoints_minima": "unknown",
-    "reaction_coordinates": [{"kind": "distance", "atoms": ["atom_1", "atom_2"]}],
-    "candidate": {"available": false, "geometry_safe": false, "finite_gradients": false}
-  },
-  "policy": {
-    "allowed_routes": ["qst2", "scan-xtb", "neb-xtb", "direct-ts"],
-    "attempted_routes": ["qst2"],
-    "route_preferences": ["scan-xtb", "neb-xtb"],
-    "max_jobs": 6,
-    "jobs_used": 1
-  }
-}
-```
+启动下一次不可变 Job 前，先将失败归入以下四类正交恢复动作之一，并在所属 Node 中写明
+父尝试、改变的变量以及可证伪预期：
 
-`route_preferences` 用于在 `qst2` 或 `qst3` 失败恢复时传递 reaction-mechanism skill
-或已审查研究计划选出的路线偏好。恢复器会按列表顺序检查每个偏好，并在采用前验证路线
-前置条件。scan 仍要求几何预检通过且存在明确反应坐标。NEB 仍要求端点极小点、映射和
-端点兼容性已核实。省略该字段会保留保守的默认转换规则。
+1. **输入、电子态或执行修复**（语法错误、route/mapping/电子态不匹配、执行故障、状态未知
+   或无诊断的 solver 崩溃）：先修绑定、映射、电荷/自旋或输入本身，绝不静默降级换方法。
+2. **同路线数值或初猜修订**：只要诊断支持明确改动，同一方法（包括直接 TS 优化、
+   `scan-xtb`、`neb-xtb` 或 QST）都可以再次尝试——例如经 `seed_audit` 确认几何不同的新初猜、
+   重算 Hessian（`CalcFC`/`CalcAll`）、缩小信赖半径、切换笛卡尔/冗余内坐标、`SCF=XQC`，
+   或从经审查的轨迹中间帧重启。
+3. **按反应拓扑切换候选生成分支**：根据反应拓扑与轨迹归因选择方法，而非机械按固定顺序降级：
+   - 插值碰撞或需要精确立体电子/耦合内坐标控制 → Code-as-Geometry（`ts_geometry_primitives.py`）
+     配合 `geometry-safety`；
+   - 1–2 个主导内坐标清晰刻画能垒 → `chemical.scan-xtb@1`（默认顺序接力），晋升直接 TS
+     优化前先确认候选是严格内点极大值（`is_interior_peak`）而非边界排斥墙；
+   - 相容端点间的多坐标协同路径 → `chemical.neb-xtb@2`（xTB 级 NEB 只需 xTB 优化后的相容
+     端点，探索期不必先跑昂贵的 DFT `Opt Freq`）；
+   - 位阻遮挡或旁观扭转主导 → CREST / 构象与复合物采样；
+   - 完整显式映射与相容端点（QST3 还需经检查的初猜）通过几何预检 → `chemical.qst-prepare@1`。
+4. **化学机理假设修订**：当反复的物理诊断（`attempt-diagnostics`）否定当前单步假设
+   （例如持续塌陷回同一势阱、意外副反应、高张力四元环失败或自旋污染偏高）时，直接修订
+   基元步骤——拆分为分步中间体、引入显式溶剂/质子接力或切换自旋/电子态（含 MECP）。
 
-`diagnosis.primary` 必须是 `events` 的第一项，由 Gaussian/xTB 解析器或已审查的路径结果
-提供，不能仅根据进程非零退出码推断。
-
-第一版转换保持通用：QST3 的猜测或坐标变换失败且端点映射已核实时可转 QST2；QST 数值
-失败且存在反应坐标和安全种子时可转有界 xTB 扫描；扫描或 NEB 产生有效候选时可转直接
-TS 精修。NEB 前必须核实端点极小点和映射。输入、电子态、route、传输、状态未知以及
-没有实质诊断的 solver 崩溃都停止自动降级。低级别扫描和 NEB 只产生候选，仍须用目标级别
-完成驻点、模式和 IRC 检查。
+低级别扫描、NEB 和构造结构仍只是未验证候选，必须到目标层级完成驻点、模式与 IRC 检查。
 
 | 现象 | 先检查什么 | 根据证据恢复 |
 | --- | --- | --- |

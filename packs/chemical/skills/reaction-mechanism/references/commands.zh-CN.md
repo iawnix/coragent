@@ -20,4 +20,3 @@
 | `chemical.reactive-sites@1` | `structure` | `../../scripts/reactive-geometry/reactive_sites.py` | `../../scripts/reactive-geometry/reactive_sites_cli.py` |
 | `chemical.scan-gaussian@1` | `path_gaussian` | `../../scripts/candidate-generation/search/search.py` | `../../scripts/candidate-generation/search/search_cli.py` |
 | `chemical.scan-xtb@1` | `path_xtb` | `../../scripts/candidate-generation/search/search.py` | `../../scripts/candidate-generation/search/search_cli.py` |
-| `chemical.search-recovery@1` | `structure` | `../../scripts/candidate-generation/search/recovery_cli.py` | `../../scripts/candidate-generation/search/recovery_cli.py` |

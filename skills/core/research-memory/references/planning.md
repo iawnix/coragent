@@ -19,6 +19,8 @@ A useful check is whether the goal still holds after changing the program, input
 
 Split out a study of an alternative explanation or method validity when it becomes a distinct objective needing its own ongoing judgment. A bounded comparison may remain one Node with multiple Jobs and Results; neither one Node per Task nor one Node per path is mandatory.
 
+Within a single Node, keep competing hypotheses and candidate branches structured inside `plan` and `notes` (naming each hypothesis ID, changed variable, falsifier, and current status) rather than proliferating Nodes or multi-Node relation graphs for routine search branches. Note that Task `source_submission_ids` (from `runtime_control`) are distinct from Research Memory `user_*` record references returned by `research_read`.
+
 A root question is optional. Several task entries can represent independent questions. Use `part_of` from a subquestion to its broader question; a shared question can have several parents. `requires` records an actual research dependency, not the order in which tool calls occurred. Use `alternative_to` when approaches really are alternatives. Comparisons cite exact input Results.
 
 The first Node can supply an initial task binding. Later creations do not automatically enter the task scope. When an additional question is warranted, declare its actual relation and deliberately choose stable task entries and the current focus; do not add every new Node to both lists. Read the current task and replace the complete lists when they need to change:

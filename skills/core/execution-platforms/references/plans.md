@@ -61,9 +61,13 @@ If preflight invalidates an unsubmitted item, preserve the diagnostic as a Resul
 ## Item acceptance
 
 Declare each item's dependency handoff gate in `acceptance` when setting the plan. New items default to
-`scientific_result`; omission on a revised item retains its previous gate. For an operational step such as
-format conversion, explicitly use `{"mode":"artifact_integrity","reason":"Convert input files; no scientific conclusion is asserted."}`.
-Choose this only when fixed collected outputs suffice for the next step. Scientific conclusions still require
+`scientific_result`; omission on a revised item retains its previous gate. For operational steps (such as
+format conversion) **and intermediate exploratory, preparation, or screening calculations** whose outputs
+feed the next step without constituting a standalone citable scientific conclusion, explicitly declare
+`{"mode":"artifact_integrity","reason":"Hand off fixed candidate/preparation outputs to the next step; no standalone scientific conclusion is asserted."}`.
+This prevents manufacturing throwaway `Result` records that clutter Research Memory; reserve
+`scientific_result` for milestone validation, characterization, or deliverable conclusion gates.
+Choose `artifact_integrity` only when fixed collected outputs suffice for the next step; scientific claims still require
 domain checks. Submitted or completed items cannot change their gate or its reason.
 Persisted items without `acceptance` are rejected; the creation default does not repair older plans.
 
