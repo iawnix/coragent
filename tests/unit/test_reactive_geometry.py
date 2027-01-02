@@ -24,7 +24,7 @@ from path_contract import qst
 def source_material(isotope=False):
     # Explicit mapped SN2 reactants; C, Cl, F, then the three carbon hydrogens.
     spec = {'schema_version': 'chemical-material-input/1', 'format': 'xyz',
-            'text': '6\nDeterministic reactant geometry\nC 0 0 0\nCl 1.8 0 0\nF 5 0 0\nH -.36 1.02 0\nH -.36 -.51 .883\nH -.36 -.51 -.883\n',
+            'text': '6\nDeterministic reactant geometry\nC 0 0 0\nCl 1.8 0 0\nF 5 2 0\nH 0 1 0\nH 0 -.5 .86\nH 0 -.5 -.86\n',
             'graph': {'smiles': '[CH3:1][Cl:2].[F-:3]', 'source': 'user', 'note': 'explicit test graph'},
             'graph_to_input': list(range(6)), 'atom_ids': ['C', 'Cl', 'F', 'H1', 'H2', 'H3'],
             'charge': -1, 'multiplicity': 1, 'electronic_state': {'kind': 'ground'}}
@@ -169,6 +169,9 @@ def test_count_bound_and_duplicate_geometries_are_reported():
 
 def test_candidate_material_can_be_reused_and_given_to_qst3():
     spec=request(); candidate=generate(spec)['candidates'][0]['material']
+    # Give the synthetic TS seed a transverse approach so the sampled QST3
+    # legs do not force the incoming atom through the methyl hydrogens.
+    candidate['atoms'][2]['coordinates'][1] = 2.0
     later=request(); later['reference_material']=later['material']; later['material']=candidate
     later['edit_hypotheses'][0]['operations']=[{'kind':'distance','atoms':['C','F'],'mobile_atoms':['F'],'values':[2.5]}]
     assert generate(later)['candidates']

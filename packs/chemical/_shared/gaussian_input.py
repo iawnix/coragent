@@ -11,6 +11,7 @@ _geometry_spec = importlib.util.spec_from_file_location(
 _geometry = importlib.util.module_from_spec(_geometry_spec)
 _geometry_spec.loader.exec_module(_geometry)
 parse_gaussian_coordinate_blocks = _geometry.parse_gaussian_coordinate_blocks
+assess = _geometry.assess
 assess_gaussian_input = _geometry.assess_gaussian_input
 assess_qst_interpolations = _geometry.assess_qst_interpolations
 require_safe = _geometry.require_safe
@@ -97,6 +98,13 @@ def inspect_qst_structures(body, route):
             raise ValueError('QST structures must have identical atom counts and element order; supply an explicit atom mapping before serialization')
         if any(structure[key] != reference[key] for key in ('charge', 'multiplicity')):
             raise ValueError('QST structures must have identical charge/multiplicity')
+    for index, structure in enumerate(structures, 1):
+        report = assess([atom[0] for atom in structure['atoms']],
+                        [atom[1:] for atom in structure['atoms']], profile='ts_candidate')
+        try:
+            require_safe(report)
+        except ValueError as error:
+            raise ValueError(f'QST{count} structure {index} geometry safety failed: {error}') from error
     interpolation = assess_qst_interpolations(structures)
     if interpolation['status'] == 'failed':
         failures = interpolation['hard_failures']
@@ -105,6 +113,17 @@ def inspect_qst_structures(body, route):
         kinds = sorted({row.get('kind', 'geometry_error')
                         for row in assessment.get('hard_failures', [])})
         detail = ', '.join(kinds) if kinds else 'unsafe_image'
+        pairs = []
+        for failure in assessment.get('hard_failures', []):
+            for pair in failure.get('pairs', []):
+                atoms = pair.get('atoms')
+                if atoms:
+                    pairs.append(f'{atoms[0]}-{atoms[1]}@{pair.get("distance_angstrom", 0):.6g}A')
+        if pairs:
+            detail += f' (pairs: {", ".join(pairs[:4])})'
+        minimum = assessment.get('minimum_pair_distance_angstrom')
+        if minimum is not None:
+            detail += f' (minimum_distance={minimum:.6g}A)'
         raise ValueError(
             f'QST path geometry safety failed at structures '
             f'{first["start_structure"]}->{first["end_structure"]}, '

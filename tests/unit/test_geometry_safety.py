@@ -137,14 +137,46 @@ C 0.1539 0 0
 def test_qst_interpolation_rejects_collision_between_safe_endpoints():
     structures = [
         {'title': 'reactant', 'charge': 0, 'multiplicity': 1,
-         'atoms': [('C', 0., 0., 0.), ('C', 3., 0., 0.)]},
+         'atoms': [('C', 0., 0., 0.), ('C', 2., 0., 0.), ('C', 4., 0., 0.)]},
         {'title': 'product', 'charge': 0, 'multiplicity': 1,
-         'atoms': [('C', 3., 0., 0.), ('C', 0., 0., 0.)]},
+         'atoms': [('C', 0., 0., 0.), ('C', 4., 0., 0.), ('C', 2., 0., 0.)]},
     ]
     result = assess_qst_interpolations(structures)
     assert result['status'] == 'failed'
     assert result['hard_failures'][0]['fraction'] == pytest.approx(.4)
     assert result['hard_failures'][0]['assessment']['hard_failures'][0]['kind'] == 'catastrophic_overlap'
+
+
+def test_qst_interpolation_aligns_rigid_poses_and_uses_qst3_path_segments():
+    reactant = [('C', 0., 0., 0.), ('C', 2., 0., 0.), ('C', 0., 2., 0.)]
+    rotated = [('C', 0., 0., 0.), ('C', 0., 2., 0.), ('C', -2., 0., 0.)]
+    assert assess_qst_interpolations([{'atoms': reactant}, {'atoms': rotated}])['status'] == 'passed'
+
+    product = [('C', 0., 0., 0.), ('C', 4., 0., 0.), ('C', 2., 0., 0.)]
+    ts_seed = [('C', 0., 0., 0.), ('C', 2., 2., 0.), ('C', 4., -2., 0.)]
+    result = assess_qst_interpolations([{'atoms': reactant[:1] + [('C', 2., 0., 0.), ('C', 4., 0., 0.)]},
+                                        {'atoms': product}, {'atoms': ts_seed}])
+    assert result['status'] == 'passed'
+    assert [(segment['start_structure'], segment['end_structure']) for segment in result['segments']] == [(1, 3), (3, 2)]
+
+
+def test_qst_interpolation_normalizes_atomic_numbers_and_validates_samples():
+    structures = [{'atoms': [('6', 0., 0., 0.)]}, {'atoms': [('C', 1., 0., 0.)]}]
+    assert assess_qst_interpolations(structures, samples=1)['samples_per_segment'] == 1
+    for samples in (0, 100, True, 1.5):
+        with pytest.raises(ValueError, match='samples'):
+            assess_qst_interpolations(structures, samples=samples)
+
+
+@pytest.mark.parametrize('structures', [
+    [{'atoms': [('C', 0., 0.)]}, {'atoms': [('C', 0., 0., 0.)]}],
+    [{'atoms': [('C', 0., 0., 0., 1)]}, {'atoms': [('C', 0., 0., 0.)]}],
+    [{'atoms': [('C', 0., 'bad', 0.)]}, {'atoms': [('C', 0., 0., 0.)]}],
+    [{'atoms': []}, {'atoms': [('C', 0., 0., 0.)]}],
+])
+def test_qst_interpolation_rejects_malformed_atom_rows(structures):
+    with pytest.raises(ValueError):
+        assess_qst_interpolations(structures)
 
 
 def test_direct_gaussian_input_rejects_t001_style_overlap(tmp_path):
