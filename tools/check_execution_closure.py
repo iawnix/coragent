@@ -15,7 +15,9 @@ def digest(path: Path) -> str:
 
 def source(base: Path, rel: str) -> Path:
     path = base / rel
-    if not path.is_file() or path.is_symlink() or not path.resolve().is_relative_to(base):
+    if (not path.is_file() or path.is_symlink()
+            or path.resolve() != path.absolute()
+            or not path.resolve().is_relative_to(base)):
         raise SystemExit(f'missing or symlinked execution resource: {rel}')
     return path
 

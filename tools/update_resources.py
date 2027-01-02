@@ -5,9 +5,21 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+_MATERIAL_EXTENSION = re.compile(r"\.[a-z0-9]{1,16}\Z")
+
+
+def validate_material_extensions(value, plugin_id):
+    if value is None:
+        return []
+    if (not isinstance(value, list) or len(value) > 64
+            or any(not isinstance(item, str) or not _MATERIAL_EXTENSION.fullmatch(item) for item in value)
+            or len(value) != len(set(value))):
+        raise ValueError(f"plugin {plugin_id} has invalid material_extensions")
+    return list(value)
 
 
 def digest(path: Path) -> str:
@@ -65,8 +77,10 @@ def generated(root: Path) -> dict[Path, str]:
         for pack_dir in sorted(p for p in packs_root.iterdir() if p.is_dir() and (p / "plugin.json").is_file()):
             plugin = json.loads((pack_dir / "plugin.json").read_text())
             manifest = plugin["extensions"]["org.coragent"]
-            if packs_root == root / "packs" and manifest.get("material_extensions"):
-                material_extensions[plugin["name"]] = sorted(manifest["material_extensions"])
+            if packs_root == root / "packs":
+                declared = validate_material_extensions(manifest.get("material_extensions"), plugin["name"])
+                if declared:
+                    material_extensions[plugin["name"]] = sorted(declared)
             _update_declarations(
                 pack_dir,
                 manifest.get("environments", []),

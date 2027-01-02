@@ -1,5 +1,6 @@
 import json
 import os
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import pytest
 from coragent_packaging.installer._plugins import install_plugin
@@ -54,6 +55,21 @@ def test_immutable_cache_ignores_pycache_and_rejects_non_integer_ttl(tmp_path, m
         monkeypatch.setenv('CORAGENT_PLUGIN_VERIFY_TTL_MS', bad)
         with pytest.raises(ValueError, match='CORAGENT_PLUGIN_VERIFY_TTL_MS'):
             resolver.verify_plugin(root)
+
+
+def test_immutable_cache_is_thread_safe_during_eviction(tmp_path, monkeypatch):
+    roots = []
+    for index in range(6):
+        source = tmp_path / f'source-{index}'
+        source.mkdir()
+        (source / 'plugin.json').write_text(json.dumps(portable_manifest(f'cached{index}')))
+        (source / 'data.txt').write_text(f'original-{index}')
+        inventory(source)
+        roots.append(Path(install_plugin(tmp_path / f'install-{index}', str(source))['path']))
+    monkeypatch.setattr(resolver, '_MAX_VERIFIED_ENTRIES', 2)
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        values = list(pool.map(resolver.verify_plugin, roots * 8))
+    assert {value['id'] for value in values} == {f'cached{index}' for index in range(6)}
 
 
 def test_persistent_serve_survives_malformed_requests_and_isolates_env(tmp_path):

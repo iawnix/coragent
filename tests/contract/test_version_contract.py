@@ -5,6 +5,7 @@ import shutil
 import pytest
 
 from tools import version
+from tools.bundled_plugins import bundled_plugins
 
 
 def test_rc_release_maps_to_python_and_preserves_dependency_locks(tmp_path):
@@ -43,3 +44,30 @@ def test_rc_release_maps_to_python_and_preserves_dependency_locks(tmp_path):
 def test_unsupported_release_versions_are_rejected(value):
     with pytest.raises(ValueError):
         version.python_version(value)
+
+
+def test_bundled_plugins_resolves_a_symlinked_source_ancestor(tmp_path):
+    actual = tmp_path / 'actual'
+    (actual / 'packs' / 'demo').mkdir(parents=True)
+    (actual / 'packs' / 'demo' / 'plugin.json').write_text(json.dumps({
+        'name': 'demo', 'extensions': {'org.coragent': {'execution': ['jobs.json']}}
+    }))
+    (actual / 'packs' / 'demo' / 'jobs.json').write_text('{}')
+    alias = tmp_path / 'alias'
+    alias.symlink_to(actual, target_is_directory=True)
+    manifests = list(bundled_plugins(alias))
+    assert len(manifests) == 1
+    assert manifests[0][0].resolve() == actual / 'packs' / 'demo' / 'plugin.json'
+
+
+def test_bundled_plugins_rejects_an_internal_symlink(tmp_path):
+    (tmp_path / 'packs').mkdir()
+    target = tmp_path / 'plugin'
+    target.mkdir()
+    (target / 'plugin.json').write_text(json.dumps({
+        'name': 'demo', 'extensions': {'org.coragent': {'execution': ['jobs.json']}}
+    }))
+    (target / 'jobs.json').write_text('{}')
+    (tmp_path / 'packs' / 'demo').symlink_to(target, target_is_directory=True)
+    with pytest.raises(ValueError, match='symlinked plugin manifest'):
+        list(bundled_plugins(tmp_path))

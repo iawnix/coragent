@@ -86,7 +86,7 @@ def test_domain_files_follow_host_plugin_selection(workspace, monkeypatch):
     (workspace / path).write_bytes(b'fixture')
     plugin = Path(__file__).resolve().parents[2] / 'packs/chemical'
     install = workspace / 'install'
-    monkeypatch.delenv('CORAGENT_PLUGIN_DIRS')
+    monkeypatch.delenv('CORAGENT_PLUGIN_DIRS', raising=False)
     monkeypatch.setenv('CORAGENT_INSTALL_ROOT', str(install))
     declared = set(json.loads((plugin / 'plugin.json').read_text())['extensions']['org.coragent']['material_extensions'])
     assert declared.isdisjoint(material_extensions())

@@ -57,6 +57,8 @@ def opened(root, path, *, directory=False):
     components = parts(path)
     if not directory:
         suffix = PurePosixPath(path).suffix.lower()
+        if not components or not suffix:
+            fail("file_access_denied", "Unsupported material file")
         if suffix not in CORE_EXTENSIONS and suffix not in material_extensions():
             fail("file_access_denied", "Unsupported material file")
     handles = []
