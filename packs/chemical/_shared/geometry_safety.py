@@ -353,12 +353,12 @@ def assess_qst_interpolations(structures, *, samples=9, profile='path_image'):
     candidate unless atoms actually collapse or form an implausibly short
     nonreaction contact.
     """
+    if type(samples) is not int or not 1 <= samples <= 99:
+        raise ValueError('QST interpolation samples must be an integer from 1 to 99')
     if not isinstance(structures, (list, tuple)) or len(structures) < 2:
         return {'status': 'not_assessed', 'segments': [], 'hard_failures': [],
                 'samples_per_segment': samples,
                 'scope': 'QST interpolation geometry only'}
-    if type(samples) is not int or not 1 <= samples <= 99:
-        raise ValueError('QST interpolation samples must be an integer from 1 to 99')
 
     normalized = []
     for index, structure in enumerate(structures):

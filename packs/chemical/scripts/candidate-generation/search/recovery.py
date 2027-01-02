@@ -128,25 +128,47 @@ def _budget(policy: dict) -> bool:
     return policy["jobs_used"] < policy["max_jobs"]
 
 
-def _preferred_route(route: str, primary: str, context: dict, policy: dict) -> str | None:
+def _preferred_route(route: str, primary: str, context: dict, policy: dict) -> tuple[str | None, list[str], list[str]]:
     """Apply a caller's strategy preference only after route safety checks."""
     if route not in {"qst2", "qst3"} or primary not in {"optimization_limit", "scf_convergence", "coordinate_transform"}:
-        return None
+        return None, [], []
     for candidate in policy.get("route_preferences", []):
         if not _can(policy, candidate):
             continue
+        if (candidate == "qst2" and context["mapping"] == "verified"
+                and context["endpoint_compatibility"] == "verified"):
+            return candidate, ["remove_intermediate_guess", "use_qst2_endpoint_interpolation"], [
+                "declared_route_preference", "verified_mapping", "verified_endpoint_compatibility"]
+        if (candidate == "qst3" and context["mapping"] == "verified"
+                and context["endpoint_compatibility"] == "verified"
+                and context["candidate"]["available"] and context["candidate"]["geometry_safe"]):
+            return candidate, ["add_checked_ts_seed", "use_qst3_seeded_interpolation"], [
+                "declared_route_preference", "verified_mapping", "verified_endpoint_compatibility",
+                "available_safe_ts_seed"]
         if candidate == "scan-xtb" and context["geometry_preflight"] == "passed" and context["reaction_coordinates"]:
-            return candidate
+            return candidate, ["search_strategy", "backend", "bounded_reaction_coordinate"], [
+                "declared_route_preference", "passed_geometry_preflight", "declared_reaction_coordinate"]
         if (candidate == "scan-gaussian" and context["geometry_preflight"] == "passed"
                 and context["reaction_coordinates"]):
-            return candidate
+            return candidate, ["search_strategy", "backend", "bounded_reaction_coordinate"], [
+                "declared_route_preference", "passed_geometry_preflight", "declared_reaction_coordinate"]
         if (candidate == "neb-xtb" and context["endpoints_minima"] == "verified"
-                and context["endpoint_compatibility"] == "verified"):
-            return candidate
+                and context["endpoint_compatibility"] == "verified"
+                and context["mapping"] == "verified"):
+            return candidate, ["search_strategy", "backend", "path_images"], [
+                "declared_route_preference", "verified_mapping", "verified_endpoint_minima",
+                "verified_endpoint_compatibility"]
         if (candidate == "neb-gaussian" and context["endpoints_minima"] == "verified"
-                and context["endpoint_compatibility"] == "verified"):
-            return candidate
-    return None
+                and context["endpoint_compatibility"] == "verified"
+                and context["mapping"] == "verified"):
+            return candidate, ["search_strategy", "backend", "path_images"], [
+                "declared_route_preference", "verified_mapping", "verified_endpoint_minima",
+                "verified_endpoint_compatibility"]
+        if (candidate == "direct-ts" and context["candidate"]["available"]
+                and context["candidate"]["geometry_safe"] and context["candidate"]["finite_gradients"]):
+            return candidate, ["seed", "optimization_task"], [
+                "declared_route_preference", "available_safe_ts_candidate", "finite_gradient"]
+    return None, [], []
 
 
 def decide(spec: dict) -> dict:
@@ -164,13 +186,11 @@ def decide(spec: dict) -> dict:
     if not _budget(policy):
         return _decision(attempt, "exhausted", "search_job_budget_exhausted")
 
-    preferred = _preferred_route(route, primary, context, policy)
+    preferred, changed_variables, requirements = _preferred_route(route, primary, context, policy)
     if preferred:
         return _decision(attempt, "auto_continue", "caller_strategy_preference_with_verified_prerequisites",
                          next_route=preferred,
-                         changed_variables=["search_strategy", "backend"],
-                         requires=["declared_route_preference", "verified_geometry_preflight"
-                                   if preferred.startswith("scan") else "verified_endpoint_minima"])
+                         changed_variables=changed_variables, requires=requirements)
 
     if route == "qst3" and primary in {"coordinate_transform", "optimization_limit"}:
         if context["mapping"] == "verified" and context["endpoint_compatibility"] == "verified" and _can(policy, "qst2"):

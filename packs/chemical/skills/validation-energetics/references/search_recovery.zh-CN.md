@@ -43,9 +43,10 @@ Job，恢复执行器不修改或重放旧 Job。
 }
 ```
 
-`route_preferences` 用于传递 reaction-mechanism skill 或已审查研究计划选出的路线偏好。
-恢复器会先检查路线前置条件，再采用偏好。scan 仍要求几何预检通过且存在明确反应坐标。
-NEB 仍要求端点极小点和端点兼容性已核实。省略该字段会保留保守的默认转换规则。
+`route_preferences` 用于在 `qst2` 或 `qst3` 失败恢复时传递 reaction-mechanism skill
+或已审查研究计划选出的路线偏好。恢复器会按列表顺序检查每个偏好，并在采用前验证路线
+前置条件。scan 仍要求几何预检通过且存在明确反应坐标。NEB 仍要求端点极小点、映射和
+端点兼容性已核实。省略该字段会保留保守的默认转换规则。
 
 `diagnosis.primary` 必须是 `events` 的第一项，由 Gaussian/xTB 解析器或已审查的路径结果
 提供，不能仅根据进程非零退出码推断。

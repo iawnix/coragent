@@ -50,9 +50,10 @@ The input is `chemical-search-recovery-input/1`:
 ```
 
 `route_preferences` carries the strategy selected from the reaction-mechanism
-skill or the reviewed research plan. The recovery executor considers it only
-after checking the route prerequisites. A scan preference still requires a
-passed geometry preflight and declared reaction coordinates. An NEB preference
+skill or the reviewed research plan when recovering from a `qst2` or `qst3`
+failure. The recovery executor considers each preference in order only after
+checking its route prerequisites. A scan preference still requires a passed
+geometry preflight and declared reaction coordinates. An NEB preference
 still requires verified endpoint minima and endpoint compatibility. Omitting the
 field preserves the conservative default transitions.
 
