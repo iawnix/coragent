@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'packs/chemical/_shared'))
 sys.path.insert(0, str(ROOT / 'packs/chemical/scripts/gaussian'))
 
-from geometry_safety import assess, assess_gaussian_input  # noqa: E402
+from geometry_safety import assess, assess_gaussian_input, assess_qst_interpolations  # noqa: E402
 from gaussian_input import inspect_input  # noqa: E402
 
 
@@ -132,6 +132,19 @@ C 0.1539 0 0
     assert len(reports) == 2
     assert reports[0]['verdict'] == 'safe'
     assert reports[1]['verdict'] == 'unsafe'
+
+
+def test_qst_interpolation_rejects_collision_between_safe_endpoints():
+    structures = [
+        {'title': 'reactant', 'charge': 0, 'multiplicity': 1,
+         'atoms': [('C', 0., 0., 0.), ('C', 3., 0., 0.)]},
+        {'title': 'product', 'charge': 0, 'multiplicity': 1,
+         'atoms': [('C', 3., 0., 0.), ('C', 0., 0., 0.)]},
+    ]
+    result = assess_qst_interpolations(structures)
+    assert result['status'] == 'failed'
+    assert result['hard_failures'][0]['fraction'] == pytest.approx(.4)
+    assert result['hard_failures'][0]['assessment']['hard_failures'][0]['kind'] == 'catastrophic_overlap'
 
 
 def test_direct_gaussian_input_rejects_t001_style_overlap(tmp_path):

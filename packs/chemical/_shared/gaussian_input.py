@@ -12,6 +12,7 @@ _geometry = importlib.util.module_from_spec(_geometry_spec)
 _geometry_spec.loader.exec_module(_geometry)
 parse_gaussian_coordinate_blocks = _geometry.parse_gaussian_coordinate_blocks
 assess_gaussian_input = _geometry.assess_gaussian_input
+assess_qst_interpolations = _geometry.assess_qst_interpolations
 require_safe = _geometry.require_safe
 
 
@@ -96,6 +97,20 @@ def inspect_qst_structures(body, route):
             raise ValueError('QST structures must have identical atom counts and element order; supply an explicit atom mapping before serialization')
         if any(structure[key] != reference[key] for key in ('charge', 'multiplicity')):
             raise ValueError('QST structures must have identical charge/multiplicity')
+    interpolation = assess_qst_interpolations(structures)
+    if interpolation['status'] == 'failed':
+        failures = interpolation['hard_failures']
+        first = failures[0]
+        assessment = first['assessment']
+        kinds = sorted({row.get('kind', 'geometry_error')
+                        for row in assessment.get('hard_failures', [])})
+        detail = ', '.join(kinds) if kinds else 'unsafe_image'
+        raise ValueError(
+            f'QST path geometry safety failed at structures '
+            f'{first["start_structure"]}->{first["end_structure"]}, '
+            f'fraction={first["fraction"]:.6g}: {detail}; '
+            'construct a new atom-mapped TS seed instead of retrying unchanged QST input'
+        )
     return structures
 
 

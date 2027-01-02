@@ -340,3 +340,61 @@ def assess_gaussian_input(text, *, profile='general'):
         assessments.append(assess([row[0] for row in rows], [row[1:] for row in rows], profile=profile))
     return assessments
 
+
+def assess_qst_interpolations(structures, *, samples=9, profile='path_image'):
+    """Check linear interpolation images between QST structures.
+
+    Gaussian's QST2/QST3 machinery builds an internal-coordinate path from
+    the supplied endpoint structures.  Each endpoint can be individually
+    valid while the interpolation folds atoms onto one another.  Sampling the
+    path catches those catastrophic images before Gaussian Link 101 sees the
+    input.  The check is deliberately limited to hard geometry failures.  A
+    reaction bond may be far from equilibrium and remains a warning-free
+    candidate unless atoms actually collapse or form an implausibly short
+    nonreaction contact.
+    """
+    if not isinstance(structures, (list, tuple)) or len(structures) < 2:
+        return {'status': 'not_assessed', 'segments': [], 'hard_failures': [],
+                'scope': 'QST interpolation geometry only'}
+    if type(samples) is not int or not 1 <= samples <= 99:
+        raise ValueError('QST interpolation samples must be an integer from 1 to 99')
+
+    normalized = []
+    for index, structure in enumerate(structures):
+        atoms = structure.get('atoms') if isinstance(structure, dict) else None
+        if not isinstance(atoms, (list, tuple)):
+            raise ValueError(f'QST structure {index + 1} has no atom rows')
+        elements = [row[0] for row in atoms]
+        coordinates = [row[1:] for row in atoms]
+        if any(len(row) != 4 for row in atoms):
+            raise ValueError(f'QST structure {index + 1} has invalid atom rows')
+        normalized.append((elements, coordinates))
+
+    hard_failures = []
+    segments = []
+    for start in range(len(normalized) - 1):
+        for end in range(start + 1, len(normalized)):
+            left_elements, left = normalized[start]
+            right_elements, right = normalized[end]
+            if left_elements != right_elements or len(left) != len(right):
+                raise ValueError('QST interpolation structures must have identical atom order')
+            segment = {'start_structure': start + 1, 'end_structure': end + 1,
+                       'samples': samples, 'failed_images': []}
+            for step in range(1, samples + 1):
+                fraction = step / (samples + 1)
+                image = [[a + fraction * (b - a) for a, b in zip(row, other)]
+                         for row, other in zip(left, right)]
+                report = assess(elements, image, profile=profile)
+                if report['verdict'] != 'safe':
+                    failure = {'fraction': fraction, 'assessment': report}
+                    segment['failed_images'].append(failure)
+                    hard_failures.append({'start_structure': start + 1,
+                                          'end_structure': end + 1,
+                                          'fraction': fraction,
+                                          'assessment': report})
+            segments.append(segment)
+    return {'status': 'failed' if hard_failures else 'passed',
+            'segments': segments, 'hard_failures': hard_failures,
+            'samples_per_segment': samples,
+            'scope': 'Catastrophic geometry on sampled linear QST images; not TS validation'}
+
