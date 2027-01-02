@@ -80,7 +80,7 @@ spec["seed_audit"] = {
 "$CORAGENT_PYTHON" -m research_agent.application.executors --config "$CORAGENT_JOB_CONFIG" --executor chemical.attempt-diagnostics --version 1 --input input=<work_dir>/diag.json --input-artifact <source-ref> --output <work_dir>/diag-request.json
 ```
 
-读取收集到的 `results/result.json`（`chemical-attempt-diagnostics/1`），在调用 `chemical.search-recovery@1` 或启动下一次 Job 之前，先写出**物理归因 + 反事实修订**：
+读取收集到的 `results/result.json`（`chemical-attempt-diagnostics/1`），在启动下一次 Job 之前先写出**物理归因 + 反事实修订**：
 
 - **全部成断键向反应物退缩**（`all_bond_changes_receding_toward_reactant`）：猜测可能偏早或未跨上反应势垒脊——缩短成键距离、拉长断键距离或将反应中心向产物侧略微锥化。
 - **全部成断键滑向产物**（`all_bond_changes_advancing_toward_product`）：猜测偏晚——将反应进度拉回偏早区间，或沿势垒脊做短程受限扫描。
@@ -88,7 +88,7 @@ spec["seed_audit"] = {
 - **出现非预期旁观键变化**（`unexpected_spectator_geometry_shift`）：发生了非目标副反应（如错误氢转移或意外开环）——调整进攻面、初始间距或重新审视基元步骤假设。
 - **自旋污染偏高**（`elevated_spin_contamination`）：优先复核电子态（破缺对称单重态、三重态或电荷/多重度），而不是只调几何。
 
-将上述物理归因与 `chemical.search-recovery@1` 的路线纪律结合使用；当化学证据已经证伪当前基元步骤假设时，不要用机械切路线替代机理修订。
+将物理归因、改变的变量和预算消耗记入所属 Node 的 note，并遵循[搜索恢复](../../validation-energetics/references/search_recovery.zh-CN.md)；当化学证据已经证伪当前基元步骤假设时，直接修订机理而不是机械轮换搜索路线。
 
 ## 在 Research Memory 中沉淀可复用 TS 经验
 

@@ -52,26 +52,40 @@ NEB 统一使用 [ASE](ase_neb_executor.zh-CN.md)，输入和执行器为版本 
 `guess_mapping`（反应物 ID 到猜测结构 ID）；中间猜测不要求有已认证的极小点图。
 
 Gaussian settings 必须提供 method、basis、threads、memory_mb、timeout_seconds、
-solvent、solvent_model（gas+null，或 SMD+溶剂名）。可选 max_cycles 默认 200，范围
-1–2000。不注入额外 route/基组文本；Gen/GenECP/ChkBasis 仍需通用显式输入。
+solvent、solvent_model（gas+null，或 SMD+溶剂名）。可选 `max_cycles` 默认 200（1–2000），
+可选 `scf` 默认 `Tight`（支持 `Tight`、`XQC` 或 `YQC`）。不注入额外 route/基组文本；
+Gen/GenECP/ChkBasis 仍需通用显式输入。
 例如 `{"method":"HF","basis":"STO-3G","threads":1,"memory_mb":512,"timeout_seconds":600,"solvent_model":"gas","solvent":null}`。
 
-输出 Opt=(QST2 或 QST3,CalcFC,MaxCycles=...) Freq、SCF=Tight、Int=UltraFine、NoSymm。
+输出 Opt=(QST2 或 QST3,CalcFC,MaxCycles=...) Freq、SCF=Tight（或指定的 `scf`）、Int=UltraFine、NoSymm。
 将 ts.gjf 独立交给 chemical.gaussian-input，保持相同方法/基组/态/资源。
 准备成功不证明端点为极小点或属于同一基元步骤；跨多步端点可能需要反应网络。
 
 ## 一维与二维弛豫网格
 
-`chemical-scan-input/1` 包含 `material`、`settings` 和一或两个 `axes`：
+`chemical-scan-input/1` 包含 `material`、`settings`、一或两个 `axes` 以及可选的
+`seed_policy`（默认 `"sequential"`，或 `"independent"`）：
 
 ```json
 {"kind":"distance","atoms":["atom_1","atom_2"],"values":[1.5,1.8,2.1],"unit":"angstrom","tolerance":0.03}
 ```
 
 angle 使用 3 个 ID、degree，值严格位于 0–180；dihedral 使用 4 个 ID，值位于
--180–180，误差按周期比较。每轴须有不同的已存在原子 ID、显式有限数值和正容差。
-笛卡尔积最多 256 点，第二轴变化最快。每点都从**原始几何**独立开始，不沿用前一点
-优化结果；避免失败邻点形成隐藏依赖，但不代表追踪同一个构象分支，约束可能导向不同势阱。
+-180–180（拒绝 `-180` 与 `180` 等周期重复值），支持可选布尔字段 `periodic`（默认
+`false` 表示开弧；设为 `true` 表示闭合全周 360° 扫描，要求至少 3 点且最大角间隙小于
+180°），开弧扫描还支持可选的有方向区间 `arc: [start, end]`（`[-180, 180]` 内的起止角，
+沿正向覆盖 `(end - start) % 360 > 0`，例如 `[-120, 120]` 或跨 ±180° 的 `[150, -150]`，
+必须包含全部采样值且与 `periodic: true` 互斥），误差按周期比较。开弧省略 `arc` 时，
+结果会在 `axes[].dihedral_arc` 记录推断断点，存在歧义时在 `candidate.review_warnings`
+提示显式声明 `arc`。每轴须有不同的已存在原子 ID、显式有限数值和正容差。
+笛卡尔积最多 256 点，第二轴变化最快。默认 `"sequential"` 策略下，每个待算点从全部当前已成功点中按物理网格距离选择最近的
+邻点接力起步（`retry_failed` 重试时也会复用已成功的后续邻点；无成功点时回退原始几何），
+并在点记录中写入 `seed_source`，以维持跨势垒构象连续性；仅在明确希望每点独立从原始
+几何启动时才设为 `"independent"`。生效的 `seed_policy`、二面角 `periodic` 与 `arc` 均纳入
+`plan_sha256`（省略 `seed_policy` / `periodic` 分别等价于 `"sequential"` 与 `false`）；续跑会逐点核对成功材料的
+来源（`derivation.plan_sha256`、`template_sha256`、`point_index`、`targets` 与实际坐标），
+续跑旧版 `each_point_uses_original_geometry` 结果须显式指定 `"seed_policy": "independent"`
+（并在连续续跑中保留其旧版来源链）。邻点接力与内点峰/边界判定仅沿有变化的轴（忽略单值辅助约束）按物理坐标邻接计算，不受目标执行顺序干扰；仅闭合全周二面角轴跳过边界检查。
 
 xTB settings 必须包含 method（gfn1/gfn2）、threads、timeout_seconds、solvent_model
 （gas/ALPB）和 solvent（null/名字）。可选 opt_level 为 normal/tight/verytight，默认 tight；
@@ -89,8 +103,12 @@ xTB 使用附加约束势，并非精确冻结。优化后在同一几何上额�
 复用点的原始文件摘要路径指向上一结果的收集 Artifact。running/unknown 回执不可重放，
 先核对 Job 状态与收集证据；硬终止可能只留下 running 回执，不能编造完成状态。
 
-candidate.xyz 和 candidate.material.json 是成功采样点中的最高能结构，不保证位于网格
-内部、不保证为鞍点，也不能直接当作反应能垒。
+沿变化轴存在严格内点极大值（候选点能量严格高于两侧有效邻点，且候选点的**实际坐标**被两侧邻点严格夹住）时，
+`candidate.xyz` 和 `candidate.material.json` 优先导出最高内点峰（`kind: "highest_interior_peak"`、
+`is_interior_peak: true`），避免容差重叠导致的实际顺序反转或边界排斥墙误报为内点峰；
+无严格内点峰时（含全单值扫描或实际坐标未夹住）退回最高成功采样点并附带 `is_interior_peak: false`
+与明确 `warning`（位于目标或实际边界时 `is_boundary: true`）。晋升直接 TS 优化前应核对
+`candidate.is_interior_peak` 与能量曲线，扫描峰不等于收敛鞍点或反应能垒。
 
 ## 梯度 calculator 与 NEB
 

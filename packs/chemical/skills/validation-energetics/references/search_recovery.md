@@ -1,74 +1,73 @@
 # Search diagnosis and recovery
-## Contents
-
 
 [中文](search_recovery.zh-CN.md)
+
+## Contents
+
+- [Evidence-directed recovery decisions](#evidence-directed-recovery-decisions)
+- [Reusing interrupted calculations](#reusing-interrupted-calculations)
+- [Local chemical diagnosis](#local-chemical-diagnosis)
 
 Use collected primary evidence to distinguish execution, numerical and chemical
 failures. Preserve the original request/log/checkpoint and explain the changed
 hypothesis or setting in a new immutable Job. Reconcile running/unknown jobs before
 resubmission. Independent hypotheses may run in parallel within the budget; no
-fixed failure count, mandatory phase sequence or reaction-specific state machine
+fixed failure count, mandatory phase sequence or hardcoded route state machine
 is needed. Record observations and next decisions in the existing research Node.
 
-The `chemical.search-recovery@1` executor turns this diagnosis into one explicit
-next-route decision. It accepts a canonical Attempt record and verified context,
-then returns `auto_continue`, `needs_review`, `no_action`, or `exhausted`. An
-automatic decision always names its parent Attempt, changed variables and
-preconditions. The control plane creates a new Job from that decision; the
-recovery executor never mutates or replays the old Job.
+## Evidence-directed recovery decisions
 
-The input is `chemical-search-recovery-input/1`:
+Recovery routing belongs to the Agent's scientific reasoning, backed by
+deterministic diagnostic evidence (`chemical.attempt-diagnostics@1` when
+applicable declared bond-order changes and geometry/trajectory frames exist,
+`chemical.geometry-safety@1`, `chemical.endpoint-balance@1`, and parsed
+Gaussian/xTB/scheduler diagnostics) rather than a hardcoded route-transition
+table. For pure queue, environment, input-syntax, or no-bond-change torsional
+failures, inspect the scheduler, environment, input, or coordinate outputs
+directly instead of fabricating `bond_changes` for `attempt-diagnostics`.
+Read the earliest substantive diagnostic from the parser or reviewed path result
+instead of inferring a cause from a nonzero exit code or trailing crash footer.
 
-```json
-{
-  "schema_version": "chemical-search-recovery-input/1",
-  "attempt": {
-    "id": "attempt-07",
-    "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-    "evidence_refs": ["artifact:diagnosis-07"],
-    "route": "qst2",
-    "status": "failed",
-    "diagnosis": {"primary": "optimization_limit", "events": ["optimization_limit"]}
-  },
-  "context": {
-    "mapping": "verified",
-    "endpoint_compatibility": "verified",
-    "geometry_preflight": "passed",
-    "endpoints_minima": "unknown",
-    "reaction_coordinates": [{"kind": "distance", "atoms": ["atom_1", "atom_2"]}],
-    "candidate": {"available": false, "geometry_safe": false, "finite_gradients": false}
-  },
-  "policy": {
-    "allowed_routes": ["qst2", "scan-xtb", "neb-xtb", "direct-ts"],
-    "attempted_routes": ["qst2"],
-    "route_preferences": ["scan-xtb", "neb-xtb"],
-    "max_jobs": 6,
-    "jobs_used": 1
-  }
-}
-```
+Classify each failure into one of four orthogonal recovery actions before
+launching the next immutable Job, and record the parent attempt, changed
+variable, and falsifying observation in the owning Node:
 
-`route_preferences` carries the strategy selected from the reaction-mechanism
-skill or the reviewed research plan when recovering from a `qst2` or `qst3`
-failure. The recovery executor considers each preference in order only after
-checking its route prerequisites. A scan preference still requires a passed
-geometry preflight and declared reaction coordinates. An NEB preference
-still requires verified endpoint minima and endpoint compatibility. Omitting the
-field preserves the conservative default transitions.
+1. **Input, state, or execution repair** (`input_syntax`, `route_mismatch`,
+   `mapping_mismatch`, `electronic_state_mismatch`, `execution_error`,
+   `unknown_job`, bare solver signal): fix the binding, mapping, charge/spin, or
+   staged input first—never silently degrade to another search method.
+2. **Same-route numerical or seed revision**: repeating a method (including
+   `direct-ts`, `scan-xtb`, `neb-xtb`, or QST) is valid whenever the diagnosis
+   justifies a concrete change—such as a physically distinct seed (verified via
+   `seed_audit`), a fresh Hessian (`CalcFC`/`CalcAll`), smaller trust radius,
+   Cartesian vs. redundant internals, `SCF=XQC`, or restarting from a reviewed
+   intermediate frame.
+3. **Topology-matched branch switch**: switch candidate generation based on the
+   reaction topology and physical trajectory rather than a fixed fallback order:
+   - Code-as-Geometry (`ts_geometry_primitives.py`) + `geometry-safety` when
+     interpolation clashes or stereoelectronics/coupled internal coordinates
+     matter;
+   - `chemical.scan-xtb@1` (sequential seeding by default) when 1–2 dominant
+     internal coordinates track the barrier—verify whether the candidate is a
+     strict interior peak (`is_interior_peak`) rather than a repulsive boundary
+     wall before promoting it to direct TS optimization;
+   - `chemical.neb-xtb@2` for multi-coordinate paths between compatible
+     endpoints (xTB-optimized compatible endpoints suffice for xTB-level NEB;
+     upfront DFT `Opt Freq` is not required for screening);
+   - CREST / conformer or complex sampling when steric crowding or spectator
+     torsions dominate;
+   - `chemical.qst-prepare@1` (QST2/QST3) only when complete explicit mapping
+     and compatible endpoints (plus a checked guess for QST3) pass geometry
+     preflight.
+4. **Mechanistic hypothesis revision**: when repeated physical diagnostics
+   (`attempt-diagnostics`) contradict the single-step framing (e.g., persistent
+   collapse to one basin, unintended side reactions, high-strain four-center
+   failure, or elevated spin contamination), revise the elementary step—split
+   into stepwise intermediates, test an explicit solvent/proton shuttle, or
+   switch electronic/spin state (including MECP).
 
-The diagnostic `primary` is the first item in `events`; it is supplied by the
-Gaussian/xTB parser or a reviewed path result, rather than inferred from a
-nonzero process exit alone.
-
-The initial transitions are deliberately general: QST3 coordinate or guess
-failure can move to QST2 when endpoint mapping is verified; a QST numerical
-failure can move to a bounded xTB scan when a reaction coordinate and safe seed
-are present; a valid scan or NEB candidate can move to direct TS refinement.
-Endpoint minima and mapping are required before NEB. Input, state, route,
-transport, unknown-job, and bare solver-crash diagnostics stop automatic
-degradation. Lower-level scan and NEB candidates remain candidates and require
-target-level stationary, mode, and IRC checks.
+Lower-level scan, NEB, and constructed seeds remain unvalidated candidates and
+still require target-level stationary, mode, and IRC checks.
 
 | Observation | Inspect first | Evidence-directed response |
 | --- | --- | --- |

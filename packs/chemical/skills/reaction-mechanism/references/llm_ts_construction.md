@@ -80,7 +80,7 @@ Run `chemical.attempt-diagnostics@1` with a `chemical-attempt-diagnostics-input/
 "$CORAGENT_PYTHON" -m research_agent.application.executors --config "$CORAGENT_JOB_CONFIG" --executor chemical.attempt-diagnostics --version 1 --input input=<work_dir>/diag.json --input-artifact <source-ref> --output <work_dir>/diag-request.json
 ```
 
-Use the collected `results/result.json` (`chemical-attempt-diagnostics/1`) to form a **physical attribution + counterfactual revision** before calling `chemical.search-recovery@1` or launching the next Job:
+Use the collected `results/result.json` (`chemical-attempt-diagnostics/1`) to form a **physical attribution + counterfactual revision** before launching the next Job:
 
 - **All forming/breaking bonds drift toward reactant** (`all_bond_changes_receding_toward_reactant`): the guess was likely too early or outside the reactive ridge—shorten forming distances, lengthen breaking bonds, or pre-pyramidalize the center toward the product side.
 - **All bond changes advance toward product** (`all_bond_changes_advancing_toward_product`): the guess was too late—pull the reaction center back toward an earlier TS progress or run a short restrained scan across the ridge.
@@ -88,7 +88,7 @@ Use the collected `results/result.json` (`chemical-attempt-diagnostics/1`) to fo
 - **Unexpected spectator bond shift** (`unexpected_spectator_geometry_shift`): an unintended side reaction (e.g., off-target H-transfer or ring opening) occurred—revise the approach face, steric separation, or elementary-step hypothesis.
 - **Elevated spin contamination** (`elevated_spin_contamination`): reassess electronic state (broken-symmetry singlet, triplet, or charge/multiplicity) rather than tuning geometry alone.
 
-Use `chemical.search-recovery@1` alongside this diagnosis to keep route transitions and retry budgets disciplined; never let a mechanical route rule override a clear chemical falsification of the current step hypothesis.
+Record the physical attribution, changed variable, and budget impact in the owning Node note and follow [search recovery](../../validation-energetics/references/search_recovery.md); when chemical evidence falsifies the current elementary-step hypothesis, revise the mechanism instead of mechanically rotating search routes.
 
 ## Capturing reusable TS experience in Research Memory
 

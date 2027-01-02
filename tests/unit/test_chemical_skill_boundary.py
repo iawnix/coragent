@@ -29,7 +29,8 @@ def test_release_contains_no_development_answers_or_retired_reaction_tools():
     assert (ROOT / 'packs/chemical/skills/validation-energetics/references/operation_backend_registry.md').is_file()
     registry = json.loads((ROOT / 'packs/chemical/execution.json').read_text())
     retired = {'chemical.reaction_mapping', 'chemical.gaussian_saddle',
-               'chemical.gaussian_irc_connectivity', 'chemical.diels_alder_path'}
+               'chemical.gaussian_irc_connectivity', 'chemical.diels_alder_path',
+               'chemical.search-recovery'}
     for group in ('executors', 'validators', 'acceptance_profiles'):
         assert not retired.intersection(e['id'] for e in registry[group])
 

@@ -21,12 +21,7 @@ For Link 101, unsafe interpolation, a minimum, or an off-target mode, consult th
 
 When interpolation fails or several optimizations stall, read [LLM TS construction](references/llm_ts_construction.md) before proposing another seed. Revisit the atom map and mechanism alongside the trajectory. Before stopping, check [recovery and stopping](references/reaction_investigation.md).
 
-When calling `chemical.search-recovery@1`, carry the route chosen from this
-skill or the reviewed research plan in `policy.route_preferences`. Prefer
-`scan-xtb` when a declared reaction coordinate and safe preflight exist,
-`neb-xtb` for verified multi-coordinate paths with verified endpoint minima,
-and `qst3` when a checked TS seed is available. The recovery executor checks
-the prerequisites before accepting the preference.
+Recovery routing is an evidence-directed scientific decision owned by the Agent, not a hardcoded route state machine. Inspect primary scheduler, environment, input, or solver diagnostics first; run `chemical.attempt-diagnostics@1` (and `seed_audit` for direct seeds) only when applicable bond-order changes and geometry/trajectory evidence exist—handle pure execution, input, or conformational/torsional failures directly without fabricating bond changes. Then choose among input/execution repair, same-route numerical or seed revision, switching candidate-generation strategy by reaction topology, or revising the elementary-step hypothesis; record the changed variable and falsifier in the owning Node.
 
 ## Reference routing
 

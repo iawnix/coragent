@@ -24,7 +24,7 @@ description: 开始或恢复持续研究任务、选择执行目标、管理 Job
 
 文件准备放在返回的 Node `work_dir` 或 `research/work`，报告放在 `reports/`。研究 Job 关联目标 `node_id`。发布结论前检查原始输出和领域科学判据。研究问题的拆分与结论记录遵循 research-memory。
 
-科学发现按用途写为 note 或 Result，不再重复抄成任务进展说明。运行时通过现有工具追踪已发布证据和 Job 里程碑；改变任务下一步或明确记录采用的证据时使用 `task_update progress`，等待、阻塞和用户控制仍需对应任务动作。计划、笔记和新建 Node 不算实质科学进展。不确定提交重试前检查回执。Job 运行期间继续可独立推进的工作。
+科学发现按用途写为 note 或 Result，不再重复抄成任务进展说明。使用 `set_execution_plan` 时，对中间准备/初筛项显式声明 `acceptance.mode="artifact_integrity"`，把必须发布 `Result` 的 `scientific_result` 门禁留给关键验证与结论节点。运行时通过现有工具追踪已发布证据和 Job 里程碑；改变任务下一步或明确记录采用的证据时使用 `task_update progress`，等待、阻塞和用户控制仍需对应任务动作。计划、笔记和新建 Node 不算实质科学进展。不确定提交重试前检查回执。Job 运行期间继续可独立推进的工作。
 
 单个候选计算失败只是局部证据，不代表整个委托结束。先分类失败原因，更新 Node 计划，再用
 `set_execution_plan` 追加独立的计算项。计划修订时，运行时会自动保留已提交和已完成的旧项，
