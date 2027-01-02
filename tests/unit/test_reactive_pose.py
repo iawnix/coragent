@@ -224,3 +224,25 @@ def test_call_card_handoff_from_sites_through_pose_to_scan(suffix):
     scan['material'] = result['candidates'][0]['material']
     assert inspect_path(scan, 'scan')['atom_count'] == 6
     assert axes_for(scan['axes'], path_material(scan['material']))[0]['indexes'] == [0, 2]
+
+
+def test_off_axis_twists_keep_distinct_poses_and_preserve_approach():
+    source = {
+        'schema_version': 'chemical-material-input/1', 'format': 'xyz',
+        'text': ('8\nbent mobile fragment\nC 0 0 0\nCl 1.8 0 0\nO 5 0 0\n'
+                 'H -.36 1.02 0\nH -.36 -.51 .883\nH -.36 -.51 -.883\n'
+                 'H 5.76 -.59 0\nH 4.24 -.59 0\n'),
+        'graph': {'smiles': '[CH3:1][Cl:2].[OH2:3]', 'source': 'user', 'note': 'twist fixture'},
+        'graph_to_input': list(range(8)),
+        'atom_ids': ['C', 'Cl', 'O', 'H1', 'H2', 'H3', 'H4', 'H5'],
+        'charge': 0, 'multiplicity': 1, 'electronic_state': {'kind': 'ground'},
+    }
+    spec = request(build_material(source, canonical(source))[0], atoms=('C', 'O'), count=2,
+                   sampling={'direction_count': 1, 'distances': [[2.6]], 'twists': [0., 120.]})
+    result = generate(spec)
+    first, twisted = [np.array(row['coordinates']) for row in result['candidates']]
+    assert np.allclose(first[:6], twisted[:6])
+    assert not np.allclose(first[6:], twisted[6:])
+    for xyz in (first, twisted):
+        outward = xyz[2] - xyz[6:].mean(axis=0)
+        assert np.allclose(outward / np.linalg.norm(outward), [1., 0., 0.])

@@ -107,7 +107,7 @@ def test_reactive_pose_nonzero_twist_preserves_alignment():
     configure()
     from ensemble_material import canonical
     from material import build_material
-    from reactive_pose import _outward, generate
+    from reactive_pose import generate
 
     # Two fragments where mobile outward vector is NOT collinear with -direction.
     # C-H fixed fragment along -x, N-O mobile fragment oriented along -y.
@@ -130,8 +130,14 @@ def test_reactive_pose_nonzero_twist_preserves_alignment():
         "bond_changes": [{"atoms": ["C", "N"], "before": 0, "after": 1}],
         "sampling": {"count": 2, "seed": 7, "direction_count": 1, "distances": [[2.0]], "twists": [0.0, 120.0]},
     })
-    assert result["summary"]["accepted"] == 2
-    for cand in result["candidates"]:
+    # Once aligned, both mobile atoms lie on the twist axis. Check the
+    # nonzero rotation as well as the retained pose, even though they coincide.
+    original, = result["candidates"]
+    duplicate, = result["rejected"]
+    assert duplicate["diagnostics"]["duplicate_of"] == original["id"]
+    assert duplicate["diagnostics"]["transforms"][0]["twist_degrees"] == 120.
+    assert np.allclose(original["coordinates"], duplicate["coordinates"])
+    for cand in (original, duplicate):
         moved = np.asarray(cand["coordinates"], dtype=float)
         direction = np.asarray(cand["diagnostics"]["transforms"][0]["direction"], dtype=float)
         # Mobile fragment is N (index 2) bonded to O (index 3), so outward vector at N is (N - O) / |N - O|.
