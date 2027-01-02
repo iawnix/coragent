@@ -935,3 +935,156 @@ def test_scan_ignores_singleton_auxiliary_axis_for_interior_peak_detection(tmp_p
     assert res_single['candidate']['is_interior_peak'] is False
     assert res_single['candidate']['is_boundary'] is True
     assert res_single['candidate']['warning'] == 'single_point_scan_has_no_interior_peak'
+
+
+def test_scan_explicit_dihedral_arc_prevents_internal_cut_across_orders_seeding_and_continuation(tmp_path):
+    h2o2_coords = [[1.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 1.0, 0.5]]
+    dihedral_mat = build_material(
+        {'schema_version': 'chemical-material-input/1', 'format': 'xyz',
+         'text': xyz_text([{'element': 'H'}, {'element': 'O'}, {'element': 'O'}, {'element': 'H'}], h2o2_coords),
+         'charge': 0, 'multiplicity': 1, 'electronic_state': {'kind': 'ground'}},
+        'sha256:' + 'c' * 64,
+    )[0]
+
+    def energy_fn(deg):
+        rad = math.radians(deg)
+        return 2.0 * math.sin(rad) - math.sin(2.0 * rad) + 0.2 * math.sin(3.0 * rad)
+
+    class DihedralOptimizer:
+        def __init__(self, m, s):
+            self.m = m
+
+        def optimize(self, xyz, axes, targets, directory):
+            directory.mkdir(parents=True)
+            (directory / 'evidence.txt').write_text('dihedral')
+            phi = math.radians(targets[0])
+            out = np.array([[1.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [math.cos(phi), 1.0, -math.sin(phi)]])
+            return out, energy_fn(targets[0]), {'converged': True}
+
+    cases = (
+        ('arc_80', [-120.0, -60.0, -40.0, 80.0, 120.0], 4),
+        ('arc_81', [-120.0, -60.0, -40.0, 81.0, 120.0], 4),
+        ('arc_81_rev', [120.0, 81.0, -40.0, -60.0, -120.0], 0),
+        ('arc_81_scrambled', [81.0, -120.0, 120.0, -40.0, -60.0], 2),
+    )
+    for label, values, idx_120 in cases:
+        spec = {
+            'schema_version': 'chemical-scan-input/1', 'material': dihedral_mat, 'settings': settings('xtb'),
+            'axes': [{'kind': 'dihedral', 'atoms': ['atom_1', 'atom_2', 'atom_3', 'atom_4'],
+                      'values': values, 'unit': 'degree', 'tolerance': 1.0,
+                      'periodic': False, 'arc': [-120.0, 120.0]}],
+        }
+        res = scan(spec, tmp_path / label, 'xtb', DihedralOptimizer)
+        assert res['axes'][0]['dihedral_arc']['mode'] == 'explicit_arc'
+        assert res['axes'][0]['dihedral_arc']['ambiguous'] is False
+        assert res['candidate']['point_index'] == idx_120
+        assert res['candidate']['is_interior_peak'] is False
+        assert res['candidate']['is_boundary'] is True
+        assert res['candidate']['warning'] == 'highest_point_is_on_scan_boundary_not_interior_peak'
+        assert 'review_warnings' not in res['candidate']
+        if label == 'arc_81_scrambled':
+            # Index 2 is 120°; index 0 is 81° (direct open-arc neighbor) and index 1 is -120° (opposite endpoint).
+            # Seeding for 120° must pick 81° (index 0), never -120° across the unsampled cut.
+            assert res['points'][2]['seed_source'] == {'kind': 'previous_point', 'point_index': 0}
+
+    # Continuation with identical arc succeeds; changing or dropping arc is rejected.
+    spec_81 = {
+        'schema_version': 'chemical-scan-input/1', 'material': dihedral_mat, 'settings': settings('xtb'),
+        'axes': [{'kind': 'dihedral', 'atoms': ['atom_1', 'atom_2', 'atom_3', 'atom_4'],
+                  'values': [-120.0, -60.0, -40.0, 81.0, 120.0], 'unit': 'degree', 'tolerance': 1.0,
+                  'arc': [-120.0, 120.0]}],
+    }
+    part = scan(spec_81, tmp_path / 'arc_part', 'xtb', DihedralOptimizer, max_points=3)
+    cont = scan({**spec_81, 'previous': part}, tmp_path / 'arc_cont', 'xtb', DihedralOptimizer)
+    assert cont['candidate']['point_index'] == 4
+    assert cont['candidate']['is_interior_peak'] is False
+    assert cont['candidate']['is_boundary'] is True
+    assert cont['candidate']['warning'] == 'highest_point_is_on_scan_boundary_not_interior_peak'
+
+    changed_arc = copy.deepcopy(spec_81)
+    changed_arc['axes'][0]['arc'] = [-130.0, 130.0]
+    with pytest.raises(ValueError):
+        scan({**changed_arc, 'previous': part}, tmp_path / 'arc_changed', 'xtb', DihedralOptimizer)
+
+    dropped_arc = copy.deepcopy(spec_81)
+    dropped_arc['axes'][0].pop('arc')
+    with pytest.raises(ValueError):
+        scan({**dropped_arc, 'previous': part}, tmp_path / 'arc_dropped', 'xtb', DihedralOptimizer)
+
+    # Without explicit arc, ambiguous inferred cut is recorded and surfaced in review_warnings.
+    inferred = scan(dropped_arc, tmp_path / 'arc_inferred', 'xtb', DihedralOptimizer)
+    assert inferred['axes'][0]['dihedral_arc']['mode'] == 'inferred_arc'
+    assert inferred['axes'][0]['dihedral_arc']['ambiguous'] is True
+    assert inferred['axes'][0]['dihedral_arc']['cut_between'] == [-40.0, 81.0]
+    assert 'inferred_dihedral_arc_cut_ambiguous_declare_arc_explicitly' in inferred['candidate']['review_warnings']
+
+    # Invalid arc declarations are rejected.
+    bad_both = copy.deepcopy(spec_81)
+    bad_both['axes'][0]['periodic'] = True
+    with pytest.raises(ValueError, match='arc'):
+        scan(bad_both, tmp_path / 'bad_both', 'xtb', DihedralOptimizer)
+
+    bad_outside = copy.deepcopy(spec_81)
+    bad_outside['axes'][0]['arc'] = [-100.0, 100.0]
+    with pytest.raises(ValueError, match='outside declared arc'):
+        scan(bad_outside, tmp_path / 'bad_outside', 'xtb', DihedralOptimizer)
+
+
+def test_scan_open_arc_dihedral_reports_actual_boundary_including_across_180(tmp_path):
+    h2o2_coords = [[1.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 1.0, 0.5]]
+    dihedral_mat = build_material(
+        {'schema_version': 'chemical-material-input/1', 'format': 'xyz',
+         'text': xyz_text([{'element': 'H'}, {'element': 'O'}, {'element': 'O'}, {'element': 'H'}], h2o2_coords),
+         'charge': 0, 'multiplicity': 1, 'electronic_state': {'kind': 'ground'}},
+        'sha256:' + 'd' * 64,
+    )[0]
+
+    def make_optimizer(actual_map, energy_fn):
+        class InvertedDihedralOptimizer:
+            def __init__(self, m, s):
+                self.m = m
+
+            def optimize(self, xyz, axes, targets, directory):
+                directory.mkdir(parents=True)
+                (directory / 'evidence.txt').write_text('dihedral_inv')
+                actual_deg = actual_map[targets[0]]
+                phi = math.radians(actual_deg)
+                out = np.array([[1.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [math.cos(phi), 1.0, -math.sin(phi)]])
+                return out, energy_fn(actual_deg), {'converged': True}
+        return InvertedDihedralOptimizer
+
+    # 1. Ordinary open arc [0, 5, 10]° with actual [0, 8, 7]°, tolerance 4°.
+    e_mono = lambda deg: 2.0 * math.sin(math.radians(deg)) - math.sin(2.0 * math.radians(deg)) + 0.2 * math.sin(3.0 * math.radians(deg))
+    spec_small = {
+        'schema_version': 'chemical-scan-input/1', 'material': dihedral_mat, 'settings': settings('xtb'),
+        'axes': [{'kind': 'dihedral', 'atoms': ['atom_1', 'atom_2', 'atom_3', 'atom_4'],
+                  'values': [0.0, 5.0, 10.0], 'unit': 'degree', 'tolerance': 4.0}],
+    }
+    opt_small = make_optimizer({0.0: 0.0, 5.0: 8.0, 10.0: 7.0}, e_mono)
+    res_small = scan(spec_small, tmp_path / 'open_actual_small', 'xtb', opt_small)
+    assert res_small['candidate']['point_index'] == 1
+    assert res_small['candidate']['is_interior_peak'] is False
+    assert res_small['candidate']['is_boundary'] is True
+    assert res_small['candidate']['warning'] == 'highest_point_is_on_scan_boundary_not_interior_peak'
+
+    # 2. Open arc crossing ±180°: target [175, -180, -175]°, actual [175, -177, -178]°, tolerance 4°.
+    e_cross = lambda deg: ((deg - 170.0) % 360.0) * 0.01
+    spec_cross = {
+        'schema_version': 'chemical-scan-input/1', 'material': dihedral_mat, 'settings': settings('xtb'),
+        'axes': [{'kind': 'dihedral', 'atoms': ['atom_1', 'atom_2', 'atom_3', 'atom_4'],
+                  'values': [175.0, -180.0, -175.0], 'unit': 'degree', 'tolerance': 4.0,
+                  'arc': [170.0, -170.0]}],
+    }
+    opt_cross = make_optimizer({175.0: 175.0, -180.0: -177.0, -175.0: -178.0}, e_cross)
+    res_cross = scan(spec_cross, tmp_path / 'open_actual_cross', 'xtb', opt_cross)
+    assert res_cross['candidate']['point_index'] == 1
+    assert res_cross['candidate']['is_interior_peak'] is False
+    assert res_cross['candidate']['is_boundary'] is True
+    assert res_cross['candidate']['warning'] == 'highest_point_is_on_scan_boundary_not_interior_peak'
+
+    part_cross = scan(spec_cross, tmp_path / 'open_actual_cross_part', 'xtb', opt_cross, max_points=2)
+    cont_cross = scan({**spec_cross, 'previous': part_cross}, tmp_path / 'open_actual_cross_cont', 'xtb', opt_cross)
+    assert cont_cross['candidate']['point_index'] == 1
+    assert cont_cross['candidate']['is_interior_peak'] is False
+    assert cont_cross['candidate']['is_boundary'] is True
+    assert cont_cross['candidate']['warning'] == 'highest_point_is_on_scan_boundary_not_interior_peak'

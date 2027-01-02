@@ -80,9 +80,15 @@ optional `seed_policy` (`"sequential"` default, or `"independent"`):
 
 An angle uses 3 IDs, degree and values strictly between 0 and 180. A dihedral uses
 4 IDs, values between -180 and 180 (periodic duplicates such as `-180` and `180`
-are rejected), and optional boolean `periodic` (`false` default for an open arc
-unwrapped across ±180°, or `true` for a closed full-360° scan with at least 3
-points and no gap ≥ 180°); tolerance comparisons wrap periodically.
+are rejected), optional boolean `periodic` (`false` default for an open arc, or
+`true` for a closed full-360° scan with at least 3 points and no gap ≥ 180°),
+and for open-arc scans optional directed `arc: [start, end]` (degrees in
+`[-180, 180]` spanning `(end - start) % 360 > 0`, e.g. `[-120, 120]` or
+`[150, -150]` across ±180°, enclosing every sampled value; mutually exclusive
+with `periodic: true`); tolerance comparisons wrap periodically. When `arc` is
+omitted on an open dihedral scan, the inferred cut is recorded in
+`axes[].dihedral_arc` and ambiguous non-uniform cuts emit
+`candidate.review_warnings` prompting an explicit `arc`.
 Axes require distinct existing IDs, explicit finite values and positive tolerances;
 the Cartesian product has at most 256 points. Second axis varies fastest. Under the
 default `"sequential"` `seed_policy`, each pending point starts from
@@ -91,16 +97,17 @@ succeeded points (including succeeded later neighbors during `retry_failed`,
 falling back to the original geometry if none succeeded) and records
 `seed_source` on the point row to maintain conformational continuity across the
 barrier. Set `"seed_policy": "independent"` only when you explicitly want every
-point restarted from the original geometry. Both the effective `seed_policy` and
-dihedral `periodic` flag are bound into `plan_sha256` (omitting them matches
-`"sequential"` / `false`), continuation verifies per-point material provenance
-(`derivation.plan_sha256`, `template_sha256`, `point_index`, `targets`, and
-actual geometry), and continuing a legacy `each_point_uses_original_geometry`
-result requires explicit `"seed_policy": "independent"` (preserving its verified
-legacy lineage across chained continuations). Physical-coordinate adjacency
-determines neighbor seeding and interior-peak vs. boundary classification along
-varying axes (ignoring single-valued auxiliary constraints) regardless of target
-execution order.
+point restarted from the original geometry. Effective `seed_policy`, dihedral
+`periodic`, and `arc` are all bound into `plan_sha256` (omitting `seed_policy` /
+`periodic` matches `"sequential"` / `false`), continuation verifies per-point
+material provenance (`derivation.plan_sha256`, `template_sha256`, `point_index`,
+`targets`, and actual geometry), and continuing a legacy
+`each_point_uses_original_geometry` result requires explicit
+`"seed_policy": "independent"` (preserving its verified legacy lineage across
+chained continuations). Physical-coordinate adjacency determines neighbor
+seeding and interior-peak vs. boundary classification along varying axes
+(ignoring single-valued auxiliary constraints) regardless of target execution
+order; only closed periodic dihedral axes skip boundary checks.
 
 xTB settings require method (`gfn1`/`gfn2`), threads, timeout_seconds, solvent_model
 (`gas`/`ALPB`) and solvent (null/name). Optional opt_level is normal/tight/verytight,

@@ -15,12 +15,17 @@ from path_contract import candidate_material, integer, material, positive, setti
 from path_process import write_json
 
 
+def _dihedral_arc_offset(value, start):
+    offset = (value - start) % 360.0
+    return 0.0 if abs(offset - 360.0) <= 1e-9 else offset
+
+
 def axes_for(value, m):
     if not isinstance(value, list) or not 1 <= len(value) <= 2: raise ValueError('one or two scan axes required')
     axes = []; keys = set()
     for axis in value:
         kind = axis.get('kind') if isinstance(axis, dict) else None
-        allowed_fields = ('kind', 'atoms', 'values', 'unit', 'tolerance', 'periodic') if kind == 'dihedral' else ('kind', 'atoms', 'values', 'unit', 'tolerance')
+        allowed_fields = ('kind', 'atoms', 'values', 'unit', 'tolerance', 'periodic', 'arc') if kind == 'dihedral' else ('kind', 'atoms', 'values', 'unit', 'tolerance')
         object_fields(axis, allowed_fields, 'scan axis')
         n = {'distance': 2, 'angle': 3, 'dihedral': 4}.get(kind)
         ids = axis.get('atoms')
@@ -38,6 +43,18 @@ def axes_for(value, m):
             if len({v % 360.0 for v in values}) != len(values): raise ValueError('duplicate periodic dihedral values')
             periodic = axis.get('periodic', False)
             if type(periodic) is not bool: raise ValueError('dihedral axis periodic must be boolean')
+            arc = axis.get('arc')
+            if arc is not None:
+                if periodic:
+                    raise ValueError('dihedral axis cannot set both periodic=true and arc')
+                if (not isinstance(arc, list) or len(arc) != 2
+                        or any(type(v) not in (int, float) or not math.isfinite(v) or not -180 <= v <= 180 for v in arc)):
+                    raise ValueError('dihedral arc must be [start, end] angles in [-180, 180]')
+                arc_span = (arc[1] - arc[0]) % 360.0
+                if arc_span <= 1e-9:
+                    raise ValueError('dihedral arc start and end must define a non-zero span')
+                if any(_dihedral_arc_offset(v, arc[0]) > arc_span + 1e-9 for v in values):
+                    raise ValueError('dihedral scan value lies outside declared arc')
             if periodic:
                 if len(values) < 3:
                     raise ValueError('periodic dihedral scan requires at least 3 distinct values')
@@ -87,28 +104,63 @@ def _axis_layout(axis):
     if axis['kind'] != 'dihedral':
         order = sorted(range(n), key=lambda i: vals[i])
         span = (vals[order[-1]] - vals[order[0]]) if n > 1 else 1.0
-        return {'order': order, 'rank': {pos: r for r, pos in enumerate(order)}, 'periodic': False, 'span': max(span, 1e-9)}
+        return {'order': order, 'rank': {pos: r for r, pos in enumerate(order)}, 'periodic': False,
+                'span': max(span, 1e-9), 'arc_origin': None, 'arc_info': None}
     angles = [v % 360.0 for v in vals]
     cyc = sorted(range(n), key=lambda i: angles[i])
+    arc = axis.get('arc')
+    periodic = bool(axis.get('periodic', False))
     if n == 1:
-        return {'order': cyc, 'rank': {cyc[0]: 0}, 'periodic': False, 'span': 360.0}
+        info = {'mode': 'explicit_arc', 'start': arc[0], 'end': arc[1], 'span_degrees': (arc[1] - arc[0]) % 360.0, 'ambiguous': False} if arc is not None else {'mode': 'inferred_arc', 'start': vals[0], 'end': vals[0], 'ambiguous': False}
+        origin = arc[0] % 360.0 if arc is not None else angles[0]
+        return {'order': cyc, 'rank': {cyc[0]: 0}, 'periodic': False, 'span': 360.0, 'arc_origin': origin, 'arc_info': info}
+    if periodic:
+        return {'order': cyc, 'rank': {pos: r for r, pos in enumerate(cyc)}, 'periodic': True,
+                'span': 360.0, 'arc_origin': None, 'arc_info': {'mode': 'periodic'}}
+    if arc is not None:
+        start, end = arc
+        arc_span = (end - start) % 360.0
+        order = sorted(range(n), key=lambda i: _dihedral_arc_offset(vals[i], start))
+        sampled_span = _dihedral_arc_offset(vals[order[-1]], start) - _dihedral_arc_offset(vals[order[0]], start)
+        info = {
+            'mode': 'explicit_arc',
+            'start': start,
+            'end': end,
+            'span_degrees': arc_span,
+            'cut_between': [vals[order[-1]], vals[order[0]]],
+            'ambiguous': False,
+        }
+        return {'order': order, 'rank': {pos: r for r, pos in enumerate(order)}, 'periodic': False,
+                'span': max(sampled_span, 1e-9), 'arc_origin': start % 360.0, 'arc_info': info}
     gaps = [((angles[cyc[(j + 1) % n]] - angles[cyc[j]]) % 360.0) for j in range(n)]
     max_gap = max(gaps)
-    periodic = bool(axis.get('periodic', False))
-    if periodic:
-        order = cyc
-        span = 360.0
+    max_gap_indices = [j for j, g in enumerate(gaps) if abs(g - max_gap) <= 1e-9]
+    if len(max_gap_indices) == 1:
+        start_idx = (max_gap_indices[0] + 1) % n
+        order = cyc[start_idx:] + cyc[:start_idx]
+        cut_gap = max_gap
+        interior_gaps = [g for j, g in enumerate(gaps) if j != max_gap_indices[0]]
+        max_interior_gap = max(interior_gaps) if interior_gaps else 0.0
+        ambiguous = n >= 3 and cut_gap < 180.0 and max_interior_gap > 0.5 * cut_gap
     else:
-        max_gap_indices = [j for j, g in enumerate(gaps) if abs(g - max_gap) <= 1e-9]
-        if len(max_gap_indices) == 1:
-            start = (max_gap_indices[0] + 1) % n
-            order = cyc[start:] + cyc[:start]
-        else:
-            # Tied maximum gaps (e.g. evenly spaced full-circle angles without periodic=True):
-            # keep open boundaries in signed [-180, 180] coordinate order rather than closing the loop.
-            order = sorted(range(n), key=lambda i: vals[i])
-        span = max(360.0 - max_gap, 1e-9)
-    return {'order': order, 'rank': {pos: r for r, pos in enumerate(order)}, 'periodic': periodic, 'span': span}
+        # Tied maximum gaps (e.g. evenly spaced full-circle angles without periodic=True):
+        # keep open boundaries in signed [-180, 180] coordinate order rather than closing the loop.
+        order = sorted(range(n), key=lambda i: vals[i])
+        cut_gap = (angles[order[0]] - angles[order[-1]]) % 360.0
+        interior_gaps = [((angles[order[j + 1]] - angles[order[j]]) % 360.0) for j in range(n - 1)]
+        max_interior_gap = max(interior_gaps) if interior_gaps else 0.0
+        ambiguous = n >= 3
+    info = {
+        'mode': 'inferred_arc',
+        'start': vals[order[0]],
+        'end': vals[order[-1]],
+        'cut_between': [vals[order[-1]], vals[order[0]]],
+        'cut_gap_degrees': cut_gap,
+        'max_interior_gap_degrees': max_interior_gap,
+        'ambiguous': ambiguous,
+    }
+    return {'order': order, 'rank': {pos: r for r, pos in enumerate(order)}, 'periodic': False,
+            'span': max(360.0 - cut_gap, 1e-9), 'arc_origin': angles[order[0]], 'arc_info': info}
 
 
 def _axis_neighbors(pos, layout):
@@ -126,8 +178,11 @@ def _axis_neighbors(pos, layout):
     return [order[r - 1], order[r + 1]], False
 
 
-def _axis_coord_delta(axis, v1, v2):
+def _axis_coord_delta(axis, v1, v2, layout=None):
     if axis['kind'] == 'dihedral':
+        if layout is not None and not layout['periodic'] and layout.get('arc_origin') is not None:
+            origin = layout['arc_origin']
+            return abs(_dihedral_arc_offset(v1, origin) - _dihedral_arc_offset(v2, origin))
         d = abs((v1 - v2) % 360.0)
         return min(d, 360.0 - d)
     return abs(v1 - v2)
@@ -164,21 +219,34 @@ def _actual_bracketed_on_axis(axis, left_row, row, right_row, axis_idx):
     return d_left < (t_lm + d_mid) < (t_lm + t_mr + d_right)
 
 
-def _is_actual_slice_boundary(row, passed, axes, shape, varying_axes):
+def _unwrapped_actual(row, axis, layout, axis_idx):
+    val = (row.get('actual') or [None] * (axis_idx + 1))[axis_idx]
+    if val is None:
+        return None
+    if axis['kind'] != 'dihedral':
+        return val
+    origin = layout['arc_origin']
+    target = row['targets'][axis_idx]
+    t_u = _dihedral_arc_offset(target, origin)
+    d = ((val - target + 180.0) % 360.0) - 180.0
+    return t_u + d
+
+
+def _is_actual_slice_boundary(row, passed, axes, shape, layouts, varying_axes):
     coord = _grid_coord(row['index'], shape)
     for axis_idx in varying_axes:
-        if axes[axis_idx]['kind'] == 'dihedral':
+        if layouts[axis_idx]['periodic']:
             continue
-        val = (row.get('actual') or [None] * (axis_idx + 1))[axis_idx]
+        val = _unwrapped_actual(row, axes[axis_idx], layouts[axis_idx], axis_idx)
         if val is None:
             continue
-        slice_vals = [
-            r['actual'][axis_idx]
-            for r in passed
-            if all(_grid_coord(r['index'], shape)[k] == coord[k] for k in range(len(shape)) if k != axis_idx)
-            and r.get('actual') is not None
-            and r['actual'][axis_idx] is not None
-        ]
+        slice_vals = []
+        for r in passed:
+            if not all(_grid_coord(r['index'], shape)[k] == coord[k] for k in range(len(shape)) if k != axis_idx):
+                continue
+            u = _unwrapped_actual(r, axes[axis_idx], layouts[axis_idx], axis_idx)
+            if u is not None:
+                slice_vals.append(u)
         if len(slice_vals) > 1 and (val <= min(slice_vals) or val >= max(slice_vals)):
             return True
     return False
@@ -212,7 +280,7 @@ def _seed_for_point(index, rows, axes, shape, layouts, original_xyz, policy):
         succeeded,
         key=lambda r: (
             sum(_rank_distance(a, b, layout) for a, b, layout in zip(coord, _grid_coord(r['index'], shape), layouts)),
-            round(sum((_axis_coord_delta(ax, t1, t2) / layout['span']) ** 2
+            round(sum((_axis_coord_delta(ax, t1, t2, layout) / layout['span']) ** 2
                       for ax, t1, t2, layout in zip(axes, cur_targets, r['targets'], layouts)), 12),
             0 if r['index'] < index else 1,
             abs(r['index'] - index),
@@ -278,12 +346,15 @@ def scan(spec, output, backend, optimizer_factory, *, max_points=256):
     m = material(spec['material']); s = settings(spec['settings'], backend); axes = axes_for(spec['axes'], m)
     shape = _grid_shape(axes)
     layouts = [_axis_layout(a) for a in axes]
+    for axis, layout in zip(axes, layouts):
+        if layout['arc_info'] is not None:
+            axis['dihedral_arc'] = layout['arc_info']
     varying_axes = [i for i, a in enumerate(axes) if len(a['values']) > 1]
     plan = {k:v for k,v in spec.items() if k not in ('previous','retry_failed')}
     plan['axes'] = _canonical_plan_axes(spec['axes'])
     plan['seed_policy'] = seed_policy
     plan_sha = canonical({'backend': backend, 'plan': plan})
-    if any(a.get('periodic') for a in axes):
+    if any(a.get('periodic') or a.get('arc') is not None for a in axes):
         legacy_plan_sha = None
     else:
         legacy_axes = [{k: v for k, v in a.items() if k != 'periodic'} for a in spec['axes']]
@@ -396,7 +467,7 @@ def scan(spec, output, backend, optimizer_factory, *, max_points=256):
                 warning = 'single_point_scan_has_no_interior_peak'
             else:
                 target_boundary = _is_physical_boundary(best['index'], shape, layouts, varying_axes)
-                actual_boundary = _is_actual_slice_boundary(best, passed, axes, shape, varying_axes)
+                actual_boundary = _is_actual_slice_boundary(best, passed, axes, shape, layouts, varying_axes)
                 is_boundary = target_boundary or actual_boundary
                 if is_boundary:
                     warning = 'highest_point_is_on_scan_boundary_not_interior_peak'
@@ -417,5 +488,7 @@ def scan(spec, output, backend, optimizer_factory, *, max_points=256):
         }
         if warning is not None:
             result['candidate']['warning'] = warning
+        if any((layouts[i]['arc_info'] or {}).get('ambiguous') for i in varying_axes):
+            result['candidate']['review_warnings'] = ['inferred_dihedral_arc_cut_ambiguous_declare_arc_explicitly']
     result['executed_points'] = executed; save()
     return result
