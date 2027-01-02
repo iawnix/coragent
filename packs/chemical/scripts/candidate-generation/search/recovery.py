@@ -96,6 +96,11 @@ def _validate(spec: dict) -> tuple[dict, dict, dict]:
         raise ValueError("policy job budget must be non-negative integers")
     if jobs_used > max_jobs:
         raise ValueError("policy.jobs_used cannot exceed policy.max_jobs")
+    preferences = policy.get("route_preferences", [])
+    if (not isinstance(preferences, list)
+            or any(item not in ROUTES for item in preferences)
+            or len(set(preferences)) != len(preferences)):
+        raise ValueError("policy.route_preferences must contain unique supported routes")
     return attempt, context, policy
 
 
@@ -123,6 +128,27 @@ def _budget(policy: dict) -> bool:
     return policy["jobs_used"] < policy["max_jobs"]
 
 
+def _preferred_route(route: str, primary: str, context: dict, policy: dict) -> str | None:
+    """Apply a caller's strategy preference only after route safety checks."""
+    if route not in {"qst2", "qst3"} or primary not in {"optimization_limit", "scf_convergence", "coordinate_transform"}:
+        return None
+    for candidate in policy.get("route_preferences", []):
+        if not _can(policy, candidate):
+            continue
+        if candidate == "scan-xtb" and context["geometry_preflight"] == "passed" and context["reaction_coordinates"]:
+            return candidate
+        if (candidate == "scan-gaussian" and context["geometry_preflight"] == "passed"
+                and context["reaction_coordinates"]):
+            return candidate
+        if (candidate == "neb-xtb" and context["endpoints_minima"] == "verified"
+                and context["endpoint_compatibility"] == "verified"):
+            return candidate
+        if (candidate == "neb-gaussian" and context["endpoints_minima"] == "verified"
+                and context["endpoint_compatibility"] == "verified"):
+            return candidate
+    return None
+
+
 def decide(spec: dict) -> dict:
     attempt, context, policy = _validate(spec)
     route = attempt["route"]
@@ -137,6 +163,14 @@ def decide(spec: dict) -> dict:
         return _decision(attempt, "needs_review", "solver_crash_requires_review", requires=["inspect_primary_solver_diagnostic"])
     if not _budget(policy):
         return _decision(attempt, "exhausted", "search_job_budget_exhausted")
+
+    preferred = _preferred_route(route, primary, context, policy)
+    if preferred:
+        return _decision(attempt, "auto_continue", "caller_strategy_preference_with_verified_prerequisites",
+                         next_route=preferred,
+                         changed_variables=["search_strategy", "backend"],
+                         requires=["declared_route_preference", "verified_geometry_preflight"
+                                   if preferred.startswith("scan") else "verified_endpoint_minima"])
 
     if route == "qst3" and primary in {"coordinate_transform", "optimization_limit"}:
         if context["mapping"] == "verified" and context["endpoint_compatibility"] == "verified" and _can(policy, "qst2"):

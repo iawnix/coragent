@@ -49,6 +49,23 @@ def test_qst3_coordinate_failure_degrades_to_qst2():
     assert "remove_intermediate_guess" in result["changed_variables"]
 
 
+def test_skill_route_preference_can_choose_scan_before_qst_fallback():
+    value = spec(primary="coordinate_transform")
+    value["policy"]["route_preferences"] = ["scan-xtb", "qst2"]
+    result = decide(value)
+    assert result["next_route"] == "scan-xtb"
+    assert result["reason"] == "caller_strategy_preference_with_verified_prerequisites"
+    assert "declared_route_preference" in result["requires"]
+
+
+def test_route_preference_cannot_bypass_scan_prerequisites():
+    value = spec(primary="coordinate_transform")
+    value["policy"]["route_preferences"] = ["scan-xtb"]
+    value["context"]["geometry_preflight"] = "failed"
+    result = decide(value)
+    assert result["next_route"] == "qst2"
+
+
 def test_qst2_numerical_failure_degrades_to_bounded_xtb_scan():
     result = decide(spec(route="qst2", primary="scf_convergence"))
     assert result["status"] == "auto_continue"
