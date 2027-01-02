@@ -18,9 +18,13 @@ is needed. Record observations and next decisions in the existing research Node.
 ## Evidence-directed recovery decisions
 
 Recovery routing belongs to the Agent's scientific reasoning, backed by
-deterministic diagnostic evidence (`chemical.attempt-diagnostics@1`,
+deterministic diagnostic evidence (`chemical.attempt-diagnostics@1` when
+applicable declared bond-order changes and geometry/trajectory frames exist,
 `chemical.geometry-safety@1`, `chemical.endpoint-balance@1`, and parsed
-Gaussian/xTB solver diagnostics) rather than a hardcoded route-transition table.
+Gaussian/xTB/scheduler diagnostics) rather than a hardcoded route-transition
+table. For pure queue, environment, input-syntax, or no-bond-change torsional
+failures, inspect the scheduler, environment, input, or coordinate outputs
+directly instead of fabricating `bond_changes` for `attempt-diagnostics`.
 Read the earliest substantive diagnostic from the parser or reviewed path result
 instead of inferring a cause from a nonzero exit code or trailing crash footer.
 

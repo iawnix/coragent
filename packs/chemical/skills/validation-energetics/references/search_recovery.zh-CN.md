@@ -10,9 +10,11 @@
 ## 基于证据的恢复决策
 
 恢复路线选择属于 Agent 的科学推理，应建立在确定性诊断证据之上
-（`chemical.attempt-diagnostics@1`、`chemical.geometry-safety@1`、
-`chemical.endpoint-balance@1` 以及 Gaussian/xTB 解析器的原始诊断），而不由硬编码的路线
-转移表代劳。优先读取解析器或已审查路径结果中最早的实质诊断，不要仅凭非零退出码或末尾
+（当具备适用的成断键变化和几何/轨迹帧时运行 `chemical.attempt-diagnostics@1`，并结合
+`chemical.geometry-safety@1`、`chemical.endpoint-balance@1` 以及 Gaussian/xTB/调度器原始诊断），
+而不由硬编码的路线转移表代劳。对于纯排队、环境、输入语法或无键变化的纯扭转扫描故障，
+直接依据调度、环境、输入或坐标诊断处理，不要为了调用 `attempt-diagnostics` 而构造虚假的
+`bond_changes`。优先读取解析器或已审查路径结果中最早的实质诊断，不要仅凭非零退出码或末尾
 崩溃信息推断根因。
 
 启动下一次不可变 Job 前，先将失败归入以下四类正交恢复动作之一，并在所属 Node 中写明

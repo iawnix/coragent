@@ -572,3 +572,198 @@ def test_qst_supports_optional_scf_policy():
     s['settings']['scf'] = 'Loose'
     with pytest.raises(ValueError, match='scf'):
         qst(s)
+
+
+def test_scan_default_and_explicit_seed_policy_equivalence_and_legacy_continuation(tmp_path):
+    s_default = scan_input()
+    first = scan(s_default, tmp_path / 'first', 'xtb', Optimizer, max_points=2)
+    s_explicit_seq = {**s_default, 'seed_policy': 'sequential'}
+    resumed = scan({**s_explicit_seq, 'previous': first}, tmp_path / 'resumed_seq', 'xtb', Optimizer)
+    assert resumed['plan_sha256'] == first['plan_sha256']
+    assert resumed['status'] == 'completed' and resumed['executed_points'] == 1
+
+    # Simulate a legacy partial result recorded with each_point_uses_original_geometry
+    # and a plan_sha256 computed without seed_policy.
+    indep_first = scan({**s_default, 'seed_policy': 'independent'}, tmp_path / 'indep_first', 'xtb', Optimizer, max_points=2)
+    legacy = copy.deepcopy(indep_first)
+    legacy['seed_policy'] = 'each_point_uses_original_geometry'
+    legacy_plan = {k: v for k, v in s_default.items() if k not in ('previous', 'retry_failed')}
+    legacy['plan_sha256'] = canonical({'backend': 'xtb', 'plan': legacy_plan})
+
+    # Omitting seed_policy (resolves to sequential) must reject legacy independent result.
+    with pytest.raises(ValueError, match='seed_policy'):
+        scan({**s_default, 'previous': legacy}, tmp_path / 'legacy_mismatch', 'xtb', Optimizer)
+
+    # Explicit seed_policy='independent' cleanly continues the legacy result without re-running points 0..1.
+    legacy_resumed = scan({**s_default, 'seed_policy': 'independent', 'previous': legacy}, tmp_path / 'legacy_ok', 'xtb', Optimizer)
+    assert legacy_resumed['status'] == 'completed'
+    assert legacy_resumed['seed_policy'] == 'independent'
+    assert legacy_resumed['executed_points'] == 1
+    assert legacy_resumed['points'][2]['seed_source'] == {'kind': 'original_material'}
+
+    # Switching from sequential to independent on continuation must also be rejected.
+    with pytest.raises(ValueError, match='seed_policy'):
+        scan({**s_default, 'seed_policy': 'independent', 'previous': first}, tmp_path / 'switch_fail', 'xtb', Optimizer)
+
+
+def test_scan_physical_coordinate_adjacency_handles_unordered_descending_2d_and_dihedral(tmp_path):
+    # 1. Unordered monotonic [1.0, 2.0, 1.5] with E(x)=x^2: 2.0 Å is a physical boundary, not an interior peak.
+    s_unordered_mono = scan_input()
+    s_unordered_mono['axes'][0]['values'] = [1.0, 2.0, 1.5]
+    unordered_mono = scan(s_unordered_mono, tmp_path / 'unordered_mono', 'xtb', Optimizer)
+    assert unordered_mono['candidate']['point_index'] == 1
+    assert unordered_mono['candidate']['kind'] == 'highest_successful_sampled_point'
+    assert unordered_mono['candidate']['is_interior_peak'] is False
+    assert unordered_mono['candidate']['is_boundary'] is True
+    assert unordered_mono['candidate']['warning'] == 'highest_point_is_on_scan_boundary_not_interior_peak'
+
+    # 2. Descending and unordered barriers both locate 1.5 Å as strict interior peak despite higher wall at 2.5 Å.
+    energies = {1.0: 0.0, 1.5: 0.12, 2.0: 0.02, 2.5: 0.80}
+
+    class BarrierOptimizer:
+        def __init__(self, m, s):
+            self.m = m
+
+        def optimize(self, xyz, axes, targets, directory):
+            directory.mkdir(parents=True)
+            (directory / 'evidence.txt').write_text('barrier')
+            out = xyz.copy()
+            out[1, 0] = targets[0]
+            return out, energies[targets[0]], {'converged': True}
+
+    for label, values, expected_idx in (
+        ('descending', [2.5, 2.0, 1.5, 1.0], 2),
+        ('unordered_barrier', [1.0, 2.5, 1.5, 2.0], 2),
+    ):
+        s_bar = scan_input()
+        s_bar['axes'][0]['values'] = values
+        res = scan(s_bar, tmp_path / label, 'xtb', BarrierOptimizer)
+        assert res['candidate']['point_index'] == expected_idx
+        assert res['candidate']['kind'] == 'highest_interior_peak'
+        assert res['candidate']['is_interior_peak'] is True
+        assert res['candidate']['is_boundary'] is False
+
+    # 3. 2D grid with unordered axes: physical center (1.5, 1.5) sits at list index 8 (last entry)
+    #    yet must be identified as the interior peak over a higher corner wall at (2.0, 2.0).
+    class Grid2DBarrier:
+        def __init__(self, m, s):
+            self.m = m
+
+        def optimize(self, xyz, axes, targets, directory):
+            directory.mkdir(parents=True)
+            (directory / 'evidence.txt').write_text('grid2d')
+            out = xyz.copy()
+            out[1, 0] = targets[0]
+            out[2, 1] = targets[1]
+            t = (targets[0], targets[1])
+            energy = 0.20 if t == (1.5, 1.5) else (0.95 if t == (2.0, 2.0) else 0.05)
+            return out, energy, {'converged': True}
+
+    s_2d = scan_input(two=True)
+    s_2d['axes'][0]['values'] = [1.0, 2.0, 1.5]
+    s_2d['axes'][1]['values'] = [2.0, 1.0, 1.5]
+    res_2d = scan(s_2d, tmp_path / 'grid2d', 'xtb', Grid2DBarrier)
+    assert res_2d['candidate']['point_index'] == 8
+    assert res_2d['candidate']['kind'] == 'highest_interior_peak'
+    assert res_2d['candidate']['is_interior_peak'] is True
+    assert res_2d['candidate']['is_boundary'] is False
+
+    # 4. Periodic dihedral scans: open arc across ±180° and full 360° circle peak at -180°.
+    h2o2_coords = [[1.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 1.0, 0.5]]
+    dihedral_mat = build_material(
+        {'schema_version': 'chemical-material-input/1', 'format': 'xyz',
+         'text': xyz_text([{'element': 'H'}, {'element': 'O'}, {'element': 'O'}, {'element': 'H'}], h2o2_coords),
+         'charge': 0, 'multiplicity': 1, 'electronic_state': {'kind': 'ground'}},
+        'sha256:' + 'b' * 64,
+    )[0]
+
+    class DihedralOptimizer:
+        def __init__(self, m, s, energy_map):
+            self.m = m
+            self.energy_map = energy_map
+
+        def optimize(self, xyz, axes, targets, directory):
+            directory.mkdir(parents=True)
+            (directory / 'evidence.txt').write_text('dihedral')
+            phi = math.radians(targets[0])
+            out = np.array([[1.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [math.cos(phi), 1.0, -math.sin(phi)]])
+            return out, self.energy_map[targets[0]], {'converged': True}
+
+    arc_energies = {150.0: 0.0, 170.0: 0.05, -170.0: 0.15, -150.0: 0.02}
+    s_arc = {
+        'schema_version': 'chemical-scan-input/1', 'material': dihedral_mat, 'settings': settings('xtb'),
+        'axes': [{'kind': 'dihedral', 'atoms': ['atom_1', 'atom_2', 'atom_3', 'atom_4'],
+                  'values': [150.0, 170.0, -170.0, -150.0], 'unit': 'degree', 'tolerance': 1.0}],
+    }
+    res_arc = scan(s_arc, tmp_path / 'dihedral_arc', 'xtb', lambda m, s: DihedralOptimizer(m, s, arc_energies))
+    assert res_arc['candidate']['point_index'] == 2
+    assert res_arc['candidate']['kind'] == 'highest_interior_peak'
+    assert res_arc['candidate']['is_interior_peak'] is True
+
+    full_energies = {-180.0: 0.25, -120.0: 0.05, -60.0: 0.0, 0.0: 0.10, 60.0: 0.0, 120.0: 0.05}
+    s_full = {
+        'schema_version': 'chemical-scan-input/1', 'material': dihedral_mat, 'settings': settings('xtb'),
+        'axes': [{'kind': 'dihedral', 'atoms': ['atom_1', 'atom_2', 'atom_3', 'atom_4'],
+                  'values': [-180.0, -120.0, -60.0, 0.0, 60.0, 120.0], 'unit': 'degree', 'tolerance': 1.0}],
+    }
+    res_full = scan(s_full, tmp_path / 'dihedral_full', 'xtb', lambda m, s: DihedralOptimizer(m, s, full_energies))
+    assert res_full['candidate']['point_index'] == 0
+    assert res_full['candidate']['kind'] == 'highest_interior_peak'
+    assert res_full['candidate']['is_interior_peak'] is True
+    assert res_full['candidate']['is_boundary'] is False
+
+    # Reject duplicate wrapped periodic dihedrals (-180 and +180).
+    s_dup = copy.deepcopy(s_arc)
+    s_dup['axes'][0]['values'] = [-180.0, 0.0, 180.0]
+    with pytest.raises(ValueError, match='dihedral'):
+        scan(s_dup, tmp_path / 'dihedral_dup', 'xtb', lambda m, s: DihedralOptimizer(m, s, {}))
+
+
+def test_scan_retry_failed_point_zero_reuses_succeeded_later_neighbor(tmp_path):
+    calls_first = []
+    calls_retry = []
+
+    class FailPointZero:
+        def __init__(self, m, s):
+            self.m = m
+
+        def optimize(self, xyz, axes, targets, directory):
+            directory.mkdir(parents=True)
+            (directory / 'evidence.txt').write_text('first')
+            calls_first.append((targets[0], xyz.copy()))
+            if targets[0] == 1.0:
+                raise RuntimeError('initial guess failed at point 0')
+            out = xyz.copy()
+            out[1, 0] = targets[0]
+            out[2, 1] = 1.0 + targets[0] * 0.4
+            return out, float(targets[0]), {'converged': True}
+
+    class SucceedRetry:
+        def __init__(self, m, s):
+            self.m = m
+
+        def optimize(self, xyz, axes, targets, directory):
+            directory.mkdir(parents=True)
+            (directory / 'evidence.txt').write_text('retry')
+            calls_retry.append((targets[0], xyz.copy()))
+            out = xyz.copy()
+            out[1, 0] = targets[0]
+            return out, float(targets[0]), {'converged': True}
+
+    s = scan_input()
+    s['material'] = molecule(n=3)
+    first = scan(s, tmp_path / 'fail0', 'xtb', FailPointZero)
+    assert first['points'][0]['status'] == 'failed'
+    assert first['points'][1]['status'] == 'succeeded'
+    assert first['points'][2]['status'] == 'succeeded'
+    point1_coords = checked(first['points'][1]['material'])['coordinates']
+
+    resumed = scan({**s, 'previous': first, 'retry_failed': True}, tmp_path / 'retry0', 'xtb', SucceedRetry)
+    assert resumed['status'] == 'completed'
+    assert resumed['executed_points'] == 1
+    assert len(calls_retry) == 1
+    assert calls_retry[0][0] == 1.0
+    assert np.allclose(calls_retry[0][1], point1_coords)
+    assert resumed['points'][0]['seed_source'] == {'kind': 'previous_point', 'point_index': 1}
+    assert resumed['points'][1]['reused_from_sha256'] == canonical(first)
+    assert resumed['points'][2]['reused_from_sha256'] == canonical(first)

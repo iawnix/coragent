@@ -81,12 +81,19 @@ optional `seed_policy` (`"sequential"` default, or `"independent"`):
 An angle uses 3 IDs, degree and values strictly between 0 and 180. A dihedral uses
 4 IDs and values between -180 and 180; tolerance comparisons wrap periodically.
 Axes require distinct existing IDs, explicit finite values and positive tolerances;
-the Cartesian product has at most 256 points. Second axis varies fastest. Under
-the default `"sequential"` `seed_policy`, each point starts from its nearest
-previously succeeded grid neighbor (falling back to the original geometry if no
-prior neighbor succeeded) and records `seed_source` on the point row to maintain
-conformational continuity across the barrier. Set `"seed_policy": "independent"`
-only when you explicitly want every point restarted from the original geometry.
+the Cartesian product has at most 256 points. Second axis varies fastest. Under the default `"sequential"` `seed_policy`, each pending point starts from
+its nearest succeeded physical-grid neighbor across all currently available
+succeeded points (including succeeded later neighbors during `retry_failed`,
+falling back to the original geometry if none succeeded) and records
+`seed_source` on the point row to maintain conformational continuity across the
+barrier. Set `"seed_policy": "independent"` only when you explicitly want every
+point restarted from the original geometry. The effective `seed_policy` is bound
+into `plan_sha256` (omitting it is equivalent to `"sequential"`), and continuing
+a legacy `each_point_uses_original_geometry` result requires explicit
+`"seed_policy": "independent"` so policies are never silently mixed.
+Physical-coordinate adjacency (including periodic wrapping across ±180° for
+dihedrals) determines both neighbor seeding and interior-peak vs. boundary
+classification regardless of target execution order.
 
 xTB settings require method (`gfn1`/`gfn2`), threads, timeout_seconds, solvent_model
 (`gas`/`ALPB`) and solvent (null/name). Optional opt_level is normal/tight/verytight,

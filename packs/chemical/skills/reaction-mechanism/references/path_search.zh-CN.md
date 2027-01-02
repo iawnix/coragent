@@ -72,9 +72,13 @@ Gen/GenECP/ChkBasis 仍需通用显式输入。
 
 angle 使用 3 个 ID、degree，值严格位于 0–180；dihedral 使用 4 个 ID，值位于
 -180–180，误差按周期比较。每轴须有不同的已存在原子 ID、显式有限数值和正容差。
-笛卡尔积最多 256 点，第二轴变化最快。默认 `"sequential"` 策略下，每个点从最近的已成功
-网格邻点接力起步（若此前无成功邻点则回退到原始几何），并在点记录中写入 `seed_source`，
-以维持跨势垒构象连续性；仅在明确希望每点独立从原始几何启动时才设为 `"independent"`。
+笛卡尔积最多 256 点，第二轴变化最快。默认 `"sequential"` 策略下，每个待算点从全部当前已成功点中按物理网格距离选择最近的
+邻点接力起步（`retry_failed` 重试时也会复用已成功的后续邻点；无成功点时回退原始几何），
+并在点记录中写入 `seed_source`，以维持跨势垒构象连续性；仅在明确希望每点独立从原始
+几何启动时才设为 `"independent"`。生效的 `seed_policy` 会纳入 `plan_sha256`（省略与显式
+写 `"sequential"` 等价），续跑旧版 `each_point_uses_original_geometry` 结果须显式指定
+`"seed_policy": "independent"`，避免静默混用策略。邻点接力与内点峰/边界判定均按物理
+坐标邻接关系（含二面角跨 ±180° 周期展开）计算，不受目标执行顺序干扰。
 
 xTB settings 必须包含 method（gfn1/gfn2）、threads、timeout_seconds、solvent_model
 （gas/ALPB）和 solvent（null/名字）。可选 opt_level 为 normal/tight/verytight，默认 tight；
